@@ -4,8 +4,8 @@
 // and the one-time startup hint gate.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { Element, loadWebviewModule, minimalContext, textOf } from "./support/fakeDom.js";
+import { Element, loadSourceModule, minimalContext, textOf } from "./support/fakeDom.js";
+import { waitUntil } from "./support/waitFor.js";
 
 type Selection = { kind: "absent" } | { kind: "present"; projectId: string; canonicalDir: string };
 type Recent = {
@@ -114,11 +114,11 @@ function setup(options: { onFetch?: (url: string) => void; forget?: () => Promis
   };
   env.context.history = { replaceState: () => calls.push("replace-state") };
   env.context.location = { pathname: "/" };
-  const module = loadWebviewModule(
-    env.context,
-    join(__dirname, "..", "src", "webapp", "features", "projectsFeature.js"),
-  ) as { createProjectsFeature(ctx: Record<string, unknown>): Projects };
-  const { browserHttp } = loadWebviewModule(env.context, join(__dirname, "..", "src", "webapp", "browserPorts.js")) as { browserHttp: unknown };
+  const module = loadSourceModule<{ createProjectsFeature(ctx: Record<string, unknown>): Projects }>(
+    env,
+    "src/webapp/features/projectsFeature.js",
+  );
+  const { browserHttp } = loadSourceModule<{ browserHttp: unknown }>(env, "src/webapp/browserPorts.js");
   const projects = module.createProjectsFeature({
     http: browserHttp,
     shell,
@@ -130,7 +130,7 @@ function setup(options: { onFetch?: (url: string) => void; forget?: () => Promis
     chatIsLive: () => chatLive,
     leavesProjectFor: (projectId: string) => session.selection.kind === "present" && session.selection.projectId !== projectId && chatLive,
     switchProject: async (target: { projectId: string }) => { calls.push(`switch:${target.projectId}`); return options.switched ?? { kind: "leaving" }; },
-    connectionIsLive: () => connectionLive,
+    connectionIsUsable: () => connectionLive,
     postToHost: (message: Record<string, unknown>) => calls.push(`post:${String(message.command)}`),
     openDrawer: (key: string) => calls.push(`drawer:${key}`),
     closeDrawer: (restoreFocus: boolean) => calls.push(`close-drawer:${restoreFocus}`),
@@ -163,6 +163,22 @@ function setup(options: { onFetch?: (url: string) => void; forget?: () => Promis
     setBootHint: next => { bootHint = next; },
     setDrawerKey: next => { drawerKey = next; },
   };
+}
+
+type MountedSetup = Setup & { shell: Element };
+
+async function mountedSetup(
+  options: Parameters<typeof setup>[0] & {
+    selection?: { projectId: string; canonicalDir: string };
+    recents?: boolean;
+  } = {},
+): Promise<MountedSetup> {
+  const { selection, recents, ...setupOptions } = options;
+  const mounted = setup(setupOptions);
+  mounted.projects.mount();
+  if (selection !== undefined) mounted.setSelection({ kind: "present", ...selection });
+  if (recents === true) await mounted.projects.loadRecents();
+  return { ...mounted, shell: mounted.drawerHome.children[0]! };
 }
 
 describe("projects feature (compiled module via shared fakeDom)", () => {
@@ -204,11 +220,11 @@ describe("projects feature (compiled module via shared fakeDom)", () => {
   });
 
   it("renders the current row and the per-row open/new-tab/forget actions", async () => {
-    const { projects, drawerHome, setSelection } = setup();
-    projects.mount();
-    setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
-    await projects.loadRecents();
-    const recents = drawerHome.children[0]!.querySelector("#recents")!;
+    const { shell } = await mountedSetup({
+      selection: { projectId: "p1", canonicalDir: "/work/p1" },
+      recents: true,
+    });
+    const recents = shell.querySelector("#recents")!;
     const rows = recents.children;
     assert.equal(rows.length, 2);
     assert.deepEqual(rows.map(row => row.dataset.projectId), ["p2", "p1"], "most recently opened first");
@@ -221,45 +237,44 @@ describe("projects feature (compiled module via shared fakeDom)", () => {
 
   it("forget asks first, says what stays, and sends nothing on Cancel", async () => {
     let sent = 0;
-    const { env, projects, drawerHome, setSelection } = setup({ forget: async () => { sent += 1; return { ok: true, status: 200, json: async () => ({}) }; } });
-    projects.mount();
-    setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
-    await projects.loadRecents();
-    const recents = drawerHome.children[0]!.querySelector("#recents")!;
+    const { env, shell } = await mountedSetup({
+      forget: async () => { sent += 1; return { ok: true, status: 200, json: async () => ({}) }; },
+      selection: { projectId: "p1", canonicalDir: "/work/p1" },
+      recents: true,
+    });
+    const recents = shell.querySelector("#recents")!;
     const forget = (): void => recents.children.find(candidate => candidate.dataset.projectId === "p2")!.querySelector(".forget-project")!.click();
     forget();
     const text = textOf(find(env, "confirm-dialog")!);
     for (const kept of ["agent definitions", "API keys", "settings", "consents", "favourites", "permission rules"]) assert.ok(text.includes(kept), kept);
     find(env, "confirm-cancel")!.click();
-    await new Promise<void>(res => setTimeout(res, 0));
+    await waitUntil(() => find(env, "confirm-dialog") === undefined, "confirm dialog dismissed");
     assert.equal(find(env, "confirm-dialog"), undefined);
     assert.equal(sent, 0);
     assert.equal(recents.children.length, 2);
     forget();
     find(env, "confirm-accept")!.click();
-    await new Promise<void>(res => setTimeout(res, 0));
+    await waitUntil(() => recents.children.length === 1, "forgotten row removed");
     assert.equal(sent, 1);
     assert.equal(recents.children.length, 1);
   });
 
   it("forget shows one sentence on other statuses and network failures and keeps the row", async () => {
     for (const outcome of ["status", "network"] as const) {
-      const { env, projects, drawerHome, setSelection } = setup({
+      const { env, shell } = await mountedSetup({
         forget: outcome === "status"
           ? async () => ({ ok: false, status: 500, json: async () => ({}) })
           : async () => { throw new Error("offline"); },
+        selection: { projectId: "p1", canonicalDir: "/work/p1" },
+        recents: true,
       });
-      projects.mount();
-      setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
-      await projects.loadRecents();
-      const shell = drawerHome.children[0]!;
       const recents = shell.querySelector("#recents")!;
       const row = recents.children.find(candidate => candidate.dataset.projectId === "p2")!;
       row.querySelector(".forget-project")!.click();
       find(env, "confirm-accept")!.click();
-      await new Promise<void>((res) => setTimeout(res, 0));
-      assert.ok(recents.children.includes(row), `${outcome}: the row stays`);
       const message = shell.querySelector("#project-message")!;
+      await waitUntil(() => message.dataset.result === "refused", `${outcome}: refusal rendered`);
+      assert.ok(recents.children.includes(row), `${outcome}: the row stays`);
       assert.equal(message.dataset.result, "refused", `${outcome}: refused result`);
       assert.equal(
         message.textContent,
@@ -287,11 +302,11 @@ describe("projects feature (compiled module via shared fakeDom)", () => {
   });
 
   it("renders the new-tab action as a labelled external-link icon that opens the project URL", async () => {
-    const { env, projects, drawerHome, setSelection } = setup();
-    projects.mount();
-    setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
-    await projects.loadRecents();
-    const rows = drawerHome.children[0]!.querySelector("#recents")!.children;
+    const { env, shell } = await mountedSetup({
+      selection: { projectId: "p1", canonicalDir: "/work/p1" },
+      recents: true,
+    });
+    const rows = shell.querySelector("#recents")!.children;
     const openTab = rows[0]!.querySelector(".open-in-new-tab")!;
     assert.equal(openTab.getAttribute("aria-label"), "Open p2 in new tab");
     assert.equal(openTab.title, "Open p2 in new tab");
@@ -408,32 +423,31 @@ describe("projects feature (compiled module via shared fakeDom)", () => {
   });
 
   it("leaves the project of a live chat from a row and from the form", async () => {
-    const { projects, drawerHome, calls, setChatLive, setSelection } = setup();
-    projects.mount();
-    setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
+    const { projects, calls, setChatLive, shell } = await mountedSetup({
+      selection: { projectId: "p1", canonicalDir: "/work/p1" },
+      recents: true,
+    });
     setChatLive(true);
-    await projects.loadRecents();
     projects.syncProjectFormState();
-    const shell = drawerHome.children[0]!;
     assert.equal(shell.querySelector("#project-form-toggle")?.hidden, false, "the add form steps back beside a chat");
     const directory = shell.querySelector("#directory")!;
     assert.equal(directory.disabled === true, false);
     calls.length = 0;
     shell.querySelector(".open-recent")!.click();
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    await waitUntil(() => calls.includes("switch:p2"), "project switch requested");
     assert.deepEqual(calls, ["switch:p2"], "nothing of this document changes for the next project");
   });
 
   it("keeps the project and says why when the switch is refused", async () => {
-    const { projects, drawerHome, setChatLive, setSelection, getSelection } = setup({ switched: { kind: "refused", reason: "the directory is missing" } });
-    projects.mount();
-    setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
+    const { setChatLive, shell, getSelection } = await mountedSetup({
+      switched: { kind: "refused", reason: "the directory is missing" },
+      selection: { projectId: "p1", canonicalDir: "/work/p1" },
+      recents: true,
+    });
     setChatLive(true);
-    await projects.loadRecents();
-    const shell = drawerHome.children[0]!;
     shell.querySelector(".open-recent")!.click();
-    await new Promise<void>(resolve => setTimeout(resolve, 0));
     const message = shell.querySelector("#project-message")!;
+    await waitUntil(() => message.dataset.result === "refused", "switch refusal rendered");
     assert.equal(message.dataset.result, "refused");
     assert.match(message.textContent ?? "", /the directory is missing/);
     assert.deepEqual(getSelection(), { kind: "present", projectId: "p1", canonicalDir: "/work/p1" });

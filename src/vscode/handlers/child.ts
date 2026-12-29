@@ -2,16 +2,14 @@
 // The moved bodies are the pre-extraction text; only closure access became `ctx.*`.
 
 import type { FamilyHandlers } from "./types.js";
-import type { HostMessage } from "../../wire/protocol.js";
 import type { OverviewCoordinator } from "../../agentOverview/coordinator.js";
-import type { PanelDeps } from "../panelTypes.js";
+import type { PanelHost } from "../panelTypes.js";
 import { CHILD_COMMANDS } from "./families.js";
 import { childCancelEffect, childCancelSendFailedNotice, childStaleActionNotice, resolveDirectedCounterpart } from "../../application/chatCommands.js";
+import { panelLogLine } from "../panelLog.js";
 
-export type ChildHandlerCtx = {
+export type ChildHandlerCtx = Pick<PanelHost, "deps" | "post"> & {
   readonly coordinator: OverviewCoordinator;
-  readonly deps: PanelDeps;
-  post(frame: HostMessage): void;
 };
 
 export function createChildHandlers(ctx: ChildHandlerCtx): FamilyHandlers<typeof CHILD_COMMANDS> {
@@ -36,7 +34,7 @@ export function createChildHandlers(ctx: ChildHandlerCtx): FamilyHandlers<typeof
         if (chat === undefined) return;
         const target = resolveDirectedCounterpart(chat, intent.messageId);
         if (target.acted) ctx.coordinator.activateChild(intent.chatId, target.childId);
-        else if (target.reason === "not-linkable") ctx.deps.log.warn(`panel: directed/open ignored — message ${intent.messageId} is not linkable`);
+        else if (target.reason === "not-linkable") ctx.deps.log.warn(panelLogLine.directedOpenIgnored(intent.messageId));
         return;
       },
       "child/cancel-work": (intent) => {

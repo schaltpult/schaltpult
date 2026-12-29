@@ -6,7 +6,7 @@ export const SESSION_COOKIE_NAME = "schaltpult_session";
 
 export type SessionLoginMethod = "password";
 
-export type SessionProbeBody =
+type SessionProbeBody =
   | { ok: true; loginMethods: SessionLoginMethod[] }
   | { error: "unauthorized"; loginMethods: SessionLoginMethod[] };
 

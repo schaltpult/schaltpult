@@ -5,11 +5,10 @@
 
 import { strict as assert } from "node:assert";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import http from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createStandaloneServer } from "../src/server/server.js";
 import { hashPassword, type AuthCredential } from "../src/server/authFile.js";
+import { disposeHttpServer, redeemCookie, request, startHttpServer } from "./support/httpServer.js";
 
 type Status = 200 | 201 | 400 | 401 | 403 | 404 | 405 | 409 | 500 | 204;
 
@@ -23,24 +22,6 @@ type RouteRow = {
   loopback: Status;
 };
 
-type HttpResult = { status: number; body: string; headers: http.IncomingHttpHeaders };
-
-function request(port: number, method: string, path: string, headers: Record<string, string>, body?: string): Promise<HttpResult> {
-  return new Promise((resolve, reject) => {
-    const req = http.request({ host: "127.0.0.1", port, path, method, headers }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on("data", chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
-      res.on("end", () => resolve({
-        status: res.statusCode ?? 0,
-        headers: res.headers,
-        body: Buffer.concat(chunks).toString("utf8"),
-      }));
-    });
-    req.on("error", reject);
-    req.end(body);
-  });
-}
-
 async function fixtureDir(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "acp-route-golden-"));
   await mkdir(join(root, "fonts"), { recursive: true });
@@ -50,42 +31,6 @@ async function fixtureDir(): Promise<string> {
   await writeFile(join(root, "fonts", "inter.woff2"), "font");
   await writeFile(join(root, "fonts", "mono.woff2"), "font");
   return root;
-}
-
-async function startServer(root: string, credential?: AuthCredential) {
-  const server = createStandaloneServer({
-    host: "127.0.0.1",
-    config: { kind: "path", path: join(root, "agents.json") },
-    stateDir: join(root, "state"),
-    webappMainPath: join(root, "main.js"),
-    ...(credential === undefined ? {} : { credential }),
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); });
-  });
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  return { server, port: address.port };
-}
-
-async function disposeServer(server: Awaited<ReturnType<typeof startServer>>["server"]): Promise<void> {
-  server.disposeChannels();
-  server.closeAllConnections();
-  await new Promise<void>(resolve => server.close(() => resolve()));
-}
-
-async function redeemCookie(port: number, bootstrapToken: string): Promise<string> {
-  const origin = `http://127.0.0.1:${port}`;
-  const response = await request(port, "POST", "/api/session", {
-    host: `127.0.0.1:${port}`,
-    origin,
-    "content-type": "application/json",
-  }, JSON.stringify({ token: bootstrapToken }));
-  assert.equal(response.status, 200, response.body);
-  const setCookie = response.headers["set-cookie"]?.[0];
-  assert.ok(setCookie !== undefined, "expected a session Set-Cookie header");
-  return setCookie.split(";")[0]!;
 }
 
 const BASE_ROWS: RouteRow[] = [
@@ -130,32 +75,36 @@ async function assertGolden(root: string, passwordEnabled: boolean): Promise<voi
     const passwordHash = await hashPassword("CorrectHorseBatteryStaple");
     credential = { username: "alice", passwordHash };
   }
-  const { server, port } = await startServer(root, credential);
+  const { server, port } = await startHttpServer({
+    root,
+    webappMainPath: join(root, "main.js"),
+    ...(credential === undefined ? {} : { credential }),
+  });
   try {
     const cookie = await redeemCookie(port, server.bootstrapToken);
     const origin = `http://127.0.0.1:${port}`;
     const rows = rowsFor(passwordEnabled);
     for (const row of rows) {
       const body = row.method === "POST" ? "" : undefined;
-      const anonymous = await request(port, row.method, row.path, {
-        host: `127.0.0.1:${port}`,
-        origin,
-      }, body);
+      const anonymous = await request(port, { method: row.method, path: row.path, headers: { host: `127.0.0.1:${port}`, origin }, body });
       assert.equal(anonymous.status, row.anonymous, `${passwordEnabled ? "password" : "plain"} anonymous ${row.method} ${row.path} access=${String(row.access)}`);
-      const withSession = await request(port, row.method, row.path, {
-        host: `127.0.0.1:${port}`,
-        origin,
-        cookie,
-      }, body);
+      const withSession = await request(port, {
+        method: row.method,
+        path: row.path,
+        headers: { host: `127.0.0.1:${port}`, origin, cookie },
+        body,
+      });
       assert.equal(withSession.status, row.session, `${passwordEnabled ? "password" : "plain"} session ${row.method} ${row.path} access=${String(row.access)}`);
-      const loopback = await request(port, row.method, row.path, {
-        host: `localhost:${port}`,
-        origin: `http://localhost:${port}`,
-      }, body);
+      const loopback = await request(port, {
+        method: row.method,
+        path: row.path,
+        headers: { host: `localhost:${port}`, origin: `http://localhost:${port}` },
+        body,
+      });
       assert.equal(loopback.status, row.loopback, `${passwordEnabled ? "password" : "plain"} loopback ${row.method} ${row.path} access=${String(row.access)}`);
     }
   } finally {
-    await disposeServer(server);
+    await disposeHttpServer(server);
   }
 }
 

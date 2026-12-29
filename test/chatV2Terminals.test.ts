@@ -24,7 +24,8 @@ import type { BackgroundItemView } from "../src/wire/protocol.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { settle, until } from "./support/ticks.js";
 import { noopLog, type Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
+import { messageText } from "../src/messages/catalog.js";
 
 
 type Fixture = {
@@ -53,7 +54,7 @@ function makeFixture(): Fixture {
     initialize: (peer: AcpPeer): Promise<InitializeResult> => peer.initialize(),
     isAuthIntent: isAuthRequired,
     isAuthRequired,
-    log: collectLog((line) => logs.push(line)),
+    log: sinkLog((line) => logs.push(line)),
     emit: (envelope: OutEnvelope) => envelopes.push(envelope),
     onStateChange: (state: { background?: readonly BackgroundItemView[] }) => { published.push(state.background ?? []); },
   };
@@ -125,7 +126,7 @@ describe("v2 display terminals and item cancel (V6)", () => {
     const refused = await f.chat.cancelItem(item.id);
     assert.equal(refused.ok, false);
     assert.equal(f.agent.received.terminalCancel.length, 1, "nothing was sent");
-    assert.ok(notices(f).some((notice) => notice.text === "This item can no longer be stopped."));
+    assert.ok(notices(f).some((notice) => notice.text === messageText("item.not-stoppable")));
     await f.chat.dispose();
   });
 

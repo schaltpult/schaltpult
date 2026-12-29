@@ -28,6 +28,16 @@ import type { MessageCenter } from "../messages/messageCenter.js";
 import type { Failure } from "../messages/failure.js";
 import type { ConfirmPort, NativeMessagePort } from "./nativeMessages.js";
 import type { PanelNoticePort } from "./panelNotices.js";
+import type { AttentionController } from "../host/attentionController.js";
+import type { FlowTransition, PanelFlowState } from "../wire/panelState.js";
+import type { HostMessage } from "../wire/protocol.js";
+import type { PanelViewName } from "../wire/intentValidator.js";
+
+/** The view target currently displayed (root chat, child, or none). */
+export type DisplayedTarget =
+  | { chatId: string; childId: string; kind: "child" }
+  | { chatId: string; kind: "root" }
+  | undefined;
 
 export type PanelDeps = {
   registry: ChatRegistry;
@@ -71,8 +81,6 @@ export type PanelDeps = {
   removeAgent?(name: string): Promise<RemovalHandle>;
   /** Confirmations (4G): the one native confirm port, also used for a hidden panel. */
   confirm: ConfirmPort;
-  /** Dispatch rule: is the webview panel currently visible? */
-  panelVisible?(): boolean;
   /** Panel-flow events (message sent, agent added/removed). */
   telemetry?: Telemetry;
   /** Permission-card location opener (default: vscode editor reveal). */
@@ -225,6 +233,7 @@ export type PanelHandle = {
     rename(chatId: string, title: string): void;
     pin(chatId: string, pinned: boolean): void;
     markUnread(chatId: string): void;
+    markAllRead(): void;
     /** §10.3 cancel the NAMED chat's turn without selecting it. */
     cancelTurn(chatId: string): void;
     /** Arm the shared Restart confirmation for the NAMED chat
@@ -324,4 +333,25 @@ export type PanelUiState = {
   composerHeight: number;
   composerHeightSet: boolean;
   revealPending: boolean;
+};
+
+/** The live panel host surface every collaborator reads from. Built once in
+ * createPanel as closures over its state — a collaborator never keeps a stale
+ * copy of the flow, attention controller or composer height. */
+export type PanelHost = {
+  readonly deps: PanelDeps;
+  /** The explicit visible flow record (reassigned on every applied transition). */
+  flow(): PanelFlowState;
+  attention(): AttentionController;
+  /** Host-mirrored composer height. */
+  composerHeight(): number;
+  post(frame: HostMessage): void;
+  applyFlow(transition: FlowTransition, expectEpoch?: number): boolean;
+  ui(): { view: PanelViewName; chatId: string };
+  displayedTarget(): DisplayedTarget;
+  showsChat(chatId: string): boolean;
+  focusedChatId(): string;
+  focusChat(chatId: string, origin?: ActivationOrigin): void;
+  showWelcome(): void;
+  refreshWelcome(): void;
 };

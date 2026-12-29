@@ -5,7 +5,7 @@
 import { icon, type IconName } from "../webview/icons.js";
 import { brandMark } from "./brand.js";
 
-export type EmptyStateAction = {
+type EmptyStateAction = {
   label: string;
   /** Receives the action button, so the caller can mark it busy. */
   onClick: (button: HTMLButtonElement) => void;

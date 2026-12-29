@@ -4,57 +4,43 @@
 // its frames into its own project's ring only.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startIsolatedStandalone } from "./support/isolatedServer.js";
-import { createWaitForMarker, createMarkerReader } from "./support/serverWaits.js";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
-import { selectProjectId } from "./support/standaloneApi.js";
-import { waitForChatReady } from "./support/standaloneApi.js";
+import { waitForDiagnosticsReady } from "./support/standaloneApi.js";
 import { delay } from "./support/ticks.js";
-import { SMOKE_AGENT } from "./support/smokeAgents.js";
+import { SMOKE_AGENT, smokeAgentDefinition } from "./support/smokeAgents.js";
+import { tempDirs } from "./support/tempDir.js";
 
 // 45 AM-10 extension: launch-preview sentinels. None may reach traffic lines,
 // diagnostics summaries or the report — only the child process may see them.
+const dirs = tempDirs();
+afterEach(() => dirs.cleanup());
+
 const ARGV_SENTINEL = "ARGV_SENTINEL_45_TRAFFIC";
 const ENV_SENTINEL = "ENV_SENTINEL_45_TRAFFIC";
 
-
 async function commandServer() {
-  let markerPath = "";
-  const runtime = await startIsolatedStandalone({
+  const server = await startStandaloneFixture({
     port: 0,
-    config: ({ root }) => ({ kind: "path", path: join(root, "agents.json") }),
-    prepare: async ({ root }) => {
-      markerPath = join(root, "smoke-marker.log");
-      await writeFile(join(root, "agents.json"), JSON.stringify({
-        smoke: {
-          command: process.execPath,
-          args: [SMOKE_AGENT, "--phase45-argv", ARGV_SENTINEL],
-          displayName: "Smoke Agent",
-          env: { SMOKE_MARKER: markerPath, PHASE45_ENV: ENV_SENTINEL },
-        },
-      }));
-    },
+    markerTimeoutMs: 5_000,
+    agents: (_paths, markerPath) => ({
+      smoke: smokeAgentDefinition({
+        args: [SMOKE_AGENT, "--phase45-argv", ARGV_SENTINEL],
+        displayName: "Smoke Agent",
+        env: { SMOKE_MARKER: markerPath, PHASE45_ENV: ENV_SENTINEL },
+      }),
+    }),
   });
-  try {
-    const origin = new URL(runtime.url).origin;
-    const session = await fetch(`${origin}/api/session`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ token: new URL(runtime.url).hash.slice(1) }),
-    });
-    assert.equal(session.status, 200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
-    const select = (directory: string): Promise<string> => selectProjectId(origin, cookie, directory);
-    const markerLines = createMarkerReader(markerPath);
-    const waitForMarker = createWaitForMarker(markerLines, 5_000);
-    return { origin, cookie, select, waitForMarker, dispose: runtime.dispose, markerPath };
-  } catch (error) {
-    await runtime.dispose().catch(() => {});
-    throw error;
-  }
+  return {
+    origin: server.origin,
+    cookie: server.cookie,
+    select: async (directory: string): Promise<string> => (await server.selectProject(directory)).projectId,
+    waitForMarker: server.waitForMarker,
+    dispose: server.dispose,
+    markerPath: server.markerPath,
+  };
 }
 
 async function bindProject(client: WsClient, projectId: string): Promise<void> {
@@ -65,16 +51,10 @@ async function bindProject(client: WsClient, projectId: string): Promise<void> {
 }
 
 /** The next `t: "traffic"` frame produced after the command is sent. */
-async function trafficCommand(client: WsClient, message: Record<string, unknown>, label: string, timeoutMs = 5_000): Promise<Frame> {
+function trafficCommand(client: WsClient, message: Record<string, unknown>, label: string, timeoutMs = 5_000): Promise<Frame> {
   const from = client.frames.length;
   client.send(message);
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const found = client.frames.slice(from).find(frame => frame.t === "traffic");
-    if (found !== undefined) return found;
-    await delay(10);
-  }
-  throw new Error(`timed out waiting for ${label}`);
+  return client.waitFor(frame => frame.t === "traffic", label, from, timeoutMs);
 }
 
 async function readTrafficUntil(
@@ -98,8 +78,8 @@ describe("traffic commands (45-01)", () => {
     this.timeout(20_000);
     const server = await commandServer();
     try {
-      const dirA = await realpath(await mkdtemp(join(tmpdir(), "acp-traffic-fence-a-")));
-      const dirB = await realpath(await mkdtemp(join(tmpdir(), "acp-traffic-fence-b-")));
+      const dirA = await realpath(await dirs.dir("acp-traffic-fence-a-"));
+      const dirB = await realpath(await dirs.dir("acp-traffic-fence-b-"));
       const projectA = await server.select(dirA);
       const projectB = await server.select(dirB);
       const client = await connectClient(server.origin, server.cookie, { timeoutMs: 10_000 });
@@ -153,7 +133,7 @@ describe("traffic commands (45-01)", () => {
     this.timeout(20_000);
     const server = await commandServer();
     try {
-      const dir = await realpath(await mkdtemp(join(tmpdir(), "acp-traffic-ack-")));
+      const dir = await realpath(await dirs.dir("acp-traffic-ack-"));
       const projectId = await server.select(dir);
       const client = await connectClient(server.origin, server.cookie, { timeoutMs: 10_000 });
       try {
@@ -192,7 +172,7 @@ describe("traffic commands (45-01)", () => {
     this.timeout(40_000);
     const server = await commandServer();
     try {
-      const dir = await realpath(await mkdtemp(join(tmpdir(), "acp-traffic-chat-")));
+      const dir = await realpath(await dirs.dir("acp-traffic-chat-"));
       const projectId = await server.select(dir);
       const client = await connectClient(server.origin, server.cookie, { timeoutMs: 10_000 });
       try {
@@ -202,7 +182,7 @@ describe("traffic commands (45-01)", () => {
         client.send({ command: "consent/accept", projectId, chatId: consent.chatId });
         const chat = await client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "show-chat");
         const chatId = chat.chatId as string;
-        await waitForChatReady(client, projectId);
+        await waitForDiagnosticsReady(client, projectId);
 
         const off = await trafficCommand(client, { command: "traffic/read", projectId }, "off read");
         assert.equal(off.enabled, false);
@@ -263,8 +243,8 @@ describe("traffic commands (45-01)", () => {
     this.timeout(20_000);
     const server = await commandServer();
     try {
-      const dirA = await realpath(await mkdtemp(join(tmpdir(), "acp-traffic-diag-a-")));
-      const dirB = await realpath(await mkdtemp(join(tmpdir(), "acp-traffic-diag-b-")));
+      const dirA = await realpath(await dirs.dir("acp-traffic-diag-a-"));
+      const dirB = await realpath(await dirs.dir("acp-traffic-diag-b-"));
       const projectA = await server.select(dirA);
       const projectB = await server.select(dirB);
       const client = await connectClient(server.origin, server.cookie, { timeoutMs: 10_000 });
@@ -315,7 +295,7 @@ describe("traffic commands (45-01)", () => {
     this.timeout(40_000);
     const server = await commandServer();
     try {
-      const dir = await realpath(await mkdtemp(join(tmpdir(), "acp-traffic-sentinel-")));
+      const dir = await realpath(await dirs.dir("acp-traffic-sentinel-"));
       const projectId = await server.select(dir);
       const client = await connectClient(server.origin, server.cookie, { timeoutMs: 10_000 });
       try {
@@ -324,7 +304,7 @@ describe("traffic commands (45-01)", () => {
         client.send({ command: "consent/accept", projectId, chatId: consent.chatId });
         const chat = await client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "show-chat");
         const chatId = chat.chatId as string;
-        await waitForChatReady(client, projectId);
+        await waitForDiagnosticsReady(client, projectId);
 
         await trafficCommand(client, { command: "traffic/enable", projectId, acknowledge: true }, "enabled");
         client.send({ command: "chat/draft", projectId, chatId, text: "sentinel-one" });

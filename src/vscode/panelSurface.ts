@@ -1,22 +1,14 @@
-// The one chat surface's lifecycle: attach/detach, the CSP'd HTML shells, the
+// The one chat surface's lifecycle: attach/detach, the surface inbox, the
 // webview view provider, the editor tab location wiring and reset-all's state
-// clear. The SurfaceState record is owned by createPanel and shared by
-// reference; the navigation flow is read through ctx.flow so it never goes
-// stale.
+// clear handshake (webviewStateClear.ts). The HTML shells live in
+// host/webviewHtml.ts. The SurfaceState record is owned by createPanel and
+// shared by reference; the navigation flow is read through ctx.flow() so it
+// never goes stale.
 
 import * as vscode from "vscode";
-import { randomBytes } from "node:crypto";
-import { CHAT_FOCUS_COMMAND } from "../wire/chatFocus.js";
-import {
-  RESET_CLEAR_STATE_FRAME,
-  RESET_STATE_CLEARED_COMMAND,
-  type ResetClearStateFrame,
-  type WebviewStateClearResult,
-} from "../wire/resetState.js";
-import { parsePartialFormValues } from "../application/partialForms.js";
 import { COMPOSER_MAX_PX, COMPOSER_MIN_PX } from "../wire/intentRules/limits.js";
-import { cspMeta } from "../webview/csp.js";
 import { PANEL_STYLES } from "../webview/styles.js";
+import { createHtmlShell, placeholderShell } from "../host/webviewHtml.js";
 import { adaptPanel, adaptView, type ChatSurface } from "./chatSurface.js";
 import { chatBadgeFor } from "./chatBadge.js";
 import {
@@ -24,40 +16,28 @@ import {
   CHAT_LOCATION_STATE_KEY,
   createChatLocation,
 } from "./chatLocation.js";
-import { fieldsOf, isPlainObject } from "../util/guards.js";
-import { ALLOWED_COMMANDS } from "../wire/intentValidator.js";
-import { projectChatInteractions } from "../presentation/chatSemantics.js";
-import { revealTargetOf, type PanelFlowState } from "../wire/panelState.js";
-import type { HostMessage } from "../wire/protocol.js";
-import type { PanelUiState } from "./panelTypes.js";
+import { fieldsOf } from "../util/guards.js";
+import { revealTargetOf } from "../wire/panelState.js";
+import type { PanelHost, PanelUiState } from "./panelTypes.js";
 import type { createViewStateTracker } from "../wire/viewStateTracker.js";
 import type { MessageCenter } from "../messages/messageCenter.js";
-import type { AttentionController } from "../host/attentionController.js";
-import type { ChatViewContext } from "../application/viewContext.js";
-import type { PanelDeps } from "./panelTypes.js";
+import { createSurfaceInbox } from "./surfaceInbox.js";
+import { createWebviewStateClear, type PendingStateClear } from "./webviewStateClear.js";
 
-export type PanelSurfaceCtx = {
+type PanelSurfaceCtx = Pick<
+  PanelHost,
+  "deps" | "flow" | "attention" | "post" | "ui" | "focusedChatId" | "focusChat" | "showsChat"
+> & {
   readonly context: vscode.ExtensionContext;
-  readonly deps: PanelDeps;
   readonly surface: SurfaceState;
   readonly uiState: PanelUiState;
   readonly viewState: ReturnType<typeof createViewStateTracker>;
   readonly messageCenter: MessageCenter;
-  readonly viewContext: ChatViewContext;
-  readonly attention: AttentionController;
   readonly panelViewId: string;
-  /** The live flow record (createPanel reassigns it on every transition). */
-  readonly flow: PanelFlowState;
   setFocusKey(on: boolean): void;
   setPopupKey(on: boolean): void;
   updateLoadOverlayKey(): void;
-  post(frame: HostMessage): void;
-  ui(): { view: string; chatId: string };
-  focusedChatId(): string;
-  focusChat(chatId: string): void;
   presentChild(chatId: string, childId: string): void;
-  isDisplayedChild(chatId: string, childId: string): boolean;
-  showsChat(chatId: string): boolean;
   handleIntent(raw: Record<string, unknown>): Promise<void>;
 };
 
@@ -76,17 +56,19 @@ export type SurfaceState = {
   viewVisibleHint: boolean;
   /** Reset-all: the outstanding webview-state clear awaiting its acknowledgement
    * on `surface`. */
-  pendingStateClear: { nonce: string; done(): void; cancel(): void } | undefined;
+  pendingStateClear: PendingStateClear | undefined;
 };
 
 const CHAT_TAB_TITLE = "Schaltpult Chat";
 
 export function createPanelSurface(ctx: PanelSurfaceCtx) {
   const {
-    context, deps, surface, uiState, viewState, messageCenter, viewContext, attention, panelViewId,
+    context, deps, surface, uiState, viewState, messageCenter, attention, panelViewId,
     setFocusKey, setPopupKey, updateLoadOverlayKey, post, ui, focusedChatId, focusChat, presentChild,
-    isDisplayedChild, showsChat, handleIntent,
+    showsChat, handleIntent,
   } = ctx;
+  const htmlShell = createHtmlShell(vscode);
+  const stateClear = createWebviewStateClear(surface);
 
   /** Reload replay (R4/R5): the chat view gets the full focusChat tail,
    * other views the tracked view stack (view + any overlay). No client
@@ -109,58 +91,19 @@ export function createPanelSurface(ctx: PanelSurfaceCtx) {
     }
     // A reload during child display replays the child view + snapshot
     // through presentChild (zero RPCs).
-    if (ui().view === "show-child" && ctx.flow.flow.t === "show-child") {
-      presentChild(ctx.flow.flow.chatId, ctx.flow.flow.childId);
+    const shown = ctx.flow().flow;
+    if (ui().view === "show-child" && shown.t === "show-child") {
+      presentChild(shown.chatId, shown.childId);
       return;
     }
     post(viewState.replay());
-  }
-
-  // --- HTML shell with CSP + nonce. ---
-
-  function htmlShell(
-    webview: vscode.Webview,
-    extensionUri: vscode.Uri,
-  ): string {
-    const nonce = randomBytes(16).toString("hex");
-    const scriptUri = webview.asWebviewUri(
-      vscode.Uri.joinPath(extensionUri, "dist", "webview.js"),
-    );
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="${cspMeta(nonce)}">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Schaltpult Chat</title>
-<style nonce="${nonce}">${PANEL_STYLES}</style>
-</head>
-<body>
-<div id="app"></div>
-<script nonce="${nonce}" src="${scriptUri}"></script>
-</body>
-</html>`;
-  }
-
-  /** The sidebar view shown while the chat lives in a tab (a late or racing resolve):
-   * one surface only, so it carries no chat. */
-  function placeholderShell(): string {
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-</head>
-<body><p style="padding:8px;font-family:var(--vscode-font-family);color:var(--vscode-descriptionForeground)">The chat is open in an editor tab.</p></body>
-</html>`;
   }
 
   /** Drop the attached surface's listeners and settle what only it could answer. */
   function retireSurfaceListeners(): void {
     for (const listener of surface.surfaceListeners.splice(0)) listener.dispose();
     setFocusKey(false); // the next document reports its own focus
-    surface.pendingStateClear?.cancel(); // its document is gone: no acknowledgement can arrive
+    stateClear.cancel(); // its document is gone: no acknowledgement can arrive
   }
 
   function clearDormantView(): void {
@@ -177,7 +120,7 @@ export function createPanelSurface(ctx: PanelSurfaceCtx) {
     surface.viewVisibleHint = false;
     setPopupKey(false); // The webview (and its popups) is gone
     deps.setLoadOverlay?.(false); // No overlay without a webview
-    attention?.evaluate();
+    attention().evaluate();
   }
 
   /** Make `next` THE chat surface: HTML shell, per-surface listeners, replay. The one
@@ -225,40 +168,22 @@ export function createPanelSurface(ctx: PanelSurfaceCtx) {
       enableScripts: true,
       localResourceRoots: [context.extensionUri],
     };
-    next.webview.html = htmlShell(next.webview, context.extensionUri);
+    next.webview.html = htmlShell({
+      webview: next.webview,
+      extensionUri: context.extensionUri,
+      scriptSegments: ["dist", "webview.js"],
+      title: CHAT_TAB_TITLE,
+      styles: PANEL_STYLES,
+    });
     const isCurrent = (): boolean => surface.view === next;
     surface.surfaceListeners.push(
-      next.webview.onDidReceiveMessage((raw: unknown) => {
-        if (!isCurrent()) return; // a retired surface's late message is inert
-        if (!isPlainObject(raw) || typeof raw.command !== "string") return;
-        if (raw.command === RESET_STATE_CLEARED_COMMAND) {
-          if (surface.pendingStateClear !== undefined && raw.nonce === surface.pendingStateClear.nonce) surface.pendingStateClear.done();
-          return;
-        }
-        if (raw.command === CHAT_FOCUS_COMMAND) {
-          setFocusKey(raw.focused === true);
-          return;
-        }
-        if (raw.command === "chat/partial-form") {
-          const selection = viewContext.selection();
-          if (selection.kind !== "chat" || raw.chatId !== selection.chatId || raw.childId !== selection.childId || typeof raw.interactionId !== "string") return;
-          if (!(selection.childId === undefined ? showsChat(selection.chatId) : isDisplayedChild(selection.chatId, selection.childId))) return;
-          if (Object.keys(raw).some((key) => !["command", "chatId", "childId", "interactionId", "values"].includes(key))) return;
-          const card = projectChatInteractions(selection.chatId, deps.registry.get(selection.chatId)?.chat, selection.childId).interactions.find((i) => i.interactionId === raw.interactionId && i.kind === "elicitation" && i.mode === "form");
-          if (!card) return;
-          const parsed = parsePartialFormValues(raw.values);
-          if (!parsed.ok) return;
-          viewContext.setPartialForm({ kind: "present", chatId: selection.chatId, childId: selection.childId, interactionId: raw.interactionId, values: parsed.values });
-          return;
-        }
-        if (!ALLOWED_COMMANDS.has(raw.command)) {
-          deps.log.warn(
-            `panel: dropped unknown webview message: ${String(raw.command)}`,
-          );
-          return;
-        }
-        void handleIntent(raw);
-      }),
+      next.webview.onDidReceiveMessage(createSurfaceInbox({
+        isCurrent,
+        stateCleared: stateClear.acknowledge,
+        focusChanged: setFocusKey,
+        handleIntent,
+        log: deps.log,
+      })),
       next.onDidDispose(() => detachSurface(next)),
       next.onDidChangeVisibility(() => {
         if (!isCurrent()) return;
@@ -277,17 +202,17 @@ export function createPanelSurface(ctx: PanelSurfaceCtx) {
               uiState.revealPending = true;
             } else if (!uiState.revealPending) {
               // A RETAINED sidebar document takes the reveal after the replay.
-              const target = revealTargetOf(ctx.flow.flow, true);
+              const target = revealTargetOf(ctx.flow().flow, true);
               if (target !== null) post({ t: "reveal", ...target });
             }
           }
         }
-        attention?.evaluate(); // A hidden panel hides every chat
+        attention().evaluate(); // A hidden panel hides every chat
       }),
     );
     // Re-entry renders the current view (welcome default) — never blank.
     replayCurrentView();
-    if (moved) attention?.evaluate();
+    if (moved) attention().evaluate();
   }
 
   // The tab's lifecycle and the remembered location live in chatLocation.ts.
@@ -368,25 +293,5 @@ export function createPanelSurface(ctx: PanelSurfaceCtx) {
   );
   chatLocation.start();
 
-  function clearWebviewState(timeoutMs: number): Promise<WebviewStateClearResult> {
-    const target = surface.view;
-    if (target === undefined || !surface.viewVisibleHint || target.visible === false) return Promise.resolve("unavailable");
-    const nonce = randomBytes(8).toString("hex");
-    return new Promise<WebviewStateClearResult>((resolve) => {
-      const finish = (result: WebviewStateClearResult): void => {
-        clearTimeout(timer);
-        if (surface.pendingStateClear?.nonce === nonce) surface.pendingStateClear = undefined;
-        resolve(result);
-      };
-      const timer = setTimeout(() => finish("timeout"), timeoutMs);
-      surface.pendingStateClear = { nonce, done: () => finish("cleared"), cancel: () => finish("unavailable") };
-      const frame: ResetClearStateFrame = { t: RESET_CLEAR_STATE_FRAME, nonce };
-      Promise.resolve(target.webview.postMessage(frame)).then(
-        (delivered) => { if (delivered === false) finish("unavailable"); },
-        () => finish("unavailable"),
-      );
-    });
-  }
-
-  return { replayCurrentView, location: chatLocation, clearWebviewState };
+  return { replayCurrentView, location: chatLocation, clearWebviewState: stateClear.request };
 }

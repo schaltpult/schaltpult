@@ -12,7 +12,7 @@ import { hexChannels } from "../presentation/themes.js";
 type Search = { readonly query?: string; anchorRow?: number };
 type Library = { readonly activeSearch?: Search; toggleSearch?(): void };
 
-export type ScreenColors = { readonly text: string; readonly background: string };
+type ScreenColors = { readonly text: string; readonly background: string };
 
 const oscColor = (hex: string): string => `rgb:${hexChannels(hex).map(value => value.toString(16).padStart(2, "0")).join("/")}`;
 /** The terminal's usual text and background colour (OSC 10, 11), and back to its profile's (OSC 110, 111). */

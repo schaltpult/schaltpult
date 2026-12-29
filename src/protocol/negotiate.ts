@@ -50,7 +50,7 @@ export type NegotiateAttempt = {
   discard(): Promise<void>;
 };
 
-export type NegotiateOptions = {
+type NegotiateOptions = {
   protocol: AgentDefinition["protocol"];
   agentName: string;
   definition: Pick<AgentDefinition, "command" | "args" | "env" | "protocol">;
@@ -63,7 +63,7 @@ export type NegotiateOptions = {
   log: Log;
 };
 
-export type NegotiateResult = {
+type NegotiateResult = {
   version: ProtocolVersion;
   fellBackFromV2: boolean;
   init: InitializeResult;
@@ -80,7 +80,7 @@ export function isV1Mismatch(error: unknown): boolean {
   return error instanceof ProtocolVersionMismatchError && error.received === 1;
 }
 
-export type InitializeFailureOutcome = "version-fallback" | "initialize-failed";
+type InitializeFailureOutcome = "version-fallback" | "initialize-failed";
 
 /** The provenance of a failed initialize: only the discarded v2 probe of an
  * `auto` definition that met a v1 reply is a fallback, never an error. */

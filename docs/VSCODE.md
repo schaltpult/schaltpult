@@ -201,6 +201,8 @@ The view description shows `<n> need input` while the count is non-zero. The
 view-title button **Go to Next Conversation Needing Input** is visible only
 while that count is non-zero (`schaltpult.overviewNextInput`); invoking it with
 no owner raises `No conversation needs input.` and never answers a request.
+**Mark all read** beside the counts is visible while a conversation or child is
+unread, and clears the marks of this window only.
 **Find Conversation** and the `Schaltpult: Switch Chat` Quick Pick share the
 same attention ranking; the Quick Pick lists roots and known children (child
 detail names the root and ancestors). Escape in overview-local UI (menu, rename

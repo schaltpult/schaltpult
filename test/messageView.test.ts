@@ -8,32 +8,7 @@ import type { FieldRef, MessageAnchor, UserMessage } from "../src/messages/model
 import { RECENT_CAP, TINT_MS, createMessageBar } from "../src/webview/messageView.js";
 import type { MessageBar } from "../src/webview/messageView.js";
 import { Element, findAll, minimalContext, textOf } from "./support/fakeDom.js";
-
-/** Deterministic time: one monotonic clock and one manual timer list. */
-class FakeClock {
-  private readonly entries: { handle: object; run: () => void; at: number }[] = [];
-  private seq = 0;
-  now = 1_000;
-  readonly setTimer = (run: () => void, ms: number): object => {
-    const handle = { id: ++this.seq };
-    this.entries.push({ handle, run, at: this.now + ms });
-    return handle;
-  };
-  readonly clearTimer = (handle: unknown): void => {
-    const i = this.entries.findIndex((entry) => entry.handle === handle);
-    if (i >= 0) this.entries.splice(i, 1);
-  };
-  advance(ms: number): void {
-    this.now += ms;
-    for (;;) {
-      const due = this.entries.filter((entry) => entry.at <= this.now).sort((a, b) => a.at - b.at)[0];
-      if (due === undefined) return;
-      this.entries.splice(this.entries.indexOf(due), 1);
-      due.run();
-    }
-  }
-  pending(): number { return this.entries.length; }
-}
+import { createManualClock, type ManualClock } from "./support/manualClock.js";
 
 type Calls = {
   actions: Array<[string, string]>;
@@ -45,7 +20,7 @@ type Calls = {
 
 type Harness = {
   bar: MessageBar;
-  clock: FakeClock;
+  clock: ManualClock;
   mount: Element;
   root: Element;
   view: BarView;
@@ -69,7 +44,7 @@ const NAMES: ScopeNames = {
 function harness(extra: { withHandlers?: boolean } = {}): Harness {
   const env = minimalContext();
   const mount = env.mountPoint("host");
-  const clock = new FakeClock();
+  const clock = createManualClock();
   const tasks: (() => void)[] = [];
   const calls: Calls = { actions: [], dismissed: [], fields: [], jumps: [], gos: [] };
   const view: BarView = { projectId: "p1", chatId: "c1" };
@@ -550,6 +525,32 @@ describe("message bar (2B)", () => {
     assert.ok(buttonByText(listOf(h), "Show less"));
     buttonByText(listOf(h), "Show less")!.click();
     assert.equal(longDetail().dataset.expanded, "false");
+  });
+
+  it("keeps two Recent occurrences of one key with separate DOM ids and Show-more state", () => {
+    const h = harness();
+    const long = Array.from({ length: 12 }, (_, i) => `line ${i}`).join("\n");
+    const transient = (text: string): UserMessage => msg({
+      key: "notice", text, detail: long, lifetime: "transient", severity: "warning", now: h.clock.now,
+    });
+    h.bar.set(transient("First"));
+    h.clock.advance(TRANSIENT_MS);
+    h.bar.refresh();
+    h.bar.set(transient("Second"));
+    h.clock.advance(TRANSIENT_MS);
+    h.bar.refresh();
+    h.bar.open("recent");
+
+    const entries = entriesOf(h);
+    assert.equal(entries.length, 2, "both occurrences stay in Recent");
+    assert.deepEqual(entryTexts(h), ["Second", "First"]);
+    assert.equal(new Set(entries.map((entry) => entry.id)).size, 2, "each occurrence has its own DOM id");
+    const detailIds = entries.map((entry) => findAll(entry, "mbar-detail")[0]!.id);
+    assert.equal(new Set(detailIds).size, 2, "each occurrence has its own detail id");
+
+    buttons(entries[0]!, "mbar-more")[0]!.click();
+    const expanded = entriesOf(h).map((entry) => findAll(entry, "mbar-detail")[0]!.dataset.expanded);
+    assert.deepEqual(expanded, ["true", "false"], "Show more expands only the clicked occurrence");
   });
 
   it("links one field marker to the most severe current field message", () => {

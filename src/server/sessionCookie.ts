@@ -5,7 +5,7 @@ import { SESSION_COOKIE_NAME } from "../wire/sessionProbe.js";
 
 const SESSION_COOKIE_PREFIX = `${SESSION_COOKIE_NAME}=`;
 
-export type SessionCookieRead =
+type SessionCookieRead =
   | { kind: "none" }
   | { kind: "duplicate" }
   | { kind: "one"; secret: string };

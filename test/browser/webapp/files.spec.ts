@@ -2,14 +2,17 @@
 // against a real server. Tree/file round-trips, the host-resolved stored
 // location, inert HTML/SVG text, toggles, refresh, visibility re-reads and the
 // client never constructing an authority path. Linux/Chromium only.
+import { FILES_AGENT_NAME, VISUAL_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, mkdir, writeFile, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { sentFrames } from "./support/frames";
 import { openProject } from "./support/openChat";
+import { agentServer } from "./support/agentServer";
 import { startAgent } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
+import { installVisibilityShim, setVisibility } from "./support/visibility";
+import { typePrompt } from "./support/composer";
+import { flushPageTasks, nextFrames } from "../support/waits.js";
 
 const FILES_AGENT = join(process.cwd(), "test/browser/webapp/support/filesAgent.ts");
 const VISUAL_AGENT = join(process.cwd(), "test/browser/webapp/support/visualAgent.ts");
@@ -34,37 +37,36 @@ function assertProjectRelative(frames: WireFrame[]): void {
   }
 }
 
-async function filesServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-files-"));
-  const configPath = join(configDir, "agents.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-files-project-")));
-  await writeFile(join(project, "hello.txt"), "alpha\nbravo\ncharlie\n");
-  await writeFile(join(project, ".secret.txt"), "hidden body\n");
-  await writeFile(join(project, "long.txt"), "x".repeat(5_000));
-  await writeFile(join(project, "deep.txt"), Array.from({ length: 400 }, (_, index) => `line ${index + 1}`).join("\n") + "\n");
-  await writeFile(join(project, "payload.html"), "<script>alert(1)</script><svg onload=\"alert(2)\"></svg>\n");
-  await mkdir(join(project, "sub"));
-  await writeFile(join(project, "sub", "nested.txt"), "nested\n");
-  await mkdir(join(project, "src", "http"), { recursive: true });
-  await writeFile(join(project, "src", "http", "client.ts"), "export const client = 1;\n");
-  await writeFile(configPath, JSON.stringify({
-    smoke: { command: process.execPath, args: [FILES_AGENT], displayName: "Files Agent" },
-    visual: { command: process.execPath, args: [VISUAL_AGENT], displayName: "Visual Agent" },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  return { server, project, dispose: () => server.dispose() };
-}
+const filesServer = () => agentServer({
+  configPrefix: "acp-files-",
+  projectPrefix: "acp-files-project-",
+  projectFiles: {
+    "hello.txt": "alpha\nbravo\ncharlie\n",
+    ".secret.txt": "hidden body\n",
+    "long.txt": "x".repeat(5_000),
+    "deep.txt": Array.from({ length: 400 }, (_, index) => `line ${index + 1}`).join("\n") + "\n",
+    "payload.html": "<script>alert(1)</script><svg onload=\"alert(2)\"></svg>\n",
+    "sub/nested.txt": "nested\n",
+    "src/http/client.ts": "export const client = 1;\n",
+  },
+  agents: [
+    { key: "smoke", displayName: FILES_AGENT_NAME, args: [FILES_AGENT] },
+    { key: "visual", displayName: VISUAL_AGENT_NAME, args: [VISUAL_AGENT] },
+  ],
+});
 
 type Ctx = Awaited<ReturnType<typeof filesServer>>;
 
 const row = (page: Page, path: string) => page.locator(`#files-tree [data-path="${path}"]`);
-const contentBody = (page: Page) => page.locator("#files-content .files-body");
+const contentBody = (page: Page) => page.locator("#files-content [data-role='files-body']");
 const announcer = (page: Page) => page.locator("#files-announcer");
 
 async function openFiles(page: Page): Promise<void> {
   // openProject leaves the Projects drawer open; Files is the background column.
   if (await page.locator("#shell-drawer").isVisible()) await page.locator("#shell-drawer-close").click();
-  if ((await page.locator("#shell-body").getAttribute("data-files")) === "closed") {
+  const closed = (await page.locator("#shell-body").getAttribute("data-files")) === "closed";
+  const shown = (await page.locator("#right-tab-files").getAttribute("aria-selected")) === "true";
+  if (closed || !shown) {
     await page.locator("#files-toggle").click();
   }
   await expect(page.locator("#shell-body")).toHaveAttribute("data-files", "column");
@@ -74,7 +76,7 @@ async function openFiles(page: Page): Promise<void> {
 async function openFile(page: Page, path: string): Promise<void> {
   await row(page, path).click();
   await expect(page.locator("#files-content-path")).toHaveText(path);
-  await expect(page.locator("#files-content .files-gutter")).toBeVisible();
+  await expect(page.locator("#files-content [data-role='files-gutter']")).toBeVisible();
 }
 
 /** The left edge of the three anchors that form the Files left rail. */
@@ -102,12 +104,10 @@ function expectOneLeftRail(rail: { heading: number; icon: number; path: number }
 async function chatWithStoredLocation(page: Page, ctx: Ctx): Promise<void> {
   await openProject(page, ctx.server.url, ctx.project);
   await startAgent(page, "smoke");
-  const composer = page.locator("textarea[data-role='composer-input']");
-  await composer.fill("go");
-  await composer.press("Enter");
+  await typePrompt(page, "go");
   // Locations live inside the tool row's disclosure; expand it once.
-  await expect(page.locator("#app .row.tool")).toBeVisible();
-  await page.locator("#app .row.tool .tool-toggle").click();
+  await expect(page.locator("#app [data-role='row-tool']")).toBeVisible();
+  await page.locator("#app [data-role='row-tool'] [data-role='tool-toggle']").click();
   await expect(page.locator("#app .loc").filter({ hasText: "Open file — hello.txt:2" })).toBeVisible();
 }
 
@@ -189,8 +189,6 @@ test("an expanded directory stacks its children below the parent at a 12px inden
 test("a stored location opens the region, ancestors, selection and one requested line", async ({ page }) => {
   const ctx = await filesServer();
   const frames = sentFrames<WireFrame>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await chatWithStoredLocation(page, ctx);
     await expect(page.locator("#shell-body")).toHaveAttribute("data-files", "closed");
@@ -225,7 +223,6 @@ test("a stored location opens the region, ancestors, selection and one requested
       return markRect.top >= scrollRect.top - 1 && markRect.bottom <= scrollRect.bottom + 1;
     });
     expect(scrolled).toBe(true);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -252,9 +249,7 @@ test("a stored line below the fold scrolls the content scroller", async ({ page 
 test("HTML and SVG file content renders as inert text with no request or element", async ({ page }) => {
   const ctx = await filesServer();
   const requests: string[] = [];
-  const errors: string[] = [];
   page.on("request", request => requests.push(request.url()));
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openProject(page, ctx.server.url, ctx.project);
     await openFiles(page);
@@ -262,16 +257,15 @@ test("HTML and SVG file content renders as inert text with no request or element
 
     await openFile(page, "payload.html");
     await expect(contentBody(page)).toContainText("<script>alert(1)</script><svg onload=\"alert(2)\"></svg>");
-    await page.waitForTimeout(300);
+    await nextFrames(page, 2);
 
     expect(requests).toEqual([]);
-    expect(errors).toEqual([]);
     const unsafe = await page.evaluate(() => {
       const content = document.querySelector("#files-content") as HTMLElement;
       return {
         frames: content.querySelectorAll("iframe, object, embed, script, svg").length,
         links: content.querySelectorAll("[src], [href], [srcdoc]").length,
-        markup: content.querySelectorAll(".files-body *").length,
+        markup: content.querySelectorAll("[data-role='files-body'] *").length,
       };
     });
     expect(unsafe).toEqual({ frames: 0, links: 0, markup: 0 });
@@ -293,14 +287,14 @@ test("hidden and wrap toggles change the tree and the content axis", async ({ pa
     await openFile(page, "long.txt");
     const scroll = page.locator("#files-content-scroll");
     await expect(scroll).toHaveAttribute("data-wrap", "false");
-    expect(await page.locator("#files-content .files-body").evaluate(el => getComputedStyle(el).whiteSpace)).toBe("pre");
-    expect(await page.locator("#files-content .files-gutter").evaluate(el => getComputedStyle(el).lineHeight)).toBe("21px");
+    expect(await page.locator("#files-content [data-role='files-body']").evaluate(el => getComputedStyle(el).whiteSpace)).toBe("pre");
+    expect(await page.locator("#files-content [data-role='files-gutter']").evaluate(el => getComputedStyle(el).lineHeight)).toBe("21px");
 
     await page.locator("#files-wrap-toggle").click();
     await expect(scroll).toHaveAttribute("data-wrap", "true");
     await expect(page.locator("#files-wrap-toggle")).toHaveAttribute("aria-pressed", "true");
-    expect(await page.locator("#files-content .files-body").evaluate(el => getComputedStyle(el).whiteSpace)).toBe("pre-wrap");
-    expect(await page.locator("#files-content .files-gutter").evaluate(el => getComputedStyle(el).display)).toBe("none");
+    expect(await page.locator("#files-content [data-role='files-body']").evaluate(el => getComputedStyle(el).whiteSpace)).toBe("pre-wrap");
+    expect(await page.locator("#files-content [data-role='files-gutter']").evaluate(el => getComputedStyle(el).display)).toBe("none");
     await expect(announcer(page)).toHaveText("Long lines wrap.");
   } finally { await ctx.dispose(); }
 });
@@ -329,22 +323,17 @@ test("hidden→visible re-reads once while open and never while closed or on foc
   const ctx = await filesServer();
   const frames = sentFrames<WireFrame>(page);
   try {
+    await installVisibilityShim(page);
     await openProject(page, ctx.server.url, ctx.project);
     await openFiles(page);
     await openFile(page, "hello.txt");
 
-    const setVisibility = async (state: "hidden" | "visible") => {
-      await page.evaluate(value => {
-        Object.defineProperty(document, "visibilityState", { configurable: true, get: () => value });
-        document.dispatchEvent(new Event("visibilitychange"));
-      }, state);
-    };
-
     let before = frames.length;
-    await setVisibility("hidden");
-    await page.waitForTimeout(150);
+    await setVisibility(page, "hidden");
+    // rAF is queued while hidden; drain the synchronous/task path instead.
+    await flushPageTasks(page);
     expect(frames.length).toBe(before); // never while hidden
-    await setVisibility("visible");
+    await setVisibility(page, "visible");
     await expect.poll(() => filesFrames(frames.slice(before), "files/list").length).toBe(1);
     await expect.poll(() => filesFrames(frames.slice(before), "files/read").length).toBe(1);
 
@@ -352,16 +341,16 @@ test("hidden→visible re-reads once while open and never while closed or on foc
     before = frames.length;
     await page.evaluate(() => window.dispatchEvent(new Event("blur")));
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await page.waitForTimeout(150);
+    await nextFrames(page, 2);
     expect(frames.length).toBe(before);
 
     // closed → returning to visible issues nothing
     await page.locator("#files-close").click();
     await expect(page.locator("#shell-body")).toHaveAttribute("data-files", "closed");
     before = frames.length;
-    await setVisibility("hidden");
-    await setVisibility("visible");
-    await page.waitForTimeout(200);
+    await setVisibility(page, "hidden");
+    await setVisibility(page, "visible");
+    await nextFrames(page, 2);
     expect(frames.length).toBe(before);
   } finally { await ctx.dispose(); }
 });
@@ -469,7 +458,7 @@ test("the preview header shows the relative path as a breadcrumb at body text si
     const info = await page.evaluate(() => {
       const path = document.querySelector("#files-content-path") as HTMLElement;
       const head = document.querySelector("#files-content-head") as HTMLElement;
-      const body = document.querySelector("#files-content .files-body") as HTMLElement;
+      const body = document.querySelector("#files-content [data-role='files-body']") as HTMLElement;
       const dir = path.querySelector(".files-crumb-dir") as HTMLElement | null;
       const file = path.querySelector(".files-crumb-file") as HTMLElement | null;
       const wrap = document.querySelector("#files-wrap-toggle") as HTMLElement;
@@ -547,9 +536,7 @@ test("edit-kind tool calls mark the changed file and its parent directories in t
   try {
     await openProject(page, ctx.server.url, ctx.project);
     await startAgent(page, "visual");
-    const composer = page.locator("textarea[data-role='composer-input']");
-    await composer.fill("Harden the retry logic in the http client");
-    await composer.press("Enter");
+    await typePrompt(page, "Harden the retry logic in the http client");
     await expect(page.getByText("One test still fails", { exact: false })).toBeVisible({ timeout: 30_000 });
     await openFiles(page);
 

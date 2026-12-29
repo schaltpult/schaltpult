@@ -6,29 +6,30 @@ import type { GenerationOwner } from "./chatTypes.js";
 import type { AcpPeer } from "../protocol/peer.js";
 import { chatDebug, chatLog } from "./chatDebug.js";
 import type { Log } from "../util/log.js";
+import { liveOwner, readyEstablished, type OwnerRuntime } from "./ownerFacts.js";
 
-/** The agent stored a title (possibly normalized). The receiver decides what
- * to show around `adopt`, which announces the new session title. */
-export type TitleStored = (stored: string, adopt: () => void) => void;
+/** One rename's outcome; mission control (adoption, notice, local persistence)
+ * stays in the receiver. */
+export type TitleResult =
+  | { kind: "stored"; title: string }
+  | { kind: "local"; title: string }
+  | { kind: "refused"; title: string; error: unknown };
 
-/** The title stays local (no capability or a refusal): the receiver may
- * persist it without adopting it as the agent's session title. */
-export type TitleLocal = (title: string) => void;
+/** Receives the outcome; an optional returned cleanup runs after the stored
+ * title is adopted (the receiver may stage its local overlay before adoption). */
+export type TitleResultHandler = (result: TitleResult) => void | (() => void);
 
-export type SessionTitleSyncCtx = {
+type SessionTitleSyncCtx = OwnerRuntime & {
   readonly deps: { readonly log: Log };
-  readonly owns: (owner: GenerationOwner) => boolean;
   current(): GenerationOwner | undefined;
-  /** True while the chat's session is established on the current connection. */
-  established(): boolean;
   /** Adopt the stored title as the session title and publish it. */
   adopt(stored: string): void;
   /** The agent refused the title; the local name stays. */
   refused(error: unknown): void;
 };
 
-export type SessionTitleSync = {
-  set(title: string, onStored: TitleStored, onLocal?: TitleLocal): void;
+type SessionTitleSync = {
+  set(title: string, onResult: TitleResultHandler): void;
   /** Send the waiting title, if the session can take it now. */
   flush(): void;
   /** The chat closed: drop every pending and in-flight title request. */
@@ -36,7 +37,7 @@ export type SessionTitleSync = {
 };
 
 export function createSessionTitleSync(ctx: SessionTitleSyncCtx): SessionTitleSync {
-  type Request = { title: string; onStored: TitleStored; onLocal?: TitleLocal };
+  type Request = { title: string; onResult: TitleResultHandler };
   type InFlight = { readonly owner: GenerationOwner; readonly request: Request; readonly token: number };
 
   let waiting: Request | undefined;
@@ -44,15 +45,9 @@ export function createSessionTitleSync(ctx: SessionTitleSyncCtx): SessionTitleSy
   let nextToken = 0;
   let disposed = false;
 
-  function connectionAlive(owner: GenerationOwner): boolean {
-    return owner.connection !== undefined
-      && !owner.connection.peer.signal.aborted
-      && !owner.cancellation.signal.aborted;
-  }
-
   function ready(owner: GenerationOwner): boolean {
-    if (!ctx.owns(owner) || !ctx.established() || !connectionAlive(owner)) return false;
-    return owner.sessionId !== undefined;
+    // No lifecycle check here: the established binding is the gate.
+    return readyEstablished(ctx, owner, { lifecycleReady: false });
   }
 
   function finish(token: number): void {
@@ -64,10 +59,10 @@ export function createSessionTitleSync(ctx: SessionTitleSyncCtx): SessionTitleSy
   function flush(): void {
     if (disposed) return;
     const owner = ctx.current();
-    if (owner === undefined || !ctx.owns(owner)) return;
+    if (owner === undefined || !liveOwner(ctx, owner)) return;
     // A request whose connection went away is retried on the next established
     // session, unless a newer rename already replaced it.
-    if (inFlight !== undefined && !ctx.owns(inFlight.owner)) {
+    if (inFlight !== undefined && !liveOwner(ctx, inFlight.owner)) {
       if (waiting === undefined) waiting = inFlight.request;
       inFlight = undefined;
     }
@@ -77,7 +72,7 @@ export function createSessionTitleSync(ctx: SessionTitleSyncCtx): SessionTitleSy
     waiting = undefined;
     if (owner.capabilities?.sessionTitle !== true) {
       chatDebug(ctx.deps, owner.identity, "session/set_title is not advertised: the title stays local");
-      request.onLocal?.(request.title);
+      request.onResult({ kind: "local", title: request.title });
       return;
     }
     const connection = owner.connection!;
@@ -96,6 +91,23 @@ export function createSessionTitleSync(ctx: SessionTitleSyncCtx): SessionTitleSy
     })();
   }
 
+  /** True when this answer must stop: superseded/abandoned, requeued after a
+   * dead connection, or overtaken by a newer waiting rename. */
+  function supersededOrRequeue(
+    owner: GenerationOwner,
+    peer: AcpPeer,
+    request: Request,
+    token: number,
+  ): boolean {
+    if (inFlight?.token !== token) return true; // superseded/abandoned: silent
+    if (!liveOwner(ctx, owner) || peer.signal.aborted) {
+      // The connection died under the request: retry on the next established session.
+      if (waiting === undefined) waiting = request;
+      return true;
+    }
+    return waiting !== undefined; // a newer rename is waiting/winning: silent
+  }
+
   async function send(
     owner: GenerationOwner,
     peer: AcpPeer,
@@ -107,32 +119,25 @@ export function createSessionTitleSync(ctx: SessionTitleSyncCtx): SessionTitleSy
     try {
       stored = await peer.setTitle(sessionId, request.title, owner.cancellation.signal);
     } catch (error) {
-      if (inFlight?.token !== token) return; // superseded/abandoned: silent
-      if (!ctx.owns(owner) || peer.signal.aborted) {
-        // The connection died under the request: retry on the next established session.
-        if (waiting === undefined) waiting = request;
-        return;
-      }
-      if (waiting !== undefined) return; // a newer rename is waiting: silent
+      if (supersededOrRequeue(owner, peer, request, token)) return;
       chatLog(ctx.deps, owner.identity, "warn", `session/set_title refused (${error instanceof Error ? error.name : typeof error})`);
-      request.onLocal?.(request.title);
+      request.onResult({ kind: "refused", title: request.title, error });
       ctx.refused(error);
       return;
     }
-    if (inFlight?.token !== token) return; // superseded/abandoned: silent
-    if (!ctx.owns(owner) || peer.signal.aborted) {
-      if (waiting === undefined) waiting = request;
-      return;
-    }
-    if (waiting !== undefined) return; // a newer rename wins; this answer is stale
+    if (supersededOrRequeue(owner, peer, request, token)) return;
     chatDebug(ctx.deps, owner.identity, "session/set_title stored");
-    request.onStored(stored, () => ctx.adopt(stored));
+    // Adoption policy lives here: the agent's stored title always wins. The
+    // receiver stages its local overlay first and its cleanup runs after.
+    const after = request.onResult({ kind: "stored", title: stored });
+    ctx.adopt(stored);
+    after?.();
   }
 
   return {
-    set(title, onStored, onLocal) {
+    set(title, onResult) {
       if (disposed) return;
-      waiting = { title, onStored, ...(onLocal !== undefined ? { onLocal } : {}) };
+      waiting = { title, onResult };
       flush();
     },
     flush,

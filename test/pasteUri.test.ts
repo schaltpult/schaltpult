@@ -4,13 +4,10 @@
 // appendPastedImage caps/sniff/sanitize path; every failure is visible.
 
 import assert from "node:assert/strict";
-import { lastPostedMessage, loadHostPanel, startChat } from "./support/panelHostHarness.js";
+import { lastPostedMessage, lastPost, loadHostPanel, startChat } from "./support/panelHostHarness.js";
 import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
+import { PNG_1X1 as PNG } from "./support/png.js";
 
-const PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-  "base64",
-);
 
 const imageHost = () => ({
   initialize: {
@@ -25,10 +22,8 @@ type AttachDto = {
   notices?: { id: string; text: string }[];
 };
 
-function lastPush(h: ReturnType<typeof loadHostPanel>, chatId: string): AttachDto | undefined {
-  const posts = h.posts.filter((p): p is AttachDto => p.t === "chat-attachments" && p.chatId === chatId);
-  return posts[posts.length - 1];
-}
+const lastPush = (h: ReturnType<typeof loadHostPanel>, chatId: string): AttachDto | undefined =>
+  lastPost(h, (p) => p.t === "chat-attachments" && p.chatId === chatId) as AttachDto | undefined;
 
 async function pasteUri(
   h: ReturnType<typeof loadHostPanel>,

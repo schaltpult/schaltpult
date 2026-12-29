@@ -4,16 +4,16 @@
 // icon strip and the one drawer; the composition root (main.ts) owns surfaces,
 // intents and the Escape stack.
 
-import type { AgentsIntent } from "../agentsView/contract.js";
-import type { OverviewIntent, OverviewSelection } from "../agentOverview/contract.js";
+import type { OverviewSelection } from "../agentOverview/contract.js";
 import { SIDEBAR_COPY } from "../client/chatSidebar.js";
 import type { ChatDisplay } from "../client/ackGate.js";
 import type { ConnectionState } from "../client/reconnect.js";
 import { FILES_MAX_WIDTH, FILES_MIN_WIDTH } from "../files/contract.js";
 import { el } from "../webview/dom.js";
-import { createActionMenu, type ActionMenu, type ActionMenuItem } from "../webview/actionMenu.js";
+import type { ActionMenuItem } from "../webview/actionMenu.js";
 import { icon } from "../webview/icons.js";
 import { createViewMenu } from "../webview/viewMenu.js";
+import { createShellMenus } from "./shellMenus.js";
 import { isBadStateWord, isWarnStateWord } from "../webview/stateWord.js";
 import { SHORTCUTS_COPY } from "./shortcutsDialog.js";
 import { focusableIn } from "./focusable.js";
@@ -34,7 +34,10 @@ import {
   type ShellSizes,
 } from "./shellSplit.js";
 import { CHAT_MIN, SEPARATOR_SIZE } from "./splitMetrics.js";
+import { isNarrow, NARROW_MAX_PX, viewportWidth } from "./viewport.js";
 import { buildChatBody, buildMessageBar, type ShellView, buildChatHead, buildDrawer, buildFilesColumn, buildHeader, buildRail } from "./shellRegions.js";
+import { safeGet, safeSet } from "./safeStorage.js";
+import { bindSplitter } from "./splitterBinding.js";
 
 /** What the right column shows. */
 export type RightTab = "chat" | "files";
@@ -59,10 +62,14 @@ export type ShellMessageHandlers = {
   onChange(): void;
 };
 
+/** Per-drawer lifecycle hooks: the shell owns when a registered drawer opens and closes. */
+export type DrawerHooks = {
+  onOpen?(): void;
+  onClose?(reason: "close" | "widen"): void;
+};
+
 export type ShellHandlers = {
   messages?: ShellMessageHandlers;
-  /** Shared-component intents (wired by later shell plans). */
-  onIntent?(intent: OverviewIntent | AgentsIntent): void;
   onStop?(chatId: string): void;
   onNewConversation?(): void;
   /** The chat-head View menu's open state, so the composition root
@@ -79,7 +86,7 @@ export type ShellHandlers = {
   onCloseDrawer?(reason?: "close" | "widen"): void;
 };
 
-export type ShellRegions = {
+type ShellRegions = {
   readonly header: HTMLElement;
   readonly headerActions: HTMLElement;
   readonly headerMore: HTMLButtonElement;
@@ -152,6 +159,12 @@ export type ShellRegions = {
   readonly chatHeadMore: HTMLButtonElement;
 };
 
+/** The Files view's width preference, the one owner of the persisted value. */
+export type FilesWidthOwner = {
+  /** Clamp `pref`, store it, and persist now or defer until the gesture ends. */
+  set(pref: number, persist: boolean): number;
+};
+
 export type ShellController = {
   readonly root: HTMLElement;
   readonly regions: ShellRegions;
@@ -187,12 +200,14 @@ export type ShellController = {
   openViewMenu(): void;
   closeViewMenu(restoreFocus?: boolean): void;
   viewMenuOpen(): boolean;
-  registerDrawer(key: DrawerKey, label: string, element: HTMLElement): void;
+  registerDrawer(key: DrawerKey, label: string, element: HTMLElement, hooks?: DrawerHooks): void;
   openDrawer(key: DrawerKey): void;
-  closeDrawer(restoreFocus?: boolean): void;
+  closeDrawer(restoreFocus?: boolean, reason?: "close" | "widen"): void;
   drawerKey(): DrawerKey | undefined;
   sizes(): ShellSizes;
   setSizes(next: ShellSizes): void;
+  /** The Files view owns the persisted width; gestures stage it here. */
+  setFilesWidthOwner(owner: FilesWidthOwner | undefined): void;
   /** Open/close the right column (width optionally clamped on apply). */
   setFiles(open: boolean, width?: number): void;
   /** The tab of the right column, whether that is open or not. */
@@ -235,19 +250,11 @@ function projectPathLabel(path: string, max = 48): string {
 }
 
 function readHint(key: string): string | null {
-  try {
-    return typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(key);
-  } catch {
-    return null;
-  }
+  return safeGet(typeof sessionStorage === "undefined" ? undefined : sessionStorage, key);
 }
 
 function writeHint(key: string, value: string): void {
-  try {
-    if (typeof sessionStorage !== "undefined") sessionStorage.setItem(key, value);
-  } catch {
-    /* storage is a hint only */
-  }
+  safeSet(typeof sessionStorage === "undefined" ? undefined : sessionStorage, key, value);
 }
 
 /** CSS custom properties: real CSSStyleDeclaration in browsers, a plain record
@@ -256,21 +263,6 @@ function setVar(node: HTMLElement, name: string, value: string): void {
   const style = node.style as CSSStyleDeclaration & Record<string, string>;
   if (typeof style.setProperty === "function") style.setProperty(name, value);
   else style[name] = value;
-}
-
-export function isNarrow(): boolean {
-  try {
-    return typeof window !== "undefined" && typeof window.matchMedia === "function"
-      && window.matchMedia("(max-width: 600px)").matches;
-  } catch {
-    return false;
-  }
-}
-
-function viewportWidth(): number {
-  return typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth > 0
-    ? window.innerWidth
-    : 1440;
 }
 
 function regionHeading(element: HTMLElement): HTMLElement | undefined {
@@ -354,7 +346,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
 
   // The one message bar of the window (built by `buildMessageBar`).
   const messages = buildMessageBar(root, args.on.messages, shellView);
-  const drawerSections = new Map<DrawerKey, { label: string; element: HTMLElement }>([
+  const drawerSections = new Map<DrawerKey, { label: string; element: HTMLElement; hooks?: DrawerHooks }>([
     ["files", { label: "Files", element: filesRegion }],
   ]);
   const triggers = new Map<DrawerKey, HTMLElement[]>([
@@ -389,15 +381,8 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     } else {
       setVar(root, "--agents-height", `${clampAgentsHeight(sizes.agentsHeight, railHeight || 600)}px`);
     }
-    const max = Math.max(RAIL_MIN, Math.min(RAIL_MAX, width - 240 - SEPARATOR_SIZE));
-    railResize.setAttribute("aria-valuemax", String(max));
-    railResize.setAttribute("aria-valuenow", String(Math.round(railWidth)));
-    railResize.setAttribute("aria-valuetext", `${Math.round(railWidth)} pixels`);
-    const splitMax = Math.max(REGION_MIN, (railHeight || 600) - REGION_MIN - SEPARATOR_SIZE);
-    split.setAttribute("aria-valuemax", String(splitMax));
-    const agentsHeight = clampAgentsHeight(sizes.agentsHeight, railHeight || 600);
-    split.setAttribute("aria-valuenow", String(Math.round(agentsHeight)));
-    split.setAttribute("aria-valuetext", `${Math.round(agentsHeight)} pixels`);
+    railBinding.sync();
+    splitBinding.sync();
 
     // One width-derived layout state on every resize.
     const files = filesShellState(sizes, width, railWidth);
@@ -407,13 +392,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     const hosted = filesRegion.dataset.hosted === "true";
     filesRegion.hidden = mode === "closed" && !hosted;
     filesResize.hidden = mode !== "column";
-    const filesMax = Math.max(
-      FILES_MIN_WIDTH,
-      Math.min(FILES_MAX_WIDTH, width - railWidth - SEPARATOR_SIZE - CHAT_MIN - SEPARATOR_SIZE),
-    );
-    filesResize.setAttribute("aria-valuemax", String(filesMax));
-    filesResize.setAttribute("aria-valuenow", String(Math.round(files.width)));
-    filesResize.setAttribute("aria-valuetext", `${Math.round(files.width)} pixels`);
+    filesBinding.sync();
     filesToggle.setAttribute("aria-expanded", String(sizes.filesOpen && rightTab === "files"));
     sidebarToggle.setAttribute("aria-expanded", String(sizes.filesOpen && rightTab === "chat"));
     stripFiles.setAttribute("aria-expanded", String(sizes.filesOpen && rightTab === "files"));
@@ -429,7 +408,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     applySizes();
   }
 
-  function drawerSection(key: DrawerKey): { label: string; element: HTMLElement } | undefined {
+  function drawerSection(key: DrawerKey): { label: string; element: HTMLElement; hooks?: DrawerHooks } | undefined {
     if (key === "agents") return { label: "Agents", element: agents };
     if (key === "running") return { label: "Running agents", element: running };
     if (key === "files" && rightTab === "chat") return { label: SIDEBAR_COPY.title, element: filesRegion };
@@ -482,16 +461,17 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     drawer.hidden = false;
     scrim.hidden = false;
     setExpanded(key, true);
-    writeHint(DRAWER_KEY, key);
     applySizes();
     invoker = typeof document !== "undefined" ? document.activeElement as HTMLElement | undefined : undefined;
     drawerClose.focus();
+    drawerSections.get(key)?.hooks?.onOpen?.();
   }
 
-  function closeDrawer(restoreFocus = true): void {
+  function closeDrawer(restoreFocus = true, reason: "close" | "widen" = "close"): void {
     if (openKey === undefined) return;
     const section = drawerSection(openKey);
     const key = openKey;
+    drawerSections.get(key)?.hooks?.onClose?.(reason);
     if (section !== undefined && openHome !== undefined) {
       regionHeading(section.element)?.classList.remove("sr-only");
       const { parent, ref } = openHome;
@@ -505,100 +485,68 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     openKey = undefined;
     openHome = undefined;
     setExpanded(key, false);
-    writeHint(DRAWER_KEY, "");
     applySizes();
     if (restoreFocus && invoker !== undefined && invoker.isConnected) invoker.focus();
     invoker = undefined;
   }
 
   // --- resize wiring -------------------------------------------------------
+  let filesWidthOwner: FilesWidthOwner | undefined;
+  const railBinding = bindSplitter({
+    separator: railResize,
+    axis: "x",
+    dragSign: 1,
+    keys: ["ArrowLeft", "ArrowRight", "Home", "End", "Enter", " "],
+    min: RAIL_MIN,
+    get: () => clampRailWidth(sizes.railWidth, viewportWidth()),
+    max: () => Math.max(RAIL_MIN, Math.min(RAIL_MAX, viewportWidth() - 240 - SEPARATOR_SIZE)),
+    step: (current, key, shift) => stepRail(current, key, shift),
+    clamp: value => clampRailWidth(value, viewportWidth()),
+    set: value => setSizes({ ...sizes, railWidth: value }),
+    persist: persistSizes,
+  });
+  const splitHeight = (): number => rail.offsetHeight > 0 ? rail.offsetHeight : 600;
+  const splitBinding = bindSplitter({
+    separator: split,
+    axis: "y",
+    dragSign: 1,
+    keys: ["ArrowUp", "ArrowDown", "Home", "End", "Enter", " "],
+    min: REGION_MIN,
+    get: () => clampAgentsHeight(sizes.agentsHeight, splitHeight()),
+    max: () => Math.max(REGION_MIN, splitHeight() - REGION_MIN - SEPARATOR_SIZE),
+    step: (current, key, shift) => stepSplit(current, key, shift, splitHeight()),
+    clamp: value => clampAgentsHeight(value, splitHeight()),
+    set: value => setSizes({ ...sizes, agentsHeight: value }),
+    persist: persistSizes,
+  });
+  const filesBinding = bindSplitter({
+    separator: filesResize,
+    axis: "x",
+    dragSign: -1,
+    keys: ["ArrowLeft", "ArrowRight", "Home", "End", "Enter", " "],
+    min: FILES_MIN_WIDTH,
+    get: () => filesShellState(sizes, viewportWidth(), clampRailWidth(sizes.railWidth, viewportWidth())).width,
+    max: () => Math.max(
+      FILES_MIN_WIDTH,
+      Math.min(FILES_MAX_WIDTH, viewportWidth() - clampRailWidth(sizes.railWidth, viewportWidth()) - SEPARATOR_SIZE - CHAT_MIN - SEPARATOR_SIZE),
+    ),
+    step: (current, key, shift) => stepShellFiles(current, key, shift),
+    clamp: value => filesShellState(
+      { filesWidth: value, filesOpen: sizes.filesOpen },
+      viewportWidth(),
+      clampRailWidth(sizes.railWidth, viewportWidth()),
+    ).width,
+    set: value => {
+      const applied = filesWidthOwner === undefined ? value : filesWidthOwner.set(value, false);
+      setSizes({ ...sizes, filesWidth: applied });
+    },
+    persist: () => {
+      if (filesWidthOwner === undefined) return;
+      const current = filesShellState(sizes, viewportWidth(), clampRailWidth(sizes.railWidth, viewportWidth())).width;
+      filesWidthOwner.set(current, true);
+    },
+  });
   applySizes();
-
-  railResize.addEventListener("keydown", event => {
-    const key = (event as KeyboardEvent).key;
-    if (key === undefined) return;
-    const next = stepRail(clampRailWidth(sizes.railWidth, viewportWidth()), key, (event as KeyboardEvent).shiftKey === true);
-    if (key === "ArrowLeft" || key === "ArrowRight" || key === "Home" || key === "End" || key === "Enter" || key === " ") {
-      event.preventDefault();
-      setSizes({ ...sizes, railWidth: next });
-      persistSizes();
-    }
-  });
-  split.addEventListener("keydown", event => {
-    const key = (event as KeyboardEvent).key;
-    if (key === undefined) return;
-    const railHeight = rail.offsetHeight > 0 ? rail.offsetHeight : 600;
-    const current = clampAgentsHeight(sizes.agentsHeight, railHeight);
-    const next = stepSplit(current, key, (event as KeyboardEvent).shiftKey === true, railHeight);
-    if (key === "ArrowUp" || key === "ArrowDown" || key === "Home" || key === "End" || key === "Enter" || key === " ") {
-      event.preventDefault();
-      setSizes({ ...sizes, agentsHeight: next });
-      persistSizes();
-    }
-  });
-  // ArrowLeft grows Files, ArrowRight shrinks it.
-  filesResize.addEventListener("keydown", event => {
-    const key = (event as KeyboardEvent).key;
-    if (key === undefined) return;
-    if (key !== "ArrowLeft" && key !== "ArrowRight" && key !== "Home" && key !== "End" && key !== "Enter" && key !== " ") return;
-    event.preventDefault();
-    const width = viewportWidth();
-    const current = filesShellState(sizes, width, clampRailWidth(sizes.railWidth, width)).width;
-    const next = stepShellFiles(current, key, (event as KeyboardEvent).shiftKey === true);
-    setSizes({ ...sizes, filesWidth: next });
-  });
-
-  type DragEvent = { clientX?: number; clientY?: number; pointerId?: number; preventDefault?(): void };
-  let drag: { kind: "rail" | "split" | "files"; start: number; value: number } | undefined;
-  const beginDrag = (kind: "rail" | "split" | "files") => (event: Event): void => {
-    const pointer = event as unknown as DragEvent;
-    if (kind === "rail") drag = { kind, start: pointer.clientX ?? 0, value: clampRailWidth(sizes.railWidth, viewportWidth()) };
-    else if (kind === "split") drag = { kind, start: pointer.clientY ?? 0, value: clampAgentsHeight(sizes.agentsHeight, rail.offsetHeight || 600) };
-    else drag = {
-      kind,
-      start: pointer.clientX ?? 0,
-      value: filesShellState(sizes, viewportWidth(), clampRailWidth(sizes.railWidth, viewportWidth())).width,
-    };
-    const target = event.currentTarget as HTMLElement;
-    target.setPointerCapture?.(pointer.pointerId ?? 1);
-  };
-  const moveDrag = (event: Event): void => {
-    if (drag === undefined) return;
-    const pointer = event as unknown as DragEvent;
-    if (drag.kind === "rail") {
-      setSizes({ ...sizes, railWidth: clampRailWidth(drag.value + (pointer.clientX ?? 0) - drag.start, viewportWidth()) });
-    } else if (drag.kind === "split") {
-      // Agents sits above the split: dragging down grows it.
-      setSizes({ ...sizes, agentsHeight: clampAgentsHeight(drag.value + (pointer.clientY ?? 0) - drag.start, rail.offsetHeight || 600) });
-    } else {
-      const width = viewportWidth();
-      // Files sits on the right: dragging left (clientX decreases) grows it.
-      const next = filesShellState(
-        { filesWidth: drag.value + (drag.start - (pointer.clientX ?? 0)), filesOpen: true },
-        width,
-        clampRailWidth(sizes.railWidth, width),
-      );
-      setSizes({ ...sizes, filesWidth: next.width });
-    }
-  };
-  const endDrag = (event: Event): void => {
-    if (drag === undefined) return;
-    (event.currentTarget as HTMLElement).releasePointerCapture?.((event as unknown as DragEvent).pointerId ?? 1);
-    drag = undefined;
-    persistSizes();
-  };
-  railResize.addEventListener("pointerdown", beginDrag("rail"));
-  railResize.addEventListener("pointermove", moveDrag);
-  railResize.addEventListener("pointerup", endDrag);
-  railResize.addEventListener("pointercancel", endDrag);
-  split.addEventListener("pointerdown", beginDrag("split"));
-  split.addEventListener("pointermove", moveDrag);
-  split.addEventListener("pointerup", endDrag);
-  split.addEventListener("pointercancel", endDrag);
-  filesResize.addEventListener("pointerdown", beginDrag("files"));
-  filesResize.addEventListener("pointermove", moveDrag);
-  filesResize.addEventListener("pointerup", endDrag);
-  filesResize.addEventListener("pointercancel", endDrag);
 
   // --- narrow strip --------------------------------------------------------
   let narrowState = isNarrow();
@@ -619,7 +567,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   applyNarrow();
   let narrowQuery: MediaQueryList | undefined;
   try {
-    narrowQuery = window.matchMedia("(max-width: 600px)");
+    narrowQuery = window.matchMedia(`(max-width: ${NARROW_MAX_PX}px)`);
     narrowQuery.addEventListener?.("change", applyNarrow);
   } catch {
     /* no media list in this environment */
@@ -708,69 +656,6 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   }
 
   // --- Shared overflow menus (header More, mobile tab-bar More, mobile chat head) ---
-  type MenuSlot = "header" | "strip" | "chat";
-  let openMenuSlot: { slot: MenuSlot; menu: ActionMenu } | undefined;
-
-  function toggleSlotMenu(
-    slot: MenuSlot,
-    opener: HTMLElement,
-    host: HTMLElement,
-    items: readonly ActionMenuItem[],
-    options: { className: string; menuId: string; menuFor: string; ariaLabel?: string },
-  ): void {
-    if (openMenuSlot?.slot === slot) {
-      openMenuSlot.menu.close();
-      return;
-    }
-    if (openMenuSlot !== undefined) openMenuSlot.menu.close(false);
-    let menu: ActionMenu | undefined;
-    menu = createActionMenu({
-      opener, host, items,
-      className: options.className,
-      itemClassName: "header-more-item",
-      menuFor: options.menuFor,
-      outsideClickHost: document.body,
-      restoreFocusOnOutsideClick: false,
-      onClose: () => { if (menu !== undefined && openMenuSlot?.menu === menu) openMenuSlot = undefined; },
-    });
-    openMenuSlot = { slot, menu };
-    menu.element.id = options.menuId;
-    if (options.ariaLabel !== undefined) menu.element.setAttribute("aria-label", options.ariaLabel);
-    menu.element.addEventListener("keydown", event => {
-      if ((event as KeyboardEvent).key === "Tab") menu?.close(false);
-    });
-  }
-
-  function slotKeydown(
-    slot: MenuSlot,
-    opener: HTMLElement,
-    host: HTMLElement,
-    items: readonly ActionMenuItem[],
-    options: { className: string; menuId: string; menuFor: string; ariaLabel?: string },
-  ): (event: Event) => void {
-    return event => {
-      const key = (event as KeyboardEvent).key;
-      if (key !== "ArrowDown" && key !== "ArrowUp") return;
-      event.preventDefault();
-      if (openMenuSlot?.slot === slot) return;
-      toggleSlotMenu(slot, opener, host, items, options);
-    };
-  }
-
-  function bindMenu(
-    slot: MenuSlot,
-    opener: HTMLElement,
-    host: HTMLElement,
-    items: readonly ActionMenuItem[],
-    options: { className: string; menuId: string; menuFor: string; ariaLabel?: string },
-  ): void {
-    opener.addEventListener("click", event => {
-      event.stopPropagation();
-      toggleSlotMenu(slot, opener, host, items, options);
-    });
-    opener.addEventListener("keydown", slotKeydown(slot, opener, host, items, options));
-  }
-
   const drawerMenuItem = (label: string, iconName: "folder-open" | "settings" | "bot" | "activity", key: DrawerKey): ActionMenuItem => ({
     label,
     icon: () => icon(iconName, 14),
@@ -788,9 +673,6 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     drawerMenuItem("Diagnostics", "activity", "diagnostics"),
     shortcutsMenuItem,
   ];
-  bindMenu("header", headerMore, headerActions, headerMenuItems, {
-    className: "header-more-menu", menuId: "header-more-menu", menuFor: "header-more",
-  });
 
   // The mobile tab bar has five visible tabs; Settings, agent management and
   // diagnostics stay reachable through the same shared menu.
@@ -800,12 +682,6 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     drawerMenuItem("Diagnostics", "activity", "diagnostics"),
     shortcutsMenuItem,
   ];
-  bindMenu("strip", stripMore, stripNav, stripMenuItems, {
-    className: "header-more-menu strip-more-menu",
-    menuId: "strip-more-menu",
-    menuFor: "strip-more",
-    ariaLabel: "More",
-  });
 
   // The mobile chat head's one overflow control reuses the real button handlers.
   const chatHeadMenuItems: readonly ActionMenuItem[] = [
@@ -816,12 +692,21 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     { label: "New", icon: () => icon("plus", 14), run: () => newConversation.click() },
     { label: "Duplicate", icon: () => icon("copy", 14), run: () => { if (!duplicateTab.hidden) duplicateTab.click(); } },
   ];
-  bindMenu("chat", chatHeadMore, chatHead, chatHeadMenuItems, {
-    className: "header-more-menu chat-head-menu",
-    menuId: "chat-head-menu",
-    menuFor: "chat-head-more",
-    ariaLabel: "Chat actions",
-  });
+
+  createShellMenus([
+    {
+      slot: "header", opener: headerMore, host: headerActions, items: headerMenuItems,
+      options: { className: "header-more-menu", menuId: "header-more-menu", menuFor: "header-more" },
+    },
+    {
+      slot: "strip", opener: stripMore, host: stripNav, items: stripMenuItems,
+      options: { className: "header-more-menu strip-more-menu", menuId: "strip-more-menu", menuFor: "strip-more", ariaLabel: "More" },
+    },
+    {
+      slot: "chat", opener: chatHeadMore, host: chatHead, items: chatHeadMenuItems,
+      options: { className: "header-more-menu chat-head-menu", menuId: "chat-head-menu", menuFor: "chat-head-more", ariaLabel: "Chat actions" },
+    },
+  ]);
 
   // --- drawer wiring -------------------------------------------------------
   const onTrigger = (key: DrawerKey) => (): void => {
@@ -967,14 +852,14 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     viewMenuOpen() {
       return viewMenuController.isOpen();
     },
-    registerDrawer(key, label, element) {
-      drawerSections.set(key, { label, element });
+    registerDrawer(key, label, element, hooks) {
+      drawerSections.set(key, { label, element, ...(hooks === undefined ? {} : { hooks }) });
     },
     openDrawer(key) {
       openDrawer(key);
     },
-    closeDrawer(restoreFocus = true) {
-      closeDrawer(restoreFocus);
+    closeDrawer(restoreFocus = true, reason = "close") {
+      closeDrawer(restoreFocus, reason);
     },
     drawerKey() {
       return openKey;
@@ -984,6 +869,9 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     },
     setSizes(next) {
       setSizes(next);
+    },
+    setFilesWidthOwner(owner) {
+      filesWidthOwner = owner;
     },
     setFiles(open, width) {
       setSizes({

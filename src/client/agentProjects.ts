@@ -9,11 +9,13 @@ import { compareGroups, type ProjectGroup } from "../agentOverview/projectFeed.j
 import { fieldsOf, isPlainObject } from "../util/guards.js";
 import { disambiguateDirectories } from "../agentOverview/projection.js";
 import { createAgentsKeeper, type AgentsKeeper } from "./agentsKeeper.js";
+import { decodeFrame } from "./frameDecoder.js";
 import { SOCKET_OPEN, type ClientHttp, type ClientSocket, type ClientTimers, type OpenClientSocket } from "./ports.js";
+import { AUTH_CLOSE_CODE, backoffDelay } from "./reconnect.js";
 import type { SwitchTarget } from "./switchTarget.js";
 
-const RETRY_MS = [500, 1000, 2000, 4000] as const;
-const SIGNED_OUT = 1008;
+/** These sockets start at reconnect's second step: 500 → 1000 → 2000 → 4000 ms. */
+const RETRY_STEP_OFFSET = 1;
 
 const REFUSALS: Readonly<Record<string, string>> = {
   "unknown-project": "This project was removed from the list.",
@@ -57,7 +59,7 @@ export type AgentProjects = {
   dispose(): void;
 };
 
-export type OwnAgents = {
+type OwnAgents = {
   readonly unfolded: boolean;
   /** How many of the other projects come before it. */
   readonly index: number;
@@ -79,7 +81,7 @@ export type AgentsMemory = {
 
 export const createAgentsMemory = (): AgentsMemory => ({ saved: [], places: new Map() });
 
-export type SavedProject = { readonly projectId: string; readonly name: string; readonly directory: string };
+type SavedProject = { readonly projectId: string; readonly name: string; readonly directory: string };
 type Side = {
   socket?: ClientSocket;
   /** The frames of the pane count from here on. */
@@ -94,7 +96,7 @@ type Side = {
 const withoutManaging = (snapshot: AgentsSnapshot): AgentsSnapshot =>
   ({ ...snapshot, permittedActions: snapshot.permittedActions?.filter(action => action !== "add" && action !== "edit" && action !== "remove") ?? [] });
 
-export function createAgentProjects(ctx: {
+export type AgentProjectsCtx = {
   readonly http: ClientHttp;
   readonly timers: ClientTimers;
   readonly openSocket: OpenClientSocket;
@@ -106,7 +108,9 @@ export function createAgentProjects(ctx: {
   isOwnReady(): boolean;
   sendOwn(message: ClientCommand): void;
   readonly memory: AgentsMemory;
-}): AgentProjects {
+};
+
+export function createAgentProjects(ctx: AgentProjectsCtx): AgentProjects {
   const { memory } = ctx;
   let live = false;
   let disposed = false;
@@ -174,23 +178,34 @@ export function createAgentProjects(ctx: {
         side.socket = undefined;
         side.bound = false;
         // Signed out, or the main connection is gone too: that one decides.
-        if (code === SIGNED_OUT || !live) return;
+        if (code === AUTH_CLOSE_CODE || !live) return;
         side.problem = "Reconnecting…";
-        side.retry = ctx.timers.schedule(RETRY_MS[Math.min(side.attempt++, RETRY_MS.length - 1)]!, () => connect(projectId, side));
+        const delay = backoffDelay(side.attempt + RETRY_STEP_OFFSET);
+        side.attempt += 1;
+        side.retry = ctx.timers.schedule(delay, () => connect(projectId, side));
         ctx.changed();
       },
     });
     side.socket = socket;
   }
 
+  /** The socket's first `session/status` handshake; consumed before the frame
+   * switch, it asks for this project's listing once authorized. */
+  function receiveSessionStatus(projectId: string, socket: ClientSocket, raw: unknown): boolean {
+    if (fieldsOf(raw).type !== "session/status") return false;
+    if (fieldsOf(raw).status === "authorized") {
+      socket.send(JSON.stringify({ command: "agents/browse", browse: projectId }));
+    }
+    return true;
+  }
+
   function receive(projectId: string, side: Side, socket: ClientSocket, data: string): void {
     let raw: unknown;
     try { raw = JSON.parse(data); } catch { return; }
-    if (fieldsOf(raw).type === "session/status") {
-      if (fieldsOf(raw).status === "authorized") socket.send(JSON.stringify({ command: "agents/browse", browse: projectId }));
-      return;
-    }
-    const frame = raw as AgentsBrowseFrame | { t: "agents"; snapshot: AgentsSnapshot };
+    if (receiveSessionStatus(projectId, socket, raw)) return;
+    const decoded = decodeFrame(raw);
+    if (decoded.kind === "ignored") return;
+    const frame = decoded.frame as unknown as AgentsBrowseFrame | { t: "agents"; snapshot: AgentsSnapshot };
     switch (frame.t) {
       case "agents/browsing": side.bound = true; return;
       case "agents/browse-refused":

@@ -11,11 +11,11 @@
 
 import { runSessionDeletion, type SessionDeletionFlow } from "../application/sessionDeletionFlow.js";
 import type { Failure } from "../messages/failure.js";
-import { forgetConfirmation } from "../sessionTree/model.js";
+import { forgetConfirmation, type SessionRowRef, type SessionRowSource } from "../sessionTree/model.js";
 import { nonEmptyString } from "../util/guards.js";
 
 /** Explicit outcome vocabulary for the history row commands. */
-export type HistoryCommandOutcome =
+type HistoryCommandOutcome =
   | { ok: true; reason: "applied"; dir?: string }
   | { ok: false; reason: "cancelled" }
   | { ok: false; failure: Failure };
@@ -23,6 +23,7 @@ export type HistoryCommandOutcome =
 /** The untrusted palette/tree argument, read field-by-field — never trusted. */
 type RowInput = {
   contextValue?: unknown;
+  source?: unknown;
   agentName?: unknown;
   cwd?: unknown;
   sessionId?: unknown;
@@ -33,12 +34,45 @@ function rowOf(input: unknown): RowInput | undefined {
   return typeof input === "object" && input !== null ? (input as RowInput) : undefined;
 }
 
+export type ParsedSessionRow = { ok: true; ref: SessionRowRef } | { ok: false };
+
+/** The one session-row parser: validates the identity triple and normalizes
+ * the row's source. A typed `source` wins; the legacy tree row's
+ * `contextValue` is still accepted for palette/tree callers. */
+export function parseSessionRow(input: unknown): ParsedSessionRow {
+  const row = rowOf(input);
+  if (row === undefined) return { ok: false };
+  let source: SessionRowSource;
+  if (row.source !== undefined) {
+    if (row.source !== "local" && row.source !== "live") return { ok: false };
+    source = row.source;
+  } else if (row.contextValue !== undefined) {
+    if (row.contextValue === "acpSession.local") source = "local";
+    else if (row.contextValue === "acpSession.live") source = "live";
+    else return { ok: false };
+  } else {
+    source = "local";
+  }
+  if (!nonEmptyString(row.agentName) || !nonEmptyString(row.cwd) || !nonEmptyString(row.sessionId)) {
+    return { ok: false };
+  }
+  return { ok: true, ref: { agentName: row.agentName, cwd: row.cwd, sessionId: row.sessionId, source } };
+}
+
+/** A hint-row target (Load more) carries only the agent and folder. */
+type TargetRow = { agentName: string; cwd: string };
+
+function targetOf(input: unknown): TargetRow | undefined {
+  const row = rowOf(input);
+  if (row === undefined || !nonEmptyString(row.agentName) || !nonEmptyString(row.cwd)) return undefined;
+  return { agentName: row.agentName, cwd: row.cwd };
+}
+
 const APPLIED = { ok: true, reason: "applied" } as const;
-const INVALID = { ok: false, failure: { code: "history.forget-needs-row" } } as const;
 
 // --- Forget: local-store rows only -----------------
 
-export type ForgetSessionDeps = {
+type ForgetSessionDeps = {
   entriesFor(agentName: string, cwd: string): Array<{ sessionId: string; title?: string; firstPrompt?: string }>;
   labelOf(entry: { sessionId: string; title?: string; firstPrompt?: string }): string;
   /** The host `ConfirmPort`: true only for the confirm label. */
@@ -52,17 +86,12 @@ export async function forgetSession(
   input: unknown,
   deps: ForgetSessionDeps,
 ): Promise<HistoryCommandOutcome> {
-  const row = rowOf(input);
-  if (row?.contextValue === "acpSession.live") {
+  const parsed = parseSessionRow(input);
+  if (!parsed.ok) return { ok: false, failure: { code: "history.forget-needs-row" } };
+  if (parsed.ref.source === "live") {
     return { ok: false, failure: { code: "history.forget-live" } };
   }
-  if (
-    row?.contextValue !== "acpSession.local"
-    || !nonEmptyString(row.agentName) || !nonEmptyString(row.cwd) || !nonEmptyString(row.sessionId)
-  ) {
-    return INVALID;
-  }
-  const { agentName, cwd, sessionId } = row;
+  const { agentName, cwd, sessionId } = parsed.ref;
   const entry = deps.entriesFor(agentName, cwd).find((e) => e.sessionId === sessionId);
   if (entry === undefined) {
     return { ok: false, failure: { code: "history.forget-stale" } };
@@ -86,7 +115,7 @@ export async function deleteSession(flow: SessionDeletionFlow): Promise<HistoryC
 
 // --- Copy Session ID: silent clipboard copy of the full id -------
 
-export type CopySessionIdDeps = {
+type CopySessionIdDeps = {
   /** May reject (or throw synchronously) when the clipboard write is refused. */
   copy(text: string): void | PromiseLike<void>;
 };
@@ -95,15 +124,12 @@ export async function copySessionId(
   input: unknown,
   deps: CopySessionIdDeps,
 ): Promise<HistoryCommandOutcome> {
-  const row = rowOf(input);
-  if (
-    (row?.contextValue !== "acpSession.local" && row?.contextValue !== "acpSession.live")
-    || !nonEmptyString(row?.sessionId)
-  ) {
+  const parsed = parseSessionRow(input);
+  if (!parsed.ok) {
     return { ok: false, failure: { code: "history.copy-needs-row" } };
   }
   try {
-    await deps.copy(row.sessionId);
+    await deps.copy(parsed.ref.sessionId);
   } catch (cause) {
     return { ok: false, failure: { code: "history.copy-failed", cause } };
   }
@@ -122,8 +148,8 @@ export function loadMoreSessions(
     loadMore(agentName: string, cwd: string): void;
   },
 ): HistoryCommandOutcome {
-  const row = rowOf(input);
-  if (!nonEmptyString(row?.agentName) || !nonEmptyString(row?.cwd)) {
+  const row = targetOf(input);
+  if (row === undefined) {
     return { ok: false, failure: { code: "history.load-more-needs-row" } };
   }
   const { agentName, cwd } = row;

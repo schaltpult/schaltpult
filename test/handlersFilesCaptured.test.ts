@@ -4,14 +4,15 @@ import assert from "node:assert/strict";
 import { createCapturedBodyStore } from "../src/host/capturedBodyStore.js";
 import type { AuthorizedCommand } from "../src/server/authority/types.js";
 import type { ToolItem } from "../src/timeline/types.js";
-import { createFakeProject, createFakeProjects } from "./support/fakeRootChannel.js";
+import { createFakeProject, createFakeProjects, type FakeProject, type FakeRoot } from "./support/fakeRootChannel.js";
 import {
   createFilesCapturedHandlers,
   type FilesCapturedHandlers,
   type FilesCapturedHandlersCtx,
 } from "../src/server/handlers/filesCaptured.js";
-import { noopLog, type Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import type { Log } from "../src/util/log.js";
+import { sinkLog } from "./support/recordingLog.js";
+import { createWorkQueue } from "./support/workQueue.js";
 
 type Authorized<C extends AuthorizedCommand["command"]> = Extract<AuthorizedCommand, { command: C }>;
 
@@ -45,22 +46,38 @@ type Fixture = {
   handlers: FilesCapturedHandlers;
   frames: unknown[];
   logs: string[];
+  project: FakeProject;
+  flush(): Promise<void>;
 };
 
-function fixture(withRoot = true): Fixture {
+type FixtureOptions = {
+  /** Root seed for the default fake project p1. */
+  roots?: readonly FakeRoot[];
+  /** Complete projects override (for an unknown-runtime case). */
+  projects?: ReturnType<typeof createFakeProjects>;
+  project?: FakeProject;
+  log?: Log;
+  refusals?: Partial<FilesCapturedHandlersCtx["refusals"]>;
+  deps?: Partial<FilesCapturedHandlersCtx["deps"]>;
+};
+
+function fixture(options: FixtureOptions = {}): Fixture {
   const frames: unknown[] = [];
   const logs: string[] = [];
-  const project = createFakeProject("p1", withRoot ? [{ chatId: "chat-1", items: [toolItem()] }] : []);
+  const project = options.project
+    ?? createFakeProject("p1", options.roots ?? [{ chatId: "chat-1", items: [toolItem()] }]);
+  const queue = createWorkQueue();
   const ctx: FilesCapturedHandlersCtx = {
     deps: {
-      projects: createFakeProjects(project),
+      projects: options.projects ?? createFakeProjects(project),
+      ...options.deps,
     },
     capturedStore: createCapturedBodyStore(),
     tabId: "tab-1",
     send: message => { frames.push(message); },
     post: message => { frames.push(message); },
-    log: collectLog((line) => { logs.push(line); }),
-    runSafely: (_label, work) => { void work; },
+    log: options.log ?? sinkLog((line) => { logs.push(line); }),
+    runSafely: queue.runSafely,
     refusals: {
       projectPathField: raw => (typeof raw === "string" ? { path: raw } : {}),
       capturedRetry: () => {},
@@ -68,11 +85,12 @@ function fixture(withRoot = true): Fixture {
         frames.push({ t: "captured/refused", projectId, chatId, toolCallId, field, reason });
       },
       capturedCopyOutcome: () => {},
+      ...options.refusals,
     },
     displayedChildIdFor: () => undefined,
   };
   const handlers = createFilesCapturedHandlers(ctx);
-  return { handlers, frames, logs };
+  return { handlers, frames, logs, project, flush: queue.flush };
 }
 
 const BODY: Authorized<"captured/body"> = {
@@ -89,28 +107,11 @@ const OPEN: Authorized<"tool/open-location"> = {
 
 describe("8E1 filesCaptured handlers", () => {
   it("logs and answers nothing for files/read and files/list on an unknown runtime", () => {
-    const frames: unknown[] = [];
-    const logs: string[] = [];
-    const handlers = createFilesCapturedHandlers({
-      deps: { projects: createFakeProjects() },
-      capturedStore: createCapturedBodyStore(),
-      tabId: "tab-1",
-      send: message => { frames.push(message); },
-      post: message => { frames.push(message); },
-      log: collectLog((line) => { logs.push(line); }),
-      runSafely: (_label, work) => { void work; },
-      refusals: {
-        projectPathField: () => ({}),
-        capturedRetry: () => {},
-        capturedRefusal: () => {},
-        capturedCopyOutcome: () => {},
-      },
-      displayedChildIdFor: () => undefined,
-    });
-    handlers.handle({ command: "files/read", target: { kind: "files", projectId: "p1" }, payload: { path: "a.ts" } });
-    handlers.handle({ command: "files/list", target: { kind: "files", projectId: "p1" }, payload: { path: "" } });
-    assert.deepEqual(frames, []);
-    assert.deepEqual(logs, ["channel: files/read for an unknown runtime", "channel: files/list for an unknown runtime"]);
+    const fx = fixture({ projects: createFakeProjects() });
+    fx.handlers.handle({ command: "files/read", target: { kind: "files", projectId: "p1" }, payload: { path: "a.ts" } });
+    fx.handlers.handle({ command: "files/list", target: { kind: "files", projectId: "p1" }, payload: { path: "" } });
+    assert.deepEqual(fx.frames, []);
+    assert.deepEqual(fx.logs, ["channel: files/read for an unknown runtime", "channel: files/list for an unknown runtime"]);
   });
 
   it("a refused files/read returns the typed project failure for the boundary (4F)", async () => {
@@ -179,80 +180,31 @@ describe("8E1 filesCaptured handlers", () => {
   });
 
   it("logs tool/open-location for an unknown runtime", () => {
-    const frames: unknown[] = [];
-    const logs: string[] = [];
-    const handlers = createFilesCapturedHandlers({
-      deps: { projects: createFakeProjects() },
-      capturedStore: createCapturedBodyStore(),
-      tabId: "tab-1",
-      send: message => { frames.push(message); },
-      post: message => { frames.push(message); },
-      log: collectLog((line) => { logs.push(line); }),
-      runSafely: (_label, work) => { void work; },
-      refusals: {
-        projectPathField: () => ({}),
-        capturedRetry: () => {},
-        capturedRefusal: () => {},
-        capturedCopyOutcome: () => {},
-      },
-      displayedChildIdFor: () => undefined,
-    });
-    handlers.handle(OPEN);
-    assert.deepEqual(frames, []);
-    assert.deepEqual(logs, ["channel: tool/open-location for an unknown runtime"]);
+    const fx = fixture({ projects: createFakeProjects() });
+    fx.handlers.handle(OPEN);
+    assert.deepEqual(fx.frames, []);
+    assert.deepEqual(fx.logs, ["channel: tool/open-location for an unknown runtime"]);
   });
 
   it("logs tool/cancel-item for an unknown chat", async () => {
-    const logs: string[] = [];
-    const handlers = createFilesCapturedHandlers({
-      deps: { projects: createFakeProjects(createFakeProject("p1")) },
-      capturedStore: createCapturedBodyStore(),
-      tabId: "tab-1",
-      send: () => {},
-      post: () => {},
-      log: collectLog((line) => { logs.push(line); }),
-      runSafely: (_label, work) => { void work; },
-      refusals: {
-        projectPathField: () => ({}),
-        capturedRetry: () => {},
-        capturedRefusal: () => {},
-        capturedCopyOutcome: () => {},
-      },
-      displayedChildIdFor: () => undefined,
-    });
-    handlers.handle({
+    const fx = fixture({ roots: [] });
+    fx.handlers.handle({
       command: "tool/cancel-item",
       target: { kind: "chat", projectId: "p1", chatId: "absent" },
       intent: { command: "tool/cancel-item", chatId: "absent", toolRowId: "row-1" },
     });
-    await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(logs, ["channel: tool/cancel-item for an unknown chat"]);
+    await fx.flush();
+    assert.deepEqual(fx.logs, ["channel: tool/cancel-item for an unknown chat"]);
   });
 
   it("re-reads the advertised row for tool/cancel-item", async () => {
-    const project = createFakeProject("p1", [{ chatId: "chat-1", items: [toolItem()] }]);
-    const handlers = createFilesCapturedHandlers({
-      deps: { projects: createFakeProjects(project) },
-      capturedStore: createCapturedBodyStore(),
-      tabId: "tab-1",
-      send: () => {},
-      post: () => {},
-      log: noopLog,
-      runSafely: (_label, work) => { void work; },
-      refusals: {
-        projectPathField: () => ({}),
-        capturedRetry: () => {},
-        capturedRefusal: () => {},
-        capturedCopyOutcome: () => {},
-      },
-      displayedChildIdFor: () => undefined,
-    });
-    handlers.handle({
+    const fx = fixture();
+    fx.handlers.handle({
       command: "tool/cancel-item",
       target: { kind: "chat", projectId: "p1", chatId: "chat-1" },
       intent: { command: "tool/cancel-item", chatId: "chat-1", toolRowId: "row-1" },
     });
-    await new Promise(resolve => setImmediate(resolve));
-    assert.deepEqual(project.effects.cancels, ["row-1"]);
+    await fx.flush();
+    assert.deepEqual(fx.project.effects.cancels, ["row-1"]);
   });
 });

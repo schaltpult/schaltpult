@@ -1,0 +1,138 @@
+  /* Extra dense (Settings, Appearance): Dense without any box. One flat surface, no fills, no
+     bubbles, no meters beside a number. Icons stay. Selection, warnings, focus, inputs and
+     anything that floats keep a line. */
+  :root:has(#app[data-density="extra-dense"]) {
+    --acp-1: 1px; --acp-2: 3px; --acp-3: 6px; --acp-4: 8px; --acp-5: 8px; --acp-6: 10px; --acp-8: 12px;
+    --ui-space-xxs: 0px; --ui-space-xs: 1px; --ui-space-sm: 2px; --ui-space-md: 3px;
+    --ui-space-lg: 6px; --ui-space-xl: 6px; --ui-space-2xl: 8px; --ui-space-3xl: 10px;
+    --acp-leading: 1.3; --ui-leading-relaxed: 1.3; --ui-leading-prose: 1.35;
+    --vscode-font-size: 13px; --vscode-ui-font-size1: 13px; --vscode-ui-font-size2: 11px; --ui-text-note: 11px;
+    --acp-text-sm: 11px; --acp-text-md: 13px; --acp-text-lg: 13px; --acp-text-xl: 14px;
+    --acp-bg: var(--acp-surface); --acp-surface-2: var(--acp-surface); --acp-surface-3: var(--acp-surface);
+    --acp-thought-bg: var(--acp-surface);
+    --acp-ok-soft: var(--acp-surface); --acp-warn-soft: var(--acp-surface); --acp-bad-soft: var(--acp-surface); --acp-info-soft: var(--acp-surface);
+    --acp-border: transparent;
+    /* The lines between regions. */
+    --vscode-panel-border: color-mix(in srgb, var(--acp-border-strong) 45%, var(--acp-surface));
+  }
+
+  /* What floats has no shadow and no other surface, so it keeps its frame. */
+  :root:has(#app[data-density="extra-dense"]) :is(
+    .view-menu, .background-list, .header-more-menu, #chat-view-menu, .chat-head-menu, .strip-more-menu, .row-menu-popup,
+    .palette, .find-bar, .quote-button, .mbar-list, .reset-dialog, [data-role="slash-popup"], [data-role="file-popup"], .jump-to-latest
+  ) { border: 1px solid var(--acp-border-strong); }
+  /* Fields: a line to write on. */
+  :root:has(#app[data-density="extra-dense"]) :is(input:not([type="checkbox"], [type="radio"]), select, textarea):not(.composer textarea) {
+    border-color: transparent; border-block-end-color: var(--acp-border-strong); background: transparent;
+  }
+  :root:has(#app[data-density="extra-dense"]) .composer { border-block-start-color: var(--acp-border-strong); }
+
+  /* The prompt reads as a line, not as a bubble. */
+  :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] > .row.user {
+    width: auto; max-width: none; margin-inline: 0; padding-inline: 0; background: none; font-weight: 600;
+  }
+  :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] > .row.user::before { content: "> " / ""; color: var(--acp-accent-text); float: inline-start; margin-inline-end: 6px; }
+  /* Beside the prompt's end: nothing is left of a full-width row. */
+  :root:has(#app[data-density="extra-dense"]) .row.user > .row-actions { inset-inline-end: 0; }
+  :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] :is(.row.tool, .row.tool-run, .row.thought, .row.plan) { padding-inline: 0; }
+
+  /* Messages follow each other without a gap; only a prompt starts with one. The rows' own
+     height stays, it is their click target. */
+  :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] > * { margin-block: 0; }
+  :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] > .row:is(.tool, .tool-run, .thought, .plan) { border-block-width: 0; padding-block: 0; }
+  :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] > .row.user { margin-block: 6px 0; padding-block: 0; }
+  :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] > .row.user:first-child { margin-block-start: 0; }
+  :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] :is(.permission-card, .elicitation-card) { margin-block: 2px; }
+  :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] :is(.md, .tool-body) :is(p, ul, ol, pre, blockquote, table, .code-block) { margin-block: 2px; }
+  :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] .code-block pre { margin-block: 0; padding-block: 0 2px; }
+  :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] .tool-body { margin-block: 0; padding-block: 0; }
+  /* The output's own line breaks stay; the empty line after it goes. */
+  :root:has(#app[data-density="extra-dense"]) .tool-body .content:has(> p:only-child) { white-space: normal; }
+  :root:has(#app[data-density="extra-dense"]) .tool-body .content > p:only-child { white-space: pre-wrap; }
+  :root:has(#app[data-density="extra-dense"]) .row.tool-run .tool-run-summary { padding-inline: 0; }
+
+  /* Buttons are words in brackets; the main one is bold. */
+  :root:has(#app[data-density="extra-dense"]) :is(.acp-btn:not([data-role="composer-btn"]), .copy-btn, .code-copy, .diff-view-mode, .opts button, .elicitation-card button:not([role]), .settings-reset button, .reset-dialog button, [data-role="launcher-actions"] button, .overview-next-input, .overview-mark-read, .pending-request-open, .configuration-row button, #project-form-toggle, #configuration-form button) {
+    border-color: transparent; background: none; box-shadow: none; gap: 0; padding-inline: 2px; min-width: 24px;
+  }
+  :root:has(#app[data-density="extra-dense"]) :is(.acp-btn:not([data-role="composer-btn"]), .copy-btn, .code-copy, .diff-view-mode, .opts button, .elicitation-card button:not([role]), .settings-reset button, .reset-dialog button, [data-role="launcher-actions"] button, .overview-next-input, .overview-mark-read, .pending-request-open, .configuration-row button, #project-form-toggle, #configuration-form button)::before { content: "[" / ""; }
+  :root:has(#app[data-density="extra-dense"]) :is(.acp-btn:not([data-role="composer-btn"]), .copy-btn, .code-copy, .diff-view-mode, .opts button, .elicitation-card button:not([role]), .settings-reset button, .reset-dialog button, [data-role="launcher-actions"] button, .overview-next-input, .overview-mark-read, .pending-request-open, .configuration-row button, #project-form-toggle, #configuration-form button)::after { content: "]" / ""; }
+  :root:has(#app[data-density="extra-dense"]) :is(.acp-btn:not([data-role="composer-btn"]), .copy-btn, .code-copy, .diff-view-mode, .opts button, .elicitation-card button:not([role]), .settings-reset button, .reset-dialog button, [data-role="launcher-actions"] button, .overview-next-input, .overview-mark-read, .pending-request-open, .configuration-row button, #project-form-toggle, #configuration-form button):hover { text-decoration: underline; }
+  :root:has(#app[data-density="extra-dense"]) :is(.acp-btn[data-variant="primary"], .opt-allow, #launcher-start, #select-project):not([data-role="composer-btn"]) { color: var(--acp-accent-text); font-weight: 600; }
+  :root:has(#app[data-density="extra-dense"]) .composer [data-role="composer-btn"] { background: none; border-color: transparent; color: var(--acp-accent-text); font-weight: 600; }
+
+  /* Pictures that say nothing, and meters beside their numbers. */
+  :root:has(#app[data-density="extra-dense"]) :is(.acp-empty-icon, .chat-sidebar-meter, .ctx-meter, .plan-progress) { display: none; }
+  :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] > .row.thought { border-color: transparent; }
+  :root:has(#app[data-density="extra-dense"]) .acp-kbd { padding: 0; border: 0; }
+
+  @media (min-width: 601px) {
+    :root:has(#app[data-density="extra-dense"]) {
+      --shell-header-height: 28px; --acp-bar: 26px; --acp-choice: 28px;
+      --ui-control-height-md: 24px; --ui-control-height-lg: 24px;
+    }
+    :root:has(#app[data-density="extra-dense"]) .acp-icon-btn, :root:has(#app[data-density="extra-dense"]) :is(#shell-header, #chat-region-head) button { min-height: 24px; min-width: 24px; }
+  }
+
+  /* With a mouse every line is as high as its text, controls included. This is below the 24px
+     that Dense keeps; touch screens do not get it. */
+  @media (min-width: 601px) and (hover: hover) and (pointer: fine) {
+    :root:has(#app[data-density="extra-dense"]) {
+      --shell-header-height: 24px; --acp-bar: 22px; --acp-choice: 20px;
+      --ui-control-height: 18px; --ui-control-height-sm: 18px; --ui-control-height-md: 18px; --ui-control-height-lg: 18px; --ui-row-height: 18px;
+      --vscode-font-size: 12px; --vscode-ui-font-size1: 12px; --acp-text-md: 12px; --acp-text-lg: 12px; --acp-text-xl: 13px;
+      --acp-3: 4px; --acp-4: 6px; --acp-5: 6px; --acp-6: 8px; --acp-8: 8px;
+      --ui-space-sm: 1px; --ui-space-md: 2px; --ui-space-lg: 4px; --ui-space-xl: 4px; --ui-space-2xl: 6px; --ui-space-3xl: 6px;
+      --acp-leading: 1.25; --acp-leading-tight: 1.15;
+      --ui-leading-tight: 1.15; --ui-leading-normal: 1.25; --ui-leading-relaxed: 1.25; --ui-leading-prose: 1.3;
+      --composer-auto-min: 20px;
+    }
+    /* The text size, and the heights, that the rules write as numbers. */
+    :root:has(#app[data-density="extra-dense"]) :is(body, #app) { font-size: 12px; line-height: 1.25; }
+    :root:has(#app[data-density="extra-dense"]) #app { --shell-bar-height: 20px; }
+    :root:has(#app[data-density="extra-dense"]) #shell-drawer { --shell-bar-height: 20px; font-size: 12px; }
+    :root:has(#app[data-density="extra-dense"]) .mbar button { min-height: 18px; }
+    :root:has(#app[data-density="extra-dense"]) :is(#app, #shell-drawer, .palette, .reset-dialog) :is(button, summary, select, input:not([type="checkbox"], [type="radio"]), [role="treeitem"], [role="option"], .toggle, .code-head):not(.settings-info) { min-height: 18px; }
+    :root:has(#app[data-density="extra-dense"]) :is(.acp-icon-btn, .stalled-dismiss, .card-alert-dismiss, .composer-attach, .composer-later):not(.settings-info) { height: 18px; min-width: 20px; }
+    :root:has(#app[data-density="extra-dense"]) :is(#shell-header, #chat-region-head) button { min-height: 18px; min-width: 20px; }
+    :root:has(#app[data-density="extra-dense"]) :is(.reset-dialog button, .settings-reset button, .elicitation-card :is(input:not([type="checkbox"], [type="radio"]), select, textarea)) { min-height: 18px; }
+    :root:has(#app[data-density="extra-dense"]) .agents-row.agents-session, :root:has(#app[data-density="extra-dense"]) .agents-row.agents-hint { height: 18px; }
+    :root:has(#app[data-density="extra-dense"]) .acp-chip { min-height: 16px; border-block-width: 0; }
+    :root:has(#app[data-density="extra-dense"]) #files-content { font-size: 12px; line-height: 16px; }
+    :root:has(#app[data-density="extra-dense"]) .files-gutter { line-height: 16px; }
+    :root:has(#app[data-density="extra-dense"]) .plan-entry { align-items: center; margin-block: 0; }
+    :root:has(#app[data-density="extra-dense"]) .plan-status { height: 15px; }
+    :root:has(#app[data-density="extra-dense"]) .plan-status .acp-icon { width: 14px; height: 14px; }
+    :root:has(#app[data-density="extra-dense"]) .disclosure-head { align-items: center; }
+    :root:has(#app[data-density="extra-dense"]) .compaction-line { min-height: 18px; }
+
+    /* A chat in the list: its name, then agent, state and time on one line. They wrap when the
+       list is narrow. */
+    :root:has(#app[data-density="extra-dense"]) #running-region .card-main { display: flex; flex-flow: row wrap; align-items: center; gap: 0 6px; }
+    :root:has(#app[data-density="extra-dense"]) #running-region .card-main > * { flex: 1 1 100%; }
+    :root:has(#app[data-density="extra-dense"]) #running-region { --card-chevron: 20px; --card-menu: 24px; }
+    :root:has(#app[data-density="extra-dense"]) #running-region :is(.card-menu, .card-disclosure) { min-height: 18px; }
+    :root:has(#app[data-density="extra-dense"]) #running-region .card-main > .card-agent { flex: 0 1 auto; }
+    /* With a request on the state's line, the agent stands beside the name. */
+    :root:has(#app[data-density="extra-dense"]) #running-region .card:has(.card-state[data-primary="needs-input"]) .card-main > .card-title { flex: 0 1 auto; max-width: calc(100% - var(--card-tail)); margin-inline-end: 0; }
+    :root:has(#app[data-density="extra-dense"]) #running-region .card:has(.card-state[data-primary="needs-input"]) .card-main > .card-agent { flex: 1 1 0; min-width: 5em; margin-inline-end: var(--card-tail); }
+    :root:has(#app[data-density="extra-dense"]) #running-region .card:has(.card-state[data-primary="needs-input"]) .card-main > :is(.card-title, .card-agent) { order: -2; }
+    :root:has(#app[data-density="extra-dense"]) #running-region .card:has(.card-state[data-primary="needs-input"]) .card-main::before { content: ""; order: -1; flex: 1 0 100%; }
+    :root:has(#app[data-density="extra-dense"]) #running-region .card:has(.card-state[data-primary="needs-input"]) .card-main > .card-detail { flex: 1 1 0; }
+    :root:has(#app[data-density="extra-dense"]) #running-region .card-main > .card-status { flex: 1 1 auto; }
+
+    /* The empty message box is one line; it grows with the text. */
+    :root:has(#app[data-density="extra-dense"]) .composer textarea { padding-block: 2px; }
+    :root:has(#app[data-density="extra-dense"]) .composer { gap: 0; margin-block-end: 2px; }
+    :root:has(#app[data-density="extra-dense"]) .composer:focus-within { outline-width: 1px; outline-offset: -1px; }
+    :root:has(#app[data-density="extra-dense"]) .composer-key-hint { display: none; }
+
+    :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] > .row.user { margin-block-start: 3px; }
+    :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] > .turn-receipt, :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] > .turn-receipt + .row { margin-block: 0; }
+    :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] :is(.permission-card, .elicitation-card) { margin-block: 1px; }
+    :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] :is(.md, .tool-body) :is(p, ul, ol, pre, blockquote, table, .code-block) { margin-block: 1px; }
+    :root:has(#app[data-density="extra-dense"]) [data-role="timeline"] .tool-body * { margin-block: 0; }
+    :root:has(#app[data-density="extra-dense"]) .elicitation-card fieldset { margin: 0; padding: 0; border: 0; }
+    :root:has(#app[data-density="extra-dense"]) .elicitation-card .field-row { margin-block: 0; }
+    :root:has(#app[data-density="extra-dense"]) .elicitation-card input:is([type="checkbox"], [type="radio"]) { margin-block: 0; vertical-align: middle; }
+  }

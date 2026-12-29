@@ -28,7 +28,7 @@ export type DismissalSet = DismissalStore & {
   records(): DismissalRecord[];
 };
 
-export type DismissalSetOptions = {
+type DismissalSetOptions = {
   now?: () => number;
   /** Stored records to start from; invalid and expired ones are dropped. */
   records?: unknown;

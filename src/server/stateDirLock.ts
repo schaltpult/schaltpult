@@ -11,7 +11,7 @@ import { errorMessage } from "../util/errorMessage.js";
 import { fieldsOf } from "../util/guards.js";
 import { readLocalServer } from "../util/localServer.js";
 import type { Log } from "../util/log.js";
-import { normalizeStateDir, type StateDirInput } from "./agentDefinitionStoreSupport.js";
+import { normalizeStateDir, type StateDirInput } from "../storage/atomicDocumentFile.js";
 
 export const STATE_DIR_LOCK_FILE = "server.lock";
 /** An empty file belongs to an owner that is about to write into it. */

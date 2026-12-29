@@ -7,6 +7,7 @@ import { Aside } from '@astrojs/starlight/components';
 import HostBadge from '../../../components/HostBadge.astro';
 import Gallery from '../../../components/Gallery.astro';
 import Kbd from '../../../components/Kbd.astro';
+import ThisChatList from '../../../components/docs/ThisChatList.astro';
 
 <HostBadge host="tui" />
 
@@ -72,11 +73,7 @@ The first line names the project, its git branch and its directory. Below it, th
 
 A pane at the right shows what the open chat is doing. Sections without content are left out.
 
-- **Context**: how full the context window is and what the chat has cost, with a warning from 80 % on.
-- **Plan usage**: how much of each usage limit of your account is used and when it resets, for agents that report it.
-- **Queued**: messages that wait to be sent, with their buttons. They are then not shown above the message box too.
-- **Plan**: the agent's latest plan and how many steps are done. Click it to go to the plan in the conversation.
-- **Running**: subagents and background work. Click one to open the subagent or go to the tool, and **Stop** to end it where the agent offers that.
+<ThisChatList />
 
 From 140 columns on, the pane comes by itself while there is a plan or something runs. <Kbd>F10</Kbd>, <Kbd>Alt+I</Kbd> or **Sidebar** in the menu hides it, or shows it at any time; in a narrower terminal it opens as a window. Drag its border to resize it. With the keyboard, go to it with <Kbd>Tab</Kbd>, choose with <Kbd>Up</Kbd> and <Kbd>Down</Kbd>, and press <Kbd>Enter</Kbd> to go there or <Kbd>s</Kbd> to stop.
 
@@ -123,13 +120,19 @@ You work in one project at a time, but the chat list covers every project with a
 
 In zellij, <Kbd>Alt+I</Kbd>, <Kbd>Alt+J</Kbd>, <Kbd>Alt+K</Kbd> and <Kbd>Alt+O</Kbd> belong to zellij unless it is in locked mode (<Kbd>Ctrl+G</Kbd>). Use <Kbd>F10</Kbd> and <Kbd>F12</Kbd>, or the menu.
 
+### Dense
+
+Choose **This terminal client**, then **Dense** in the menu to fit more on the screen. Only your own messages keep an empty line above them, `>` stands before them, and the lists have no empty lines. It is off until you choose it, and it counts at once.
+
+<Gallery surface="tui" ids={['14-dense']} />
+
 ### Themes
 
 Choose **This terminal client**, then **Theme…** in the menu to use one of the web app's themes: Catppuccin Mocha, Macchiato, Frappé or Latte, Tokyo Night or Tokyo Night Day. It changes the text and the background at once, and your terminal gets its own colours back when you quit or open your editor. If your terminal cannot change its background, the client says so and keeps the terminal's colours.
 
 ### Your own keys and colours
 
-Choose **This terminal client**, then **Edit your keys and colours…** in the menu. The file is `~/.local/state/schaltpult/tui-settings.json` and counts from the next start:
+Choose **This terminal client**, then **Edit your keys and colours…** in the menu. The file is `tui-settings.json` in the [state root](/reference/configuration/#state-directory) (default `~/.local/state/schaltpult/tui-settings.json`) and counts from the next start:
 
 ```json
 {
@@ -142,7 +145,7 @@ The actions are `help`, `chats`, `find`, `agents`, `newChat`, `menu`, `rowMenu`,
 
 ## Mouse
 
-Click a chat, a menu entry, an answer, a tool call, a link or a key name in the last line. The wheel scrolls. Drag to select text; it is copied on release if your terminal allows it. Most terminals keep their own selection on <Kbd>Shift</Kbd> and drag.
+Click a chat, a menu entry, an answer, a tool call or a key name in the last line; a link opens with <Kbd>Shift</Kbd> or <Kbd>Ctrl</Kbd> and a click. The wheel scrolls. Drag to select text; it is copied on release if your terminal allows it. Most terminals keep their own selection on <Kbd>Shift</Kbd> and drag.
 
 Right-click a row for a menu at the pointer:
 
@@ -169,7 +172,11 @@ Right-click a row for a menu at the pointer:
 
 Permission requests, forms, links and problems appear above the message box. They never take the keyboard from what you are typing: press <Kbd>Tab</Kbd> to answer. For a moment after a question appears it ignores <Kbd>Enter</Kbd> and clicks, so that a key meant for something else does not approve a command.
 
-A form with several questions shows one at a time, with all of them named on top: `*` marks a required one, `✓` an answered one and `!` one to correct. <Kbd>Left</Kbd> and <Kbd>Right</Kbd> or **Next question** go to another one. **Send** and **Decline** count for all of them.
+The panel has a frame with its keys in the lower edge, or a bar at the left in a narrow terminal.
+
+Answer a question with choices by its number or with <Kbd>Enter</Kbd>. Where several choices are allowed, a number or <Kbd>Space</Kbd> ticks one and <Kbd>Enter</Kbd> sends. <Kbd>D</Kbd> declines and <Kbd>C</Kbd> cancels, except while you type an answer of your own.
+
+A form with several questions shows one at a time, with all of them named on top: `*` marks a required one, `✓` an answered one and `!` one to correct. <Kbd>Left</Kbd> and <Kbd>Right</Kbd> or **Next question** go to another one. After the last answer all of them are listed, and **Confirm** sends them. Declining and cancelling count for all of them.
 
 A long request is never cut silently; the panel says how many lines are hidden. Control characters in a command or address are written out, such as `\u001b`.
 
@@ -179,7 +186,7 @@ Open **Attach files** in the menu and enter a path, relative to the project, abs
 
 ## Unsent text
 
-Drafts are kept per chat. The draft of a chat that you stop, and all drafts when you quit, are saved in `~/.local/state/schaltpult/tui-unsent.json`, readable only by you. **Unsent texts** in the menu puts one back into the message box.
+Drafts are kept per chat. The draft of a chat that you stop, and all drafts when you quit, are saved in `tui-unsent.json` in the [state root](/reference/configuration/#state-directory) (default `~/.local/state/schaltpult/tui-unsent.json`), readable only by you. **Unsent texts** in the menu puts one back into the message box.
 
 ## Subagents
 
@@ -213,7 +220,7 @@ While the terminal is in the background, a bell and a desktop notification tell 
 
 ## Problems
 
-The log is `~/.local/state/schaltpult/tui.log`; an error message names the file. More help is in [Troubleshooting](/guides/troubleshooting/).
+The log is `tui.log` in the [state root](/reference/configuration/#state-directory) (default `~/.local/state/schaltpult/tui.log`); an error message names the file. More help is in [Troubleshooting](/guides/troubleshooting/).
 
 ## Limitations
 

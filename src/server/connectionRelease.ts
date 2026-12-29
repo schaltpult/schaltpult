@@ -4,7 +4,7 @@
 
 import type { AgentsSession } from "./agentsSession.js";
 
-export type ConnectionStateRelease = {
+type ConnectionStateRelease = {
   agentsSession: Pick<AgentsSession, "dispose">;
   loadOverlays: Map<string, string>;
   seenOpenInFlight: Set<string>;

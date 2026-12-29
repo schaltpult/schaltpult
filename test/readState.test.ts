@@ -123,3 +123,33 @@ describe("48-03 read state — membership pruning and the per-root unseen cap", 
     assert.equal(states.unread("c"), false);
   });
 });
+
+describe("a chat marked as unread", () => {
+  it("stays unread through acknowledgements until it is opened", () => {
+    const states = createReadStates();
+    states.noteAppend("c", 1, "i1");
+    states.ack("c", 1);
+    states.markUnread("c");
+    assert.equal(states.unread("c"), true);
+    states.ack("c", 1);
+    states.noteAppend("c", 2, "i2");
+    states.ack("c", 2);
+    assert.equal(states.unread("c"), true);
+    states.opened("c");
+    assert.equal(states.unread("c"), false);
+  });
+
+  it("is read with all the others, and unread again with the next item", () => {
+    const states = createReadStates({ maxUnseenPerChat: 1 });
+    states.noteAppend("seen", 1, "i1");
+    states.noteAppend("seen", 2, "i2"); // beyond the cap
+    states.markUnread("marked");
+    states.ack("ahead", 9);
+    assert.deepEqual(states.readAll(), ["seen"]);
+    for (const chatId of ["seen", "marked", "ahead"]) assert.equal(states.unread(chatId), false);
+    assert.equal(states.ackedRevision("ahead"), 9);
+    assert.deepEqual(states.noteAppend("seen", 3, "i3"), { changed: true, firstUnseen: { itemId: "i3", revision: 3 } });
+    assert.deepEqual(states.readAll(), ["seen"]);
+    assert.deepEqual(states.readAll(), []);
+  });
+});

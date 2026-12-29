@@ -2,44 +2,42 @@
 // checkboxes plus free-text ids, saves them with the existing validation and
 // summary count, and the open chat's options UI updates without reconnecting.
 
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startServerWith, test } from "./support/serverHarness";
+import { startServerWith, test, tempDir } from "./support/serverHarness";
 import { openChat } from "./support/openChat";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
 import { clickHeaderMenu } from "./support/headerMenu";
+import { composer } from "./support/composer";
 
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 const row = (page: Page, name: string) =>
   page.locator(`#configuration-agent-definitions li.configuration-row[data-agent-definition="${name}"]`);
 
 test("the editor shows advertised options, saves hidden ids with free text, and updates the live chat", async ({ page }) => {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-hidden-config-"));
+  const configDir = await tempDir("acp-hidden-config-");
   const configPath = join(configDir, "agents.json");
   const markerPath = join(configDir, "smoke-marker.log");
   await writeFile(configPath, JSON.stringify({
     smoke: {
       command: process.execPath,
       args: [SMOKE_AGENT],
-      displayName: "Smoke Agent",
+      displayName: SMOKE_AGENT_NAME,
       env: { SMOKE_MARKER: markerPath, SMOKE_OPTIONS: "1" },
     },
   }), "utf8");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-hidden-project-")));
+  const project = await realpath(await tempDir("acp-hidden-project-"));
   const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(server.url);
     await openChat(page, server.url, project, "smoke");
     await composer(page).fill("establish session");
     await composer(page).press("Enter");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 20_000 });
-    await expect(page.locator("#app .status-controls .model-picker[data-config-id='model']")).toHaveCount(1, { timeout: 20_000 });
-    await expect(page.locator("#app .status-controls .model-picker[data-config-id='thought']")).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.locator("#app [data-role='status-controls'] .model-picker[data-config-id='model']")).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.locator("#app [data-role='status-controls'] .model-picker[data-config-id='thought']")).toHaveCount(1);
 
     await clickHeaderMenu(page, "Agent management");
     await expect(page.locator("#configuration-panel")).toBeVisible();
@@ -78,15 +76,14 @@ test("the editor shows advertised options, saves hidden ids with free text, and 
 
     // The live chat updates in place: the hidden option disappears without a reconnect.
     await page.locator("#shell-drawer-close").click();
-    await expect(page.locator("#app .status-controls .model-picker[data-config-id='model']")).toHaveCount(1);
-    await expect(page.locator("#app .status-controls .model-picker[data-config-id='thought']")).toHaveCount(0);
+    await expect(page.locator("#app [data-role='status-controls'] .model-picker[data-config-id='model']")).toHaveCount(1);
+    await expect(page.locator("#app [data-role='status-controls'] .model-picker[data-config-id='thought']")).toHaveCount(0);
     await expect(page.locator("#stop-chat")).toBeVisible();
     await expect(async () => {
       const lines = (await readFile(markerPath, "utf8")).split("\n").filter(line => line.length > 0);
       expect(lines.filter(line => line === "session-new")).toHaveLength(1);
       expect(lines.filter(line => line === "initialize")).toHaveLength(1);
     }).toPass({ timeout: 10_000 });
-    expect(errors).toEqual([]);
   } finally {
     await server.dispose().catch(() => {});
     await rm(configDir, { recursive: true, force: true }).catch(() => {});

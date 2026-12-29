@@ -5,15 +5,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { Element as FakeElement, textOf } from "./support/fakeDom.js";
-import { renderer } from "./support/fakeDom.js";
+import { Element as FakeElement, minimalContext, renderer, textOf, withDocument } from "./support/fakeDom.js";
 import { barEntries, barLine, barMarkers } from "./support/messageBarDom.js";
-import { buildStatusBar, buildPanelLite, type StatusBarState } from "../src/webview/statusBar.js";
+import { buildStatusBar, type StatusBarState } from "../src/webview/statusBar.js";
+import { buildOptionsPanel as buildPanelLite } from "../src/presentation/sessionOptions.js";
+import type { SessionOptionsView } from "../src/domain/acpProjection.js";
 import { childCostLine } from "../src/presentation/backgroundText.js";
 import { createMessageCenter } from "../src/messages/messageCenter.js";
 import { clearFavoriteFailure, favoriteFailure, optionFailure, raiseFieldFailure } from "../src/messages/optionFailures.js";
 
-const VIEW_OPTIONS: import("../src/webview/statusBar.js").SessionOptionsLite = {
+const VIEW_OPTIONS: SessionOptionsView = {
   source: "configOptions" as const,
   options: [
     { id: "mode", name: "Mode", category: "mode", currentValue: "a",
@@ -25,7 +26,7 @@ const VIEW_OPTIONS: import("../src/webview/statusBar.js").SessionOptionsLite = {
 
 // Model followed by another picker: UI-SPEC §10.3 places the favorite carrier
 // directly after the Model control, not at the tail of the cluster.
-const VIEW_WITH_THOUGHT: import("../src/webview/statusBar.js").SessionOptionsLite = {
+const VIEW_WITH_THOUGHT: SessionOptionsView = {
   source: "configOptions" as const,
   options: [
     ...VIEW_OPTIONS.options,
@@ -35,20 +36,9 @@ const VIEW_WITH_THOUGHT: import("../src/webview/statusBar.js").SessionOptionsLit
 };
 
 // The pure builder uses the ambient `document` — the shared fake DOM's Element
-// is the renderer surface; scoped install/restore keeps the process clean.
-const g = globalThis as { document?: unknown };
+// and document surface; scoped install/restore keeps the process clean.
 function withDoc<T>(fn: () => T): T {
-  const saved = g.document;
-  // R2-4: the refreshed bar's icon opener needs the SVG factory too.
-  g.document = {
-    createElement: (tag: string) => new FakeElement(tag),
-    createElementNS: (_ns: string, tag: string) => new FakeElement(tag),
-  };
-  try {
-    return fn();
-  } finally {
-    g.document = saved;
-  }
+  return withDocument(minimalContext().document, fn);
 }
 
 function build(state: Partial<StatusBarState>, calls: { select: [string, string][]; open: number } =
@@ -261,6 +251,8 @@ describe("status bar (module-level)", () => {
       assert.equal(meterOf(nothing).style.display, "none");
       assert.equal(childCostLine({}), "Cost: unknown");
       assert.equal(childCostLine({ cost: { amount: 0.2, currency: "USD" } }), "Cost: $0.2");
+      assert.equal(childCostLine({ cost: { amount: 3.0297972999999994, currency: "USD" } }), "Cost: $3.03", "rounded to three decimals");
+      assert.equal(childCostLine({ cost: { amount: 1.23456, currency: "CHF" } }), "Cost: CHF 1.235");
     });
 
     it("`Context unavailable` before the first report", () => {
@@ -326,7 +318,7 @@ describe("status bar (module-level)", () => {
 describe("status bar (renderer-level)", () => {
   const primeChat = (r: ReturnType<typeof renderer>, sessionOptions: unknown = VIEW_OPTIONS, usage: unknown = null): void =>
     r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "demo-agent",
-      sessionOptions, usage } as never);
+      sessionOptions, usage });
 
   const controlOf = (r: ReturnType<typeof renderer>, configId: string): FakeElement => {
     const bar = r.root.find((e) => e.dataset.role === "status-bar")!;
@@ -359,7 +351,7 @@ describe("status bar (renderer-level)", () => {
     const host = hostFor(r);
     chooseOption(r, "mode", "Build");
     raiseFieldFailure(host, optionFailure("c", "mode", "Mode", "rejected by agent"));
-    r.receive({ t: "option-error", chatId: "c", optionName: "Mode", reason: "rejected by agent" } as never);
+    r.receive({ t: "option-error", chatId: "c", optionName: "Mode", reason: "rejected by agent" });
     assert.equal(inputOf(r, "mode").value, "Ask", "reverted to the host-authoritative value");
     const bar = r.root.find((e) => e.dataset.role === "status-bar")!;
     assert.equal(bar.querySelector(".opt-error"), undefined, "the error text left the status bar");
@@ -379,7 +371,7 @@ describe("status bar (renderer-level)", () => {
     input.focus();
     assert.equal(r.document.activeElement, input);
     r.receive({ t: "session-meta", chatId: "c", bannerTitle: "demo-agent",
-      usage: { used: 170000, size: 200000, cost: { amount: 0.4, currency: "USD" } } } as never);
+      usage: { used: 170000, size: 200000, cost: { amount: 0.4, currency: "USD" } } });
     // Same bar element, same picker input — no replaceWith rebuild mid-turn.
     assert.equal(r.root.find((e) => e.dataset.role === "status-bar"), bar, "bar element survives in place");
     assert.equal(r.document.activeElement, input, "focus stays on the picker input");
@@ -405,7 +397,7 @@ describe("status bar (renderer-level)", () => {
           { id: "model", name: "Model", category: "model", currentValue: "x",
             values: [{ value: "x", label: "Small v2" }, { value: "y", label: "Large" }] },
         ],
-      } } as never);
+      } });
     assert.equal(r.root.find((e) => e.dataset.role === "status-bar"), bar, "bar never replaced");
     assert.equal(controlOf(r, "model"), control, "same control node");
     assert.equal(input.value, "sma", "typed query survives");
@@ -419,12 +411,12 @@ describe("status bar (renderer-level)", () => {
     const input = controlOf(r, "model").querySelector(".model-picker-input")!;
     input.focus();
     r.receive({ t: "session-meta", chatId: "c", bannerTitle: "demo-agent", usage: null,
-      sessionOptions: { source: "configOptions", options: [VIEW_OPTIONS.options[0]!] } } as never);
+      sessionOptions: { source: "configOptions", options: [VIEW_OPTIONS.options[0]!] } });
     assert.equal(r.document.activeElement, inputOf(r, "mode"), "next control's input");
     const mode = inputOf(r, "mode");
     mode.focus();
     r.receive({ t: "session-meta", chatId: "c", bannerTitle: "demo-agent", usage: null,
-      sessionOptions: { source: "none" } } as never);
+      sessionOptions: { source: "none" } });
     assert.equal(r.document.activeElement?.dataset.role, "options-opener", "opener fallback");
   });
 
@@ -445,7 +437,7 @@ describe("status bar (renderer-level)", () => {
           { id: "model", name: "Model", category: "thought_level", currentValue: "x",
             values: [{ value: "x", label: "Small" }, { value: "y", label: "Large" }] },
         ],
-      } } as never);
+      } });
     assert.equal(controlOf(r, "model"), control, "same picker node");
     assert.equal(controlOf(r, "model").querySelector(".model-picker-input"), input, "same input node");
     assert.equal(input.getAttribute("aria-label"), "Model", "accessible name preserved");
@@ -460,7 +452,7 @@ describe("status bar (renderer-level)", () => {
           { id: "model", name: "Model", category: "model", currentValue: "x",
             values: [{ value: "x", label: "Small" }, { value: "y", label: "Large" }] },
         ],
-      } } as never);
+      } });
     assert.ok(controlOf(r, "model").querySelector(".model-picker-star"), "stars return");
     assert.equal(input.value, "Small", "seeded with the committed label");
   });
@@ -521,7 +513,7 @@ describe("50-04: status-bar favorite failure carrier", () => {
 describe("4B: favorite failure message in the status bar (renderer)", () => {
   const prime = (r: ReturnType<typeof renderer>, options: typeof VIEW_OPTIONS = VIEW_OPTIONS): void =>
     r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "demo-agent",
-      sessionOptions: options, usage: null } as never);
+      sessionOptions: options, usage: null });
   const barOf = (r: ReturnType<typeof renderer>): FakeElement =>
     r.root.find((e) => e.dataset.role === "status-bar")!;
   const markerOf = (r: ReturnType<typeof renderer>): FakeElement | undefined => barMarkers(r.root)[0];
@@ -564,7 +556,7 @@ describe("4B: favorite failure message in the status bar (renderer)", () => {
     assert.equal(model.querySelector(".model-picker-input"), input, "picker untouched by the patch");
 
     clearFavoriteFailure(host, "c"); // the host's echo settles the failure
-    r.receive({ t: "model-favorites", chatId: "c", favorites: { model: ["x"] } } as never);
+    r.receive({ t: "model-favorites", chatId: "c", favorites: { model: ["x"] } });
     assert.equal(markerOf(r), undefined, "the echo clears and removes the marker");
     assert.equal(barLine(r.root), undefined, "and the entry leaves the line");
     assert.equal(model.querySelector(".model-picker-input"), input, "same input after clearing");
@@ -579,13 +571,13 @@ describe("4B: favorite failure message in the status bar (renderer)", () => {
     const host = hostFor(r);
     raiseFieldFailure(host, favoriteFailure("c", "model", "disk full"));
     r.receive({ t: "session-meta", chatId: "c", bannerTitle: "demo-agent",
-      usage: { used: 42000, size: 200000 }, sessionOptions: VIEW_OPTIONS } as never);
+      usage: { used: 42000, size: 200000 }, sessionOptions: VIEW_OPTIONS });
     assert.equal(barLine(r.root)?.text, "Favorite not saved: disk full", "session-meta never clears it");
     assert.equal(barMarkers(r.root).length, 1, "the marker stays through session-meta");
-    r.receive({ t: "model-favorites", chatId: "other", favorites: { model: ["y"] } } as never);
+    r.receive({ t: "model-favorites", chatId: "other", favorites: { model: ["y"] } });
     assert.equal(barLine(r.root)?.text, "Favorite not saved: disk full", "a foreign chat's echo never clears it");
     clearFavoriteFailure(host, "c"); // the host clears on this chat's echo
-    r.receive({ t: "model-favorites", chatId: "c", favorites: { model: ["y"] } } as never);
+    r.receive({ t: "model-favorites", chatId: "c", favorites: { model: ["y"] } });
     assert.equal(barLine(r.root), undefined, "the same chat's echo clears it");
     assert.deepEqual(barEntries(r.root), [], "and the list is empty");
   });

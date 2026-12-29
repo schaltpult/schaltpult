@@ -4,7 +4,7 @@
 // only the agent definition is hostile (AGENTS.md: no shared-seam stubs).
 import assert from "node:assert/strict";
 import { describe, it } from "mocha";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -23,6 +23,10 @@ import { createProjectConsentStore, type ProjectConsentStore } from "../src/serv
 import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import { TEST_CLIENT_VERSION } from "./support/testInitialize.js";
 import { noopLog } from "../src/util/log.js";
+import { waitFor } from "./support/waitFor.js";
+import { observationWindow } from "./support/ticks.js";
+import { markerLinesSync, pidsOfFileSync } from "./support/serverWaits.js";
+import { alive } from "./support/pids.js";
 
 const AGENT = "discovery-fixture";
 const PROJECT = "project-discovery";
@@ -108,7 +112,7 @@ function makeFixture(mode: string, opts: { consent?: boolean } = {}): Fixture {
       await ops.shutdown().catch(() => {});
       // AGENTS.md leak guard: whatever the registry missed still dies here.
       for (let ordinal = 1; ordinal <= starts; ordinal++) {
-        for (const pid of pids(marker(ordinal))) {
+        for (const pid of pidsOfFileSync(marker(ordinal))) {
           try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
         }
       }
@@ -119,41 +123,8 @@ function makeFixture(mode: string, opts: { consent?: boolean } = {}): Fixture {
   };
 }
 
-function markerLines(path: string): string[] {
-  try {
-    return readFileSync(path, "utf8").split("\n").filter(line => line.length > 0);
-  } catch {
-    return [];
-  }
-}
-
-function pids(path: string): number[] {
-  return markerLines(path)
-    .filter(line => line.startsWith("pid:"))
-    .map(line => Number(line.slice(4)))
-    .filter(pid => Number.isInteger(pid) && pid > 0);
-}
-
-async function waitFor(predicate: () => boolean, timeoutMs = 4000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  assert.fail("timed out waiting for the expected state");
-}
-
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
-
 const sessionListMarkers = (f: Fixture, ordinal: number): string[] =>
-  markerLines(f.marker(ordinal)).filter(line => line.startsWith("session-list"));
+  markerLinesSync(f.marker(ordinal)).filter(line => line.startsWith("session-list"));
 
 describe("discovery operations pagination (57-04, HIST-02/03)", function () {
   this.timeout(120_000);
@@ -172,7 +143,7 @@ describe("discovery operations pagination (57-04, HIST-02/03)", function () {
       assert.equal(operation.operationId, result.operationId);
       assert.equal(operation.owners, 1);
       assert.equal(operation.retired, false);
-      assert.equal(pids(f.marker(1)).length, 1, "exactly one pid for the whole sweep");
+      assert.equal(pidsOfFileSync(f.marker(1)).length, 1, "exactly one pid for the whole sweep");
 
       const second = await f.ops.loadMore(result.operationId);
       assert.equal(second.status, "ok");
@@ -182,12 +153,12 @@ describe("discovery operations pagination (57-04, HIST-02/03)", function () {
       assert.equal((third as { nextCursor: string | null }).nextCursor, null);
 
       assert.equal(f.ops.operations().length, 0, "a terminal outcome retires the operation");
-      const [pid] = pids(f.marker(1));
+      const [pid] = pidsOfFileSync(f.marker(1));
       await waitFor(() => !alive(pid));
       assert.equal(f.completed.length, 1, "the reconcile hook ran exactly once");
       assert.equal(f.completed[0]!.rows.length, 6, "the accumulated union carried every row");
       assert.deepEqual(
-        markerLines(f.marker(1)).filter(line => line.startsWith("session-list")),
+        markerLinesSync(f.marker(1)).filter(line => line.startsWith("session-list")),
         ["session-list first", "session-list cursor-2", "session-list cursor-3"],
       );
 
@@ -209,7 +180,7 @@ describe("discovery operations pagination (57-04, HIST-02/03)", function () {
       assert.equal(outcome.status, "error");
       assert.equal((outcome as { authRequired: boolean }).authRequired, false);
       assert.equal(f.ops.operations().length, 0, "a non-auth page error retires the operation");
-      const [pid] = pids(f.marker(1));
+      const [pid] = pidsOfFileSync(f.marker(1));
       await waitFor(() => !alive(pid));
       assert.equal(f.completed.length, 0, "an errored sweep never reconciles");
       const last = f.states.at(-1)!;
@@ -239,15 +210,15 @@ describe("discovery operations pagination (57-04, HIST-02/03)", function () {
       assert.equal((await f.ops.authenticate(result.operationId, "terminal-login")).status, "terminal-method");
       assert.equal((await f.ops.authenticate(result.operationId, "not-advertised")).status, "unknown-method");
       assert.equal(
-        markerLines(f.marker(1)).filter(line => line.startsWith("authenticate")).length,
+        markerLinesSync(f.marker(1)).filter(line => line.startsWith("authenticate")).length,
         0,
         "no refused method reaches the agent",
       );
 
-      const [pid] = pids(f.marker(1));
+      const [pid] = pidsOfFileSync(f.marker(1));
       assert.equal((await f.ops.authenticate(result.operationId, "agent-login")).status, "ok");
-      await waitFor(() => markerLines(f.marker(1)).includes("authenticate agent-login"));
-      assert.equal(pids(f.marker(1))[0], pid, "auth runs on the same connection");
+      await waitFor(() => markerLinesSync(f.marker(1)).includes("authenticate agent-login"));
+      assert.equal(pidsOfFileSync(f.marker(1))[0], pid, "auth runs on the same connection");
 
       const retried = await f.ops.retryAfterAuth(result.operationId);
       assert.equal(retried.status, "ok");
@@ -274,7 +245,7 @@ describe("discovery operations pagination (57-04, HIST-02/03)", function () {
             : await f.ops.authenticate(result.operationId, "agent-login");
         assert.equal(outcome.status, "stale-agent-definition", `${action} must report the stale agentDefinition`);
         assert.equal(f.ops.operations().length, 0, `${action} retires the stale operation`);
-        const [pid] = pids(f.marker(1));
+        const [pid] = pidsOfFileSync(f.marker(1));
         await waitFor(() => !alive(pid));
         assert.equal(sessionListMarkers(f, 1).length, before, `${action} sent no session/list request`);
       } finally {
@@ -290,8 +261,8 @@ describe("discovery operations pagination (57-04, HIST-02/03)", function () {
       const b = await f.ops.start(AGENT);
       assert.notEqual(a.operationId, b.operationId);
       assert.ok(b.generation > a.generation, "generations strictly increase");
-      const [pidA] = pids(f.marker(1));
-      const [pidB] = pids(f.marker(2));
+      const [pidA] = pidsOfFileSync(f.marker(1));
+      const [pidB] = pidsOfFileSync(f.marker(2));
       assert.ok(pidA !== undefined && pidB !== undefined && pidA !== pidB);
 
       const moreA = await f.ops.loadMore(a.operationId);
@@ -333,7 +304,7 @@ describe("discovery operations pagination (57-04, HIST-02/03)", function () {
     const f = makeFixture("pages");
     try {
       const result = await f.ops.start(AGENT);
-      const [pid] = pids(f.marker(1));
+      const [pid] = pidsOfFileSync(f.marker(1));
       assert.equal(f.ops.retain(result.operationId), true);
       await f.ops.release(result.operationId);
       assert.equal(f.ops.operations().length, 1, "one owner remains");
@@ -361,7 +332,9 @@ describe("discovery operations pagination (57-04, HIST-02/03)", function () {
       assert.equal(retirement.retired, true);
 
       f.release();
-      await new Promise(resolve => setTimeout(resolve, 200));
+      // The released child answers through its own process/stdio: no socket
+      // barrier observes that late answer, so give it a named window.
+      await observationWindow(200, "a released discovery page never reports state");
       assert.equal(f.states.length, beforeRelease + 1, "no state follows the retirement notification");
       assert.equal(f.completed.length, 0, "a released sweep never reconciles");
     } finally {
@@ -384,7 +357,7 @@ describe("discovery operations pagination (57-04, HIST-02/03)", function () {
       assert.equal((parked.outcome as { authRequired: boolean }).authRequired, true);
       assert.equal(f.ops.operations().length, 3);
 
-      const allPids = Array.from({ length: f.catalogReads() }, (_, index) => pids(f.marker(index + 1))).flat();
+      const allPids = Array.from({ length: f.catalogReads() }, (_, index) => pidsOfFileSync(f.marker(index + 1))).flat();
       assert.equal(allPids.length, 3);
       await f.ops.shutdown();
       assert.equal((await pending).status, "cancelled");
@@ -395,7 +368,7 @@ describe("discovery operations pagination (57-04, HIST-02/03)", function () {
       const after = await f.ops.start(AGENT);
       assert.equal(after.outcome.status, "cancelled");
       assert.equal(f.catalogReads(), reads + 1);
-      assert.deepEqual(pids(f.marker(reads + 1)), [], "a start after shutdown spawns nothing");
+      assert.deepEqual(pidsOfFileSync(f.marker(reads + 1)), [], "a start after shutdown spawns nothing");
       await f.ops.shutdown();
     } finally {
       await f.dispose();

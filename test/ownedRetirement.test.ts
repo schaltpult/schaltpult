@@ -5,7 +5,7 @@
 import assert from "node:assert";
 import { retireOwned, type RetirementPorts, type RetirementReason } from "../src/host/ownedRetirement.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 
 type Recorder = {
@@ -23,7 +23,7 @@ function recorder(): Recorder {
     closeTransport: () => { calls.push("closeTransport"); },
     kill: async () => { calls.push("kill"); },
     track: () => { calls.push("track"); },
-    log: collectLog((line) => { calls.push(`log:${line}`); }),
+    log: sinkLog((line) => { calls.push(`log:${line}`); }),
   };
   return { calls, ports: (overrides) => ({ ...base, ...overrides }) };
 }
@@ -81,7 +81,7 @@ describe("retireOwned (A02/B02)", () => {
       const logged: string[] = [];
       await retireOwned("shutdown", recorder().ports({
         kill: () => Promise.reject(new Error("immediate boom")),
-        log: collectLog((line) => logged.push(line)),
+        log: sinkLog((line) => logged.push(line)),
       }));
       // The rejection must be observed before retireOwned's first `await`
       // (flush); an unobserved tick would surface here as an event.

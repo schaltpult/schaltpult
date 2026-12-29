@@ -9,10 +9,10 @@
 //   3. cancel-turn and cancel-load remain separate commands — Escape is
 //      bound to exactly one, and the load path keeps its own intent.
 
-import { noopLog } from "../src/util/log.js";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { loadOverviewProvider, resolveOverviewView } from "./support/overviewProviderHarness.js";
 
 type Binding = { command: string; key: string; when?: string };
 
@@ -55,68 +55,12 @@ describe("escape scoping audit (06.3-10 §14.4, AO-16)", () => {
     }
   });
 
-  it("provider forwards overview/local-ui intents to the host context-key maintainer", async () => {
-    const Module = require("node:module") as {
-      _load: (this: unknown, request: string, ...rest: unknown[]) => unknown;
-    };
-    const origLoad = Module._load;
-    Module._load = function (this: unknown, request: string, ...rest: unknown[]) {
-      if (request === "vscode") {
-        return { Uri: { joinPath: (...parts: unknown[]) => ({ toString: () => parts.map(String).join("/") }) } };
-      }
-      return origLoad.apply(this, [request, ...rest] as never);
-    } as typeof Module._load;
-    let providerModule: typeof import("../src/agentOverview/provider.js");
-    try {
-      const path = require.resolve("../src/agentOverview/provider.js");
-      delete require.cache[path as keyof typeof require.cache];
-      providerModule = require(path);
-    } finally {
-      Module._load = origLoad;
-    }
-
+  it("provider forwards overview/local-ui intents to the host context-key maintainer", () => {
     const localUi: boolean[] = [];
-    let receive: (raw: unknown) => void = () => {};
-    const handle = providerModule.createOverviewProvider({
-      extensionUri: { toString: () => "file:///ext" } as never,
-      subscribe: () => () => undefined,
-      snapshot: () => ({ rev: 1, cards: [], counts: {} }) as never,
-      openChatIds: () => [],
-      restartOfferedChatIds: () => [],
-      activate: () => undefined,
-      setLocalUiOpen: (open) => { localUi.push(open); },
-      actions: {
-        start: () => undefined, find: () => undefined, nextInput: () => undefined,
-        rename: () => undefined, pin: () => undefined, markUnread: () => undefined, cancelTurn: () => undefined, closeRequest: () => undefined,
- restartRequest: () => undefined,
-        closeConfirm: () => undefined, closeCancel: () => undefined,
-      },
-      log: noopLog,
-    });
-    const view = {
-      webview: {
-        options: {}, html: "", cspSource: "",
-        asWebviewUri: (u: unknown) => ({ toString: () => String(u) }),
-        postMessage: async () => true,
-        onDidReceiveMessage: (cb: (raw: unknown) => void) => {
-          receive = cb;
-          return { dispose: () => undefined };
-        },
-      },
-      viewType: "schaltpult.overview.view",
-      show: () => undefined,
-      description: "",
-      visible: true,
-      onDidDispose: () => ({ dispose: () => undefined }),
-      onDidChangeVisibility: () => ({ dispose: () => undefined }),
-    };
-    handle.provider.resolveWebviewView(
-      view as never,
-      { state: {} },
-      { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) } as never,
-    );
-    receive({ command: "overview/local-ui", open: true });
-    receive({ command: "overview/local-ui", open: false });
+    const handle = loadOverviewProvider({ setLocalUiOpen: (open) => { localUi.push(open); } });
+    const fake = resolveOverviewView(handle);
+    fake.receive({ command: "overview/local-ui", open: true });
+    fake.receive({ command: "overview/local-ui", open: false });
     assert.deepEqual(localUi, [true, false], "setLocalUiOpen rides the open/close transitions");
   });
 });

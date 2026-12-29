@@ -3,7 +3,7 @@
 // Chromium — the Chat bundle (dist/webview.js) and the overview bundle
 // (dist/src/webview/agentOverview.js). Every click is a real renderer intent
 // routed back to the real coordinator; every DOM mutation is a real host post.
-import { test, expect } from "@playwright/test";
+import { expect, test } from "./support/fixtures.js";
 import { noErrors, openBackgroundHost, startBrowserChat, type BackgroundHost } from "./support/backgroundHostHarness.js";
 
 const chunk = (kind: "agent_message_chunk", text: string, id: string) => ({
@@ -37,13 +37,11 @@ async function startLiveChat(host: BackgroundHost, label: string): Promise<strin
 
 /** Click a conversation card in the REAL overview document. */
 async function activateViaOverview(host: BackgroundHost, chatId: string): Promise<void> {
-  await host.overview.page.locator(`.card[data-chat-id='${chatId}'] .card-main`).click();
+  await host.overview.page.locator(`[data-role='running-card'][data-chat-id='${chatId}'] [data-role='card-main']`).click();
   await host.settle();
 }
 
-test("interleaved A/B streams through both production renderers: exact text and markdown, zero switch RPCs, unread routing", async ({ browser }) => {
-  const host = await openBackgroundHost(browser);
-  try {
+test("interleaved A/B streams through both production renderers: exact text and markdown, zero switch RPCs, unread routing", async ({ backgroundHost: host }) => {
     const a = await startLiveChat(host, "alpha prompt");
     const b = await startLiveChat(host, "beta prompt"); // b focused
     const rpcAfterStart = host.h.rpcCount();
@@ -67,9 +65,9 @@ test("interleaved A/B streams through both production renderers: exact text and 
     for (let i = 1; i < ops.length; i++) expect(ops[i]!.rev).toBeGreaterThan(ops[i - 1]!.rev);
 
     // Overview truth: a is unread from the background stream, b is not.
-    const aCard = host.overview.page.locator(`.card[data-chat-id='${a}']`);
+    const aCard = host.overview.page.locator(`[data-role='running-card'][data-chat-id='${a}']`);
     await expect(aCard.locator(".sr-only")).toHaveText("New activity");
-    await expect(host.overview.page.locator(`.card[data-chat-id='${b}'] .sr-only`)).toHaveText("");
+    await expect(host.overview.page.locator(`[data-role='running-card'][data-chat-id='${b}'] .sr-only`)).toHaveText("");
 
     // Real card click switches; zero ACP calls; exact a transcript installs.
     await activateViaOverview(host, a);
@@ -82,7 +80,7 @@ test("interleaved A/B streams through both production renderers: exact text and 
 
     // Final markdown fidelity: the DOM rows equal the host snapshot html.
     const snapHtmls = host.h.registry.get(a)!.chat.snapshot().items
-      .map((it: { type?: string; html?: string }) => (it.type === "agent" ? it.html : null))
+      .map((it: { type?: string; html?: string }) => (it.type === "agent" ? (it.html ?? null) : null))
       .filter((x: string | null): x is string => x !== null);
     const domHtmls = (await rowHtmls(host)).filter((x) => x !== "");
     for (const html of snapHtmls) expect(domHtmls).toContain(html);
@@ -93,10 +91,6 @@ test("interleaved A/B streams through both production renderers: exact text and 
     expect((await rowTexts(host)).join("\n")).toContain("alpha two");
     expect(host.h.rpcCount()).toBe(rpcAfterStart);
     await noErrors(host);
-  } finally {
-    await host.contexts[0].close();
-    await host.contexts[1].close();
-  }
 });
 
 test("draft survives navigation typed through the real composer; pending form answers route back to the agent", async ({ browser }) => {
@@ -163,14 +157,11 @@ test("draft survives navigation typed through the real composer; pending form an
     await expect(host.chat.page.locator("[data-role='composer-input']")).toHaveValue("unsent beta draft");
     await noErrors(host);
   } finally {
-    await host.contexts[0].close();
-    await host.contexts[1].close();
+    await host.close();
   }
 });
 
-test("independently recreated Chat document replays the complete transcript with zero ACP calls; overview card list is unchanged", async ({ browser }) => {
-  const host = await openBackgroundHost(browser);
-  try {
+test("independently recreated Chat document replays the complete transcript with zero ACP calls; overview card list is unchanged", async ({ backgroundHost: host }) => {
     const a = await startLiveChat(host, "alpha prompt");
     await startLiveChat(host, "beta prompt");
     host.h.toolsFor(a).deliver({ sessionId: "s1", update: chunk("agent_message_chunk", "alpha before dispose", "a1") });
@@ -185,10 +176,6 @@ test("independently recreated Chat document replays the complete transcript with
 
     expect((await rowTexts(host)).join("\n")).toContain("alpha before dispose");
     expect(host.h.rpcCount()).toBe(rpcBefore);
-    await expect(host.overview.page.locator(".card")).toHaveCount(2);
+    await expect(host.overview.page.locator("[data-role='running-card']")).toHaveCount(2);
     await noErrors(host);
-  } finally {
-    await host.contexts[0].close();
-    await host.contexts[1].close();
-  }
 });

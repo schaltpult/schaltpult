@@ -3,54 +3,12 @@
 // emits one bounded intent and never mutates the row.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { findAll, loadWebviewModule, minimalContext, type Element } from "./support/fakeDom.js";
+import { findAll, findVisible, minimalContext, plain, textOf, type Element } from "./support/fakeDom.js";
+import { loadToolRowModule, rowEnv as baseRowEnv } from "./support/webviewHarness.js";
 
 type Ctx = ReturnType<typeof minimalContext>;
 
-interface RowHandleShape {
-  root: Element;
-  update(item: Record<string, unknown>): void;
-  dispose(): void;
-}
-
-interface EnvShape {
-  chatId(): string;
-  scope(): string;
-  prefs: unknown;
-  emit(intent: Record<string, unknown>): void;
-}
-
-function load(ctx: Ctx): {
-  mountToolRow: (item: Record<string, unknown>, env: EnvShape) => RowHandleShape;
-  ViewPreferences: new () => unknown;
-} {
-  const prefs = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/viewPreferences.js")) as { ViewPreferences: new () => unknown };
-  const mod = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/toolRow.js")) as {
-    mountToolRow: (item: Record<string, unknown>, env: EnvShape) => RowHandleShape;
-  };
-  return { ...mod, ViewPreferences: prefs.ViewPreferences };
-}
-
-function rowEnv(ctx: Ctx): EnvShape & { sent: Record<string, unknown>[] } {
-  const sent: Record<string, unknown>[] = [];
-  return {
-    chatId: () => "c1",
-    scope: () => "root",
-    prefs: new (load(ctx).ViewPreferences)(),
-    emit(intent) { sent.push(intent); },
-    sent,
-  };
-}
-
-/** Fake DOM `textContent` is node-local; the real DOM's is recursive. */
-function textOf(el: Element): string {
-  return el.textContent + el.children.map(textOf).join("");
-}
-
-function findVisible(el: Element, cls: string): Element[] {
-  return findAll(el, cls).filter((node) => !node.hidden);
-}
+const rowEnv = (ctx: Ctx) => baseRowEnv(ctx);
 
 function terminalView(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -82,7 +40,7 @@ function item(overrides: Record<string, unknown> = {}): Record<string, unknown> 
 describe("tool row display terminal (V6)", () => {
   it("renders command, cwd, sanitized transcript and the running status", () => {
     const ctx = minimalContext();
-    const handle = load(ctx).mountToolRow(item(), rowEnv(ctx));
+    const handle = loadToolRowModule(ctx).mountToolRow(item(), rowEnv(ctx));
     assert.ok(textOf(handle.root).includes("$ cargo test"));
     assert.ok(textOf(handle.root).includes("/workspace/project"));
     const output = findAll(handle.root, "tool-terminal-output")[0]!;
@@ -94,14 +52,14 @@ describe("tool row display terminal (V6)", () => {
   it("offers Stop only when the terminal advertises cancellation", () => {
     const ctx = minimalContext();
     const env = rowEnv(ctx);
-    const handle = load(ctx).mountToolRow(item(), env);
+    const handle = loadToolRowModule(ctx).mountToolRow(item(), env);
     assert.equal(findVisible(handle.root, "tool-cancel-item").length, 0, "no marker, no Stop");
 
     handle.update(item({ terminals: [terminalView({ canCancel: true })] }));
     const stop = findVisible(handle.root, "tool-cancel-item")[0]!;
     assert.ok(stop !== undefined, "the advertised marker adds Stop");
     stop.dispatch("click");
-    assert.deepEqual(JSON.parse(JSON.stringify(env.sent)), [{ t: "cancel-item", toolRowId: "tool-1" }]);
+    assert.deepEqual(plain(env.sent), [{ t: "cancel-item", toolRowId: "tool-1" }]);
     assert.equal(findVisible(handle.root, "tool-cancel-item").length, 1, "a click never changes the row");
     handle.dispose();
   });
@@ -109,17 +67,17 @@ describe("tool row display terminal (V6)", () => {
   it("falls back to the tool call's own marker when no terminal advertises one", () => {
     const ctx = minimalContext();
     const env = rowEnv(ctx);
-    const handle = load(ctx).mountToolRow(item({ canCancel: true }), env);
+    const handle = loadToolRowModule(ctx).mountToolRow(item({ canCancel: true }), env);
     const stops = findVisible(handle.root, "tool-cancel-item");
     assert.equal(stops.length, 1, "one Stop for the tool call");
     stops[0]!.dispatch("click");
-    assert.deepEqual(JSON.parse(JSON.stringify(env.sent)), [{ t: "cancel-item", toolRowId: "tool-1" }]);
+    assert.deepEqual(plain(env.sent), [{ t: "cancel-item", toolRowId: "tool-1" }]);
     handle.dispose();
   });
 
   it("prefers the terminal's Stop over the tool call's when both advertise", () => {
     const ctx = minimalContext();
-    const handle = load(ctx).mountToolRow(
+    const handle = loadToolRowModule(ctx).mountToolRow(
       item({ canCancel: true, terminals: [terminalView({ canCancel: true })] }),
       rowEnv(ctx),
     );
@@ -129,7 +87,7 @@ describe("tool row display terminal (V6)", () => {
 
   it("shows the exit status as text and withdraws Stop when the terminal exits", () => {
     const ctx = minimalContext();
-    const handle = load(ctx).mountToolRow(item({ terminals: [terminalView({ canCancel: true })] }), rowEnv(ctx));
+    const handle = loadToolRowModule(ctx).mountToolRow(item({ terminals: [terminalView({ canCancel: true })] }), rowEnv(ctx));
     assert.equal(findVisible(handle.root, "tool-cancel-item").length, 1);
     handle.update(item({ terminals: [terminalView({
       canCancel: false,
@@ -144,7 +102,7 @@ describe("tool row display terminal (V6)", () => {
 
   it("updates the transcript in place and marks a truncated tail", () => {
     const ctx = minimalContext();
-    const handle = load(ctx).mountToolRow(item(), rowEnv(ctx));
+    const handle = loadToolRowModule(ctx).mountToolRow(item(), rowEnv(ctx));
     const output = findAll(handle.root, "tool-terminal-output")[0]!;
     handle.update(item({ terminals: [terminalView({ text: "long\nmore\n", truncated: true })] }));
     const next = findAll(handle.root, "tool-terminal-output")[0]!;
@@ -156,7 +114,7 @@ describe("tool row display terminal (V6)", () => {
 
   it("follows running output only while the reader is at its end", () => {
     const ctx = minimalContext();
-    const handle = load(ctx).mountToolRow(item(), rowEnv(ctx));
+    const handle = loadToolRowModule(ctx).mountToolRow(item(), rowEnv(ctx));
     const output = findAll(handle.root, "tool-terminal-output")[0]!;
     const grow = (height: number): void => {
       output.scrollHeight = height;
@@ -193,7 +151,7 @@ describe("tool row display terminal (V6)", () => {
     ];
     for (const c of cases) {
       const ctx = minimalContext();
-      const handle = load(ctx).mountToolRow(item({ terminals: c.raw }), rowEnv(ctx));
+      const handle = loadToolRowModule(ctx).mountToolRow(item({ terminals: c.raw }), rowEnv(ctx));
       assert.deepEqual(
         findAll(handle.root, "tool-terminal").map((el) => el.dataset.terminalId),
         c.expectedIds,

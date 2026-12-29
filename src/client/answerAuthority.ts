@@ -4,7 +4,7 @@ import { recordList } from "../util/guards.js";
 // typed wire owner id and the owning generation, echoed verbatim on answer.
 // The same facts carry the host-pushed URL target for the gesture-bound
 // opener; a URL is never sent back to the host.
-export type UrlOpenTarget = { url: string; openable: boolean };
+type UrlOpenTarget = { url: string; openable: boolean };
 export type PendingAuthority = {
   generation: number;
   requestIds: Map<string, string | number>;

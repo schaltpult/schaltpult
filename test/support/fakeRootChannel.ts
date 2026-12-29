@@ -4,8 +4,8 @@
 // drive membership/stopping events without spawning a real agent.
 
 import { createServer } from "node:http";
-import WebSocket from "ws";
 import { completeChat } from "./fakeChat.js";
+import { createFrameClient, openSocket } from "./wsClient.js";
 import { captureStop, createStopGuard } from "../../src/application/stopGuard.js";
 import { createRuntimeAuthorization } from "../../src/server/auth.js";
 import { createViewChannel } from "../../src/server/channel.js";
@@ -32,6 +32,7 @@ import type { AgentDefinitionRemoveRequest } from "../../src/server/agentDefinit
 import type { MutationResult } from "../../src/server/agentDefinitionStoreSupport.js";
 import type { ChatTitles, StartOutcome } from "../../src/application/chatService.js";
 import type {
+  ActionIdMint,
   SubmissionAcceptanceRecord,
   SubmissionIdentity,
   SubmissionTombstone,
@@ -40,6 +41,8 @@ import type { TabContextStore } from "../../src/server/tabContext.js";
 import type { HistoryEntry } from "../../src/chat/historyStore.js";
 import type { SessionOptionsView } from "../../src/domain/acpProjection.js";
 import type { CancelActivation } from "../../src/subagents/cancellation.js";
+import type { LifecycleState } from "../../src/connection/lifecycle.js";
+import type { TurnState } from "../../src/domain/turn.js";
 import type { StandaloneAuthFlow, StandaloneFlowState } from "../../src/server/standaloneAuth.js";
 import type { PendingInteraction } from "../../src/wire/interactionTypes.js";
 import { noopLog } from "../../src/util/log.js";
@@ -126,7 +129,7 @@ export type FakeProjectOptions = {
   /** 8E2: one live sign-in flow description for the focused chat. */
   auth?: { state: StandaloneFlowState; methodIds: string[] };
   /** 8E2: the client action-id source for a chat/send counter test. */
-  mintActionId?: () => string;
+  mintActionId?: () => ActionIdMint;
   /** 8E3: the failed-work Retry seam; absent keeps the old "not implemented"
    * contract (the runtime cast has no retryFailed method). */
   retryFailed?: (request: FailedRetryRequest) => Promise<FailedRetryResult>;
@@ -188,6 +191,8 @@ export type FakeProject = {
 export type FakeChannelOptions = {
   /** The effective catalog the launch/agents surfaces read; default: none. */
   catalogFor?: (projectId: string | undefined) => CatalogEntry[];
+  /** Observable project event bus; default a fresh one. */
+  projectEvents?: ReturnType<typeof createProjectEvents>;
   /** 4G: install real per-project message centers (in-memory dismissals), so a
    * test can read the frames the channel raises. Default: no center (no frames). */
   messages?: boolean;
@@ -209,14 +214,20 @@ function entryOf(
   const derivedCards = requestIds.map(requestId => ({
     kind: "permission" as const,
     interactionId: requestId,
-    options: [{ optionId: "allow", name: "Allow" }],
-    locations: [],
     requestId,
+    title: "Permission request",
+    toolKind: "other",
+    rawInput: "",
+    options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    locations: [],
   }));
   const cards = root.cards ?? derivedCards;
   const turnPhase = root.turnPhase ?? "idle";
   const activeTurn = turnPhase !== "idle";
   const turnToken = root.turnToken ?? 1;
+  const turnIdentity = activeTurn
+    ? { status: "active" as const, generation: root.generation ?? 1, turnToken }
+    : { status: "absent" as const };
   const queued = root.queued ?? [];
   return {
     chatId: root.chatId,
@@ -224,20 +235,19 @@ function entryOf(
     cwd: root.cwd ?? `/work/${root.chatId}`,
     chat: completeChat({
       state: () => ({ background: [],
-        lifecycle: { phase: root.lifecyclePhase ?? "ready" },
-        turn: { phase: turnPhase },
+        lifecycle: { phase: (root.lifecyclePhase ?? "ready") as LifecycleState["phase"] },
+        turn: { phase: turnPhase } as TurnState,
         binding: root.binding ?? { state: "provisional", intent: { kind: "first-send" } },
         ...(root.sessionId !== undefined ? { sessionId: root.sessionId } : {}),
         sendNowOffered: root.sendNowOffered === true,
         sendNowDefault: root.sendNowDefault === true,
+        turnIdentity,
       }),
       sendNowOffered: () => root.sendNowOffered === true,
       sendNowDefault: () => root.sendNowDefault === true,
-      pendingInteractions: () => cards,
-      answeredPermissions: () => undefined,
-      answeredElicitations: () => undefined,
+      pendingInteractions: () => [...cards],
       autoApprove: () => false,
-      latestUsage: () => null,
+      latestUsage: () => undefined,
       promptCapabilities: () => null,
       queuedProjection: () => ({
         count: queued.length,
@@ -248,17 +258,21 @@ function entryOf(
         : { found: false as const }),
       snapshot: () => ({ rev: 0, items: [...(root.items ?? [])] }),
       childNodes: () => [],
-      cancelItem,
+      cancelItem: async (toolRowId: string) => {
+        await cancelItem(toolRowId);
+        return { ok: true as const };
+      },
       connectionIdentity: () => ({ chatId: root.chatId, generation: root.generation ?? 1 }),
-      turnIdentity: () => (activeTurn ? { status: "active" as const, turnToken } : { status: "absent" as const }),
+      turnIdentity: () => turnIdentity,
       sessionTitle: () => root.sessionTitle,
       agentDefinition: () => ({ command: "agent", args: [] }),
-      subagentTree: () => undefined,
+      subagentTree: () => ({ rootChatId: root.chatId, groups: [] }),
       sessionOptions: () => root.sessionOptions,
       healthDismissed: () => root.healthDismissed === true,
       dismissHealth: () => {
         root.healthDismissed = true;
         dismissHealth(root.chatId);
+        return "dismissed" as const;
       },
       resolveInteraction: () => true,
       setAutoApprove: () => {},
@@ -376,9 +390,10 @@ export function createFakeProject(
   const captureOf = (chatId: string, entryChat: ReturnType<typeof entryOf>["chat"], draft: RetainedDraft) => {
     const state = entryChat.state();
     const identity = entryChat.turnIdentity();
+    const connection = entryChat.connectionIdentity();
     return captureStop({
       chatId,
-      generation: entryChat.connectionIdentity().generation,
+      generation: connection?.generation ?? 1,
       lifecycle: state.lifecycle.phase,
       turn: { phase: state.turn.phase, ...(identity.status === "active" ? { turnToken: identity.turnToken } : {}) },
       requests: entryChat.pendingInteractions().map(card => card.interactionId),
@@ -638,6 +653,7 @@ export function createFakeProject(
         return { kind: "stopped", clearedQueued: 0 };
       },
       cancelStop: (chatId: string) => (guarded ? guard.cancel(chatId) : true),
+      pendingStopQuestion: (chatId: string) => (guarded ? guard.pendingQuestion(chatId) : undefined),
       retainStopped: (input: {
         tabId: string;
         chatId: string;
@@ -746,7 +762,7 @@ export async function startFakeChannel(projects: ProjectRuntimes, options: FakeC
   const auth = createRuntimeAuthorization();
   const cookie = `schaltpult_session=${auth.redeem(auth.bootstrapToken)!}`;
   const server = createServer();
-  const projectEvents = createProjectEvents();
+  const projectEvents = options.projectEvents ?? createProjectEvents();
   const messages = options.messages === true
     ? createProjectMessageCenters({ projectEvents, dismissals: createMemoryDismissalStore() })
     : undefined;
@@ -767,43 +783,25 @@ export async function startFakeChannel(projects: ProjectRuntimes, options: FakeC
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 
   const connect = async (): Promise<FakeClient> => {
-    const ws = new WebSocket(`${origin.replace("http:", "ws:")}/api/stream`, { headers: { origin, cookie } });
-    const frames: Frame[] = [];
-    const waiters = new Set<{ predicate: (frame: Frame) => boolean; from: number; resolve: (frame: Frame) => void }>();
-    ws.on("message", data => {
-      const frame = JSON.parse(data.toString()) as Frame;
-      frames.push(frame);
-      for (const waiter of [...waiters]) {
-        if (frames.indexOf(frame) < waiter.from || !waiter.predicate(frame)) continue;
-        waiters.delete(waiter);
-        waiter.resolve(frame);
-      }
-    });
-    await new Promise<void>((resolve, reject) => {
-      ws.once("open", () => resolve());
-      ws.once("error", reject);
-    });
-    const client: FakeClient = {
-      frames,
-      send: message => ws.send(JSON.stringify(message)),
-      waitFor(predicate, label, from = 0) {
-        const seen = frames.findIndex((frame, index) => index >= from && predicate(frame));
-        if (seen >= 0) return Promise.resolve(frames[seen]);
-        return new Promise<Frame>((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error(`timed out waiting for ${label}; frames=${JSON.stringify(frames)}`)), 5000);
-          const waiter = {
-            predicate,
-            from,
-            resolve: (frame: Frame) => { clearTimeout(timer); resolve(frame); },
-          };
-          waiters.add(waiter);
-        });
-      },
+    const ws = openSocket(origin, cookie);
+    const client = createFrameClient<Frame>(ws);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        ws.once("open", () => resolve());
+        ws.once("error", reject);
+      });
+      await client.waitFor(frame => frame.type === "session/status", "authorized frame");
+    } catch (error) {
+      client.terminate();
+      throw error;
+    }
+    return {
+      frames: client.frames,
+      send: message => client.send(message),
+      waitFor: (predicate, label, from) => client.waitFor(predicate, label, from),
       settle: (ms = 100) => new Promise(resolve => setTimeout(resolve, ms)),
-      close: () => ws.terminate(),
+      close: () => client.terminate(),
     };
-    await client.waitFor(frame => frame.type === "session/status", "authorized frame");
-    return client;
   };
 
   return {
@@ -816,4 +814,26 @@ export async function startFakeChannel(projects: ProjectRuntimes, options: FakeC
       await new Promise<void>(resolve => server.close(() => resolve()));
     },
   };
+}
+
+/** Starts a fake channel for one test body and closes every client it opened
+ *  plus the channel afterwards, even when the body throws. */
+export async function withFakeChannel<T>(
+  projects: ProjectRuntimes,
+  run: (tools: { channel: FakeChannel; connect(): Promise<FakeClient> }) => Promise<T>,
+  options: FakeChannelOptions = {},
+): Promise<T> {
+  const channel = await startFakeChannel(projects, options);
+  const clients: FakeClient[] = [];
+  const connect = async (): Promise<FakeClient> => {
+    const client = await channel.connect();
+    clients.push(client);
+    return client;
+  };
+  try {
+    return await run({ channel, connect });
+  } finally {
+    for (const client of clients) client.close();
+    await channel.close();
+  }
 }

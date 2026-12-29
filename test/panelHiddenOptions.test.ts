@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import type { SessionOptionsView } from "../src/domain/acpProjection.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
-import { flushTwice, loadHostPanel, startChat, startChatted, waitFor } from "./support/panelHostHarness.js";
+import { flushTwice, lastPost, loadHostPanel, startChat, startChatted, waitUntil, waitForValue } from "./support/panelHostHarness.js";
 
 const MODEL_OPTION = {
   id: "model", name: "Model", category: "model", type: "select" as const, currentValue: "m1",
@@ -32,19 +32,19 @@ function catalogWith(hiddenOptions?: string[]): CatalogEntry[] {
 
 function agentOptions() {
   return {
-    newSession: () => ({ sessionId: "s1", configOptions: [MODEL_OPTION, THOUGHT_OPTION] }) as never,
-    setConfigOption: () => ({ configOptions: [MODEL_OPTION, THOUGHT_OPTION] }) as never,
+    newSession: () => ({ sessionId: "s1", configOptions: [MODEL_OPTION, THOUGHT_OPTION] }),
+    setConfigOption: () => ({ configOptions: [MODEL_OPTION, THOUGHT_OPTION] }),
   };
 }
 
 function lastOptionsFrame(posts: Record<string, unknown>[], chatId: string): SessionOptionsView | null {
-  const show = [...posts].reverse().find(p => p.t === "view" && p.view === "show-chat" && p.chatId === chatId) as
+  const show = lastPost(posts, p => p.t === "view" && p.view === "show-chat" && p.chatId === chatId) as
     { sessionOptions?: SessionOptionsView | null } | undefined;
   return show?.sessionOptions ?? null;
 }
 
 function lastMetaOptions(posts: Record<string, unknown>[], chatId: string): SessionOptionsView | null {
-  const meta = [...posts].reverse().find(p => p.t === "session-meta" && p.chatId === chatId) as
+  const meta = lastPost(posts, p => p.t === "session-meta" && p.chatId === chatId) as
     { sessionOptions?: SessionOptionsView | null } | undefined;
   return meta?.sessionOptions ?? null;
 }
@@ -63,7 +63,7 @@ describe("native panel hiddenOptions", () => {
       const chatId = await startChat(h);
       assert.deepEqual(optionIds(lastOptionsFrame(h.posts, chatId)), ["model"], "cached prefill is filtered");
       await h.receive({ command: "chat/send", chatId, text: "hello" });
-      await waitFor(() => {
+      await waitForValue(() => {
         const view = lastMetaOptions(h.posts, chatId);
         return view?.source === "configOptions" && optionIds(view).length === 1 ? view : undefined;
       });
@@ -85,13 +85,13 @@ describe("native panel hiddenOptions", () => {
     const h = loadHostPanel(agentOptions, undefined, { catalog });
     try {
       const chatId = await startChatted(h);
-      await waitFor(() => optionIds(lastMetaOptions(h.posts, chatId)).length === 2 || undefined);
+      await waitUntil(() => optionIds(lastMetaOptions(h.posts, chatId)).length === 2);
       assert.deepEqual(optionIds(lastMetaOptions(h.posts, chatId)), ["model", "thought"]);
       const before = h.posts.length;
       catalog[0]!.agentDefinition.hiddenOptions = ["thought"];
       h.panel.onAgentsConfigChanged();
       await flushTwice();
-      await waitFor(() => optionIds(lastMetaOptions(h.posts.slice(before), chatId)).length === 1 || undefined);
+      await waitUntil(() => optionIds(lastMetaOptions(h.posts.slice(before), chatId)).length === 1);
       assert.deepEqual(optionIds(lastMetaOptions(h.posts.slice(before), chatId)), ["model"]);
       const mock = h.toolsFor(chatId).mock;
       assert.equal(mock.received.initialize.length, 1, "the live connection was not reconnected");
@@ -106,13 +106,13 @@ describe("native panel hiddenOptions", () => {
     const h = loadHostPanel(agentOptions, undefined, { catalog: catalogWith(["thought"]) });
     try {
       const chatId = await startChatted(h);
-      await waitFor(() => optionIds(lastMetaOptions(h.posts, chatId)).length === 1 || undefined);
+      await waitUntil(() => optionIds(lastMetaOptions(h.posts, chatId)).length === 1);
       const mock = h.toolsFor(chatId).mock;
       await h.receive({ command: "chat/option-select", chatId, configId: "thought", value: "off" });
       await flushTwice();
       assert.equal(mock.received.setConfigOption.length, 0, "the hidden id never reaches the agent");
       await h.receive({ command: "chat/option-select", chatId, configId: "model", value: "m2" });
-      await waitFor(() => mock.received.setConfigOption.length === 1 || undefined);
+      await waitUntil(() => mock.received.setConfigOption.length === 1);
       assert.equal((mock.received.setConfigOption[0] as { configId?: string }).configId, "model");
     } finally {
       await Promise.all(h.registry.all().map(entry => entry.chat.dispose()));
@@ -124,7 +124,7 @@ describe("native panel hiddenOptions", () => {
     const h = loadHostPanel(agentOptions, undefined, { catalog: catalogWith(["model"]) });
     try {
       const chatId = await startChatted(h);
-      await waitFor(() => (h.registry.get(chatId)!.chat.sessionOptions()?.source === "configOptions" ? true : undefined));
+      await waitUntil(() => h.registry.get(chatId)!.chat.sessionOptions()?.source === "configOptions" ? true : undefined);
       await h.panel.commands.setAgentModel();
       assert.equal(
         h.panel.messages.get("options.hidden-model:app")?.text,
@@ -139,12 +139,12 @@ describe("native panel hiddenOptions", () => {
 
   it("the palette Set Agent Model still reports an absent model with the none message", async () => {
     const thoughtOnly = () => ({
-      newSession: () => ({ sessionId: "s1", configOptions: [THOUGHT_OPTION] }) as never,
+      newSession: () => ({ sessionId: "s1", configOptions: [THOUGHT_OPTION] }),
     });
     const h = loadHostPanel(thoughtOnly, undefined, { catalog: catalogWith() });
     try {
       const chatId = await startChatted(h);
-      await waitFor(() => (h.registry.get(chatId)!.chat.sessionOptions()?.source === "configOptions" ? true : undefined));
+      await waitUntil(() => h.registry.get(chatId)!.chat.sessionOptions()?.source === "configOptions" ? true : undefined);
       await h.panel.commands.setAgentModel();
       assert.equal(h.panel.messages.get("options.none-model:app")?.text, "This agent has no model options.");
       assert.equal(h.panel.messages.get("options.hidden-model:app"), undefined);

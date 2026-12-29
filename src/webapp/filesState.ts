@@ -4,13 +4,14 @@
 
 import {
   FILES_DEFAULT_WIDTH, FILES_HINT_KEY, FILES_HINT_VERSION, FILES_MAX_WIDTH, FILES_MIN_WIDTH,
-  type FilesEntryView,
+  isWirePath, type FilesEntryView,
 } from "../files/contract.js";
 import { CHAT_MIN, SEPARATOR_SIZE } from "./splitMetrics.js";
-import { createSplitterModel, isSplitterResetKey, splitterStepSize } from "./splitterModel.js";
+import { createSplitterModel } from "./splitterModel.js";
 import { isPlainObject, isObjectLike } from "../util/guards.js";
+import { safeJson } from "./safeStorage.js";
 
-export type FilesHintScroll = { treeTop: number; contentTop: number; contentLeft: number };
+type FilesHintScroll = { treeTop: number; contentTop: number; contentLeft: number };
 
 /** The only persisted Files state. Never file text, never an absolute path. */
 export type FilesHint = {
@@ -31,10 +32,10 @@ const MAX_EXPANDED = 200;
 /** The tree/preview horizontal splitter geometry and its tab-local hint key
  * (mirrors the shell rail split's own sessionStorage number). */
 export const FILES_TREE_MIN = 80;
-export const FILES_TREE_MAX = 480;
-export const FILES_TREE_DEFAULT = 180;
-export const FILES_CONTENT_MIN = 120;
-export const FILES_HEAD_MIN = 41;
+const FILES_TREE_MAX = 480;
+const FILES_TREE_DEFAULT = 180;
+const FILES_CONTENT_MIN = 120;
+const FILES_HEAD_MIN = 41;
 export const FILES_TREE_HEIGHT_KEY = "schaltpult.files.treeHeight";
 
 const FILES_TREE_MODEL = createSplitterModel({
@@ -54,12 +55,7 @@ const FILES_MODEL = createSplitterModel({
 });
 
 /** A project-relative, "/"-separated wire path with no traversal or root. */
-export function isProjectRelativePath(value: unknown): value is string {
-  if (typeof value !== "string" || value === "" || value.length > 1024) return false;
-  if (value.includes("\u0000") || value.includes("\\")) return false;
-  if (value.startsWith("/") || /^[A-Za-z]:/.test(value) || value.endsWith("/")) return false;
-  return value.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
-}
+export const isProjectRelativePath = isWirePath;
 
 function finiteNonNegative(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
@@ -134,14 +130,10 @@ type HintStorage = Pick<Storage, "getItem" | "setItem">;
 
 /** The stored hints as text, one per project, the latest last. */
 function storedHints(storage: HintStorage): { projectId: string; raw: string }[] {
-  try {
-    const parsed: unknown = JSON.parse(storage.getItem(FILES_HINT_KEY) ?? "[]");
-    if (!Array.isArray(parsed)) return [];
-    return parsed.flatMap((entry: unknown) =>
-      isPlainObject(entry) && typeof entry.projectId === "string" ? [{ projectId: entry.projectId, raw: JSON.stringify(entry) }] : []);
-  } catch {
-    return [];
-  }
+  const parsed = safeJson(storage, FILES_HINT_KEY);
+  if (!Array.isArray(parsed)) return [];
+  return parsed.flatMap((entry: unknown) =>
+    isPlainObject(entry) && typeof entry.projectId === "string" ? [{ projectId: entry.projectId, raw: JSON.stringify(entry) }] : []);
 }
 
 export function readFilesHint(storage: HintStorage | null, projectId: string | null): FilesHint {
@@ -214,17 +206,14 @@ export function clampTreeHeight(pref: number, regionHeight: number): number {
 
 /** The separator's aria-valuemax for one region height. */
 export function treeHeightMax(regionHeight: number): number {
-  return Math.min(FILES_TREE_MAX, Math.max(FILES_TREE_MIN, FILES_TREE_MODEL.available(regionHeight)));
+  return clampTreeHeight(FILES_TREE_MAX, regionHeight);
 }
 
 /** ArrowDown grows the top tree pane, ArrowUp shrinks it; reset keys restore
- * the default. Mirrors `stepSplit` for the horizontal separator. */
+ * the default. The vertical axis maps onto the shared splitter step. */
 export function stepTreeHeight(current: number, key: string, shift: boolean, regionHeight: number): number {
-  if (isSplitterResetKey(key)) return clampTreeHeight(FILES_TREE_DEFAULT, regionHeight);
-  const step = splitterStepSize(shift);
-  if (key === "ArrowDown") return clampTreeHeight(current + step, regionHeight);
-  if (key === "ArrowUp") return clampTreeHeight(current - step, regionHeight);
-  return current;
+  const horizontal = key === "ArrowDown" ? "ArrowRight" : key === "ArrowUp" ? "ArrowLeft" : key;
+  return clampTreeHeight(FILES_TREE_MODEL.step(current, horizontal, shift), regionHeight);
 }
 
 /** Directories first, case-insensitive; a raw-name tiebreak keeps order stable. */

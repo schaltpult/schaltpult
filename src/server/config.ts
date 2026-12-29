@@ -9,16 +9,15 @@ import type { AgentDefinition } from "../connection/spawnTypes.js";
 import { createPublishedView, type ConfigFileChange } from "./configFileWatch.js";
 import {
   casDecision,
-  commitAtomicWrite,
-  createMutationQueue,
   createMutationRejection,
   documentRevision,
   mergeAgentDefinitionSource,
   preserveStoredProtocol,
   validateAgentDefinitionEntry,
-  writeAtomicFile,
   type MutationResult,
 } from "./agentDefinitionStoreSupport.js";
+import { writeAtomicFile } from "../storage/atomicDocumentFile.js";
+import { createDurableDocument } from "../storage/durableDocument.js";
 import { errorMessage } from "../util/errorMessage.js";
 import type { Log } from "../util/log.js";
 import { isPlainObject } from "../util/guards.js";
@@ -33,23 +32,23 @@ export function defaultConfigPath(): string {
 // are re-serialized verbatim.
 // ---------------------------------------------------------------------------
 
-export type AgentDefinitionFileEntry =
+type AgentDefinitionFileEntry =
   /** `source` is the object as read, so unrecognised keys survive a rewrite. */
   | { kind: "record"; name: string; agentDefinition: AgentDefinition; source?: unknown }
   | { kind: "raw"; name: string; raw: unknown };
 
-export type AgentDefinitionFileSnapshot =
+type AgentDefinitionFileSnapshot =
   | { state: "ready"; path: string; entries: AgentDefinitionFileEntry[]; diagnostics: string[] }
   | { state: "error"; path: string; error: { kind: "malformed" | "unreadable"; detail: string }; diagnostics: string[] };
 
-export type AgentDefinitionFileSaveInput = {
+type AgentDefinitionFileSaveInput = {
   name: string;
   agentDefinition: AgentDefinition;
   /** null = the entry must not exist yet (creation). */
   expectedRevision: string | null;
 };
 
-export type AgentDefinitionFileRemoveInput = {
+type AgentDefinitionFileRemoveInput = {
   name: string;
   expectedRevision: string | null;
 };
@@ -82,12 +81,9 @@ function entriesRevision(entries: readonly AgentDefinitionFileEntry[]): string {
 }
 
 export function createAgentDefinitionFile(options: { path: string; log: Log }): AgentDefinitionFile {
-  let loading: Promise<AgentDefinitionFileState> | undefined;
-  let resolvedState: AgentDefinitionFileState | undefined;
   /** The definitions in use: those of the last readable file. */
   let inUse: AgentDefinitionFileState & { state: "ready" } = { state: "ready", entries: [], diagnostics: [] };
   const published = createPublishedView();
-  const enqueue = createMutationQueue();
 
   async function readState(): Promise<AgentDefinitionFileState> {
     let raw: string;
@@ -122,34 +118,22 @@ export function createAgentDefinitionFile(options: { path: string; log: Log }): 
     return { state: "ready", entries, diagnostics };
   }
 
-  function loaded(): Promise<AgentDefinitionFileState> {
-    if (loading === undefined) loading = readState();
-    return loading;
-  }
-
-  function trackedLoad(): Promise<AgentDefinitionFileState> {
-    return loaded().then(state => {
-      // A mutation may already have replaced the startup snapshot.
-      if (resolvedState === undefined) adopt(state);
-      return state;
-    });
-  }
-
-  function adopt(state: AgentDefinitionFileState): void {
-    resolvedState = state;
-    if (state.state === "ready") inUse = state;
-    published.start(revisionsInUse(), state.diagnostics);
-  }
-
   function revisionsInUse(): Map<string, string> {
     return new Map(Object.entries(validMap(inUse.entries)).map(([name, definition]) => [name, agentDefinitionEntryRevision(name, definition)]));
   }
 
+  const document = createDurableDocument<AgentDefinitionFileState>({
+    log: options.log,
+    read: readState,
+    adopt(state) {
+      if (state.state === "ready") inUse = state;
+      published.start(revisionsInUse(), state.diagnostics);
+    },
+  });
+
   /** Re-read inside the FIFO so a hand edit is never overwritten. */
-  async function refreshState(): Promise<AgentDefinitionFileState> {
-    const state = await readState();
-    adopt(state);
-    return state;
+  function refreshState(): Promise<AgentDefinitionFileState> {
+    return document.refresh();
   }
 
   function validMap(entries: readonly AgentDefinitionFileEntry[]): Record<string, AgentDefinition> {
@@ -218,13 +202,13 @@ export function createAgentDefinitionFile(options: { path: string; log: Log }): 
     stored: AgentDefinition | undefined,
     created = false,
   ): Promise<MutationResult> {
-    const written = await commitAtomicWrite(
-      () => writeAtomicFile(dirname(options.path), basename(options.path), serializeAgentDefinitionFile(next)),
-      options.log,
-      "agent definition file: write failed",
-      (diagnostic) => reject("write-failed", null, null, null, diagnostic),
+    const stateDir = dirname(options.path);
+    const fileName = basename(options.path);
+    const written = await document.commitAtomic(
+      () => writeAtomicFile(stateDir, fileName, serializeAgentDefinitionFile(next)),
+      { stateDir, fileName, failureLabel: "agent definition file: write failed" },
     );
-    if (written !== null) return written;
+    if (!written.ok) return reject("write-failed", null, null, null, written.diagnostic);
     state.entries = next;
     published.saved(name, stored === undefined ? undefined : agentDefinitionEntryRevision(name, stored));
     return {
@@ -238,7 +222,7 @@ export function createAgentDefinitionFile(options: { path: string; log: Log }): 
 
   return {
     async load() {
-      return publicSnapshot(resolvedState ?? await trackedLoad());
+      return publicSnapshot(document.resolved() ?? await document.trackedLoad());
     },
     current() {
       return validMap(inUse.entries);
@@ -247,14 +231,14 @@ export function createAgentDefinitionFile(options: { path: string; log: Log }): 
       return inUse.entries;
     },
     saveAgentDefinition(input) {
-      return enqueue(() => mutate(input, "save"));
+      return document.enqueue(() => mutate(input, "save"));
     },
     removeAgentDefinition(input) {
-      return enqueue(() => mutate(input, "remove"));
+      return document.enqueue(() => mutate(input, "remove"));
     },
     reread() {
-      return enqueue(async () => {
-        await trackedLoad();
+      return document.enqueue(async () => {
+        await document.trackedLoad();
         const state = await refreshState();
         return published.take(revisionsInUse(), state.diagnostics);
       });

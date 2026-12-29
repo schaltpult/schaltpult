@@ -4,16 +4,13 @@
 // AND key order) and the exact log lines, including the cap/skip interplay.
 
 import assert from "node:assert/strict";
-import { createV1TimelineReducer, v1Update } from "./support/v1Updates.js";
+import { createV1TimelineReducer, FIXED_NOW, v1Update } from "./support/v1Updates.js";
+import { plansOf as planRows } from "./support/reducerFixtures.js";
 import type { PlanEntryView, PlanItem, TimelineItem } from "../src/timeline/types.js";
 import { normalizeV2Update } from "../src/protocol/v2/normalize.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
-
-const FIXED_NOW = 1_760_000_000_000;
-const planRows = (items: TimelineItem[]): PlanItem[] =>
-  items.filter((item): item is PlanItem => item.type === "plan");
 
 type KnownFlags = { statusKnown: boolean; priorityKnown: boolean };
 type Entry = PlanEntryView;
@@ -47,7 +44,7 @@ function view(content: string, status: string, priority: string, known?: KnownFl
 
 function make(): { reducer: ReturnType<typeof createV1TimelineReducer>; logs: string[] } {
   const logs: string[] = [];
-  const reducer = createV1TimelineReducer("plan-vocab", { now: () => FIXED_NOW, log: collectLog((line) => logs.push(line)) });
+  const reducer = createV1TimelineReducer("plan-vocab", { now: () => FIXED_NOW, log: sinkLog((line) => logs.push(line)) });
   return { reducer, logs };
 }
 

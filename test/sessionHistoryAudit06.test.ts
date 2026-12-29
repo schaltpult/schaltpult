@@ -6,41 +6,8 @@
 
 import assert from "node:assert/strict";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
-import {
-  createSessionDiscoveryHarness,
-  type SessionDiscoveryHarness,
-} from "./support/sessionDiscoveryHarness.js";
-
-async function activatedHarness(
-  opts?: Parameters<typeof createSessionDiscoveryHarness>[0],
-): Promise<SessionDiscoveryHarness> {
-  const h = createSessionDiscoveryHarness(opts);
-  h.activate();
-  return h;
-}
-
-function agentRowOf(h: SessionDiscoveryHarness) {
-  const root = h.readRoot();
-  const agent = root[0];
-  assert.equal(agent.type, "agent");
-  return agent;
-}
-
-async function expandAgent(h: SessionDiscoveryHarness) {
-  const agent = agentRowOf(h);
-  h.fireExpand(agent);
-  await h.turn();
-  return agent;
-}
-
-const labelsOf = (h: SessionDiscoveryHarness): string[] =>
-  h.readChildren(agentRowOf(h)).map((r) => r.label);
-const agentIcon = (h: SessionDiscoveryHarness): string =>
-  h.provider.getTreeItem(agentRowOf(h)).iconPath?.id ?? agentRowOf(h).icon;
-
-const historySessionIds = (h: SessionDiscoveryHarness): string[] =>
-  ((h.store.get("schaltpult.history") as { entries: { sessionId: string }[] }).entries ?? [])
-    .map((e) => e.sessionId);
+import { SESSION_TREE_COPY } from "../src/sessionTree/model.js";
+import { activatedHarness, agentRowOf, expandAgent, labelsOf, agentIcon, historySessionIds } from "./support/sessionDiscoveryAssertions.js";
 
 describe("phase 06 re-validation audit: session listing (HIST-01/02/04)", () => {
   it("HIST-01: a two-page sweep is one short-lived connection — exact cursors, both pages' rows, closed and killed exactly once", async () => {
@@ -53,7 +20,7 @@ describe("phase 06 re-validation audit: session listing (HIST-01/02/04)", () => 
     try {
       await expandAgent(h);
       await h.drainWorkbench();
-      assert.equal(lastLoadMore(labelsOf(h)), "Load more…", "page 1 parks with a live cursor");
+      assert.equal(lastLoadMore(labelsOf(h)), SESSION_TREE_COPY.loadMore, "page 1 parks with a live cursor");
 
       await h.commands.get("schaltpult.loadMoreSessions")!({ agentName: h.agentName, cwd: h.cwd });
       await h.drainWorkbench();
@@ -132,7 +99,7 @@ describe("phase 06 re-validation audit: session listing (HIST-01/02/04)", () => 
       await h.drainWorkbench();
 
       assert.equal(agentIcon(h), "robot", "auth error must never leave a busy UI");
-      assert.deepEqual(labelsOf(h), ["Authentication required"], "auth state replaces the page");
+      assert.deepEqual(labelsOf(h), [SESSION_TREE_COPY.authenticationRequired], "auth state replaces the page");
       assert.equal(h.counts.closes, 0, "connection parked for the tree-scoped authenticate action");
 
       const authenticate = h.commands.get("schaltpult.treeAuthenticate");
@@ -151,7 +118,7 @@ describe("phase 06 re-validation audit: session listing (HIST-01/02/04)", () => 
 });
 
 function lastLoadMore(labels: string[]): string | undefined {
-  return labels.find((l) => l === "Load more…" || l === "Loading more…");
+  return labels.find((l) => l === SESSION_TREE_COPY.loadMore || l === SESSION_TREE_COPY.loadingMore);
 }
 
 // --- 06.2-13 (B13): session history audit — unknown/stale row inputs on
@@ -221,10 +188,10 @@ describe("B13 session history audit: unknown and stale row inputs", () => {
       const forget = h.executedCommands.find((c) => c.command === "schaltpult.forgetSession");
       assert.ok(forget, "the forget command is routed");
       assert.deepEqual(forget.args[0], {
-        contextValue: "acpSession.local",
         agentName: "mock",
         cwd: h.cwd,
         sessionId: "dup",
+        source: "local",
       });
     } finally {
       await h.deactivate();
@@ -308,7 +275,7 @@ describe("U07 session tree: visible folder scope and full-path detail", () => {
       h.setWorkspaceFolders(["/multi/alpha", "/multi/beta"]);
       await h.drainWorkbench();
       const agent = agentRowOf(h);
-      const hint = h.readChildren(agent).find((r) => /Choose a history folder/.test(r.label));
+      const hint = h.readChildren(agent).find((r) => r.label === SESSION_TREE_COPY.chooseHistoryFolder);
       assert.ok(hint, "folderless agent offers the visible chooser hint");
       assert.equal((hint as { command?: string }).command, "schaltpult.chooseHistoryFolder");
       const asAgent = agent as { description?: string; tooltip?: string };

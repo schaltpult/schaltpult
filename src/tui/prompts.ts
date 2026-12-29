@@ -6,13 +6,13 @@ import type { PartialFormValue } from "../application/partialForms.js";
 import type { PendingElicitationCard, PendingPermissionCard } from "../client/chatModel.js";
 import { isLivePhase } from "../client/chatModel.js";
 import { authChoices, authGuidance, authHeadline, authManualGuidance } from "../presentation/authChoices.js";
-import { reviewLine, unsupportedFieldsText, urlWarningText } from "../presentation/elicitationCopy.js";
+import { chooseText, reviewLine, unsupportedFieldsText, urlWarningText } from "../presentation/elicitationCopy.js";
 import {
   CONFLICT_APPEND, CONFLICT_CANCEL, CONFLICT_REPLACE, DISCARD_LABEL, DISCARD_PROMPT,
   MEANING_FAILED, MEANING_UNCERTAIN, OUTCOME_FAILED, OUTCOME_UNCERTAIN, PREVIEW_NO_TEXT,
 } from "../presentation/failedWorkCopy.js";
 import { messageText } from "../messages/catalog.js";
-import { initialFormValues, isTwoStepForm, pageAnswered, questionPages, validateFormAnswer } from "../presentation/elicitationForm.js";
+import { initialFormValues, isTwoStepForm, ownReplacesChoice, pageAnswered, questionName, questionPages, singleQuestion, validateFormAnswer } from "../presentation/elicitationForm.js";
 import { PERMISSION_RULE_COPY } from "../presentation/permissionRulesView.js";
 import type { PromptChoice } from "../presentation/promptChoice.js";
 import {
@@ -21,10 +21,11 @@ import {
 } from "../presentation/recoveryCopy.js";
 import type { ElicitationFieldView } from "../wire/protocol.js";
 import type { StopDecision, TuiClient } from "./client.js";
+import { choice, words } from "./questions.js";
 import { cleanLine, cleanText, literalText } from "./sanitize.js";
 import { terminalLink } from "./terminalLink.js";
 import type { Theme } from "./theme.js";
-import type { PromptModel, PromptRow } from "./views/promptPanel.js";
+import type { PromptModel, PromptRow, PromptShortcut } from "./views/promptPanel.js";
 
 type FormState = {
   values: Record<string, PartialFormValue>;
@@ -35,6 +36,8 @@ type FormState = {
   /** Number fields as typed: "1." is not a number yet. */
   typed: Map<string, string>;
 };
+
+type Change = (field: ElicitationFieldView, value: PartialFormValue | undefined) => void;
 
 export type Prompts = {
   current(): PromptModel | undefined;
@@ -53,9 +56,9 @@ export function stopQuestion(client: Pick<TuiClient, "feed" | "cards" | "answerS
     key: `stop:${chatId}`,
     title: `Stop ${title === undefined ? "this conversation" : cleanLine(title)}?`,
     rows: [
-      ...consequences.map((line): PromptRow => ({ kind: "text", text: `- ${cleanLine(line)}` })),
-      { kind: "choice", label: "Keep it", run: () => client.answerStop(false) },
-      { kind: "choice", label: "Stop and close", run: () => client.answerStop(true) },
+      ...consequences.map((line): PromptRow => words(`- ${cleanLine(line)}`)),
+      choice("Keep it", () => client.answerStop(false)),
+      choice("Stop and close", () => client.answerStop(true)),
     ],
   };
 }
@@ -66,12 +69,8 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
   /** Answered here; the host's next push removes them. */
   const answered = new Set<string>();
 
-  const text = (value: string): PromptRow => ({ kind: "text", text: value });
-  const heading = (value: string): PromptRow => text(theme.bold(value));
-  const send = (choice: PromptChoice): PromptRow => ({
-    kind: "choice", label: cleanLine(choice.label), run: () => client.command(choice.command, choice.extra),
-  });
-  const choice = (label: string, run: () => void): PromptRow => ({ kind: "choice", label, run });
+  const heading = (value: string): PromptRow => words(theme.bold(value));
+  const send = (item: PromptChoice): PromptRow => choice(cleanLine(item.label), () => client.command(item.command, item.extra));
 
   // --- Start, stop, sign-in, recovery ----------------------------------------
 
@@ -82,13 +81,13 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
       key: `consent:${view.chatId}`,
       title: `Start ${cleanLine(view.displayName)}?`,
       rows: [
-        text(theme.warning(cleanText(view.localCodeWarning))),
-        ...(view.npxNote === null ? [] : [text(cleanText(view.npxNote))]),
-        heading("Command"), text(literalText(view.command)),
+        words(theme.warning(cleanText(view.localCodeWarning))),
+        ...(view.npxNote === null ? [] : [words(cleanText(view.npxNote))]),
+        heading("Command"), words(literalText(view.command)),
         heading(view.args.length === 0 ? "No arguments" : `Arguments (${view.args.length}), one per line`),
-        ...view.args.map((argument, index) => text(`${index + 1}. ${argument === "" ? "(empty)" : literalText(argument)}`)),
-        ...(view.envKeys.length === 0 ? [] : [heading("Environment variables it sets (values are not shown)"), text(view.envKeys.map(literalText).join(", "))]),
-        ...(view.cwd ? [heading("Directory"), text(literalText(view.cwd))] : []),
+        ...view.args.map((argument, index) => words(`${index + 1}. ${argument === "" ? "(empty)" : literalText(argument)}`)),
+        ...(view.envKeys.length === 0 ? [] : [heading("Environment variables it sets (values are not shown)"), words(view.envKeys.map(literalText).join(", "))]),
+        ...(view.cwd ? [heading("Directory"), words(literalText(view.cwd))] : []),
         send({ label: "Allow and start", command: "consent/accept" }),
         send({ label: "Do not start", command: "consent/decline" }),
       ],
@@ -102,7 +101,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     return {
       key: "close", title: "Close this chat?",
       rows: [
-        text(cleanText(close.text ?? "This chat has a running turn or an unsent draft.")),
+        words(cleanText(close.text ?? "This chat has a running turn or an unsent draft.")),
         choice("Keep chat", answer("chat/close-keep")),
         choice("Stop & close", answer("chat/close-stop")),
       ],
@@ -119,17 +118,17 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
       key: `auth:${card.state}:${card.failure ?? ""}`,
       title: cleanLine(authHeadline(card)),
       rows: [
-        ...(guidance === undefined ? [] : [text(guidance)]),
+        ...(guidance === undefined ? [] : [words(guidance)]),
         ...manual.flatMap(method => [
           heading(cleanLine(method.name)),
-          ...(method.description === undefined ? [] : [text(cleanText(method.description))]),
-          text(authManualGuidance("This client")),
+          ...(method.description === undefined ? [] : [words(cleanText(method.description))]),
+          words(authManualGuidance("This client")),
           ...(method.copyText !== undefined
-            ? [text(literalText(method.copyText))]
+            ? [words(literalText(method.copyText))]
             : [
-              ...(method.executable === undefined ? [] : [text(literalText(method.executable))]),
-              ...(method.args ?? []).map(argument => text(`  ${literalText(argument)}`)),
-              ...(method.cwd === undefined ? [] : [text(`Directory: ${literalText(method.cwd)}`)]),
+              ...(method.executable === undefined ? [] : [words(literalText(method.executable))]),
+              ...(method.args ?? []).map(argument => words(`  ${literalText(argument)}`)),
+              ...(method.cwd === undefined ? [] : [words(`Directory: ${literalText(method.cwd)}`)]),
             ]),
         ]),
         ...[...picks, ...actions].map(send),
@@ -145,8 +144,8 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
         key: `recovery:${card.kind}:${card.confirmNewSession === true}`,
         title: card.confirmNewSession === true ? "Start a new session?" : "This chat needs a decision",
         rows: [
-          text(cleanText(recoveryCopy(card))),
-          ...recoveryConsequences(card).map(line => text(cleanText(line))),
+          words(cleanText(recoveryCopy(card))),
+          ...recoveryConsequences(card).map(line => words(cleanText(line))),
           ...recoveryChoices(card).map(send),
         ],
       };
@@ -156,7 +155,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
       return {
         key: "restart", title: "Restart the agent?",
         rows: [
-          text(cleanText(restartCopy(facts.restartState))), text(RESTART_DETAIL),
+          words(cleanText(restartCopy(facts.restartState))), words(RESTART_DETAIL),
           send({ label: "Keep waiting", command: "recovery/restart-cancel" }),
           send({ label: "Restart now", command: "recovery/restart-confirm" }),
         ],
@@ -172,7 +171,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     return {
       key: "stalled", title: "No activity",
       rows: [
-        text(stalledCopy(health)), text(STALLED_DETAIL), text(STALLED_RESTART_DETAIL),
+        words(stalledCopy(health)), words(STALLED_DETAIL), words(STALLED_RESTART_DETAIL),
         send({ label: "Keep waiting", command: "chat/dismiss-health", extra: turn }),
         send({ label: "Cancel turn", command: "chat/cancel-turn", extra: turn }),
         send({ label: "Restart…", command: "recovery/restart-request" }),
@@ -187,7 +186,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     return {
       key: `unsent:${row.actionId}`, title: "A message was not sent",
       rows: [
-        text(`Not sent in ${cleanLine(row.title)}${position}.`),
+        words(`Not sent in ${cleanLine(row.title)}${position}.`),
         choice("Put it back in the message box", () => client.restoreUnsent(row)),
       ],
     };
@@ -199,15 +198,15 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     if (message === undefined) return undefined;
     const { row, count, canRetry, busy, conflict } = message;
     const { itemId } = row;
-    const files = row.attachments.length === 0 ? [] : [text(`Files: ${row.attachments.map(file => cleanLine(file.name)).join(", ")}`)];
+    const files = row.attachments.length === 0 ? [] : [words(`Files: ${row.attachments.map(file => cleanLine(file.name)).join(", ")}`)];
     const rows: PromptRow[] = [
-      text(cleanText(row.text) || PREVIEW_NO_TEXT), ...files,
-      ...(row.reason === undefined ? [] : [text(theme.dim(`Reason: ${cleanLine(row.reason)}`))]),
-      text(row.outcome === "uncertain" ? MEANING_UNCERTAIN : MEANING_FAILED),
-      ...(row.bytesUnavailable === true ? [text(messageText("attachment.bytes-unavailable"))] : []),
+      words(cleanText(row.text) || PREVIEW_NO_TEXT), ...files,
+      ...(row.reason === undefined ? [] : [words(theme.dim(`Reason: ${cleanLine(row.reason)}`))]),
+      words(row.outcome === "uncertain" ? MEANING_UNCERTAIN : MEANING_FAILED),
+      ...(row.bytesUnavailable === true ? [words(messageText("attachment.bytes-unavailable"))] : []),
     ];
     const title = `${row.outcome === "uncertain" ? OUTCOME_UNCERTAIN : OUTCOME_FAILED}${count > 1 ? ` (${count - 1} more after this)` : ""}`;
-    if (busy) return { key: `failed:${itemId}:busy`, title, rows: [...rows, text("Waiting for the server…")] };
+    if (busy) return { key: `failed:${itemId}:busy`, title, rows: [...rows, words("Waiting for the server…")] };
     if (conflict) {
       return {
         key: `failed:${itemId}:conflict`, title: "The message box has a text of its own",
@@ -245,14 +244,14 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     if (!session.crashed || !session.crashSeen) return undefined;
     return {
       key: "crashed", title: "The agent stopped unexpectedly",
-      rows: [text("The chat is kept. Its last messages say why."), send({ label: "Reconnect", command: "chat/reconnect" })],
+      rows: [words("The chat is kept. Its last messages say why."), send({ label: "Reconnect", command: "chat/reconnect" })],
     };
   }
 
   // --- The agent's questions -------------------------------------------------
 
   const fromChild = (card: { childId?: string }): PromptRow[] =>
-    card.childId === undefined ? [] : [text(theme.dim("Asked by a subagent."))];
+    card.childId === undefined ? [] : [words(theme.dim("Asked by a subagent."))];
 
   /** The card whose rule is shown in full now. */
   let showingRule: string | undefined;
@@ -265,8 +264,8 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
         key: `permission:${card.interactionId}:rule`, title: PERMISSION_RULE_COPY.ask,
         rows: [
           heading(literalText(rule.title)),
-          ...rule.lines.map(line => text(literalText(line))),
-          text(theme.dim(`${PERMISSION_RULE_COPY.help} ${PERMISSION_RULE_COPY.trust}`)),
+          ...rule.lines.map(line => words(literalText(line))),
+          words(theme.dim(`${PERMISSION_RULE_COPY.help} ${PERMISSION_RULE_COPY.trust}`)),
           choice(PERMISSION_RULE_COPY.back, () => { showingRule = undefined; }),
           choice(PERMISSION_RULE_COPY.save, () => {
             showingRule = undefined;
@@ -281,11 +280,11 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
       title: "The agent asks for permission",
       rows: [
         ...fromChild(card),
-        text(theme.bold(literalText(card.title))),
-        ...(card.toolKind === "" ? [] : [text(`Kind: ${literalText(card.toolKind)}`)]),
-        ...card.locations.map(place => text(`File: ${literalText(place.path)}${place.line === undefined ? "" : `:${place.line}`}`)),
-        ...(card.rawInput === "" ? [] : [text(literalText(card.rawInput))]),
-        ...(card.options.length === 0 ? [text("The agent gave no answers to choose from.")] : []),
+        words(theme.bold(literalText(card.title))),
+        ...(card.toolKind === "" ? [] : [words(`Kind: ${literalText(card.toolKind)}`)]),
+        ...card.locations.map(place => words(`File: ${literalText(place.path)}${place.line === undefined ? "" : `:${place.line}`}`)),
+        ...(card.rawInput === "" ? [] : [words(literalText(card.rawInput))]),
+        ...(card.options.length === 0 ? [words("The agent gave no answers to choose from.")] : []),
         ...card.options.map(option => choice(literalText(option.name), () => {
           answered.add(card.interactionId);
           client.command("chat/permission-answer", { interactionId: card.interactionId, optionId: option.optionId });
@@ -304,14 +303,22 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     return [choice("Decline", () => answer(card, "decline")), choice("Cancel", () => answer(card, "cancel"))];
   }
 
+  /** The same as `refusals`, in the line of keys. */
+  function refusalKeys(card: PendingElicitationCard): PromptShortcut[] {
+    return [
+      { key: "d", label: "decline", run: () => answer(card, "decline") },
+      { key: "c", label: "cancel", run: () => answer(card, "cancel") },
+    ];
+  }
+
   function elicitation(card: PendingElicitationCard): PromptModel {
     const key = `elicitation:${card.interactionId}`;
-    const message = [...fromChild(card), ...(card.message === "" ? [] : [text(cleanText(card.message))])];
+    const message = [...fromChild(card), ...(card.message === "" ? [] : [words(cleanText(card.message))])];
     if (card.mode === "url") return link(card, key, message);
     if (card.mode !== "form" && card.fields === undefined) {
       return {
         key, title: "The agent asks", rows: [
-          text(`This agent asked an unsupported question type (${cleanLine(card.mode)}).`),
+          words(`This agent asked an unsupported question type (${cleanLine(card.mode)}).`),
           choice("Cancel", () => answer(card, "cancel")),
         ],
       };
@@ -320,7 +327,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
       return {
         key, title: "The agent asks", rows: [
           ...message,
-          text(card.unconstructable === "malformed-schema"
+          words(card.unconstructable === "malformed-schema"
             ? "This question's schema could not be read, so it cannot be answered."
             : "This question has no fields this client can display, so it cannot be answered."),
           ...refusals(card),
@@ -336,16 +343,16 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
       key, title: "The agent wants to open a website",
       rows: [
         ...message,
-        text(card.urlOpenable === true ? terminalLink(literalText(card.url ?? ""), card.url ?? "") : literalText(card.url ?? "")),
-        ...(card.urlHost === undefined ? [] : [text(`Site: ${theme.bold(literalText(card.urlHost))}`)]),
-        ...(card.urlWarnings ?? []).map(code => text(theme.warning(urlWarningText(code)))),
-        ...(failure === undefined ? [] : [text(theme.error(`The link was not opened: ${cleanLine(failure)}`))]),
+        words(card.urlOpenable === true ? terminalLink(literalText(card.url ?? ""), card.url ?? "") : literalText(card.url ?? "")),
+        ...(card.urlHost === undefined ? [] : [words(`Site: ${theme.bold(literalText(card.urlHost))}`)]),
+        ...(card.urlWarnings ?? []).map(code => words(theme.warning(urlWarningText(code)))),
+        ...(failure === undefined ? [] : [words(theme.error(`The link was not opened: ${cleanLine(failure)}`))]),
         ...(card.urlOpenable === true
           ? [
             ...(client.canOpenBrowser ? [choice("Open in the browser", () => client.openLink(card.interactionId, "browser"))] : []),
             choice("I opened it myself", () => client.openLink(card.interactionId, "self")),
           ]
-          : [text("Only http and https links can be opened.")]),
+          : [words("Only http and https links can be opened.")]),
         ...refusals(card),
       ],
     };
@@ -364,34 +371,33 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
   function form(card: PendingElicitationCard, key: string, message: PromptRow[]): PromptModel {
     const fields = card.fields ?? [];
     const state = formState(card);
-    const change = (field: ElicitationFieldView, value: PartialFormValue | undefined): void => {
+    const change: Change = (field, value) => {
       state.values[field.name] = value === undefined ? "" : value;
+      state.errors = Object.fromEntries(Object.entries(state.errors).filter(([name]) => name !== field.name));
       client.command("chat/partial-form", { interactionId: card.interactionId, values: state.values, ...(card.childId === undefined ? {} : { childId: card.childId }) });
     };
     const accept = (): void => answer(card, "accept", Object.keys(state.values).length === 0 ? undefined : state.values);
+    const unsupported = card.unsupportedRequired ?? [];
+    const pages = unsupported.length > 0 ? undefined : questionPages(fields);
     if (state.review) {
+      const labels = new Map(pages?.flatMap(page => page.fields.map((field, at) => [field.name, at === 0 ? page.label : `${page.label}, own answer`] as const)));
       return {
-        key: `${key}:review`, title: "You are sending:",
+        key: `${key}:review`, title: "You are sending:", shortcuts: refusalKeys(card),
         rows: [
           ...fields.flatMap(field => {
             const value = Object.hasOwn(state.values, field.name) ? state.values[field.name] : undefined;
-            return value === undefined || value === "" ? [] : [text(cleanText(reviewLine(field, value)))];
+            if (value === undefined || value === "" || (Array.isArray(value) && value.length === 0)) return [];
+            return [words(cleanText(reviewLine({ ...field, label: labels.get(field.name) ?? field.label }, value)))];
           }),
+          ...(pages ?? []).filter(page => !pageAnswered(page, state.values)).map(page => words(theme.dim(`${cleanLine(page.label)}: no answer`))),
           choice("Confirm", accept),
           choice("Back", () => { state.review = false; }),
         ],
       };
     }
-    const unsupported = card.unsupportedRequired ?? [];
-    const pages = unsupported.length > 0 ? undefined : questionPages(fields);
-    const page = pages?.[state.page];
-    const turn = (by: number): void => { state.page = Math.min(Math.max(state.page + by, 0), (pages?.length ?? 1) - 1); };
-    const tabs = pages === undefined ? [] : [text(pages.map((entry, at) => {
-      const wrong = entry.fields.some(field => Object.hasOwn(state.errors, field.name));
-      const mark = wrong ? "!" : pageAnswered(entry, state.values) ? "✓" : entry.fields[0]!.required ? "*" : "";
-      const label = `${cleanLine(entry.label)}${mark === "" ? "" : ` ${mark}`}`;
-      return at === state.page ? theme.bold(theme.accent(`[${label}]`)) : wrong ? theme.error(label) : theme.dim(label);
-    }).join("  "))];
+    if (unsupported.length > 0) {
+      return { key, title: "The agent asks", rows: [...message, words(theme.warning(cleanLine(unsupportedFieldsText(unsupported)))), ...refusals(card)] };
+    }
     const submit = (): void => {
       const result = validateFormAnswer(fields, card.required ?? [], state.values);
       state.errors = result.ok ? {} : result.errors;
@@ -400,27 +406,116 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
         if (wrong !== -1) state.page = wrong;
         return;
       }
-      if (isTwoStepForm(fields)) state.review = true;
+      // Several questions: one key too many on the last one must not send them all.
+      if (pages !== undefined || isTwoStepForm(fields)) state.review = true;
       else accept();
     };
+    if (pages !== undefined) {
+      const page = pages[state.page]!;
+      const [asked, own] = page.fields;
+      const last = state.page === pages.length - 1;
+      const turn = (by: number): void => { state.page = Math.min(Math.max(state.page + by, 0), pages.length - 1); };
+      const next = last ? submit : () => turn(1);
+      const tabs = pages.map((entry, at) => {
+        const wrong = entry.fields.some(field => Object.hasOwn(state.errors, field.name));
+        const mark = wrong ? "!" : pageAnswered(entry, state.values) ? "✓" : entry.fields[0]!.required ? "*" : "";
+        const label = `${cleanLine(entry.label)}${mark === "" ? "" : ` ${mark}`}`;
+        return at === state.page ? theme.bold(theme.accent(`[${label}]`)) : wrong ? theme.error(label) : theme.dim(label);
+      }).join("  ");
+      return {
+        key, title: `The agent asks: question ${state.page + 1} of ${pages.length}`, shortcuts: refusalKeys(card),
+        pages: { at: state.page, turn },
+        question: { verb: last ? "review" : "next", several: asked!.control === "multi", submit: next },
+        rows: [
+          ...message, words(tabs),
+          ...questionRows(asked!, own, state, change, next, [page.label], true),
+          choice(last ? "Review answers" : "Next question", next),
+        ],
+      };
+    }
+    const single = singleQuestion(fields);
+    // A needed choice cannot be replaced by an own answer: that form has a Send.
+    if (single !== undefined && (single.own === undefined || single.choice.control === "multi" || ownReplacesChoice(single.choice))) {
+      const { choice: asked, own } = single;
+      const several = asked.control === "multi";
+      const { name, text: questionText } = questionName(cleanText(card.message));
+      const short = name ?? (asked.label !== asked.name && asked.label.length <= 40 ? asked.label : undefined);
+      const value = Object.hasOwn(state.values, asked.name) ? state.values[asked.name] : undefined;
+      const count = (Array.isArray(value) ? value.length : 0) + (own !== undefined && (state.values[own.name] ?? "") !== "" ? 1 : 0);
+      return {
+        key, title: short === undefined ? "The agent asks" : cleanLine(short), shortcuts: refusalKeys(card),
+        question: { verb: several ? "send" : "answer", several, submit },
+        rows: [
+          ...fromChild(card), ...(questionText === "" ? [] : [words(questionText)]),
+          ...questionRows(asked, own, state, change, submit, [asked.name, questionText, ...(short === undefined ? [] : [short])], false),
+          ...(several ? [choice(count === 0 ? "Send none" : `Send ${count} selected`, submit)] : []),
+        ],
+      };
+    }
     return {
-      key, title: pages === undefined ? "The agent asks" : `The agent asks: question ${state.page + 1} of ${pages.length}`,
-      ...(pages === undefined ? {} : { pages: { at: state.page, turn } }),
+      key, title: "The agent asks", shortcuts: refusalKeys(card),
       rows: [
-        ...message,
-        ...(unsupported.length > 0 ? [text(theme.warning(cleanLine(unsupportedFieldsText(unsupported))))] : [...tabs, ...(page?.fields ?? fields).flatMap(field => fieldRows(field, state, change))]),
-        ...(pages !== undefined && state.page < pages.length - 1 ? [choice("Next question", () => turn(1))] : []),
-        ...(unsupported.length > 0 ? [] : [choice(isTwoStepForm(fields) ? "Review" : "Send", submit)]),
-        ...refusals(card),
+        ...message, ...fields.flatMap(field => fieldRows(field, state, change)),
+        choice(isTwoStepForm(fields) ? "Review" : "Send", submit),
       ],
     };
   }
 
-  function fieldRows(field: ElicitationFieldView, state: FormState, change: (field: ElicitationFieldView, value: PartialFormValue | undefined) => void): PromptRow[] {
+  /** One question: its choices by number, and the own answer as the last one.
+   * `known` are the names of it that are on the screen already. */
+  function questionRows(
+    asked: ElicitationFieldView, own: ElicitationFieldView | undefined, state: FormState, change: Change, done: () => void, known: readonly string[], marked: boolean,
+  ): PromptRow[] {
+    const several = asked.control === "multi";
+    const replaces = own !== undefined && ownReplacesChoice(asked);
+    const value = Object.hasOwn(state.values, asked.name) ? state.values[asked.name] : undefined;
+    const chosen = Array.isArray(value) ? value as string[] : [];
+    const options = asked.options ?? [];
+    const hidden = (asked.optionsTotal ?? options.length) - options.length;
+    const number = (at: number): { number: number } | object => at < 9 ? { number: at + 1 } : {};
+    const errors = [asked, ...(own === undefined ? [] : [own])].flatMap(field => Object.hasOwn(state.errors, field.name) ? [words(theme.error(cleanLine(state.errors[field.name]!)))] : []);
+    const ownValue = own === undefined ? "" : cleanLine(state.typed.get(own.name) ?? String(state.values[own.name] ?? ""));
+    return [
+      ...(known.includes(asked.label) ? [] : [heading(cleanLine(asked.label))]),
+      ...(asked.help === undefined || known.includes(asked.help) ? [] : [words(cleanText(asked.help))]),
+      ...(several ? [words(theme.dim(chooseText(asked)))] : []),
+      ...(hidden > 0 ? [words(`Showing the first ${options.length} of ${options.length + hidden} options.`)] : []),
+      ...errors, words(""),
+      ...options.map((option, at): PromptRow => {
+        const on = several ? chosen.includes(option.value) : value === option.value;
+        return {
+          kind: "option", ...number(at), mark: several ? on ? "[x]" : "[ ]" : "",
+          label: `${cleanLine(option.label)}${marked && !several && on ? theme.accent(" ✓") : ""}`,
+          ...(option.description === undefined ? {} : { about: cleanLine(option.description) }),
+          ...(!several && on ? { start: true } : {}),
+          run() {
+            if (several) return change(asked, on ? chosen.filter(entry => entry !== option.value) : [...chosen, option.value]);
+            if (replaces) { state.typed.delete(own!.name); state.values[own!.name] = ""; }
+            change(asked, option.value);
+            done();
+          },
+        };
+      }),
+      ...(own === undefined ? [] : [{
+        kind: "input" as const, id: own.name, ...number(options.length), value: ownValue,
+        ...(several ? { mark: ownValue === "" ? "[ ]" : "[x]" } : {}),
+        placeholder: "Type an answer…",
+        set(typed: string) {
+          state.typed.set(own.name, typed);
+          if (replaces && typed !== "") state.values[asked.name] = "";
+          change(own, typed);
+        },
+        // An empty line is no answer; between questions it only goes on.
+        enter: several ? "first" as const : () => { if (marked || String(state.values[own.name] ?? "").trim() !== "") done(); },
+      }]),
+    ];
+  }
+
+  function fieldRows(field: ElicitationFieldView, state: FormState, change: Change): PromptRow[] {
     const name = `${cleanLine(field.label)}${field.required ? " *" : ""}`;
-    const help = field.help === undefined ? [] : [text(cleanText(field.help))];
+    const help = field.help === undefined ? [] : [words(cleanText(field.help))];
     const problem = state.errors[field.name];
-    const errors = problem === undefined ? [] : [text(theme.error(cleanLine(problem)))];
+    const errors = problem === undefined ? [] : [words(theme.error(cleanLine(problem)))];
     const value = Object.hasOwn(state.values, field.name) ? state.values[field.name] : undefined;
     if (field.control === "checkbox") {
       return [{ kind: "option", mark: value === true ? "[x]" : "[ ]", label: name, run: () => change(field, value !== true) }, ...help, ...errors];
@@ -437,11 +532,12 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
           return {
             kind: "option",
             mark: several ? on ? "[x]" : "[ ]" : on ? "(o)" : "( )",
-            label: `${cleanLine(option.label)}${option.description === undefined ? "" : theme.dim(` ${cleanLine(option.description)}`)}`,
+            label: cleanLine(option.label),
+            ...(option.description === undefined ? {} : { about: cleanLine(option.description) }),
             run: () => change(field, several ? on ? chosen.filter(entry => entry !== option.value) : [...chosen, option.value] : option.value),
           };
         }),
-        ...(hidden > 0 ? [text(`Showing the first ${options.length} of ${options.length + hidden} options.`)] : []),
+        ...(hidden > 0 ? [words(`Showing the first ${options.length} of ${options.length + hidden} options.`)] : []),
         ...errors,
       ];
     }

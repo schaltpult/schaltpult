@@ -60,3 +60,39 @@ function ndJsonLines(chunks: string[]): string[] {
     .split("\n")
     .filter((line) => line.length > 0);
 }
+
+/** A client stream whose agent→client direction is fed raw frame text. */
+export type RawInjectPair<C> = {
+  /** The stream handed to `connect`. */
+  clientStream: Stream;
+  /** Writable that injects raw lines into the agent→client direction. */
+  inject: WritableStream<Uint8Array>;
+  /** Whatever `connect` returned. */
+  connection: C;
+};
+
+/** Build a raw-inject transport pair and connect the client to it. */
+export function rawInjectPair<C>(connect: (stream: Stream) => C): RawInjectPair<C> {
+  const agentToClient = new TransformStream<Uint8Array, Uint8Array>();
+  const clientToAgent = new TransformStream<Uint8Array, Uint8Array>();
+  const inject = new TransformStream<Uint8Array, Uint8Array>();
+  void inject.readable.pipeTo(agentToClient.writable).catch(() => {});
+  void clientToAgent.readable.pipeTo(new WritableStream({ write() {} })).catch(() => {});
+  const clientStream = ndJsonStream(clientToAgent.writable, agentToClient.readable);
+  return { clientStream, inject: inject.writable, connection: connect(clientStream) };
+}
+
+/** One `session/update` JSON-RPC frame. */
+export function sessionUpdateFrame(update: unknown, sessionId = "s-raw"): unknown {
+  return { jsonrpc: "2.0", method: "session/update", params: { sessionId, update } };
+}
+
+/** Write one raw ndJSON line into a writable, then release the lock. */
+export async function sendRawLine(to: WritableStream<Uint8Array>, line: string): Promise<void> {
+  const writer = to.getWriter();
+  try {
+    await writer.write(new TextEncoder().encode(`${line}\n`));
+  } finally {
+    writer.releaseLock();
+  }
+}

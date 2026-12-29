@@ -10,6 +10,7 @@ import type { HostAggregateDeps } from "../src/application/chatService.js";
 import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import { createStandalonePorts } from "../src/server/standalonePorts.js";
 import { agentRowsUnder, type AgentRows } from "./support/agentRowsFixture.js";
+import { createVscodeApi, loadCompiledExtension } from "./support/vscodeStub.js";
 
 const ARG_SECRET = "--token=ARG-SECRET-VALUE";
 const ENV_SECRET = "ENV-SECRET-VALUE";
@@ -51,7 +52,7 @@ describe("host deps redact agent rows (3B)", () => {
   });
 });
 
-// --- the compiled extension under a vscode stub (same shape as deactivateBudget.test.ts) ---
+// --- the compiled extension under the shared vscode stub --------------------
 
 type ExtensionModule = {
   activate(context: unknown): void;
@@ -60,63 +61,15 @@ type ExtensionModule = {
 };
 
 function loadExtension(): ExtensionModule {
-  const noop = () => ({ dispose: () => undefined });
-  const vscodeApi: Record<string, unknown> = {
-    EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
-    ConfigurationTarget: { Global: 1 },
-    languages: { registerCodeActionsProvider: () => ({ dispose() {} }) },
-    CodeActionKind: { QuickFix: "quickfix" },
-    workspace: {
-      registerFileSystemProvider: noop,
-      onDidCloseTextDocument: noop,
-      registerTextDocumentContentProvider: noop,
-      isTrusted: true,
-      workspaceFolders: undefined,
-      getConfiguration: () => ({ get: () => undefined, update: async () => undefined, inspect: () => undefined }),
-      onDidChangeConfiguration: noop,
-      onDidChangeWorkspaceFolders: noop,
+  const api = createVscodeApi({
+    workspace: { isTrusted: true, workspaceFolders: undefined },
+  });
+  return loadCompiledExtension<ExtensionModule>({
+    api,
+    context: {
+      subscriptions: [] as unknown[],
+      extension: { packageJSON: { version: "0.0.0-test" } },
+      workspaceState: { get: () => undefined, update: async () => undefined },
     },
-    env: { createTelemetryLogger: () => ({ logUsage: () => undefined, logError: () => undefined }) },
-    window: {
-      createOutputChannel: () => ({ appendLine: () => undefined, show: () => undefined, dispose: () => undefined }),
-      showWarningMessage: async () => undefined,
-      // The crash raises a sticky message the user must act on: the panel may notify natively.
-      showErrorMessage: async () => undefined,
-      showInformationMessage: async () => undefined,
-      showWorkspaceFolderPick: async () => undefined,
-      showOpenDialog: async () => undefined,
-      onDidCloseTerminal: noop,
-      registerWebviewPanelSerializer: () => ({ dispose: () => undefined }),
-      registerWebviewViewProvider: noop,
-      createTreeView: () => ({ dispose: () => undefined, reveal: () => undefined, onDidCollapseElement: noop, onDidExpandElement: noop }),
-    },
-    commands: { registerCommand: noop, executeCommand: async () => undefined },
-  };
-  const context = {
-    subscriptions: [] as unknown[],
-    extension: { packageJSON: { version: "0.0.0-test" } },
-    workspaceState: { get: () => undefined, update: async () => undefined },
-  };
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const Module = require("node:module") as { _load: (...args: unknown[]) => unknown };
-  const origLoad = Module._load;
-  Module._load = function (this: unknown, request: string, ...rest: unknown[]) {
-    if (request === "vscode") return vscodeApi;
-    return origLoad.apply(this, [request, ...rest]);
-  } as typeof Module._load;
-  try {
-    const extPath = require.resolve("../src/extension.js");
-    const panelPath = require.resolve("../src/vscode/panel.js");
-    delete require.cache[extPath as keyof typeof require.cache];
-    delete require.cache[panelPath as keyof typeof require.cache];
-    const panelSurfacePath = require.resolve("../src/vscode/panelSurface.js");
-    delete require.cache[panelSurfacePath as keyof typeof require.cache];
-    const panelCommandsPath = require.resolve("../src/vscode/panelCommands.js");
-    delete require.cache[panelCommandsPath as keyof typeof require.cache];
-    const ext = require(extPath) as ExtensionModule;
-    ext.activate(context);
-    return ext;
-  } finally {
-    Module._load = origLoad;
-  }
+  });
 }

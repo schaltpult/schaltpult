@@ -7,7 +7,7 @@
 
 import type { DraftOwner } from "../../application/byteOwnership.js";
 import type { AttachmentDescriptor, SubmissionAcceptanceRecord } from "../../application/submissionAcceptance.js";
-import type { AcceptSubmitOutcome } from "../../application/submissionTypes.js";
+import { settledAcceptanceOf, type AcceptSubmitOutcome } from "../../application/submissionTypes.js";
 import type { AttachmentDraft } from "../../attachments/attachmentDraft.js";
 import { PromptTooLargeError } from "../../attachments/promptBudget.js";
 import { preflightUpload } from "../../attachments/uploadPreflight.js";
@@ -32,7 +32,7 @@ import type { SubmissionRoute } from "../../application/submissionRouting.js";
 type ChatSendAuthorized = AuthorizedOf<"chat/send">;
 
 /** The composer context plus the two family-local helpers the send reads. */
-export type ChatSendCtx = ChatComposerHandlersCtx & {
+type ChatSendCtx = ChatComposerHandlersCtx & {
   deliverySink(projectId: string): StatusSink | undefined;
   retireAttachmentRefusals(projectId: string, chatId: string): void;
 };
@@ -158,11 +158,7 @@ function settleSendOutcome(run: SendRun, outcome: AcceptSubmitOutcome): void {
   if (ctx.state.lease !== "active") {
     // The submission is settled; deliver its receipt to the
     // context's current owner instead of the replaced channel.
-    const settled = outcome.status === "accepted-and-sent" ? outcome.acceptance
-      : outcome.status === "uncertain" ? outcome.acceptance
-      : outcome.status === "failed" ? outcome.acceptance
-      : outcome.status === "replayed" ? outcome.acceptance
-      : undefined;
+    const settled = settledAcceptanceOf(outcome);
     if (settled !== undefined && settled.outcome !== "accepted") {
       // Failed/uncertain work is transferred to the
       // failed-work store, so the new owner must not treat it as
@@ -176,46 +172,50 @@ function settleSendOutcome(run: SendRun, outcome: AcceptSubmitOutcome): void {
     }
     return;
   }
-  if (outcome.status === "refused") {
-    // A host refusal reaches the
-    // acting connection only. Nothing was queued and no draft was
-    // consumed, so no rejected row or failed work exists.
-    refuseSubmission(chatId, actionId, outcome.reason);
-    if (outcome.reason === "action-conflict") {
-      ctx.post({ t: "prompt-error", chatId, reason: `send refused (${outcome.reason})`, draft: intent.text });
+  switch (outcome.status) {
+    case "refused": {
+      // A host refusal reaches the
+      // acting connection only. Nothing was queued and no draft was
+      // consumed, so no rejected row or failed work exists.
+      refuseSubmission(chatId, actionId, outcome.reason);
+      if (outcome.reason === "action-conflict") {
+        ctx.post({ t: "prompt-error", chatId, reason: `send refused (${outcome.reason})`, draft: intent.text });
+      }
+      ctx.log.warn(`channel: chat/send refused (${outcome.reason})`);
+      return;
     }
-    ctx.log.warn(`channel: chat/send refused (${outcome.reason})`);
-    return;
-  }
-  if (outcome.status === "queued" || outcome.status === "next" || outcome.status === "scheduled") {
-    // Defensive: a queued/next/scheduled submission never keeps a `Sending…` claim.
-    settleDelivery(chatId);
-    return;
-  }
-  if (outcome.status === "accepted-and-sent") {
-    ctx.post({ t: "receipt", ...ctx.receiptOf(outcome.acceptance) });
-    settleDelivery(chatId);
-    return;
-  }
-  if (outcome.status === "replayed") {
-    // A settled replay reports the same settled outcome once more; an
-    // in-flight replay adds no receipt (the original call will).
-    if (outcome.acceptance.outcome !== "accepted") {
+    case "queued":
+    case "next":
+    case "scheduled":
+      // Defensive: a queued/next/scheduled submission never keeps a `Sending…` claim.
+      settleDelivery(chatId);
+      return;
+    case "accepted-and-sent":
       ctx.post({ t: "receipt", ...ctx.receiptOf(outcome.acceptance) });
       settleDelivery(chatId);
+      return;
+    case "replayed":
+      // A settled replay reports the same settled outcome once more; an
+      // in-flight replay adds no receipt (the original call will).
+      if (outcome.acceptance.outcome !== "accepted") {
+        ctx.post({ t: "receipt", ...ctx.receiptOf(outcome.acceptance) });
+        settleDelivery(chatId);
+      }
+      return;
+    case "uncertain":
+    case "failed":
+      // The row is the single record — no ack, no
+      // tombstone, no inherited prompt-error or draft restore.
+      ctx.post({ t: "receipt", ...ctx.receiptOf(outcome.acceptance), failedWork: true });
+      settleDelivery(chatId);
+      return;
+    case "replayed-acked":
+    case "unknown-chat":
+      return;
+    default: {
+      const unreachable: never = outcome;
+      return unreachable;
     }
-    return;
-  }
-  if (outcome.status === "uncertain") {
-    // The row is the single record — no ack, no
-    // tombstone, no inherited prompt-error or draft restore.
-    ctx.post({ t: "receipt", ...ctx.receiptOf(outcome.acceptance), failedWork: true });
-    settleDelivery(chatId);
-    return;
-  }
-  if (outcome.status === "failed") {
-    ctx.post({ t: "receipt", ...ctx.receiptOf(outcome.acceptance), failedWork: true });
-    settleDelivery(chatId);
   }
 }
 
@@ -269,13 +269,17 @@ export function createChatSendHandler(ctx: ChatSendCtx): (authorized: ChatSendAu
     // newer input. The action id is client-minted (retries
     // dedupe) or runtime-minted here.
     const clientActionId = envelope.actionId;
-    const actionId = typeof clientActionId === "string" && clientActionId.length > 0
-      ? clientActionId
-      : application.service.acceptance().mintActionId();
-    if (actionId === "counter-exhausted") {
-      ctx.log.warn("channel: acceptance counter exhausted");
-      ctx.refuseSend(envelope, "counter-exhausted");
-      return;
+    let actionId: string;
+    if (typeof clientActionId === "string" && clientActionId.length > 0) {
+      actionId = clientActionId;
+    } else {
+      const minted = application.service.acceptance().mintActionId();
+      if (minted.kind === "exhausted") {
+        ctx.log.warn("channel: acceptance counter exhausted");
+        ctx.refuseSend(envelope, "counter-exhausted");
+        return;
+      }
+      actionId = minted.actionId;
     }
     const intent = authorized.intent;
     const chatId = authorized.target.chatId;
@@ -327,6 +331,7 @@ export function createChatSendHandler(ctx: ChatSendCtx): (authorized: ChatSendAu
       draftRevision: liveRecord !== undefined ? liveRecord.draftRevision : ctx.state.viewContext.draft().revision,
       identity,
       ...(descriptors !== undefined ? { attachments: descriptors } : {}),
+      ...(tombstoned ? { attachmentIds: intent.attachmentIds ?? [] } : {}),
       ...(attachmentDrafts !== undefined ? { attachmentDrafts } : {}),
       // The accepted receipt is posted at the synchronous
       // verdict, before any delivery await; the settled one follows it.

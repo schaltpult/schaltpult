@@ -2,15 +2,14 @@
 // path (HTTP/WS/Chromium + real stdio agent). Authority is the shared
 // ingress (sniff/byte/pixel budgets), never a client MIME claim; rejects
 // degrade visibly; snapshot reload equals the live projection.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect } from "@playwright/test";
-import { openChat as openChatShared } from "./support/openChat";
-import { mkdtemp, writeFile, readFile, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { openChat } from "./support/openChat";
 import { deflateSync } from "node:zlib";
-import { startServerWith, test } from "./support/serverHarness";
-import { createMarkerReader } from "../../support/serverWaits.js";
+import { test } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { composer } from "./support/composer";
 
 
 // A real, decodable grayscale PNG with distinct width/height (aspect proof).
@@ -53,29 +52,18 @@ function gifHeader(width: number, height: number): Buffer {
 const PNG_4x2 = realPng(4, 2).toString("base64");
 const GIF_8x4 = gifHeader(8, 4).toString("base64");
 
-async function imagesServer(blocks: { data: string; mimeType: string }[]) {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-img-"));
-  const markerPath = join(configDir, "smoke-marker.log");
-  const configPath = join(configDir, "agents.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SMOKE_AGENT],
-      displayName: "Smoke Agent",
-      env: { SMOKE_MARKER: markerPath, SMOKE_IMAGES: JSON.stringify(blocks) },
-    },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  const markerLines = createMarkerReader(markerPath);
-  return { server, project, markerLines, dispose: () => server.dispose() };
-}
+const imagesServer = (blocks: { data: string; mimeType: string }[]) => agentServer({
+  configPrefix: "acp-img-",
+  projectPrefix: "acp-project-",
+  marker: { fileName: "smoke-marker.log", envName: "SMOKE_MARKER" },
+  agents: [{
+    key: "smoke",
+    displayName: SMOKE_AGENT_NAME,
+    args: [SMOKE_AGENT],
+    env: { SMOKE_IMAGES: JSON.stringify(blocks) },
+  }],
+});
 
-async function openChat(page: import("@playwright/test").Page, ctx: { server: { url: string }; project: string }): Promise<void> {
-  await openChatShared(page, ctx.server.url, ctx.project);
-}
-
-const composer = (page: import("@playwright/test").Page) => page.locator("textarea[data-role='composer-input']");
 
 test("validated images render with true aspect — never stretched — and rejects degrade visibly", async ({ page }) => {
   const ctx = await imagesServer([
@@ -84,10 +72,8 @@ test("validated images render with true aspect — never stretched — and rejec
     { data: PNG_4x2, mimeType: "image/jpeg" }, // declared mismatch
     { data: "", mimeType: "image/png" }, // empty folds into invalid-base64
   ]);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await composer(page).fill("images:");
     await composer(page).press("Enter");
     // the accepted image decodes in real Chromium under the server CSP
@@ -108,17 +94,14 @@ test("validated images render with true aspect — never stretched — and rejec
     // every reject is a visible labeled degradation, never a silent drop
     await expect(page.locator("#app .row.placeholder.image-reject", { hasText: "Image not shown — invalid base64 encoding" })).toHaveCount(2);
     await expect(page.locator("#app .row.placeholder.image-reject", { hasText: "Image not shown — declared image/jpeg, sniffed image/png" })).toHaveCount(1);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("under reduced motion a GIF gates behind click-to-play; activation swaps in the image", async ({ page }) => {
   const ctx = await imagesServer([{ data: GIF_8x4, mimeType: "image/gif" }]);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await composer(page).fill("images:");
     await composer(page).press("Enter");
     const play = page.locator("#app .image-play").first();
@@ -131,7 +114,6 @@ test("under reduced motion a GIF gates behind click-to-play; activation swaps in
     await expect(img).toHaveCount(1);
     expect(await img.getAttribute("width")).toBe("8");
     expect(await img.getAttribute("height")).toBe("4");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -140,10 +122,8 @@ test("a snapshot reload equals the live projection", async ({ page }) => {
     { data: PNG_4x2, mimeType: "image/png" },
     { data: "!!!!not-base64!!!!", mimeType: "image/png" },
   ]);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await composer(page).fill("images:");
     await composer(page).press("Enter");
     await expect(page.locator("#app .row.image img.image-frame")).toHaveCount(1);
@@ -163,6 +143,5 @@ test("a snapshot reload equals the live projection", async ({ page }) => {
     const reloadedLabels = await page.locator("#app .row.placeholder.image-reject").allTextContents();
     expect(reloadedImages).toEqual(liveImages);
     expect(reloadedLabels).toEqual(liveLabels);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

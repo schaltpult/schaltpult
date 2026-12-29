@@ -11,32 +11,28 @@ import assert from "node:assert/strict";
 import { rm, writeFile } from "node:fs/promises";
 import { failedServer } from "./support/failedServer.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
-import { launchViaConsent } from "./support/standaloneApi.js";
-import { delay } from "./support/ticks.js";
+import { bindFresh as bindFreshTab, resumeWith as resumeTab, waitForTabResume } from "./support/standaloneApi.js";
+import { waitFor } from "./support/waitFor.js";
+import {
+  activate,
+  launch,
+  promptStarts,
+  queueFailedRow,
+  rowsOf,
+  send,
+} from "./support/failedWorkHarness.js";
 
 
 type Server = Awaited<ReturnType<typeof failedServer>>;
 
-const launch = (client: WsClient, server: Server, name: string): Promise<{ chatId: string }> =>
-  launchViaConsent(client, server.project.projectId, name);
+const tabContextsOf = (server: Server) =>
+  server.runtime.server.projects.get(server.project.projectId)!.tabContexts();
 
 async function launcherTab(client: WsClient, server: Server, project = server.project): Promise<void> {
   const from = client.frames.length;
   client.send({ command: "webview/ready", projectId: project.projectId });
   await client.waitFor(frame => frame.t === "overview", "roots snapshot", from);
 }
-
-const activate = (client: WsClient, server: Server, chatId: string): void =>
-  client.send({ command: "overview/activate", projectId: server.project.projectId, chatId });
-
-const send = (client: WsClient, server: Server, chatId: string, text: string, actionId?: string): void =>
-  client.send({
-    command: "chat/send",
-    projectId: server.project.projectId,
-    chatId,
-    text,
-    ...(actionId !== undefined ? { actionId } : {}),
-  });
 
 const hasRow = (frame: Frame): boolean => Array.isArray(frame.rows) && (frame.rows as unknown[]).length === 1;
 
@@ -63,54 +59,52 @@ describe("51-04 failed work over the real server (FAIL-01, QUEUE-01)", () => {
       );
       await b.waitFor(frame => frame.t === "queued-prompts" && frame.chatId === root.chatId, "B tail queue", presentFrom);
 
-      const holdFrom = a.frames.length;
-      send(a, server, root.chatId, "hold one");
-      await a.waitFor(frame => frame.t === "receipt" && frame.outcome === "accepted", "hold accepted", holdFrom);
-      await server.waitForMarker(lines => lines.includes("prompt-start:hold one"), "gated prompt delivered");
-
+      let fromA = 0;
+      let fromB = 0;
       const actionId = "submit-refuse-two-1";
-      const fromA = a.frames.length;
-      const fromB = b.frames.length;
-      send(a, server, root.chatId, "refuse two", actionId);
+      const result = await queueFailedRow(server, a, root.chatId, {
+        hold: "hold one",
+        refuse: "refuse two",
+        actionId,
+        presentedIn: b,
+        beforeRefuse: (_submitter, holdReceipt) => {
+          assert.equal(holdReceipt.outcome, "accepted");
+          fromA = a!.frames.length;
+          fromB = b!.frames.length;
+        },
+        beforeRelease: async (receipt) => {
+          assert.equal(receipt.outcome, "accepted");
 
-      const accepted = await a.waitFor(frame => frame.t === "receipt" && frame.actionId === actionId, "accepted receipt", fromA);
-      assert.equal(accepted.outcome, "accepted");
+          const queuedA = await a!.waitFor(
+            frame => frame.t === "queued-prompts" && frame.chatId === root.chatId && frame.lastDelta === "enqueued" && frame.count === 1,
+            "A live queue",
+            fromA,
+          );
+          assert.equal(queuedA.live, true, "the queue push is live");
+          const queuedB = await b!.waitFor(
+            frame => frame.t === "queued-prompts" && frame.chatId === root.chatId && frame.lastDelta === "enqueued" && frame.count === 1,
+            "B live queue",
+            fromB,
+          );
+          assert.equal(queuedB.live, true, "the other tab sees the same live queue");
+          assert.deepEqual(
+            a!.frames.slice(fromA).filter(frame => frame.t === "receipt" && frame.outcome !== "accepted"),
+            [],
+            "no busy refusal receipt",
+          );
+          assert.deepEqual(
+            a!.frames.slice(fromA).filter(frame => frame.t === "receipts"),
+            [],
+            "no rejected row push",
+          );
+        },
+      });
 
-      const queuedA = await a.waitFor(
-        frame => frame.t === "queued-prompts" && frame.chatId === root.chatId && frame.lastDelta === "enqueued" && frame.count === 1,
-        "A live queue",
-        fromA,
-      );
-      assert.equal(queuedA.live, true, "the queue push is live");
-      const queuedB = await b.waitFor(
-        frame => frame.t === "queued-prompts" && frame.chatId === root.chatId && frame.lastDelta === "enqueued" && frame.count === 1,
-        "B live queue",
-        fromB,
-      );
-      assert.equal(queuedB.live, true, "the other tab sees the same live queue");
-      assert.deepEqual(
-        a.frames.slice(fromA).filter(frame => frame.t === "receipt" && frame.outcome !== "accepted"),
-        [],
-        "no busy refusal receipt",
-      );
-      assert.deepEqual(
-        a.frames.slice(fromA).filter(frame => frame.t === "receipts"),
-        [],
-        "no rejected row push",
-      );
-
-      await writeFile(server.releasePath, "");
-      await server.waitForMarker(lines => lines.includes("prompt-start:refuse two"), "queued delivery reached the agent");
-
+      const failedB = result.failed;
       const failedA = await a.waitFor(
         frame => frame.t === "failed-work" && frame.chatId === root.chatId && hasRow(frame),
         "A failed row",
         fromA,
-      );
-      const failedB = await b.waitFor(
-        frame => frame.t === "failed-work" && frame.chatId === root.chatId && hasRow(frame),
-        "B failed row",
-        fromB,
       );
       for (const frame of [failedA, failedB]) {
         assert.equal(frame.live, true, "the failed row is a live push");
@@ -160,26 +154,11 @@ describe("51-04 failed work over the real server (FAIL-01, QUEUE-01)", () => {
   });
 });
 
-type ResumeReply = { t: "tab/resume"; status: "resumed" | "fresh"; token: string; reason?: string };
+const bindFresh = (client: WsClient, server: Server): Promise<string> => bindFreshTab(client, server.project.projectId);
 
-const isResume = (frame: Frame): frame is Frame & ResumeReply => frame.t === "tab/resume";
-
-/** A token-less first bind mints a fresh context and returns its token. */
-async function bindFresh(client: WsClient, server: Server): Promise<string> {
-  const from = client.frames.length;
-  client.send({ command: "webview/ready", projectId: server.project.projectId });
-  const reply = await client.waitFor(isResume, "fresh tab/resume", from) as Frame & ResumeReply;
-  assert.equal(reply.status, "fresh");
-  return reply.token;
-}
-
-async function resumeWith(client: WsClient, server: Server, token: string): Promise<void> {
-  const from = client.frames.length;
-  client.send({ command: "webview/ready", projectId: server.project.projectId, resumeToken: token });
-  const reply = await client.waitFor(isResume, "resumed tab/resume", from) as Frame & ResumeReply;
-  assert.equal(reply.status, "resumed");
-  assert.equal(reply.token, token);
-}
+const resumeWith = async (client: WsClient, server: Server, token: string): Promise<void> => {
+  await resumeTab(client, server.project.projectId, token);
+};
 
 describe("51-04 direct failures, uncertainty and explicit refusals (FAIL-01, D-02)", () => {
   it("an idle refused send becomes one direct failed row and a failedWork receipt, with no rejected row", async function () {
@@ -223,7 +202,7 @@ describe("51-04 direct failures, uncertainty and explicit refusals (FAIL-01, D-0
       // The resume push lists neither a rejected row nor an uncertain notice.
       a.ws.terminate();
       a = undefined;
-      await delay(200);
+      await waitFor(() => tabContextsOf(server).get(token)?.owner === undefined, "the sender to disconnect", 5_000);
       c = await connectClient(server.origin, server.cookie);
       const resumeFrom = c.frames.length;
       await resumeWith(c, server, token);
@@ -275,7 +254,7 @@ describe("51-04 direct failures, uncertainty and explicit refusals (FAIL-01, D-0
       // The payload was not tombstoned: a resumed context still lists the row.
       a.ws.terminate();
       a = undefined;
-      await delay(200);
+      await waitFor(() => tabContextsOf(server).get(token)?.owner === undefined, "the sender to disconnect", 5_000);
       c = await connectClient(server.origin, server.cookie);
       const resumeFrom = c.frames.length;
       await resumeWith(c, server, token);
@@ -316,8 +295,8 @@ describe("51-04 direct failures, uncertainty and explicit refusals (FAIL-01, D-0
       const refused = await a.waitFor(frame => frame.t === "submission-refused", "submission refused", fromA);
       assert.equal(refused.chatId, root.chatId);
       assert.equal(refused.actionId, actionId);
-      assert.equal(refused.reason, "malformed-action-id");
-      await delay(250);
+      assert.equal(refused.reason, "chat/send without a bounded action id");
+      await a.sync();
       assert.deepEqual(
         a.frames.slice(fromA).filter(frame => frame.t === "submission-refused"),
         [refused],
@@ -362,29 +341,22 @@ describe("51-04 direct failures, uncertainty and explicit refusals (FAIL-01, D-0
       await b.waitFor(frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === root.chatId, "B presentation", presentFrom);
       await b.waitFor(frame => frame.t === "queued-prompts" && frame.chatId === root.chatId, "B tail queue", presentFrom);
 
-      const holdFrom = a.frames.length;
-      send(a, server, root.chatId, "hold a");
-      await a.waitFor(frame => frame.t === "receipt" && frame.outcome === "accepted", "hold accepted", holdFrom);
-      await server.waitForMarker(lines => lines.includes("prompt-start:hold a"), "gated prompt delivered");
-
-      const actionId = "queued-refuse-disconnect";
-      const fromB = b.frames.length;
-      send(a, server, root.chatId, "refuse b", actionId);
-      await a.waitFor(frame => frame.t === "receipt" && frame.actionId === actionId && frame.outcome === "accepted", "queued accepted");
-      await b.waitFor(frame => frame.t === "queued-prompts" && frame.live === true && frame.count === 1, "B sees the queue", fromB);
-
-      // The submitter's socket closes BEFORE the queued delivery settles.
-      a.ws.terminate();
-      a = undefined;
-      await delay(200);
-
-      await writeFile(server.releasePath, "");
-      await server.waitForMarker(lines => lines.includes("prompt-start:refuse b"), "queued delivery reached the agent");
-      const failedB = await b.waitFor(
-        frame => frame.t === "failed-work" && frame.chatId === root.chatId && hasRow(frame),
-        "B failed row after the submitter left",
-        fromB,
-      );
+      let fromB = 0;
+      const result = await queueFailedRow(server, a, root.chatId, {
+        hold: "hold a",
+        refuse: "refuse b",
+        actionId: "queued-refuse-disconnect",
+        presentedIn: b,
+        beforeRefuse: () => { fromB = b!.frames.length; },
+        beforeRelease: async () => {
+          await b!.waitFor(frame => frame.t === "queued-prompts" && frame.live === true && frame.count === 1, "B sees the queue", fromB);
+          // The submitter's socket closes BEFORE the queued delivery settles.
+          a!.ws.terminate();
+          a = undefined;
+          await waitFor(() => tabContextsOf(server).get(token)?.owner === undefined, "the sender to disconnect", 5_000);
+        },
+      });
+      const failedB = result.failed;
       assert.equal((failedB.rows as Array<Record<string, unknown>>)[0]!.text, "refuse b");
 
       // A new socket resuming the submitter's tab context receives the row in its tail.
@@ -410,9 +382,6 @@ describe("51-04 direct failures, uncertainty and explicit refusals (FAIL-01, D-0
   });
 });
 
-const promptStarts = async (server: Server): Promise<number> =>
-  (await server.markerLines()).filter(line => line.startsWith("prompt-start:")).length;
-
 type TailFrame = Frame & { t: string };
 
 describe("51-04 snapshot tail carries queue and failed facts (QUEUE-04, D-14)", () => {
@@ -429,12 +398,12 @@ describe("51-04 snapshot tail carries queue and failed facts (QUEUE-04, D-14)", 
       await server.waitForChatReady(root.chatId);
 
       // First turn holds; the queued delivery fails once released.
-      send(a, server, root.chatId, "hold one");
-      await server.waitForMarker(lines => lines.includes("prompt-start:hold one"), "gated prompt delivered");
-      send(a, server, root.chatId, "refuse two", "tail-refuse-1");
-      await a.waitFor(frame => frame.t === "receipt" && frame.actionId === "tail-refuse-1" && frame.outcome === "accepted", "queued accepted");
-      await writeFile(server.releasePath, "");
-      await a.waitFor(frame => frame.t === "failed-work" && frame.chatId === root.chatId && hasRow(frame), "failed row");
+      const firstFailed = await queueFailedRow(server, a, root.chatId, {
+        hold: "hold one",
+        refuse: "refuse two",
+        actionId: "tail-refuse-1",
+      });
+      assert.equal(rowsOf(firstFailed.failed)[0]!.text, "refuse two");
 
       // A new idle turn starts; a second submission waits behind it.
       await rm(server.releasePath, { force: true });
@@ -448,18 +417,18 @@ describe("51-04 snapshot tail carries queue and failed facts (QUEUE-04, D-14)", 
 
       a.ws.terminate();
       a = undefined;
+      await waitFor(() => tabContextsOf(server).get(token)?.owner === undefined, "the sender to disconnect", 5_000);
       const starts = await promptStarts(server);
-      await delay(200);
 
       // Resume in place so the whole tail — including tab/restore — is observable.
       c = await connectClient(server.origin, server.cookie);
       const from = c.frames.length;
       c.send({ command: "webview/ready", projectId: server.project.projectId, resumeToken: token, mountedChatId: root.chatId });
-      await c.waitFor(isResume, "resumed token", from);
+      await waitForTabResume(c, from, { label: "resumed token" });
       const queueFrame = await c.waitFor(frame => frame.t === "queued-prompts" && frame.chatId === root.chatId, "queue tail", from);
       const failedFrame = await c.waitFor(frame => frame.t === "failed-work" && frame.chatId === root.chatId, "failed tail", from);
       const restore = await c.waitFor(frame => frame.t === "tab/restore", "tab/restore", from);
-      await delay(350);
+      await c.sync();
 
       assert.equal(queueFrame.count, 1);
       assert.equal("live" in queueFrame, false, "a snapshot tail never marks the queue live");
@@ -493,30 +462,30 @@ describe("51-04 snapshot tail carries queue and failed facts (QUEUE-04, D-14)", 
       await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
       await server.waitForChatReady(root.chatId);
 
-      send(a, server, root.chatId, "hold one");
-      await server.waitForMarker(lines => lines.includes("prompt-start:hold one"), "gated prompt delivered");
-      send(a, server, root.chatId, "refuse two", "draft-refuse-1");
-      await a.waitFor(frame => frame.t === "receipt" && frame.actionId === "draft-refuse-1" && frame.outcome === "accepted", "queued accepted");
-      await writeFile(server.releasePath, "");
-      const failedFrame = await a.waitFor(frame => frame.t === "failed-work" && frame.chatId === root.chatId && hasRow(frame), "failed row");
+      const draftResult = await queueFailedRow(server, a, root.chatId, {
+        hold: "hold one",
+        refuse: "refuse two",
+        actionId: "draft-refuse-1",
+      });
+      const failedFrame = draftResult.failed;
       assert.equal((failedFrame.rows as Array<Record<string, unknown>>)[0]!.text, "refuse two");
 
       // The user types again after the failure; that draft must win.
       a.send({ command: "chat/draft", projectId: server.project.projectId, chatId: root.chatId, text: "newer draft" });
-      await delay(150);
+      await a.sync();
       a.ws.terminate();
       a = undefined;
-      await delay(200);
+      await waitFor(() => tabContextsOf(server).get(token)?.owner === undefined, "the sender to disconnect", 5_000);
 
       c = await connectClient(server.origin, server.cookie);
       const from = c.frames.length;
       c.send({ command: "webview/ready", projectId: server.project.projectId, resumeToken: token, mountedChatId: root.chatId });
-      await c.waitFor(isResume, "resumed token", from);
+      await waitForTabResume(c, from, { label: "resumed token" });
       const failedTail = await c.waitFor(frame => frame.t === "failed-work" && frame.chatId === root.chatId, "failed tail", from);
       assert.equal((failedTail.rows as Array<Record<string, unknown>>)[0]!.text, "refuse two", "the row carries the failed text itself");
       const restore = await c.waitFor(frame => frame.t === "tab/restore", "tab/restore", from);
       assert.equal(restore.draft, "newer draft", "the newer typed draft survives");
-      await delay(350);
+      await c.sync();
 
       const frames = c.frames.slice(from);
       const tail = frames.filter(frame => ["queued-prompts", "failed-work", "turn-health", "tab/restore"].includes(String(frame.t))).map(frame => String(frame.t));
@@ -564,16 +533,16 @@ describe("51-04 snapshot tail carries queue and failed facts (QUEUE-04, D-14)", 
       d = await connectClient(server.origin, server.cookie);
       const otherFrom = d.frames.length;
       d.send({ command: "webview/ready", projectId: otherProject.projectId });
-      await d.waitFor(isResume, "other project token", otherFrom);
+      await waitForTabResume(d, otherFrom, { label: "other project token" });
 
       const fromB = b.frames.length;
-      send(a, server, c1.chatId, "hold one");
-      await server.waitForMarker(lines => lines.includes("prompt-start:hold one"), "gated prompt delivered");
-      send(a, server, c1.chatId, "refuse two", "scope-refuse-1");
-      await a.waitFor(frame => frame.t === "receipt" && frame.actionId === "scope-refuse-1" && frame.outcome === "accepted", "queued accepted");
-      await writeFile(server.releasePath, "");
-      await a.waitFor(frame => frame.t === "failed-work" && frame.chatId === c1.chatId && hasRow(frame), "A failed row");
-      await delay(400);
+      await queueFailedRow(server, a, c1.chatId, {
+        hold: "hold one",
+        refuse: "refuse two",
+        actionId: "scope-refuse-1",
+      });
+      await b.sync();
+      await d.sync();
 
       assert.deepEqual(
         b.frames.slice(fromB).filter(frame => frame.t === "failed-work" && frame.chatId === c1.chatId),

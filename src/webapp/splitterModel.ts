@@ -4,7 +4,7 @@
 
 type SplitterDirection = "left" | "right";
 
-export type SplitterModelSpec = {
+type SplitterModelSpec = {
   min: number;
   max: number;
   default: number;
@@ -20,7 +20,7 @@ export type SplitterModelSpec = {
   direction: SplitterDirection;
 };
 
-export type SplitterModel = {
+type SplitterModel = {
   /** Hard min/max bound, used while the viewport is not yet known. */
   clampStatic(pref: number): number;
   /** Viewport-aware clamp; `available` is the space the panel may take. */

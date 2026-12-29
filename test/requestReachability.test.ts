@@ -10,22 +10,18 @@
 
 import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { client, methods, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
 import { createRuntimeAuthorization } from "../src/server/auth.js";
 import { createViewChannel } from "../src/server/channel.js";
 import { createProjectEvents } from "../src/server/projectEvents.js";
-import { createProjectRuntimes, type ProjectRuntimes } from "../src/server/projects.js";
+import type { ProjectRuntimes } from "../src/server/projects.js";
 import type { ActivationPorts } from "../src/server/projectTypes.js";
-import { createProjectCatalog } from "../src/server/projectCatalog.js";
 import { createStandalonePorts, settleUnsupportedBrowserElicitations } from "../src/server/standalonePorts.js";
 import type { HostAggregateDeps } from "../src/application/chatService.js";
 import { createMockAgent, type MockAgent } from "./mocks/agent.js";
 import { openView, type View } from "./support/openView.js";
 import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
-import { settle } from "./support/serverWaits.js";
+import { settleTicks } from "./support/ticks.js";
 import { registerAgentRequestHandlers } from "../src/connection/connection.js";
 import { registerSessionUpdateListener } from "../src/protocol/sessionUpdateListener.js";
 import { isAuthIntent, isAuthRequired } from "../src/util/errors.js";
@@ -33,8 +29,9 @@ import type { HostMessage, PendingInteractionCard } from "../src/wire/protocol.j
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { sendPrompt, startChat as startHostChat } from "./support/hostChat.js";
-import { mockSpawnedAgent } from "./support/agentFixtures.js";
+import { mockSpawnedAgent, catalogEntry } from "./support/agentFixtures.js";
 import { noopLog } from "../src/util/log.js";
+import { newProjectRuntimes } from "./support/projectRuntimeFixture.js";
 
 
 type PermissionOutcome = { outcome: { outcome: string; optionId?: string } };
@@ -47,17 +44,29 @@ type Fixture = {
   agent(): MockAgent;
   permissionAnswers(): Promise<PermissionOutcome>[];
   counts: { spawn: number; prompts: unknown[] };
+  cleanup: Array<() => Promise<void>>;
   dispose(): Promise<void>;
 };
 
-const ENTRY = { name: "reach", agentDefinition: { command: "mock" } } as unknown as CatalogEntry;
+const ENTRY = catalogEntry("reach");
+
+/** The promise's value, or "pending" after `ms` — a bounded negative-proof race. */
+function pendingWithin<T>(promise: Promise<T>, ms: number): Promise<T | "pending"> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<"pending">(resolve => { timer = setTimeout(() => resolve("pending"), ms); });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
 
 /** In-memory agent host deps: a "permission" prompt issues a REAL held
  * session/request_permission; spawn/prompt counts are the replay oracle. */
 async function fixture(): Promise<Fixture> {
   const auth = createRuntimeAuthorization();
   const cookie = `schaltpult_session=${auth.redeem(auth.bootstrapToken)!}`;
-  const projects = createProjectRuntimes(createProjectCatalog({ stateDir: await mkdtemp(join(tmpdir(), "acp-catalog-")), log: noopLog }));
+  const cleanup: Array<() => Promise<void>> = [];
+  const runtimeFixture = await newProjectRuntimes({ log: noopLog });
+  const projects = runtimeFixture.projects;
   const counts = { spawn: 0, prompts: [] as unknown[] };
   const permissionAnswers: Promise<PermissionOutcome>[] = [];
   let current: MockAgent | undefined;
@@ -116,10 +125,13 @@ async function fixture(): Promise<Fixture> {
     agent: () => { if (!current) throw new Error("agent not connected"); return current; },
     permissionAnswers: () => [...permissionAnswers],
     counts,
+    cleanup,
     dispose: async () => {
       channel.dispose();
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));
+      for (const dispose of cleanup.splice(0).reverse()) await dispose();
+      await runtimeFixture.dispose();
     },
   };
 }
@@ -140,7 +152,11 @@ function pendingElicitation(view: View, mode?: string): Extract<PendingInteracti
   );
 }
 
-const startChat = (fx: Fixture): Promise<{ projectId: string; chatId: string }> => startHostChat(fx, ENTRY, "acp-reach-proj-");
+const startChat = async (fx: Fixture): Promise<{ projectId: string; chatId: string }> => {
+  const chat = await startHostChat(fx, ENTRY, "acp-reach-proj-");
+  fx.cleanup.push(chat.dispose);
+  return chat;
+};
 
 describe("request reachability (40-12)", () => {
   it("keeps a permission pending with zero connected tabs, then a fresh authorized view retrieves and answers it exactly once", async () => {
@@ -156,7 +172,7 @@ describe("request reachability (40-12)", () => {
       // a fresh authorized view retrieves the pending root request
       const view = await openView(fx);
       view.send({ command: "webview/ready", projectId });
-      await settle(8);
+      await settleTicks(8);
       const card = pendingPermission(view);
       assert.ok(card, "pending permission card present after all-tab absence");
       assert.equal(card.title, "Reach tool");
@@ -167,16 +183,16 @@ describe("request reachability (40-12)", () => {
 
       // a STRING-coerced id is a foreign owner: settles nothing
       view.send({ command: "chat/permission-answer", projectId, chatId, requestId: String(requestId), generation, interactionId: card.interactionId, optionId: "allow" });
-      await settle(6);
+      await settleTicks(6);
       assert.ok(pendingPermission(view) !== undefined, "string-coerced request id did not settle the request");
-      const stillPending = await Promise.race([fx.permissionAnswers()[0], new Promise<"pending">(r => setTimeout(() => r("pending"), 300))]);
+      const stillPending = await pendingWithin(fx.permissionAnswers()[0], 300);
       assert.equal(stillPending, "pending");
 
       // the exact typed id settles exactly once
       view.send({ command: "chat/permission-answer", projectId, chatId, requestId, generation, interactionId: card.interactionId, optionId: "allow" });
       const answered = await fx.permissionAnswers()[0];
       assert.equal(answered.outcome.outcome, "selected");
-      await settle(6);
+      await settleTicks(6);
       assert.equal(pendingPermission(view), undefined, "card settled");
       // no RPC replay, no duplicate process, no automatic cancellation
       assert.equal(fx.counts.prompts.length, 1);
@@ -184,7 +200,7 @@ describe("request reachability (40-12)", () => {
 
       // a duplicate typed answer settles nothing further (authority refuses)
       view.send({ command: "chat/permission-answer", projectId, chatId, requestId, generation, interactionId: card.interactionId, optionId: "allow" });
-      await settle(6);
+      await settleTicks(6);
       assert.equal(interactionsOf(view).settled?.filter(s => s.chosenOptionId === "allow").length, 1, "exactly one frozen audit record");
       view.close();
     } finally { await fx.dispose(); }
@@ -197,15 +213,15 @@ describe("request reachability (40-12)", () => {
       await sendPrompt(fx, projectId, chatId, "hello"); // creates the lazy session (s1)
       const view = await openView(fx);
       view.send({ command: "webview/ready", projectId });
-      await settle(8);
+      await settleTicks(8);
       // an unknown mode is not constructable in any support state
       const gate = fx.agent().elicitationCreate({ sessionId: "s1", mode: "other", message: "Unsupported?" } as never);
-      await settle(12);
+      await settleTicks(12);
       const interactions = interactionsOf(view);
       assert.equal((interactions.interactions ?? []).length, 0, "no unsupported card stays pending");
       const cancelled = (interactions.settledElicitations ?? []).filter(e => e.outcome === "cancelled");
       assert.equal(cancelled.length, 1, "frozen cancelled audit card");
-      const answer = await Promise.race([gate, new Promise<"hangs">(r => setTimeout(() => r("hangs"), 500))]);
+      const answer = await pendingWithin(gate, 500);
       assert.deepEqual(answer, { action: "cancel" }, "agent got the explicit settlement, never a hang");
       view.close();
     } finally { await fx.dispose(); }
@@ -218,14 +234,14 @@ describe("request reachability (40-12)", () => {
       await sendPrompt(fx, projectId, chatId, "hello"); // creates the lazy session (s1)
       const view = await openView(fx);
       view.send({ command: "webview/ready", projectId });
-      await settle(8);
+      await settleTicks(8);
       const gate = fx.agent().elicitationCreate({
         sessionId: "s1",
         mode: "form",
         message: "Supported",
         requestedSchema: { type: "object", properties: { note: { type: "string", title: "Note" } }, required: ["note"] },
       } as never);
-      await settle(12);
+      await settleTicks(12);
       const card = pendingElicitation(view, "form");
       assert.ok(card, "a supported root form stays pending as a card");
       assert.ok(card.requestId !== undefined, "the card echoes its typed request id");
@@ -242,7 +258,7 @@ describe("request reachability (40-12)", () => {
         content: { note: "hello" },
       });
       assert.deepEqual(await gate, { action: "accept", content: { note: "hello" } });
-      await settle(6);
+      await settleTicks(6);
       assert.equal(pendingElicitation(view, "form"), undefined, "the accepted card settled");
       const settled = (interactionsOf(view).settledElicitations ?? []).filter(e => e.interactionId === card.interactionId);
       assert.equal(settled.length, 1, "exactly one frozen audit record");
@@ -259,7 +275,7 @@ describe("request reachability (40-12)", () => {
         action: "accept",
         content: { note: "again" },
       });
-      await settle(6);
+      await settleTicks(6);
       assert.equal((interactionsOf(view).settledElicitations ?? []).filter(e => e.interactionId === card.interactionId).length, 1, "exactly one settlement");
       assert.equal(fx.counts.prompts.length, 1, "no RPC replay");
       view.close();

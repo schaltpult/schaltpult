@@ -7,7 +7,7 @@
 
 import assert from "node:assert/strict";
 import { activateChat } from "../support/panelHostHarness.js";
-import { startSoakHarness } from "./support/soakDriver.js";
+import { primeSoak, startSoakHarness } from "./support/soakDriver.js";
 
 export const ITEMS = 520;
 export const CONNECTIONS = 5;
@@ -47,10 +47,9 @@ describe("soak switch (zero-RPC + convergence)", function () {
         );
       });
 
-      for (const [i, chatId] of s.chatIds.entries()) {
-        await s.sendSoakPrompt(chatId);
-        // Heavy injection adds HEAVY_COUNT items on top of the soak trace.
-        await s.waitForItems(chatId, 500 + HEAVY_COUNT);
+      // Heavy injection adds HEAVY_COUNT items on top of the soak trace.
+      await primeSoak(s, 500 + HEAVY_COUNT);
+      for (let i = 0; i < s.chatIds.length; i++) {
         // The %5 cycle is NOT narrowed: all three block kinds still on the wire.
         const types = blockTypes(s.lastPromptParams(i));
         for (const kind of ["text", "resource", "image"]) {

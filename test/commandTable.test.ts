@@ -2,21 +2,10 @@
 // pinned by test/commandTableEquality.test.ts and the commandAuthority suites;
 // this file pins the table's shape, derivations and surface partition.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { AUTHORITY_COMMAND_NAMES, AUTHORITY_COMMANDS, CHILD_OWNED_AUTHORITY_COMMANDS, CHILD_PERMITTED_COMMANDS, COMMAND_TABLE, NATIVE_ONLY_COMMANDS, OVERVIEW_AUTHORITY_COMMANDS, commandSpecOf, isProjectOptional, type TargetKind } from "../src/protocol/commandTable.js";
 import { PANEL_COMMANDS } from "../src/protocol/intentSurface.js";
 import { CHILD_PERMITTED_OPERATIONS } from "../src/subagents/restrictedActions.js";
 import type { CommandTarget } from "../src/server/authority/types.js";
-
-const ROOT = join(__dirname, "..", "..");
-const SURFACE_FIXTURE = join(ROOT, "test", "fixtures", "commandSurface.json");
-
-type SurfaceFixture = {
-  expectedDifferences: { surface: string; commands: string[] }[];
-};
-
-const surfaceFixture = JSON.parse(readFileSync(SURFACE_FIXTURE, "utf8")) as SurfaceFixture;
 
 // The table's target kind union must be exactly the authorizer's typed target
 // kinds; a new CommandTarget branch without a table kind is a compile error.
@@ -34,8 +23,8 @@ const commandsWithSurface = (surface: "browser" | "both"): string[] =>
 
 describe("command table shape (7C1)", () => {
   it("declares exactly the authority commands, once each", () => {
-    assert.equal(AUTHORITY_COMMAND_NAMES.length, 126);
-    assert.equal(new Set(AUTHORITY_COMMAND_NAMES).size, 126);
+    assert.equal(AUTHORITY_COMMAND_NAMES.length, 127);
+    assert.equal(new Set(AUTHORITY_COMMAND_NAMES).size, 127);
     assert.deepEqual(sorted(AUTHORITY_COMMAND_NAMES), sorted(AUTHORITY_COMMANDS));
     for (const name of AUTHORITY_COMMAND_NAMES) {
       assert.equal(commandSpecOf(name)?.target, COMMAND_TABLE[name].target);
@@ -67,7 +56,7 @@ describe("command table shape (7C1)", () => {
     assert.deepEqual(sorted(CHILD_PERMITTED_OPERATIONS), sorted(permitted));
     assert.equal(permitted.size, 4);
     assert.equal(owned.size, 7);
-    assert.equal(overview.size, 14);
+    assert.equal(overview.size, 15);
   });
 
   it("gives every project rule exactly its project-optional answer", () => {
@@ -85,7 +74,6 @@ describe("command table shape (7C1)", () => {
 });
 
 describe("command table surface partition (7C1)", () => {
-  const browserOnly = commandsWithSurface("browser");
   const both = commandsWithSurface("both");
   const nativeOnly = sorted(Object.keys(NATIVE_ONLY_COMMANDS));
   const native = sorted([...both, ...nativeOnly]);

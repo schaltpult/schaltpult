@@ -5,10 +5,11 @@ import type { EmitCommand } from "../wire/clientCommands.js";
 import type { HostMessage } from "../wire/protocol.js";
 import type { Composer } from "./composer.js";
 import { h } from "./dom.js";
+import { mountCopyButton } from "./copyButton.js";
 import { authChoices, authGuidance, authHeadline, authManualGuidance } from "../presentation/authChoices.js";
 import type { PromptChoice } from "../presentation/promptChoice.js";
 
-export type AuthCardCtx = {
+type AuthCardCtx = {
   byId(id: string): HTMLElement | null;
   app(): HTMLElement;
   currentChatId(): string;
@@ -29,9 +30,9 @@ export type AuthCard = {
 
 const AUTH_MANUAL_HEADING = "Manual sign-in";
 const AUTH_ENV_CAPTION = "Effective launch environment only — method values override the agent definition's values.";
-const AUTH_STATUS_COPIED = "Instructions copied.";
-const AUTH_STATUS_COPY_FAILED = "Copy failed — select the instructions and copy them manually.";
-const AUTH_STATUS_COPY_UNAVAILABLE = "Copy is unavailable in this host — select the instructions and copy them manually.";
+export const AUTH_STATUS_COPIED = "Instructions copied.";
+export const AUTH_STATUS_COPY_FAILED = "Copy failed — select the instructions and copy them manually.";
+export const AUTH_STATUS_COPY_UNAVAILABLE = "Copy is unavailable in this host — select the instructions and copy them manually.";
 
 export function createAuthCard(ctx: AuthCardCtx): AuthCard {
   function authButton(label: string, primary = false): HTMLButtonElement {
@@ -163,14 +164,17 @@ export function createAuthCard(ctx: AuthCardCtx): AuthCard {
           if (bridge === undefined) {
             setCopyStatus(AUTH_STATUS_COPY_UNAVAILABLE, "failed");
           } else {
-            const copy = authButton("Copy instructions");
-            copy.addEventListener("click", () => {
-              bridge(method.copyText!).then(
-                (outcome) => setCopyStatus(outcome === "copied" ? AUTH_STATUS_COPIED : AUTH_STATUS_COPY_FAILED, outcome === "copied" ? "copied" : "failed"),
-                () => setCopyStatus(AUTH_STATUS_COPY_FAILED, "failed"),
-              );
+            const copy = mountCopyButton({
+              className: "btn-secondary",
+              label: "Copy instructions",
+              getText: () => method.copyText!,
+              copy: (text) => bridge(text),
+              onOutcome: (outcome) => setCopyStatus(
+                outcome === "copied" ? AUTH_STATUS_COPIED : AUTH_STATUS_COPY_FAILED,
+                outcome === "copied" ? "copied" : "failed",
+              ),
             });
-            manualRegion.appendChild(copy);
+            manualRegion.appendChild(copy.button);
           }
         }
       },

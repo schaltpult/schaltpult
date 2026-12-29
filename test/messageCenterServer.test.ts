@@ -5,53 +5,43 @@
 // root. Real standalone server, real WebSockets, the shared message bar on the
 // fake DOM.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { UserMessage } from "../src/messages/model.js";
-import { startStandalone } from "../src/server/server.js";
 import { createHostMessageFeed } from "../src/client/hostMessages.js";
 import { createMessageBar } from "../src/webview/messageView.js";
 import { findAll, minimalContext } from "./support/fakeDom.js";
+import { startIsolatedClient, startStandaloneFixture, type IsolatedClient } from "./support/isolatedServer.js";
+import { isMessageFrame } from "./support/messageCenterFixture.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
 
-type Runtime = Awaited<ReturnType<typeof startStandalone>>;
-type Booted = { runtime: Runtime; origin: string; cookie: string; projectId: string; stop(): Promise<void> };
+type Booted = {
+  runtime: IsolatedClient["runtime"];
+  origin: string;
+  cookie: string;
+  projectId: string;
+  stop(): Promise<void>;
+};
 
-async function boot(root: string, configPath: string, stateDir: string, projectDir: string): Promise<Booted> {
-  const runtime = await startStandalone({ port: 0, config: { kind: "path", path: configPath }, stateDir });
-  const stop = async (): Promise<void> => {
-    await runtime.server.shutdown();
-    await runtime.dispose();
+async function boot(root: string, projectDir: string): Promise<Booted> {
+  const server = await startIsolatedClient({
+    root,
+    port: 0,
+    config: { kind: "path", path: join(root, "agents.json") },
+    projectDir,
+  });
+  return {
+    runtime: server.runtime,
+    origin: server.origin,
+    cookie: server.cookie,
+    projectId: server.projectId!,
+    stop: () => server.dispose(),
   };
-  try {
-    const url = new URL(runtime.url);
-    const origin = url.origin;
-    const session = await fetch(`${origin}/api/session`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
-    });
-    assert.equal(session.status, 200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0]!;
-    const selected = await fetch(`${origin}/api/projects/select`, {
-      method: "POST",
-      headers: { origin, cookie, "content-type": "application/json" },
-      body: JSON.stringify({ directory: projectDir }),
-    });
-    assert.equal(selected.status, 200);
-    const { projectId } = (await selected.json()) as { projectId: string };
-    return { runtime, origin, cookie, projectId, stop };
-  } catch (error) {
-    await stop().catch(() => {});
-    throw error;
-  }
 }
 
-const isMessageFrame = (frame: Frame): boolean => frame.t === "message/set" || frame.t === "message/clear" || frame.t === "messages";
-
 /** A tab bound to the project: sends the readiness ping and waits for its snapshot. */
-async function openTab(server: Booted): Promise<{ client: WsClient; snapshot: Frame }> {
+async function openTab(server: { origin: string; cookie: string; projectId: string }): Promise<{ client: WsClient; snapshot: Frame }> {
   const client = await connectClient(server.origin, server.cookie);
   try {
     client.send({ command: "webview/ready", projectId: server.projectId });
@@ -69,13 +59,10 @@ describe("MessageCenter on the standalone server (3A)", () => {
     const clients: WsClient[] = [];
     const stops: Array<() => Promise<void>> = [];
     try {
-      const stateDir = join(root, "state");
-      await mkdir(stateDir);
       const projectDir = await realpath(await mkdtemp(join(root, "project-")));
-      const configPath = join(root, "agents.json");
-      await writeFile(configPath, JSON.stringify({ one: { command: process.execPath, args: ["-e", "0"], displayName: "Agent One" } }));
+      await writeFile(join(root, "agents.json"), JSON.stringify({ one: { command: process.execPath, args: ["-e", "0"], displayName: "Agent One" } }));
 
-      const first = await boot(root, configPath, stateDir, projectDir);
+      const first = await boot(root, projectDir);
       stops.push(first.stop);
       const { projectId } = first;
       const center = first.runtime.server.messageCenters.forProject(projectId);
@@ -137,7 +124,7 @@ describe("MessageCenter on the standalone server (3A)", () => {
       for (const client of clients.splice(0)) client.ws.close();
       await stops.pop()!();
 
-      const second = await boot(root, configPath, stateDir, projectDir);
+      const second = await boot(root, projectDir);
       stops.push(second.stop);
       assert.equal(second.projectId, projectId, "the same project on the same state root");
       const again = second.runtime.server.messageCenters.forProject(projectId);
@@ -151,16 +138,13 @@ describe("MessageCenter on the standalone server (3A)", () => {
   });
 
   it("refuses a message/dismiss for a foreign or unbound project and ignores forged keys", async () => {
-    const root = await mkdtemp(join(tmpdir(), "acp-msg-center-"));
-    let server: Booted | undefined;
+    const server = await startStandaloneFixture({
+      port: 0,
+      tmpPrefix: "acp-msg-center-",
+      agents: () => ({ one: { command: process.execPath, args: ["-e", "0"], displayName: "Agent One" } }),
+    });
     const clients: WsClient[] = [];
     try {
-      const stateDir = join(root, "state");
-      await mkdir(stateDir);
-      const projectDir = await realpath(await mkdtemp(join(root, "project-")));
-      const configPath = join(root, "agents.json");
-      await writeFile(configPath, JSON.stringify({ one: { command: process.execPath, args: ["-e", "0"], displayName: "Agent One" } }));
-      server = await boot(root, configPath, stateDir, projectDir);
       const center = server.runtime.server.messageCenters.forProject(server.projectId);
       const key = "keep:me";
       center.raise("connection.reconnecting", { kind: "app" }, undefined, { key });
@@ -171,13 +155,15 @@ describe("MessageCenter on the standalone server (3A)", () => {
       tab.client.send({ command: "message/dismiss", projectId: server.projectId, key: "forged" });
       tab.client.send({ command: "message/dismiss", projectId: server.projectId, key, chatId: "extra-field" });
       tab.client.send({ command: "message/dismiss", projectId: server.projectId, key });
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      // A same-socket round trip sentinel: the diagnostics reply proves every
+      // earlier command was handled, and no message/clear frame preceded it.
+      tab.client.send({ command: "diagnostics/read", projectId: server.projectId });
+      await tab.client.waitFor((f) => f.t === "diagnostics", "diagnostics round trip");
       assert.equal(center.get(key)?.key, key, "not dismissible, so it stays; no frame withdrew it");
       assert.equal(tab.client.frames.some((f) => f.t === "message/clear"), false);
     } finally {
       for (const client of clients) client.ws.close();
-      await server?.stop().catch(() => {});
-      await rm(root, { recursive: true, force: true });
+      await server.dispose().catch(() => {});
     }
   });
 });

@@ -10,7 +10,7 @@ import {
   PENDING_STALE_COPY,
   type PendingRequestsStrip,
 } from "../src/webapp/pendingRequestsStrip.js";
-import { Element, minimalContext, textOf, type Element as FakeElement } from "./support/fakeDom.js";
+import { asHTMLElement, minimalContext, textOf, withGlobalDocument, type Element as FakeElement } from "./support/fakeDom.js";
 
 const row = (chatId: string, extra: Partial<PendingStripRow> = {}): PendingStripRow => ({
   chatId,
@@ -30,12 +30,11 @@ type Harness = {
   fallback: FakeElement;
   strip: PendingRequestsStrip;
   opened: string[];
-  documentBackup: unknown;
 };
 
-function harness(): Harness {
+function withHarness(run: (h: Harness) => void): void {
   const env = minimalContext();
-  const doc = env.context.document as { createElement(tag: string): FakeElement };
+  const doc = env.document;
   const region = doc.createElement("section");
   const list = doc.createElement("ul");
   const overflow = doc.createElement("p");
@@ -45,30 +44,22 @@ function harness(): Harness {
   region.append(list, overflow);
   env.root.append(region, status, fallback);
 
-  const holder = globalThis as { document?: unknown };
-  const documentBackup = holder.document;
-  holder.document = env.context.document;
-
-  const opened: string[] = [];
-  const strip = createPendingRequestsStrip({
-    region: region as unknown as HTMLElement,
-    list: list as unknown as HTMLElement,
-    overflow: overflow as unknown as HTMLElement,
-    status: status as unknown as HTMLElement,
-    onOpen: (chatId) => opened.push(chatId),
-    focusFallback: () => fallback as unknown as HTMLElement,
+  withGlobalDocument(env, () => {
+    const opened: string[] = [];
+    const strip = createPendingRequestsStrip({
+      region: asHTMLElement(region),
+      list: asHTMLElement(list),
+      overflow: asHTMLElement(overflow),
+      status: asHTMLElement(status),
+      onOpen: (chatId) => opened.push(chatId),
+      focusFallback: () => asHTMLElement(fallback),
+    });
+    try {
+      run({ region, list, overflow, status, fallback, strip, opened });
+    } finally {
+      strip.dispose();
+    }
   });
-  return { region, list, overflow, status, fallback, strip, opened, documentBackup };
-}
-
-function withHarness(run: (h: Harness) => void): void {
-  const h = harness();
-  try {
-    run(h);
-  } finally {
-    h.strip.dispose();
-    (globalThis as { document?: unknown }).document = h.documentBackup;
-  }
 }
 
 const rows = (h: Harness): FakeElement[] => h.list.children;
@@ -164,6 +155,16 @@ describe("pending-request strip controller (48-11)", () => {
     h.strip.render([], false, true);
     assert.equal(active()!.id, "new-conversation", "the caller's fallback when the list empties");
     assert.equal(h.status.textContent, "");
+  }));
+
+  it("uses the visible DOM order rather than creation order for the focus successor", () => withHarness((h) => {
+    h.strip.render([row("a"), row("b"), row("c")], true, true);
+    h.strip.render([row("c"), row("b"), row("a")], false, true);
+    const b = rows(h)[1]!.querySelector(".pending-request-open")!;
+    b.focus();
+    h.strip.render([row("c"), row("a")], false, true);
+    assert.equal(active(), rows(h)[1]!.querySelector(".pending-request-open"), "next row in the displayed order takes focus");
+    assert.equal(active()!.dataset.chatId, "a");
   }));
 
   it("writes the stale sentence to the status line only", () => withHarness((h) => {

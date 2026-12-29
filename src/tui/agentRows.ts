@@ -10,7 +10,7 @@ import type { TuiClient } from "./client.js";
 import { cleanLine, cleanText, literalText } from "./sanitize.js";
 import type { Theme } from "./theme.js";
 import { agentDefinitionPage } from "./agentDefinitions.js";
-import { createQuestions, words } from "./questions.js";
+import { choice, createQuestions, words } from "./questions.js";
 
 type RowHost = Pick<MenuHost, "close" | "copy" | "newChat" | "startChat">;
 
@@ -50,7 +50,7 @@ function historyRows(client: TuiClient, source: Source, theme: Theme, host: RowH
     return () => {
       const model = again ? second() : first();
       if (again) return { ...model, key: `${model.key}:again` };
-      return { ...model, rows: [...model.rows.slice(0, -1), { kind: "choice", label: cleanLine(deletion[0].confirmLabel), run: () => { again = true; } }] };
+      return { ...model, rows: [...model.rows.slice(0, -1), choice(cleanLine(deletion[0].confirmLabel), () => { again = true; })] };
     };
   }
 
@@ -143,7 +143,7 @@ function header(theme: Theme, { projectId, name, hint, unfolded, toggle }: { pro
 }
 
 function otherRows(client: TuiClient, theme: Theme, { projectId, snapshot, problem }: AgentProject, rowsOf: RowsOf): MenuEntry[] {
-  const note = (text: string): MenuEntry[] => [{ id: `project-note:${projectId}`, level: 1, label: theme.dim(text), stays: true }];
+  const note = (text: string): MenuEntry[] => [{ id: `project-note:${projectId}`, level: 1, label: theme.dim(cleanLine(text)), stays: true }];
   if (problem !== undefined) return note(problem);
   if (snapshot === undefined) return note("Loading…");
   if (snapshot.rows.length === 0) return note("No agents");

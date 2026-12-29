@@ -6,70 +6,36 @@
 //   2. No `setStatus` identifier: the web app's status sentences are bar
 //      messages under a key. No aria-live writes outside the one message view
 //      except the allow-listed widget-local regions below.
-//   3. Every MessageCode has catalog copy at runtime too. The exhaustive
-//      Record<MessageCode, ...> already enforces it at compile time; this catches
-//      a union member the catalog keyed around with a cast.
+//   3. Every MessageCode has catalog copy at runtime too. MessageCode is
+//      `keyof CatalogParams`; the exhaustive Record<MessageCode, ...> already
+//      enforces it at compile time, and this catches a params entry the catalog
+//      keyed around with a cast.
 
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync } from "node:fs";
-import { join, relative } from "node:path";
-import { API } from "typescript/sync";
-import { ScriptKind } from "typescript/ast";
-import type { Node, SourceFile, TypeNode } from "typescript/ast";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   isCallExpression,
   isIdentifier,
-  isLiteralTypeNode,
   isPropertyAccessExpression,
   isStringLiteral,
-  isTypeAliasDeclaration,
-  isUnionTypeNode,
 } from "typescript/ast/is";
 import { CATALOG } from "../src/messages/catalog.js";
+import {
+  PROJECT_ROOT,
+  disposeSourceParser,
+  parseSource,
+  relativeToRoot,
+  sourceFiles,
+  walk,
+} from "./support/sourceScan.js";
 
-const ROOT = join(__dirname, "..", "..");
-const SRC = join(ROOT, "src");
+const SRC = join(PROJECT_ROOT, "src");
 const NATIVE_MESSAGES = join(SRC, "vscode", "nativeMessages.ts");
-const MESSAGE_VIEW = join(SRC, "webview", "messageView.ts");
-const MODEL = join(SRC, "messages", "model.ts");
+const MESSAGE_VIEW = join(SRC, "webview", "messageBar.ts");
+const PARAMS = join(SRC, "messages", "catalogParams.ts");
 
-function sourceFiles(dir: string): string[] {
-  const out: string[] = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const full = join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...sourceFiles(full));
-    else if (entry.name.endsWith(".ts") && !entry.name.endsWith(".d.ts")) out.push(full);
-  }
-  return out;
-}
-
-let api: API | undefined;
-
-function parser(): API {
-  api ??= new API({ cwd: ROOT });
-  return api;
-}
-
-after(() => {
-  api?.[Symbol.dispose]();
-  api = undefined;
-});
-
-function parse<T>(file: string, read: (source: SourceFile) => T): T {
-  const retained = parser().createSourceFile(file, readFileSync(file, "utf8"), { scriptKind: ScriptKind.TS });
-  try {
-    return read(retained.sourceFile);
-  } finally {
-    retained.dispose();
-  }
-}
-
-function walk(node: Node, visit: (node: Node) => void): void {
-  visit(node);
-  node.forEachChild((child) => walk(child, visit));
-}
-
-const relativeToRoot = (file: string): string => relative(ROOT, file).split("\\").join("/");
+after(disposeSourceParser);
 
 const FILES = sourceFiles(SRC);
 
@@ -82,7 +48,7 @@ describe("native notifications stay in the ports (5A)", () => {
       if (file === NATIVE_MESSAGES) continue;
       const text = readFileSync(file, "utf8");
       if (!/show(Information|Warning|Error)Message/.test(text)) continue;
-      parse(file, (source) => {
+      parseSource(file, (source) => {
         walk(source, (node) => {
           if (!isIdentifier(node) || !NATIVE_API.test(node.text)) return;
           const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
@@ -100,7 +66,7 @@ describe("no status adapter outside the message view (5A)", () => {
     for (const file of FILES) {
       const text = readFileSync(file, "utf8");
       if (!text.includes("setStatus")) continue;
-      parse(file, (source) => {
+      parseSource(file, (source) => {
         walk(source, (node) => {
           if (!isIdentifier(node) || node.text !== "setStatus") return;
           const line = source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1;
@@ -119,8 +85,7 @@ describe("no status adapter outside the message view (5A)", () => {
    */
   const LIVE_REGION_ALLOW: Readonly<Record<string, string>> = {
     "src/webapp/features/launcherFeature.ts#launcherStatus": "launcher form result (open/restore refused)",
-    "src/webapp/features/projectsFeature.ts#projectMessage": "projects form result (the drawer's own sentence)",
-    "src/webapp/features/emptySurfaceFeature.ts#message": "start page open-folder form result (refusal/progress)",
+    "src/webapp/features/projectDirectoryForm.ts#message": "directory form result (drawer and start page)",
     "src/webapp/features/settingsFeature.ts#settingsStatus": "settings form result (saved/stale)",
     "src/webapp/features/settingsFeature.ts#settingsNotice": "settings form advisory (scope/source note)",
     "src/webapp/filesView.ts#announcer": "files drawer announcement (entry/read result)",
@@ -136,7 +101,7 @@ describe("no status adapter outside the message view (5A)", () => {
     "src/webview/composer.ts#fileNote": "client-side file rejection on the composer",
     "src/webview/overviewComponent.ts#status": "Running next-input announcement",
     "src/webview/slashController.ts#hintEl": "static slash-command empty hint",
-    "src/webview/toolDisclosure.ts#status": "one tool row's copy outcome",
+    "src/webview/copyButton.ts#status": "one tool row's copy outcome",
   };
 
   it("writes aria-live only in the message view and the allow-listed widget regions", () => {
@@ -146,7 +111,7 @@ describe("no status adapter outside the message view (5A)", () => {
       if (file === MESSAGE_VIEW) continue;
       const text = readFileSync(file, "utf8");
       if (!text.includes("aria-live")) continue;
-      parse(file, (source) => {
+      parseSource(file, (source) => {
         walk(source, (node) => {
           if (!isCallExpression(node)) return;
           const callee = node.expression;
@@ -167,20 +132,11 @@ describe("no status adapter outside the message view (5A)", () => {
 
 describe("every MessageCode has catalog copy (5A)", () => {
   function messageCodes(): string[] {
-    return parse(MODEL, (source) => {
-      let union: TypeNode | undefined;
-      source.forEachChild((statement) => {
-        if (isTypeAliasDeclaration(statement) && statement.name.text === "MessageCode") union = statement.type;
-      });
-      assert.ok(union !== undefined, "MessageCode union not found in model.ts");
-      const codes: string[] = [];
-      const collect = (node: TypeNode): void => {
-        if (isUnionTypeNode(node)) node.types.forEach(collect);
-        else if (isLiteralTypeNode(node) && isStringLiteral(node.literal)) codes.push(node.literal.text);
-      };
-      collect(union);
-      return codes;
-    });
+    const source = readFileSync(PARAMS, "utf8");
+    const start = source.indexOf("export interface CatalogParams {");
+    assert.ok(start >= 0, "CatalogParams not found in catalogParams.ts");
+    const end = source.indexOf("\n}", start);
+    return [...source.slice(start, end).matchAll(/^  "([^"]+)":/gm)].map((match) => match[1]!);
   }
 
   it("the runtime catalog covers exactly the union, entry by entry", () => {

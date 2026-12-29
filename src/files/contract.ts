@@ -15,6 +15,16 @@ export const FILES_MAX_WIDTH = 1600;
 /** Versioned tab-local navigation hint; never a server authority. */
 export const FILES_HINT_KEY = "schaltpult.files.v1";
 export const FILES_HINT_VERSION = 1;
+/** Longest accepted project-relative wire path. */
+export const MAX_WIRE_PATH_LENGTH = 1_024;
+
+/** A project-relative, "/"-separated wire path with no root, drive, backslash or dot segment. */
+export function isWirePath(value: unknown): value is string {
+  if (typeof value !== "string" || value === "" || value.length > MAX_WIRE_PATH_LENGTH) return false;
+  if (value.includes("\u0000") || value.includes("\\")) return false;
+  if (value.startsWith("/") || /^[A-Za-z]:/.test(value) || value.endsWith("/")) return false;
+  return value.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
+}
 
 /** Stable refusal vocabulary; frames and logs carry the code, never a message. */
 export type FilesRefusal =

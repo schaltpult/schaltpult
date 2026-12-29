@@ -3,13 +3,12 @@
 
 import type { ChatDisplayStore } from "../../wire/panelState.js";
 import type { FamilyHandlers } from "./types.js";
-import type { PanelDeps, PanelUiState } from "../panelTypes.js";
+import type { PanelHost, PanelUiState } from "../panelTypes.js";
 import type { createAgentManagementController } from "../agentManagementController.js";
 import { UI_COMMANDS } from "./families.js";
 
 
-export type UiHandlerCtx = {
-  readonly deps: PanelDeps;
+export type UiHandlerCtx = Pick<PanelHost, "deps"> & {
   readonly display: ChatDisplayStore;
   readonly mgmt: ReturnType<typeof createAgentManagementController>;
   postDisplayDefaults(): void;

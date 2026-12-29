@@ -1,12 +1,13 @@
 // The shell's local backstop for a captured command
 // that cannot reach an open socket. Pure — no DOM and no socket access.
+import type { HostMessage } from "../wire/protocol.js";
 /** Builds the one terminal frame a dropped captured command earns, or null.
  * Only bounded ids copied from the command plus a fixed reason/outcome; every
  * frame is built from named fields, never by spreading the input. */
 export function capturedOfflineFrame(
   message: Record<string, unknown>,
   projectId: string,
-): Record<string, unknown> | null {
+): Extract<HostMessage, { t: "captured/copy-outcome" | "captured/refused" }> | null {
   const { command, chatId, toolCallId } = message;
   if (typeof chatId !== "string" || chatId.length === 0) return null;
   if (typeof toolCallId !== "string" || toolCallId.length === 0) return null;

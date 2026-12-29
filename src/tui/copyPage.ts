@@ -5,7 +5,7 @@ import { QUOTE_COPY } from "../presentation/messageParts.js";
 import type { MenuEntry, MenuPage } from "./chatMenu.js";
 import { cleanLine } from "./sanitize.js";
 
-export type CodeBlock = { readonly language: string; readonly text: string };
+type CodeBlock = { readonly language: string; readonly text: string };
 
 /** The fenced code blocks of a Markdown text, also inside a list. */
 export function codeBlocks(markdown: string): CodeBlock[] {

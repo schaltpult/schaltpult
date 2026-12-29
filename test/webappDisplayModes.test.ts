@@ -3,23 +3,12 @@
 
 import assert from "node:assert/strict";
 import type { AppearanceStorage } from "../src/webapp/appearance.js";
+import { memoryStorage } from "./support/storage.js";
 import {
   DISPLAY_MODES_STORAGE_KEY,
   readDisplayModes,
   writeDisplayModes,
 } from "../src/webapp/displayModes.js";
-
-type MemoryStorage = AppearanceStorage & { entries: Map<string, string> };
-
-function memoryStorage(initial: Record<string, string> = {}): MemoryStorage {
-  const entries = new Map(Object.entries(initial));
-  return {
-    entries,
-    getItem: key => entries.get(key) ?? null,
-    setItem: (key, value) => { entries.set(key, value); },
-    removeItem: key => { entries.delete(key); },
-  };
-}
 
 describe("webapp display modes", () => {
   it("stores the choice under its key and reads it back", () => {

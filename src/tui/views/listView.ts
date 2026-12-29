@@ -18,6 +18,8 @@ export type ListRow = {
   readonly mark?: string;
   /** A dim second line. */
   readonly detail?: string;
+  /** An empty line before it. It belongs to no row: a click on it does nothing. */
+  readonly gap?: boolean;
   /** The mark is a switch: a click on it or Ctrl+F reports it. */
   readonly toggles?: boolean;
   /** For the filter "tree": the row belongs to the last row before it with a
@@ -27,15 +29,22 @@ export type ListRow = {
   readonly unlisted?: boolean;
 };
 
+/** Cells before a label. */
+const LEAD = 2;
+
+type RowLine = { readonly row: ListRow; readonly part: "gap" | "label" | "detail" };
+
 export type ListPlace = { readonly selected: string | undefined; readonly top: number; readonly detached: boolean; readonly query: string };
 
-export type ListViewOptions = {
+type ListViewOptions = {
   theme: Theme;
   title: string | (() => string);
   empty: string | (() => string);
   height(): number;
   /** Whether a list that is longer than its place has a scrollbar. */
   scrollbars(): boolean;
+  /** No empty lines, and the detail beside the label where both fit. */
+  dense?(): boolean;
   onOpen(id: string): void;
   onToggle?(id: string): void;
   /** A right click on a row, or the key for its menu (then without a place). */
@@ -72,12 +81,15 @@ export class ListView implements Component, Focusable {
   private width = 0;
   private selected: string | undefined;
   private current: string | undefined;
+  /** The first line in view, counted over the lines of all rows. */
   private top = 0;
   /** The wheel moved the view away from the selection, until a key or another
    * open entry brings it back. */
   private detached = false;
   /** Row id per rendered line, for the mouse. */
   private lineIds: (string | undefined)[] = [];
+  /** The rendered lines that have the label and the mark of a row. */
+  private labelLines = new Set<number>();
 
   private readonly bar: Scrollbar;
 
@@ -164,11 +176,10 @@ export class ListView implements Component, Focusable {
 
   handleInput(data: string): void {
     const at = this.index();
-    const page = Math.max(1, Math.floor((this.options.height() - 1) / this.rowHeight()));
     if (matchesKey(data, "up")) this.move(at - 1);
     else if (matchesKey(data, "down")) this.move(at + 1);
-    else if (matchesKey(data, "pageUp")) this.move(at - page);
-    else if (matchesKey(data, "pageDown")) this.move(at + page);
+    else if (matchesKey(data, "pageUp")) this.move(this.pageFrom(at, -1));
+    else if (matchesKey(data, "pageDown")) this.move(this.pageFrom(at, 1));
     else if (matchesKey(data, "home")) this.move(0);
     else if (matchesKey(data, "end")) this.move(this.rows.length - 1);
     else if (matchesKey(data, "enter")) { if (this.selected !== undefined) this.options.onOpen(this.selected); }
@@ -186,7 +197,7 @@ export class ListView implements Component, Focusable {
     }
     if (event.type === "wheel") {
       this.detached = true;
-      this.top += Math.sign(event.wheelDelta ?? 0) * (this.rowHeight() === 2 ? 1 : 2);
+      this.top += Math.sign(event.wheelDelta ?? 0) * 2;
       return { handled: true };
     }
     const id = this.lineIds[event.y];
@@ -200,7 +211,7 @@ export class ListView implements Component, Focusable {
     if (click === "claim") return { handled: true };
     this.selected = id;
     // The mark is one cell at the right edge; its neighbour is easy to hit.
-    if (event.x >= this.width - 2 && this.lineIds[event.y - 1] !== id && this.toggle(id)) return { handled: true };
+    if (event.x >= this.width - 2 && this.labelLines.has(event.y) && this.toggle(id)) return { handled: true };
     // Opening decides where the keys go next, so the list does not take them.
     this.options.onOpen(id);
     return { handled: true };
@@ -208,7 +219,38 @@ export class ListView implements Component, Focusable {
 
   invalidate(): void {}
 
-  private rowHeight(): number { return this.rows.some(row => row.detail !== undefined) ? 2 : 1; }
+  /** Dense: the detail joins the label, unless that would cut one of them. */
+  private oneLine(row: ListRow, width: number): ListRow {
+    const detail = row.detail?.trim() ?? "";
+    if (detail === "") return row;
+    const label = `${row.label}  ${this.options.theme.dim(detail)}`;
+    const mark = row.mark === undefined || row.mark === "" ? 0 : visibleWidth(row.mark) + 1;
+    if (LEAD + visibleWidth(label) + mark > width) return row;
+    const { detail: _detail, ...rest } = row;
+    return { ...rest, label };
+  }
+
+  /** Every line of the rows: the gap before a row, its label, its detail. */
+  private layout(width = this.width): RowLine[] {
+    const dense = this.options.dense?.() === true;
+    const rows = dense ? this.rows.map(row => this.oneLine(row, width)) : this.rows;
+    return rows.flatMap((row, at): RowLine[] => [
+      ...(row.gap === true && at > 0 && !dense ? [{ row, part: "gap" as const }] : []),
+      { row, part: "label" },
+      ...(row.detail === undefined || row.detail.trim() === "" ? [] : [{ row, part: "detail" as const }]),
+    ]);
+  }
+
+  /** The row about one page of lines away, and at least the next one. */
+  private pageFrom(at: number, by: -1 | 1): number {
+    const page = Math.max(1, this.options.height() - 1);
+    const lines = this.layout();
+    const starts = lines.flatMap(({ part }, line) => part === "label" ? [line] : []);
+    const from = starts[at] ?? 0;
+    let to = at + by;
+    while (starts[to + by] !== undefined && Math.abs(starts[to + by]! - from) <= page) to += by;
+    return to;
+  }
 
   render(width: number): string[] {
     const { theme } = this.options;
@@ -227,17 +269,27 @@ export class ListView implements Component, Focusable {
       this.lineIds.push(undefined);
     }
     if (this.rows.length === 0) lines.push(theme.dim(truncateToWidth(this.query === "" ? empty : "No entry has these words.", width)));
-    const rowHeight = this.rowHeight();
-    const fit = Math.max(1, Math.floor((height - lines.length) / rowHeight));
-    const at = Math.max(0, this.index());
+    // With room for the scrollbar: whether there is one depends on these lines.
+    const all = this.layout(this.bar.room(width, true));
+    const fit = Math.max(1, height - lines.length);
+    const isSelected = ({ row, part }: RowLine): boolean => part !== "gap" && row.id === this.selected;
+    const at = Math.max(0, all.findIndex(isSelected));
+    const end = at + (all[at + 1] !== undefined && isSelected(all[at + 1]!) ? 1 : 0);
     const first = lines.length;
-    const inner = this.bar.room(width, this.rows.length > fit);
+    const inner = this.bar.room(width, all.length > fit);
     this.width = inner;
     // Without rows there is no place to keep the view at yet.
-    const last = this.rows.length === 0 ? this.top : Math.max(0, this.rows.length - fit);
+    const last = this.rows.length === 0 ? this.top : Math.max(0, all.length - fit);
     if (this.detached) this.top = Math.min(Math.max(this.top, 0), last);
-    else if (this.rows.length > 0) this.top = Math.min(Math.max(this.top, at - fit + 1, 0), at, last);
-    for (const row of this.rows.slice(this.top, this.top + fit)) {
+    else if (this.rows.length > 0) this.top = Math.min(Math.max(this.top, end - fit + 1, 0), at, last);
+    this.labelLines = new Set();
+    for (const { row, part } of all.slice(this.top, this.top + fit)) {
+      this.lineIds.push(part === "gap" ? undefined : row.id);
+      if (part !== "label") {
+        lines.push(part === "gap" ? "" : theme.dim(truncateToWidth(`  ${row.detail ?? ""}`, inner)));
+        continue;
+      }
+      this.labelLines.add(lines.length);
       // `>` marks the open entry; the selection is reversed, or bold on the theme's bed.
       const lead = row.id === this.current ? "> " : "  ";
       // A long mark is cut before the label loses more than half of the row.
@@ -248,13 +300,8 @@ export class ListView implements Component, Focusable {
       const label = truncateToWidth(row.label, room, "…", true);
       const selected = row.id === this.selected && this.focused;
       lines.push(`${selected ? theme.selected(lead + label) : lead + label}${mark === "" ? "" : ` ${mark}`}`);
-      this.lineIds.push(row.id);
-      if (rowHeight === 2) {
-        lines.push(theme.dim(truncateToWidth(`  ${row.detail ?? ""}`, inner)));
-        this.lineIds.push(row.id);
-      }
     }
     const drawn = lines.slice(0, height).map((line, index) => truncateToWidth(line, index < first ? width : inner));
-    return this.bar.draw(drawn, Math.min(first, drawn.length), { total: this.rows.length, fit, top: this.top });
+    return this.bar.draw(drawn, Math.min(first, drawn.length), { total: all.length, fit, top: this.top });
   }
 }

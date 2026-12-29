@@ -8,29 +8,28 @@
 // shell handlers). They are therefore registered with stage "first", a third
 // stage next to "early" and "late", and main consults the registry for it at
 // the position the inline branches used to occupy.
+//
+// Pure hint parsing and the ready envelope live in restoreHints.ts, the
+// reconnect machine construction in reconnectHost.ts and the tab frames in
+// tabFrames.ts.
 
 import type { ClientCommand } from "../wire/clientCommands.js";
 import { createLocalDraft } from "./resumeInstall.js";
-import { frameTable, type ShellFrames } from "./frameHandler.js";
-import type { ServerFrameOf } from "../wire/standaloneFrames.js";
+import type { ShellFrames } from "./frameHandler.js";
 import { SOCKET_OPEN, type ClientHttp, type ClientResponse, type ClientSocket, type ClientTimers, type KeyValueStore, type SurfaceState } from "./ports.js";
 import { parseFragment } from "./cloneBootstrap.js";
-import { createReconnect, type ConnectionState, type Reconnect } from "./reconnect.js";
+import type { ConnectionState, Reconnect } from "./reconnect.js";
 import type { SwitchTarget } from "./switchTarget.js";
-import { readResumeToken, writeResumeToken } from "./resumeToken.js";
 import { LOCAL_KEYS } from "./localMessages.js";
-import { localDeliveryKey, raiseTicketStatus, type StatusSink } from "../messages/deliveryMessages.js";
+import { raiseTicketStatus, type StatusSink } from "../messages/deliveryMessages.js";
 import type { ChatDisplay } from "./ackGate.js";
 import type { ViewSessionState } from "./viewSessionState.js";
 import { parseSessionLoginMethods } from "../wire/sessionProbe.js";
-
-/** What the reconnect tick wipes: this tab's own receipt and selection
- * sentences. The unconfirmed-acceptance sentence is the round trip's only
- * verdict, so it survives; host-owned entries (`Sending…`, a stop outcome, the
- * tab handover) and conditions with their own clear are never wiped here. */
-const RECONNECT_WIPE_KEYS = [
-  LOCAL_KEYS.loading, LOCAL_KEYS.overview, LOCAL_KEYS.projects,
-] as const;
+import { errorMessage } from "../util/errorMessage.js";
+import { readResumeToken } from "./resumeToken.js";
+import { readyEnvelope, resolveRestoreHints } from "./restoreHints.js";
+import { createReconnectHost } from "./reconnectHost.js";
+import { createTabFrames } from "./tabFrames.js";
 
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. `restoring` and `reconnect` stay owned by main (its notice and
@@ -43,9 +42,9 @@ export type TabLifecycleFeatureCtx = {
    * or nothing. Read once, at `start()`. */
   bootFragment(): string;
   /** Remove a consumed fragment from everything the user can copy or see. */
-  clearBootFragment(): void;
+  clearBootFragment?(): void;
   setConnection(state: ConnectionState): void;
-  agentManagementOpen(): boolean;
+  agentManagementOpen?(): boolean;
   /** The browser's own keyed messages (4C). */
   readonly localStatus: StatusSink;
   readonly localDraft: ReturnType<typeof createLocalDraft>;
@@ -71,34 +70,33 @@ export type TabLifecycleFeatureCtx = {
   show(state: SurfaceState): void;
   openSocket(): void;
   setDisplay(state: ChatDisplay): void;
-  clearStoredChat(): void;
-  clearStoredProject(): void;
+  clearStoredChat?(): void;
+  clearStoredProject?(): void;
   postToHost(message: ClientCommand): void;
-  applyConnectionGating(state: ConnectionState): void;
-  refreshQueueGating(): void;
-  refreshFailedGating(): void;
-  resetTransientUi(): void;
+  applyConnectionGating?(state: ConnectionState): void;
+  refreshFailedGating?(): void;
+  resetTransientUi?(): void;
   /** Reset the consecutive-probe-failure count of the session probe. */
   clearProbeFailures(): void;
   noteReceiptsConnectionState(state: ConnectionState): void;
-  filesConnectionRestored(): void;
+  filesConnectionRestored?(): void;
   showResumeEnded(chatId: string, title: string): void;
   /** Drop the ended root's page-side tool records. */
-  forgetChat(chatId: string): void;
-  refreshDuplicateButtonState(): void;
-  onCloneTicket(ticket: string): void;
-  onCloneResult(outcome: "cloned" | "failed", reason: string | undefined): void;
-  onCloneExpired(): void;
-  renderPendingStrip(): void;
+  forgetChat?(chatId: string): void;
+  refreshDuplicateButtonState?(): void;
+  onCloneTicket?(ticket: string): void;
+  onCloneResult?(outcome: "cloned" | "failed", reason: string | undefined): void;
+  onCloneExpired?(): void;
+  renderPendingStrip?(): void;
   scheduleAckMeasure(): void;
-  applySelectionState(projectId: string, canonicalDir: string): void;
-  loadLauncherAgents(projectId: string): Promise<void>;
-  renderNoConversationSurface(): void;
-  showRefusal(reason: string): void;
-  applyConfigurationPreselect(): void;
-  refreshConfiguration(): Promise<void>;
-  settingsOpen(): boolean;
-  requestSettingsRead(): void;
+  applySelectionState?(projectId: string, canonicalDir: string): void;
+  loadLauncherAgents?(projectId: string): Promise<void>;
+  renderNoConversationSurface?(): void;
+  showRefusal?(reason: string): void;
+  applyConfigurationPreselect?(): void;
+  refreshConfiguration?(): Promise<void>;
+  settingsOpen?(): boolean;
+  requestSettingsRead?(): void;
   noteDraft(chatId: string, draft: string): void;
   applyRestoredDraft(): void;
 };
@@ -130,9 +128,10 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
   const LAST_CHAT_KEY = ctx.lastChatKey;
   const LAST_PROJECT_KEY = ctx.lastProjectKey;
   const show = ctx.show;
-  const clearStoredChat = ctx.clearStoredChat;
-  const clearStoredProject = ctx.clearStoredProject;
-  const postToHost = ctx.postToHost;
+  const clearStoredChat = ctx.clearStoredChat ?? (() => {});
+  const clearStoredProject = ctx.clearStoredProject ?? (() => {});
+  const agentManagementOpen = ctx.agentManagementOpen ?? (() => false);
+  const settingsOpen = ctx.settingsOpen ?? (() => false);
 
   /** A bootstrap token at load means a fresh server start, not a refresh. */
   let freshBootstrap = false;
@@ -164,18 +163,11 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
     }
   }
 
-  /** Adopt the clone ticket's project before any presentation.
-   * No restore fetch and no webview/ready — the server already bound this
-   * connection and presents the copied chat itself. */
-  function adoptClonedProject(projectId: string, canonicalDir: string): void {
-    ctx.applySelectionState(projectId, canonicalDir);
-    void ctx.loadLauncherAgents(projectId);
-  }
-  async function loadRestoreDetail(label: string, load: () => Promise<void>): Promise<void> {
+  async function loadRestoreDetail(label: string, load: () => Promise<void> | void): Promise<void> {
     try {
       await load();
     } catch (error) {
-      console.warn(`tab restore: ${label} load failed: ${error instanceof Error ? error.message : String(error)}`);
+      console.warn(`tab restore: ${label} load failed: ${errorMessage(error)}`);
     }
   }
 
@@ -186,23 +178,20 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
     // An explicit ?project= request owns this landing; a stored hint must never
     // restore a different project underneath the user's link.
     if (bootProjectHint !== null) return;
-    let projectHint: { projectId?: unknown; canonicalDir?: unknown } | undefined;
-    try { projectHint = JSON.parse(sessionStorage.getItem(LAST_PROJECT_KEY) ?? "") as typeof projectHint; } catch { projectHint = undefined; }
-    let chatHint: { projectId?: unknown; canonicalDir?: unknown; chatId?: unknown } | undefined;
-    try { chatHint = JSON.parse(sessionStorage.getItem(LAST_CHAT_KEY) ?? "") as typeof chatHint; } catch { chatHint = undefined; }
-    // The project hint is authoritative; a chat payload carrying a project id is
-    // the fallback for tabs written before the project hint existed.
-    // A switch of project outranks both: it is where the user wants to be.
+    const hints = resolveRestoreHints({
+      sessionStorage,
+      lastProjectKey: LAST_PROJECT_KEY,
+      lastChatKey: LAST_CHAT_KEY,
+      switchTarget: ctx.switchTarget,
+    });
     const target = ctx.switchTarget;
-    const projectId = target !== undefined ? target.projectId
-      : typeof projectHint?.projectId === "string" ? projectHint.projectId
-      : typeof chatHint?.projectId === "string" ? chatHint.projectId : undefined;
+    const projectId = hints.projectId;
+    const token = hints.token;
+    const chatId = hints.chatId;
     if (projectId === undefined) {
-      if (chatHint !== undefined) clearStoredChat();
+      if (hints.hadChatHint) clearStoredChat();
       return;
     }
-    const token = readResumeToken(sessionStorage, projectId);
-    const chatId = target === undefined && typeof chatHint?.chatId === "string" ? chatHint.chatId : undefined;
     ctx.session.restoring = chatId !== undefined || target?.chatId !== undefined || (target !== undefined && token !== undefined);
     if (ctx.session.restoring) ctx.setDisplay("loading");
     try {
@@ -215,7 +204,7 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
           clearStoredProject();
           clearStoredChat();
         }
-        ctx.showRefusal(unknown ? "the previous project is no longer available" : "the previous project could not be opened");
+        ctx.showRefusal?.(unknown ? "the previous project is no longer available" : "the previous project could not be opened");
         return;
       }
       const record = await response.json() as { projectId: string; canonicalDir: string };
@@ -223,14 +212,14 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
       // this tab emits after a reload needs `selection` to carry the projectId.
       // A chat restore keeps its loading surface; an unselected project shows
       // the no-conversation body immediately, before the catalog arrives.
-      ctx.applySelectionState(record.projectId, record.canonicalDir);
-      if (!ctx.session.restoring) ctx.renderNoConversationSurface();
-      await loadRestoreDetail("catalog", () => ctx.loadLauncherAgents(record.projectId));
-      ctx.applyConfigurationPreselect();
-      if (ctx.agentManagementOpen()) {
-        await loadRestoreDetail("configuration", () => ctx.refreshConfiguration());
+      ctx.applySelectionState?.(record.projectId, record.canonicalDir);
+      if (!ctx.session.restoring) ctx.renderNoConversationSurface?.();
+      await loadRestoreDetail("catalog", () => ctx.loadLauncherAgents?.(record.projectId));
+      ctx.applyConfigurationPreselect?.();
+      if (agentManagementOpen()) {
+        await loadRestoreDetail("configuration", () => ctx.refreshConfiguration?.());
       }
-      if (ctx.settingsOpen()) ctx.requestSettingsRead();
+      if (settingsOpen()) ctx.requestSettingsRead?.();
       // The stored token, when present, is the resume authority;
       // restoreChatId stays as the selection fallback for an unknown token. The
       // handshake is sent even without either one: it binds this connection.
@@ -238,13 +227,14 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
       if (socket && socket.readyState === SOCKET_OPEN) {
         // Do NOT mount the chat shell optimistically: the host confirms a live
         // chat with `view show-chat`. A refused restore falls back to the form.
-        const envelope: Record<string, unknown> = { command: "webview/ready", projectId: record.projectId };
-        if (chatId !== undefined) envelope.restoreChatId = chatId;
-        if (token !== undefined) envelope.resumeToken = token;
-        Object.assign(envelope, openFields(record.projectId));
         // A reload is not a request for the project's latest chat — a
         // token-only handshake that resolves fresh restores the launcher.
-        envelope.reloadRestore = true;
+        const envelope = readyEnvelope(record.projectId, {
+          ...(chatId !== undefined ? { restoreChatId: chatId } : {}),
+          ...(token !== undefined ? { resumeToken: token } : {}),
+          open: openFields(record.projectId),
+          reloadRestore: true,
+        });
         socket.send(JSON.stringify(envelope));
         ctx.onAttached?.();
       } else {
@@ -252,7 +242,7 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
       }
     } catch {
       ctx.session.restoring = false;
-      ctx.showRefusal("restore request failed");
+      ctx.showRefusal?.("restore request failed");
     }
   }
 
@@ -262,11 +252,13 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
   function sendReady(ws: ClientSocket): void {
     const selection = ctx.session.selection;
     if (selection.kind !== "present" || ws.readyState !== SOCKET_OPEN) return;
-    const envelope: Record<string, unknown> = { command: "webview/ready", projectId: selection.projectId, ...openFields(selection.projectId) };
     const token = readResumeToken(sessionStorage, selection.projectId);
-    if (token !== undefined) envelope.resumeToken = token;
     const currentChatId = ctx.session.currentChatId;
-    if (ctx.chatMounted() && currentChatId !== undefined) envelope.mountedChatId = currentChatId;
+    const envelope = readyEnvelope(selection.projectId, {
+      open: openFields(selection.projectId),
+      ...(token !== undefined ? { resumeToken: token } : {}),
+      ...(ctx.chatMounted() && currentChatId !== undefined ? { mountedChatId: currentChatId } : {}),
+    });
     ws.send(JSON.stringify(envelope));
     ctx.onAttached?.();
   }
@@ -280,14 +272,14 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
     bootFragment = fragment;
     if (fragment.kind === "clone") {
       pendingCloneTicket = fragment.ticket;
-      ctx.clearBootFragment();
+      ctx.clearBootFragment?.();
     } else if (fragment.kind === "invalid-clone") {
-      ctx.clearBootFragment();
+      ctx.clearBootFragment?.();
     }
     // A link that also names a project or chat asks for it.
     freshBootstrap = fragment.kind === "token" && ctx.switchTarget === undefined;
     if (fragment.kind === "token") {
-      ctx.clearBootFragment();
+      ctx.clearBootFragment?.();
       await ctx.http("/api/session", { method: "POST", json: { token: fragment.token } });
       // A stale/redeemed fragment (second tab, old bookmark) is not a failure
       // while a live session cookie may exist — fall through to the cookie check.
@@ -302,65 +294,22 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
     ctx.reconnect()?.dispose();
     // The machine owns every retry; a close feeds it, never the
     // inherited Disconnected surface after a live view.
-    const machine = createReconnect({
-      connect: ctx.openSocket,
-      ports: {
-        clock: { now: ctx.timers.now },
-        timer: { schedule: ctx.timers.schedule, cancel: ctx.timers.cancel },
-      },
-      onConnection: state => {
-        ctx.setConnection(state);
-        ctx.applyConnectionGating(state);
-        ctx.refreshQueueGating();
-        ctx.refreshFailedGating();
-        // The transient local surfaces reset on the way in.
-        // From here on, composer edits stay local.
-        if (state === "reconnecting") {
-          localDraft.connectionLost();
-          ctx.resetTransientUi();
-          // Receipt/selection text leaves the line immediately, before the
-          // 250 ms `Reconnecting…` write. §6.1's unconfirmed-acceptance sentence
-          // is not receipt text — it is the round trip's only verdict, so it
-          // survives this tick.
-          for (const key of RECONNECT_WIPE_KEYS) localStatus.clear(key);
-          localStatus.clear(LOCAL_KEYS.duplicate);
-          const currentChatId = ctx.session.currentChatId;
-          if (currentChatId !== undefined) {
-            localStatus.clear(localDeliveryKey(currentChatId));
-          }
-        }
-        // A live connection shares edits again; a latch left set would
-        // make every later edit look unshared and let a single resync wipe the
-        // host draft.
-        if (state === "live") {
-          localDraft.connectionRestored();
-          ctx.filesConnectionRestored();
-          // A working socket is proof of reachability.
-          ctx.clearProbeFailures();
-          // The unreachable copy only lives while the origin is unreachable.
-          localStatus.clear(LOCAL_KEYS.unreachable);
-        }
-        // A Restore cannot finish while the connection is not
-        // live; the row goes back to a plain row and stays in the slot.
-        ctx.noteReceiptsConnectionState(state);
-        // The Duplicate control owns its own aria-disabled; recompute it after
-        // the gating restored the attributes it added.
-        ctx.refreshDuplicateButtonState();
-        ctx.renderPendingStrip();
-        ctx.scheduleAckMeasure();
-      },
-      // The machine owns only its own `Reconnecting…` line.
-      // A silent clear must never wipe a sentence another writer (the evicted
-      // notice, a receipt) put on the status line in the same install task.
-      onStatus: text => {
-        if (text === "") {
-          localStatus.clear(LOCAL_KEYS.reconnecting);
-          return;
-        }
-        localStatus.clear(LOCAL_KEYS.connection);
-        localStatus.clear(LOCAL_KEYS.unreachable);
-        localStatus.raise("connection.reconnecting", { kind: "app" }, undefined, { key: LOCAL_KEYS.reconnecting });
-      },
+    const machine = createReconnectHost({
+      timers: ctx.timers,
+      openSocket: ctx.openSocket,
+      setConnection: (state) => ctx.setConnection(state),
+      ...(ctx.applyConnectionGating === undefined ? {} : { applyConnectionGating: (state: ConnectionState) => ctx.applyConnectionGating?.(state) }),
+      ...(ctx.refreshFailedGating === undefined ? {} : { refreshFailedGating: () => ctx.refreshFailedGating?.() }),
+      ...(ctx.resetTransientUi === undefined ? {} : { resetTransientUi: () => ctx.resetTransientUi?.() }),
+      session: ctx.session,
+      localStatus,
+      localDraft,
+      ...(ctx.filesConnectionRestored === undefined ? {} : { filesConnectionRestored: () => ctx.filesConnectionRestored?.() }),
+      clearProbeFailures: () => ctx.clearProbeFailures(),
+      noteReceiptsConnectionState: (state) => ctx.noteReceiptsConnectionState(state),
+      ...(ctx.refreshDuplicateButtonState === undefined ? {} : { refreshDuplicateButtonState: () => ctx.refreshDuplicateButtonState?.() }),
+      ...(ctx.renderPendingStrip === undefined ? {} : { renderPendingStrip: () => ctx.renderPendingStrip?.() }),
+      scheduleAckMeasure: () => ctx.scheduleAckMeasure(),
     });
     ctx.setReconnect(machine);
     machine.start();
@@ -387,7 +336,7 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
     }
     // Only until the tab owns a project: a later reconnect must resume it.
     if (bootFragment.kind === "invalid-clone" && ctx.session.selection.kind !== "present") {
-      raiseTicketStatus(localStatus, LOCAL_KEYS.clone, "clone.used");
+      raiseTicketStatusForCloneUsed();
       return true;
     }
     // A reconnect already owns a project — resume its tab
@@ -403,86 +352,28 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
     return true;
   }
 
-  // The typed handover. Terminal: the machine stops retrying, every
-  // control goes inert, and the last facts stay.
-  function handleSuperseded(): void {
-    ctx.reconnect()?.superseded();
-    // The host raises the handover sentence through its center (4C).
-  }
-  // The silent resync had no fresh snapshot pair to
-  // give. The last view stays read-only; a page reload is the only
-  // recovery and no user action is ever replayed.
-  function handleResyncFailed(): void {
-    ctx.reconnect()?.stale();
-    // The host raises the stale sentence through its center (4C).
-  }
-  // Every resume reply is authoritative for this
-  // tab's storage — a native Duplicate receives a new token here and
-  // overwrites the copied one.
-  function handleResume(frame: ServerFrameOf<"tab/resume">): void {
-    resumed = frame.status === "resumed";
-    const selection = ctx.session.selection;
-    if (selection.kind === "present") {
-      writeResumeToken(sessionStorage, selection.projectId, frame.token);
-    }
-    // A fresh context (evicted/unknown/duplicate) sends no
-    // tab/restore for this episode, so the offline gap buffer can never
-    // be reconciled — drop it instead of resurrecting it on a resync.
-    if (frame.status !== "resumed") localDraft.clear();
-    // An LRU-evicted context returns fresh; the host says so once (4C).
-  }
-  // The clone lifecycle is shell-owned. None of these
-  // frames mounts the chat, restores a hint or changes the source's
-  // selection; the duplicate controller writes the exact copy.
-  function handleCloned(frame: ServerFrameOf<"tab/cloned">): void {
-    adoptClonedProject(frame.projectId, frame.canonicalDir);
-  }
-  // The resumed install's own draft. Text composed while
-  // the socket was down is newer than the host's copy and is re-sent as
-  // one `chat/draft`; the renderer's composer already shows it.
-  function handleRestore(frame: ServerFrameOf<"tab/restore">): void {
-    const { chatId, draft } = frame;
-    const local = localDraft.reconcile(chatId, draft === undefined ? {} : { draft });
-    if (local.kind === "keep-local") postToHost({ command: "chat/draft", chatId, text: local.text });
-    else if (draft !== undefined) {
-      // A confirmed new chat (and a resume) carries its draft in
-      // the restore tail; the mount mirrors the host's committed text.
-      ctx.noteDraft(chatId, draft);
-      ctx.applyRestoredDraft();
-    }
-    // Tab/restore is the last frame of an in-place resume install,
-    // so the episode's gap buffers are settled once it has been consumed.
-    localDraft.settleEpisode();
-  }
-  function handleCloneRefused(frame: ServerFrameOf<"tab/clone-refused">): void {
-    // Stay at the no-project state: nothing was copied and nothing binds.
-    show("authorized");
-    raiseTicketStatus(localStatus, LOCAL_KEYS.clone, frame.reason === "expired" ? "clone.expired" : "clone.used");
-  }
-  // The selected root ended while this tab was away.
-  // The inherited stop/stopped tail follows; this names the surface.
-  function handleEnded(frame: ServerFrameOf<"tab/ended">): void {
-    ctx.forgetChat(frame.chatId);
-    ctx.showResumeEnded(frame.chatId, frame.title);
-  }
-  function handleCloneTicket(frame: ServerFrameOf<"tab/clone-ticket">): void {
-    ctx.onCloneTicket(frame.ticket);
-  }
-  function handleCloneResult(frame: ServerFrameOf<"tab/clone-result">): void {
-    ctx.onCloneResult(frame.outcome, frame.reason);
+  function raiseTicketStatusForCloneUsed(): void {
+    raiseTicketStatus(localStatus, LOCAL_KEYS.clone, "clone.used");
   }
 
-  const frames = frameTable("first", {
-    "tab/superseded": handleSuperseded,
-    "resync-failed": handleResyncFailed,
-    "tab/resume": handleResume,
-    "tab/cloned": handleCloned,
-    "tab/restore": handleRestore,
-    "tab/clone-refused": handleCloneRefused,
-    "tab/ended": handleEnded,
-    "tab/clone-ticket": handleCloneTicket,
-    "tab/clone-result": handleCloneResult,
-    "tab/clone-expired": () => ctx.onCloneExpired(),
+  const frames = createTabFrames({
+    reconnect: () => ctx.reconnect(),
+    setResumed: (value) => { resumed = value; },
+    session: ctx.session,
+    sessionStorage,
+    localDraft,
+    localStatus,
+    show: (state) => ctx.show(state),
+    postToHost: (message) => ctx.postToHost(message),
+    ...(ctx.applySelectionState === undefined ? {} : { applySelectionState: (projectId: string, canonicalDir: string) => ctx.applySelectionState?.(projectId, canonicalDir) }),
+    ...(ctx.loadLauncherAgents === undefined ? {} : { loadLauncherAgents: (projectId: string) => ctx.loadLauncherAgents!(projectId) }),
+    noteDraft: (chatId, draft) => ctx.noteDraft(chatId, draft),
+    applyRestoredDraft: () => ctx.applyRestoredDraft(),
+    ...(ctx.forgetChat === undefined ? {} : { forgetChat: (chatId: string) => ctx.forgetChat?.(chatId) }),
+    showResumeEnded: (chatId, title) => ctx.showResumeEnded(chatId, title),
+    ...(ctx.onCloneTicket === undefined ? {} : { onCloneTicket: (ticket: string) => ctx.onCloneTicket?.(ticket) }),
+    ...(ctx.onCloneResult === undefined ? {} : { onCloneResult: (outcome, reason) => ctx.onCloneResult?.(outcome, reason) }),
+    ...(ctx.onCloneExpired === undefined ? {} : { onCloneExpired: () => ctx.onCloneExpired?.() }),
   });
 
   return {

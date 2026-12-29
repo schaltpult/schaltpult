@@ -17,7 +17,13 @@ const RECONNECT_BACKOFF_MS = [250, 500, 1000, 2000, 4000] as const;
 const RECONNECT_STATUS_DELAY_MS = 250;
 
 /** Policy-violation close: authorization ended, never retry. */
-const AUTH_CLOSE_CODE = 1008;
+export const AUTH_CLOSE_CODE = 1008;
+
+/** Delay before retry `attempt` (0-based): 250 → 500 → 1000 → 2000 → 4000 ms,
+ * then held at the last step. */
+export function backoffDelay(attempt: number): number {
+  return RECONNECT_BACKOFF_MS[Math.min(Math.max(0, attempt), RECONNECT_BACKOFF_MS.length - 1)];
+}
 
 type ReconnectPorts = {
   clock: { now(): number };
@@ -27,7 +33,7 @@ type ReconnectPorts = {
   };
 };
 
-export type ReconnectDeps = {
+type ReconnectDeps = {
   connect(): void;
   ports: ReconnectPorts;
   onConnection(state: ConnectionState): void;
@@ -80,7 +86,7 @@ export function createReconnect(deps: ReconnectDeps): Reconnect {
 
   /** Arm the backoff retry for the current attempt index. */
   const scheduleRetry = (): void => {
-    const delay = RECONNECT_BACKOFF_MS[Math.min(attempt, RECONNECT_BACKOFF_MS.length - 1)];
+    const delay = backoffDelay(attempt);
     attempt += 1;
     retryHandle = ports.timer.schedule(delay, () => {
       retryHandle = undefined;

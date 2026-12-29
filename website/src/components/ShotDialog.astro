@@ -1,0 +1,99 @@
+---
+// Shared screenshot lightbox dialog. Gallery adds prev/next and a caption;
+// TutorialShot shows one image with the title as its heading.
+interface Props {
+  label: string;
+  heading?: string;
+  navigable?: boolean;
+  orientation?: 'portrait' | 'landscape';
+  caption?: boolean;
+}
+
+const { label, heading = '', navigable = false, orientation, caption = false } = Astro.props;
+---
+
+<dialog
+  class="shot-dialog"
+  data-shot-dialog
+  aria-label={label}
+  data-orientation={orientation}
+  data-caption={caption ? '' : undefined}
+>
+  <form method="dialog" class="shot-dialog-bar">
+    <span class="shot-dialog-heading" data-shot-heading>{heading}</span>
+    {navigable && (
+      <>
+        <button type="button" data-shot-prev aria-label="Previous screenshot">‹</button>
+        <button type="button" data-shot-next aria-label="Next screenshot">›</button>
+      </>
+    )}
+    <button value="close" aria-label="Close">✕</button>
+  </form>
+  <img alt={heading} data-shot-img />
+  {caption && <p class="shot-dialog-caption" data-shot-caption />}
+</dialog>
+
+<style is:global>
+  .shot-dialog {
+    width: min(96vw, 1920px);
+    max-height: 96vh;
+    margin: auto;
+    padding: 0.75rem;
+    border: 1px solid var(--sp-border);
+    border-radius: var(--sp-radius-lg);
+    background: var(--sp-surface);
+    color: var(--sp-text);
+    box-shadow: var(--sp-shadow-3);
+  }
+  .shot-dialog::backdrop {
+    background: var(--sp-scrim);
+  }
+  .shot-dialog img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-height: calc(96vh - 4.5rem);
+    object-fit: contain;
+    margin: 0;
+  }
+  .shot-dialog[data-caption] img {
+    max-height: calc(96vh - 7rem);
+  }
+  .shot-dialog[data-orientation='portrait'] {
+    width: fit-content;
+    max-width: min(96vw, 40rem);
+  }
+  .shot-dialog[data-orientation='portrait'] img {
+    width: auto;
+    max-width: 100%;
+    margin-inline: auto;
+  }
+  .shot-dialog-bar {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.5rem;
+  }
+  .shot-dialog-heading {
+    flex: 1;
+    font-weight: 600;
+  }
+  .shot-dialog-bar button {
+    min-width: 2.25rem;
+    height: 2.25rem;
+    border: 1px solid var(--sp-border);
+    border-radius: 6px;
+    background: var(--sp-surface);
+    color: var(--sp-text);
+    font-size: 1.1rem;
+    cursor: pointer;
+  }
+  .shot-dialog-bar button:hover {
+    background: var(--sp-surface-2);
+  }
+  .shot-dialog-caption {
+    margin: 0.5rem 0 0;
+    font-size: 12.5px;
+    color: var(--sp-text-2);
+  }
+</style>

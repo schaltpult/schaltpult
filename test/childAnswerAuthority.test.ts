@@ -6,6 +6,8 @@
 // frame, zero mutation); the accepted row of each answer variant must carry the
 // typed original owner including the child id.
 import assert from "node:assert/strict";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
 import type { PanelHostState } from "../src/wire/intentValidator.js";
@@ -15,7 +17,7 @@ import {
   createPendingRequestsStrip,
   type PendingRequestsStrip,
 } from "../src/webapp/pendingRequestsStrip.js";
-import { Element as FakeElementBase, minimalContext, type Element as FakeElement } from "./support/fakeDom.js";
+import { asHTMLElement, minimalContext, withGlobalDocument } from "./support/fakeDom.js";
 import { root } from "./support/rootFacts.js";
 
 const tabId = "tab-child-answers";
@@ -38,17 +40,8 @@ const CARDS: readonly LiveCard[] = [
 type Spy = { lookups: number; mutations: number };
 
 function facts(spy: Spy, overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
-  return {
-    lease: () => "active",
+  return authorityFacts({
     tabId: () => tabId,
-    boundProjectId: () => undefined,
-    projectExists: (projectId) => projectId === "p1",
-    chatExists: (projectId, chatId) => projectId === "p1" && chatId === "c1",
-    generationOf: (projectId, chatId) => (projectId === "p1" && chatId === "c1" ? 3 : undefined),
-    turnTokenOf: () => undefined,
-    // The full owner tuple decides whether ONE card is live. Numeric 1 and
-    // string "1" are distinct (`===`), and a missing childId never matches a
-    // child card.
     requestOwnerOf: (projectId, chatId, requestId, interactionId, childId) => {
       spy.lookups++;
       if (projectId !== "p1" || chatId !== "c1") return "unknown";
@@ -60,31 +53,22 @@ function facts(spy: Spy, overrides: Partial<AuthorityFacts> = {}): AuthorityFact
     },
     childIdsByChat: (projectId): Record<string, readonly string[]> =>
       (projectId === "p1" ? { c1: ["kid-1", "kid-2", "ig:kid-1"] } : {}),
-    authRetryable: () => false,
-    authFlowState: () => undefined,
     ...overrides,
-  };
+  });
 }
 
 /** The child view gates exactly the displayed child's cards (host facts). */
 function childState(): PanelHostState {
-  return {
+  return panelHostState({
     view: "show-child",
-    chatId: "c1",
     live: false,
-    crashed: false,
-    openChatIds: ["c1"],
     childIdsByChat: { c1: ["kid-1", "kid-2"] },
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
     pendingInteractions: [
       { kind: "permission", interactionId: "child-interaction", childId: "kid-1", options: ["allow", "reject"] },
       { kind: "elicitation", interactionId: "child-form", childId: "kid-2", options: [], mode: "form" },
       { kind: "elicitation", interactionId: "child-url", childId: "kid-2", options: [], mode: "url" },
     ],
-  };
+  });
 }
 
 function permission(extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -279,40 +263,37 @@ describe("pending strip child rows (56-06)", () => {
 
   it("activates a child row through the child selection intent and a root row unchanged", () => {
     const env = minimalContext();
-    const doc = env.context.document as { createElement(tag: string): FakeElement };
-    const region = doc.createElement("section");
-    const list = doc.createElement("ul");
-    const holder = globalThis as { document?: unknown };
-    const backup = holder.document;
-    holder.document = env.context.document;
+    const region = env.document.createElement("section");
+    const list = env.document.createElement("ul");
     const opened: [string, string | undefined][] = [];
     let strip: PendingRequestsStrip | undefined;
-    try {
-      strip = createPendingRequestsStrip({
-        region: region as unknown as HTMLElement,
-        list: list as unknown as HTMLElement,
-        overflow: doc.createElement("p") as unknown as HTMLElement,
-        status: doc.createElement("p") as unknown as HTMLElement,
-        onOpen: (chatId, childId) => opened.push([chatId, childId]),
-        focusFallback: () => null,
-      });
-      strip.render([
-        { chatId: "presented", childId: "kid-2", title: "Silent", agentDisplayName: "Demo Agent", kind: "subagent", requestCount: 1, summary: "Subagent request" },
-        { chatId: "other", title: "Other", agentDisplayName: "Demo Agent", kind: "permission", requestCount: 1, summary: "Permission request" },
-      ], false, true);
+    withGlobalDocument(env, () => {
+      try {
+        strip = createPendingRequestsStrip({
+          region: asHTMLElement(region),
+          list: asHTMLElement(list),
+          overflow: asHTMLElement(env.document.createElement("p")),
+          status: asHTMLElement(env.document.createElement("p")),
+          onOpen: (chatId, childId) => opened.push([chatId, childId]),
+          focusFallback: () => null,
+        });
+        strip.render([
+          { chatId: "presented", childId: "kid-2", title: "Silent", agentDisplayName: "Demo Agent", kind: "subagent", requestCount: 1, summary: "Subagent request" },
+          { chatId: "other", title: "Other", agentDisplayName: "Demo Agent", kind: "permission", requestCount: 1, summary: "Permission request" },
+        ], false, true);
 
-      const items = list.children;
-      assert.equal(items.length, 2, "a child row and a root row coexist");
-      assert.equal(items[0]!.dataset.childId, "kid-2");
-      assert.equal(items[0]!.dataset.chatId, "presented");
-      assert.equal(items[1]!.dataset.childId, undefined);
+        const items = list.children;
+        assert.equal(items.length, 2, "a child row and a root row coexist");
+        assert.equal(items[0]!.dataset.childId, "kid-2");
+        assert.equal(items[0]!.dataset.chatId, "presented");
+        assert.equal(items[1]!.dataset.childId, undefined);
 
-      items[0]!.querySelector(".pending-request-open")!.click();
-      items[1]!.querySelector(".pending-request-open")!.click();
-      assert.deepEqual(opened, [["presented", "kid-2"], ["other", undefined]]);
-    } finally {
-      strip?.dispose();
-      holder.document = backup;
-    }
+        items[0]!.querySelector(".pending-request-open")!.click();
+        items[1]!.querySelector(".pending-request-open")!.click();
+        assert.deepEqual(opened, [["presented", "kid-2"], ["other", undefined]]);
+      } finally {
+        strip?.dispose();
+      }
+    });
   });
 });

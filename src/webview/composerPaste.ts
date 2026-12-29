@@ -5,6 +5,7 @@
 import { MAX_CLIENT_FILE_BYTES, MAX_CLIENT_IMAGE_BYTES } from "../attachments/limits.js";
 import { basename } from "../util/format.js";
 import type { ComposerIntents } from "./composer.js";
+import { PASTE_IMAGE_TOO_LARGE, PASTE_READ_FAILED, PASTE_UNREADABLE } from "../presentation/pasteCopy.js";
 
 /** Mirrors the host's image-kind resolution (clientFile.ts) so the
  * check before reading applies the 8 MiB image cap to exactly the files the
@@ -67,7 +68,7 @@ function firstImageExtEntry(lines: string[]): string | undefined {
   return undefined;
 }
 
-export interface PasteHandlerCtx {
+interface PasteHandlerCtx {
   input: HTMLTextAreaElement;
   pasteNote: HTMLElement;
   intents: Pick<ComposerIntents, "pasteImage" | "pasteImageUri">;
@@ -102,7 +103,7 @@ export function createPasteHandler(ctx: PasteHandlerCtx): (e: Event) => void {
       // (8 MiB) stays authoritative; this only avoids the ~4/3 base64
       // memory spike of a huge clipboard buffer in the webview.
       if (typeof file.size === "number" && file.size > MAX_CLIENT_IMAGE_BYTES) {
-        pasteNote.textContent = "Image not attached: larger than 8 MB.";
+        pasteNote.textContent = PASTE_IMAGE_TOO_LARGE;
         return;
       }
       pasteNote.textContent = ""; // accepted paste retires a prior rejection
@@ -123,8 +124,7 @@ export function createPasteHandler(ctx: PasteHandlerCtx): (e: Event) => void {
         // Names the Attach-button alternative — a path-backed File
         // the sandboxed webview cannot read is the user-visible case.
         if (!inputEligible() || ctx.loadOverlayUp()) return ctx.readRefused();
-        pasteNote.textContent =
-          "Image not attached: couldn't read the image from the clipboard. If you copied a file, its path may not be readable — try the Attach button.";
+        pasteNote.textContent = PASTE_READ_FAILED;
       });
     };
     const pasteGatesOpen = (): boolean => inputEligible() && !ctx.loadOverlayUp();
@@ -144,19 +144,22 @@ export function createPasteHandler(ctx: PasteHandlerCtx): (e: Event) => void {
         // before any note, emission or native URI-line stripping.
         if (!inputEligible()) return;
         const lines = payload.split(/\r?\n/).map((s) => s.trim()).filter((s) => s.length > 0);
-        const entries = isUriList ? lines.filter((l) => !l.startsWith("#")) : lines;
+        const entries = isUriList
+          ? lines.filter((l) => !l.startsWith("#") && URI_LINE.test(l))
+          : lines;
         // An empty payload (e.g. the vacuous text/plain
         // flavor beside a text/html one) is no-flavor — the vacuous
         // entries.every() on [] must not classify the paste as a URI paste.
         if (entries.length === 0) return;
-        // text/plain: the ENTIRE payload must be file:// URI lines — a URI
-        // merely mentioned among other text is an ordinary text paste.
+        // Only file:// entries are host files; text/plain: the ENTIRE
+        // payload must be file:// URI lines — a URI merely mentioned among
+        // other text is an ordinary text paste.
         if (!isUriList && !entries.every((l) => URI_LINE.test(l))) return;
         const entry = firstImageExtEntry(entries);
         if (entry === undefined) {
           // A file paste without an image extension is not an image paste —
           // no take, no note (the html fall-through keeps its own note).
-          if (noteOnMiss) pasteNote.textContent = "Image not attached: couldn't read the image from the clipboard.";
+          if (noteOnMiss) pasteNote.textContent = PASTE_UNREADABLE;
           return;
         }
         if (!pasteGatesOpen()) return;
@@ -220,7 +223,7 @@ export function createPasteHandler(ctx: PasteHandlerCtx): (e: Event) => void {
         // Reject before emitting when the decoded size would
         // exceed the cap (same pre-read guard as the file.size check).
         if ((body.length * 3) / 4 > MAX_CLIENT_IMAGE_BYTES) {
-          pasteNote.textContent = "Image not attached: larger than 8 MB.";
+          pasteNote.textContent = PASTE_IMAGE_TOO_LARGE;
           return;
         }
         if (!pasteGatesOpen()) return;
@@ -234,7 +237,7 @@ export function createPasteHandler(ctx: PasteHandlerCtx): (e: Event) => void {
     // (4) top-level URI step — only reached when items/files/html took nothing.
     extractUriFlavors(false);
     if (imageIshSeen) {
-      pasteNote.textContent = "Image not attached: couldn't read the image from the clipboard.";
+      pasteNote.textContent = PASTE_UNREADABLE;
     }
   };
   return onPaste;

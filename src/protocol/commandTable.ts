@@ -53,7 +53,7 @@ type ChildRule = "permitted" | "authority-owned" | "overview";
 
 type Surface = "browser" | "native" | "both";
 
-export type CommandSpec = {
+type CommandSpec = {
   /** Which surfaces accept the command; the table covers authority commands,
    * so only "browser" and "both" occur here. Native-only commands live in
    * NATIVE_ONLY_COMMANDS below. */
@@ -117,7 +117,7 @@ export const COMMAND_TABLE = {
   "chat/permission-answer": { surface: both, target: "answer", project: required, child: "permitted" },
   "chat/elicitation-answer": { surface: both, target: "answer", project: required, child: "permitted" },
   "chat/url-open-result": { surface: browser, target: "elicitation", project: required, child: "authority-owned" },
-  "chat/partial-form": { surface: browser, target: "chat", project: required, child: "authority-owned" },
+  "chat/partial-form": { surface: both, target: "chat", project: required, child: "authority-owned" },
   "chat/stop": { surface: both, target: "chat", project: required },
   "chat/close-stop": { surface: both, target: "chat", project: required },
   "chat/close-keep": { surface: both, target: "chat", project: required },
@@ -168,6 +168,7 @@ export const COMMAND_TABLE = {
   "overview/rename": { surface: browser, target: "chat", project: required, child: "overview" },
   "overview/pin": { surface: browser, target: "chat", project: required, child: "overview" },
   "overview/mark-unread": { surface: browser, target: "chat", project: required, child: "overview" },
+  "overview/mark-all-read": { surface: browser, target: "project", project: required, child: "overview" },
   "overview/close-request": { surface: browser, target: "chat", project: required, child: "overview" },
   "overview/close-confirm": { surface: browser, target: "chat", project: required, child: "overview" },
   "overview/close-cancel": { surface: browser, target: "chat", project: required, child: "overview" },

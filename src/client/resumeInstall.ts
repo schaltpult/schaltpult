@@ -3,7 +3,7 @@
 // intents and posts the frames it asks for.
 
 /** Whether this tab's text is newer than the host's draft for a root. */
-export type DraftReconcile = { kind: "keep-local"; text: string } | { kind: "accept-server" };
+type DraftReconcile = { kind: "keep-local"; text: string } | { kind: "accept-server" };
 
 export type LocalDraft = {
   /** A composer edit for the named root (every input event). */
@@ -67,7 +67,7 @@ export function createLocalDraft(): LocalDraft {
 }
 
 /** The verdict for a root op frame. */
-export type RevisionVerdict = "apply" | "drop" | "gap";
+type RevisionVerdict = "apply" | "drop" | "gap";
 
 export type RevisionTracker = {
   /** A root base snapshot installed at this revision. */

@@ -2,51 +2,29 @@
 // reduced-motion matrix for the shared shell. Computed styles are the evidence;
 // screenshots are not. Linux/Chromium only — this never claims Windows,
 // native-editor or assistive-technology behavior.
-import { expect, type Page } from "@playwright/test";
-import { basename, join } from "node:path";
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
+import { expect } from "@playwright/test";
+import { basename } from "node:path";
 import { agentServer } from "./support/agentServer";
-import { openChat as openChatShared, openProject } from "./support/openChat";
+import { launchSmokeRoot, openAuthorized, openChat as openChatShared, openProject } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { composer } from "./support/composer";
 
 
 const smokeServer = () => agentServer({
   configPrefix: "acp-shell-",
   projectPrefix: "acp-shell-project-",
   cleanup: false,
-  agents: [{ key: "smoke", displayName: "Smoke Agent", args: [SMOKE_AGENT] }],
+  agents: [{ key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT] }],
 });
 
-type Ctx = Awaited<ReturnType<typeof smokeServer>>;
 
-const cards = (page: Page) => page.locator("#running-region .card");
-
-/** Start one more root of the same agent definition from the live shell. */
-async function launchRoot(page: Page, expectedCards: number): Promise<void> {
-  if (expectedCards > 1) {
-    await expect(page.locator("#running-region .card").nth(expectedCards - 2).locator(".card-state")).toHaveText("Ready");
-  }
-  await page.locator("#new-conversation").click();
-  await expect(page.locator("#launcher-agent")).toBeVisible();
-  await page.locator("#launcher-agent").selectOption("smoke");
-  await page.locator("#launcher-start").click();
-  await expect(async () => {
-    const consent = page.locator("#app .consent .btn-primary");
-    if (await consent.count() > 0) await consent.click({ timeout: 2_000 }).catch(() => {});
-    await expect(cards(page)).toHaveCount(expectedCards, { timeout: 1_000 });
-  }).toPass({ timeout: 25_000 });
-  await expect(cards(page).nth(expectedCards - 1).locator(".card-state")).toHaveText("Ready");
-}
-
-async function authorized(page: Page, ctx: Ctx): Promise<void> {
-  await page.goto(ctx.server.url);
-  await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-}
 
 test("the shell holds the viewport at 1440/768/600/480/375/320", async ({ page }) => {
   const ctx = await smokeServer();
   try {
-    await authorized(page, ctx);
+    await openAuthorized(page, ctx.server.url);
     for (const width of [1440, 768, 600, 480, 375, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await expect(page.locator("#shell-rail")).toHaveAttribute("data-collapsed", width > 600 ? "false" : "true");
@@ -72,7 +50,7 @@ test("the shell holds the viewport at 1440/768/600/480/375/320", async ({ page }
 test("separators step by keyboard, expose their value and persist it", async ({ page }) => {
   const ctx = await smokeServer();
   try {
-    await authorized(page, ctx);
+    await openAuthorized(page, ctx.server.url);
     // Round 3: with no project open the rail's empty regions collapse and the
     // split is hidden; open the project so both separators are present.
     await openProject(page, ctx.server.url, ctx.project);
@@ -139,12 +117,12 @@ test("regions scroll independently and the page never scrolls", async ({ page })
     // which forces the three-card list to overflow.
     await page.addInitScript(() => sessionStorage.setItem("schaltpult.shell.agentsHeight", "680"));
     await openChatShared(page, ctx.server.url, ctx.project);
-    await launchRoot(page, 2);
-    await launchRoot(page, 3);
+    await launchSmokeRoot(page, 2, { waitReady: true });
+    await launchSmokeRoot(page, 3, { waitReady: true });
 
     const metrics = await page.evaluate(() => {
       const list = document.querySelector("#running-region .overview-list") as HTMLElement;
-      const agents = document.querySelector("#agents-region .agents-list") as HTMLElement | null;
+      const agents = document.querySelector("#agents-region [data-role='agents-list']") as HTMLElement | null;
       return {
         listOverflows: list.scrollHeight > list.clientHeight,
         agentsTop: agents?.scrollTop ?? 0,
@@ -155,7 +133,7 @@ test("regions scroll independently and the page never scrolls", async ({ page })
     await page.locator("#running-region .overview-list").evaluate(el => { el.scrollTop = el.scrollHeight; });
     const after = await page.evaluate(() => ({
       listTop: (document.querySelector("#running-region .overview-list") as HTMLElement).scrollTop,
-      agentsTop: (document.querySelector("#agents-region .agents-list") as HTMLElement | null)?.scrollTop ?? 0,
+      agentsTop: (document.querySelector("#agents-region [data-role='agents-list']") as HTMLElement | null)?.scrollTop ?? 0,
       windowTop: window.scrollY,
     }));
     expect(after.listTop).toBeGreaterThan(0);
@@ -168,7 +146,7 @@ test("the narrow drawer keeps node identity, traps focus and restores the invoki
   const ctx = await smokeServer();
   try {
     await page.setViewportSize({ width: 480, height: 900 });
-    await authorized(page, ctx);
+    await openAuthorized(page, ctx.server.url);
     // No project is bound: the Projects section is still a real drawer surface.
     await page.evaluate(() => {
       (window as unknown as { __projectsShell: Element | null }).__projectsShell = document.querySelector("#projects-shell");
@@ -217,10 +195,10 @@ test("the narrow drawer keeps node identity, traps focus and restores the invoki
 test("reduced motion and forced colors follow the declared contract", async ({ page }) => {
   const ctx = await smokeServer();
   try {
-    await authorized(page, ctx);
+    await openAuthorized(page, ctx.server.url);
     await openChatShared(page, ctx.server.url, ctx.project);
-    await page.locator("textarea[data-role='composer-input']").fill("draft while testing");
-    await expect(page.locator(".card-draft")).toBeVisible();
+    await composer(page).fill("draft while testing");
+    await expect(page.locator("[data-role='card-draft']")).toBeVisible();
 
     // Motion: 0.1s chevron normally, disabled under reduced motion.
     await expect(page.locator(".row-chevron").first()).toHaveCount(1);
@@ -234,8 +212,8 @@ test("reduced motion and forced colors follow the declared contract", async ({ p
     await page.emulateMedia({ forcedColors: "active" });
     expect(await page.evaluate(() => matchMedia("(forced-colors: active)").matches)).toBe(true);
     const forced = await page.evaluate(() => {
-      const selected = getComputedStyle(document.querySelector(".card.selected") as HTMLElement);
-      const draft = getComputedStyle(document.querySelector(".card-draft") as HTMLElement);
+      const selected = getComputedStyle(document.querySelector("[data-role='running-card'].selected") as HTMLElement);
+      const draft = getComputedStyle(document.querySelector("[data-role='card-draft']") as HTMLElement);
       return {
         outlineWidth: selected.outlineWidth,
         outlineStyle: selected.outlineStyle,
@@ -262,7 +240,7 @@ type FilesWindow = Window & { __filesNode?: Element; __chatNode?: Element };
 test("the Files column opens at its clamped width and collapses to takeover", async ({ page }) => {
   const ctx = await smokeServer();
   try {
-    await authorized(page, ctx);
+    await openAuthorized(page, ctx.server.url);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.locator("#files-toggle").click();
     await expect(page.locator("#shell-body")).toHaveAttribute("data-files", "column");
@@ -309,7 +287,7 @@ test("the Files column opens at its clamped width and collapses to takeover", as
 test("dragging the Files separator left grows the Files column and right shrinks it", async ({ page }) => {
   const ctx = await smokeServer();
   try {
-    await authorized(page, ctx);
+    await openAuthorized(page, ctx.server.url);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.locator("#files-toggle").click();
     await expect(page.locator("#files-region")).toBeVisible();
@@ -343,7 +321,7 @@ test("the Files region keeps node identity across the 600px crossing both ways",
   const ctx = await smokeServer();
   try {
     await page.setViewportSize({ width: 900, height: 900 });
-    await authorized(page, ctx);
+    await openAuthorized(page, ctx.server.url);
     await page.locator("#files-toggle").click();
     await expect(page.locator("#shell-body")).toHaveAttribute("data-files", "column");
     await page.evaluate(() => {
@@ -382,7 +360,7 @@ test("the Files region keeps node identity across the 600px crossing both ways",
 test("the header keeps search, the bell and one More menu; Settings opens from it and Files lives in the chat head", async ({ page }) => {
   const ctx = await smokeServer();
   try {
-    await authorized(page, ctx);
+    await openAuthorized(page, ctx.server.url);
     const visible = await page.locator("#shell-header button").evaluateAll(nodes =>
       nodes
         .filter(node => node.getClientRects().length > 0)
@@ -440,7 +418,7 @@ test("a keyboard walk from the header to the composer keeps a visible focus ring
   const ctx = await smokeServer();
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("textarea[data-role='composer-input']")).toBeEnabled({ timeout: 30_000 });
+    await expect(composer(page)).toBeEnabled({ timeout: 30_000 });
     await page.locator("#projects-toggle").focus();
     expect(await page.evaluate(() => document.activeElement?.id)).toBe("projects-toggle");
     const stops: Array<{ id: string; tag: string; ring: boolean }> = [];

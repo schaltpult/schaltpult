@@ -5,35 +5,39 @@
 import { expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { openChat } from "./support/openChat";
+import { openChat, openProjectTab } from "./support/openChat";
 import {
-  agentRow,
-  agentRowNamed,
-  chatOrAuthFrames,
-  closeDrawer,
-  collectErrors,
-  commandsSince,
-  consentRow,
-  hintRow,
-  inlineBlock,
   isRetired,
-  loadMoreRow,
   openHistoryProject,
   seedEntry,
   seededHistoryScene,
-  sentFrames,
-  sessionRows,
   startHistoryServer,
   type HistoryServerContext,
-} from "./support/historyServer";
+} from "./support/historyFixture";
+import {
+  agentRow,
+  agentRowNamed,
+  closeDrawer,
+  consentRow,
+  hintRow,
+  inlineBlock,
+  loadMoreRow,
+  sessionRows,
+} from "./support/agentsRegion";
+import { chatOrAuthFrames, commandsSince, sentFrames } from "./support/frames";
+import { collectErrors } from "./support/pageErrors";
 import { test } from "./support/serverHarness";
+import { typePrompt } from "./support/composer";
+import { SHORT } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SHORT });
 
 const HISTORY_AGENT = join(process.cwd(), "test/support/historyAgent.ts");
 const LOCAL_CODE_WARNING =
   "This agent runs local code on your machine: it can read and modify files and execute commands in the chosen working directory.";
 
 test("an expanded agent lists its own sessions, paginates and collapses over one child (HIST-02)", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx: HistoryServerContext = await startHistoryServer({ env: { HISTORY_SESSIONS: "3", HISTORY_PAGE: "2" } });
   const frames = sentFrames(page);
   const errors = collectErrors(page);
@@ -49,16 +53,16 @@ test("an expanded agent lists its own sessions, paginates and collapses over one
 
     // Agent-listed rows name their source; the live list is exclusive, so the
     // chat this page created has no row here.
-    const labels = await sessionRows(page).locator(".row-label").allTextContents();
+    const labels = await sessionRows(page).locator("[data-role='row-label']").allTextContents();
     expect(labels).toEqual(["History 03", "History 02"]);
-    for (const row of await sessionRows(page).locator(".row-label").all()) {
+    for (const row of await sessionRows(page).locator("[data-role='row-label']").all()) {
       expect(await row.getAttribute("title")).toContain("Source: Agent-listed history");
     }
 
     // One trailing Load more… leaf (the final child of the branch), and no
     // consent card or chat/auth frame appeared for the expansion.
     await expect(loadMoreRow(page)).toHaveCount(1);
-    expect(await page.locator("#agents-region .agents-row").last().textContent()).toContain("Load more…");
+    expect(await page.locator("#agents-region [data-role='agents-row']").last().textContent()).toContain("Load more…");
     await expect(page.locator("#app .consent")).toHaveCount(0);
     const sent = commandsSince(frames, mark);
     expect(chatOrAuthFrames(sent)).toEqual([]);
@@ -71,7 +75,7 @@ test("an expanded agent lists its own sessions, paginates and collapses over one
 
     await loadMoreRow(page).click();
     await expect(sessionRows(page)).toHaveCount(3);
-    expect(await sessionRows(page).locator(".row-label").allTextContents()).toEqual(["History 03", "History 02", "History 01"]);
+    expect(await sessionRows(page).locator("[data-role='row-label']").allTextContents()).toEqual(["History 03", "History 02", "History 01"]);
     await expect(loadMoreRow(page)).toHaveCount(0);
     // Pagination reuses the same child (no third spawn) ...
     expect(await ctx.pids()).toHaveLength(2);
@@ -95,35 +99,33 @@ test("an expanded agent lists its own sessions, paginates and collapses over one
     // The live chat's own child is untouched by every collapse.
     expect(await isRetired(chatPids[0]!)).toBe(false);
 
-    expect(errors.page).toEqual([]);
-    expect(errors.console).toEqual([]);
+    expect(errors.pageErrors).toEqual([]);
+    expect(errors.consoleErrors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("agent-supplied titles render as text, never as markup (T-57-34)", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await startHistoryServer({ env: { HISTORY_SESSIONS: "2", HISTORY_PAGE: "2", HISTORY_TITLES: "markup" } });
   const errors = collectErrors(page);
   try {
     await openChat(page, ctx.server.url, ctx.project);
     await agentRow(page).click();
     await expect(sessionRows(page)).toHaveCount(2);
-    const first = sessionRows(page).first().locator(".row-label");
+    const first = sessionRows(page).first().locator("[data-role='row-label']");
     await expect(first).toHaveText("<img src=x onerror=\"window.__historyXss=1\"><b>History</b>");
     // No element was created from the title, and no handler ran.
     await expect(sessionRows(page).first().locator("img, b")).toHaveCount(0);
     expect(await page.evaluate(() => (window as unknown as { __historyXss?: unknown }).__historyXss)).toBeUndefined();
-    expect(errors.page).toEqual([]);
-    expect(errors.console).toEqual([]);
+    expect(errors.pageErrors).toEqual([]);
+    expect(errors.consoleErrors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("the inline consent block shows the literal argv, grants nothing on open and grants once durably (HIST-02)", async ({ page }) => {
-  test.setTimeout(60_000);
   const scene = await seededHistoryScene(page, {
     capabilities: { sessionList: true, loadSession: true, sessionResume: false },
     entries: [seedEntry("earlier-01", "Earlier 01", Date.now() - 120_000), seedEntry("earlier-02", "Earlier 02", Date.now() - 60_000)],
@@ -139,12 +141,12 @@ test("the inline consent block shows the literal argv, grants nothing on open an
 
     // Consent absent: the two local rows stay, one trailing grant leaf.
     await expect(sessionRows(page)).toHaveCount(2);
-    expect(await sessionRows(page).locator(".row-label").allTextContents()).toEqual(["Earlier 02", "Earlier 01"]);
-    for (const row of await sessionRows(page).locator(".row-label").all()) {
+    expect(await sessionRows(page).locator("[data-role='row-label']").allTextContents()).toEqual(["Earlier 02", "Earlier 01"]);
+    for (const row of await sessionRows(page).locator("[data-role='row-label']").all()) {
       expect(await row.getAttribute("title")).toContain("Source: Local history");
     }
     await expect(consentRow(page)).toHaveCount(1);
-    expect(await page.locator("#agents-region .agents-row").last().textContent()).toContain("Grant access…");
+    expect(await page.locator("#agents-region [data-role='agents-row']").last().textContent()).toContain("Grant access…");
     // No bare grant exists before the block is open.
     await expect(page.getByRole("button", { name: "Grant discovery access" })).toHaveCount(0);
     // The wire is observed: the expansion itself was seen.
@@ -156,19 +158,19 @@ test("the inline consent block shows the literal argv, grants nothing on open an
     await expect(block).toBeVisible();
     await expect(block).toBeFocused();
     await expect(block).toHaveAttribute("data-kind", "consent");
-    await expect(block.locator(".agents-inline-prompt")).toHaveText("Allow this agent to list its saved sessions?");
+    await expect(block.locator("[data-role='agents-inline-prompt']")).toHaveText("Allow this agent to list its saved sessions?");
 
-    const facts = block.locator(".agents-inline-fact");
+    const facts = block.locator("[data-role='agents-inline-fact']");
     await expect(facts).toHaveCount(2);
-    await expect(facts.nth(0).locator(".agents-inline-mono")).toHaveText(`${process.execPath} ${HISTORY_AGENT}`);
-    await expect(facts.nth(1).locator(".agents-inline-mono")).toHaveText(ctx.project);
-    await expect(block.locator(".agents-inline-note")).toHaveText([LOCAL_CODE_WARNING]);
-    await expect(block.locator(".agents-inline-action")).toHaveText("Grant discovery access");
-    await expect(block.locator(".agents-inline-cancel")).toHaveText("Cancel grant");
+    await expect(facts.nth(0).locator("[data-role='agents-inline-mono']")).toHaveText(`${process.execPath} ${HISTORY_AGENT}`);
+    await expect(facts.nth(1).locator("[data-role='agents-inline-mono']")).toHaveText(ctx.project);
+    await expect(block.locator("[data-role='agents-inline-note']")).toHaveText([LOCAL_CODE_WARNING]);
+    await expect(block.locator("[data-role='agents-inline-action']")).toHaveText("Grant discovery access");
+    await expect(block.locator("[data-role='agents-inline-cancel']")).toHaveText("Cancel grant");
 
     // The grant button is the only accent surface in the region.
     const accent = await page.evaluate(() => {
-      const button = document.querySelector("#agents-region .agents-inline-action") as HTMLElement | null;
+      const button = document.querySelector("#agents-region [data-role='agents-inline-action']") as HTMLElement | null;
       if (button === null) return { background: "", matching: -1 };
       const background = getComputedStyle(button).backgroundColor;
       const matching = [...document.querySelectorAll("#agents-region *")]
@@ -182,7 +184,7 @@ test("the inline consent block shows the literal argv, grants nothing on open an
     expect(commandsSince(frames, mark)).toEqual([]);
 
     // Escape closes it and returns focus to the owning row.
-    await block.locator(".agents-inline-cancel").focus();
+    await block.locator("[data-role='agents-inline-cancel']").focus();
     await page.keyboard.press("Escape");
     await expect(block).toBeHidden();
     expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.rowId)).toBe("agent:smoke:consent");
@@ -191,7 +193,7 @@ test("the inline consent block shows the literal argv, grants nothing on open an
     // Cancel grant closes it the same way.
     await consentRow(page).click();
     await expect(block).toBeVisible();
-    await block.locator(".agents-inline-cancel").click();
+    await block.locator("[data-role='agents-inline-cancel']").click();
     await expect(block).toBeHidden();
     expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.rowId)).toBe("agent:smoke:consent");
     expect(commandsSince(frames, mark)).toEqual([]);
@@ -202,11 +204,11 @@ test("the inline consent block shows the literal argv, grants nothing on open an
 
     // Grant sends exactly one agents/consent, then live rows replace the local ones.
     await consentRow(page).click();
-    await block.locator(".agents-inline-action").click();
+    await block.locator("[data-role='agents-inline-action']").click();
     await expect.poll(() => commandsSince(frames, mark).filter(command => command === "agents/consent")).toHaveLength(1);
     // The live rows replace the local ones (the local rows were also two).
-    await expect(sessionRows(page).locator(".row-label")).toHaveText(["History 02", "History 01"], { timeout: 30_000 });
-    for (const row of await sessionRows(page).locator(".row-label").all()) {
+    await expect(sessionRows(page).locator("[data-role='row-label']")).toHaveText(["History 02", "History 01"], { timeout: 30_000 });
+    for (const row of await sessionRows(page).locator("[data-role='row-label']").all()) {
       expect(await row.getAttribute("title")).toContain("Source: Agent-listed history");
     }
     await expect(consentRow(page)).toHaveCount(0);
@@ -228,15 +230,14 @@ test("the inline consent block shows the literal argv, grants nothing on open an
     };
     expect(capabilities.projects?.[scene.projectId]?.agents?.smoke?.sessionList).toBe(true);
 
-    expect(errors.page).toEqual([]);
-    expect(errors.console).toEqual([]);
+    expect(errors.pageErrors).toEqual([]);
+    expect(errors.consoleErrors).toEqual([]);
   } finally {
     await scene.dispose();
   }
 });
 
 test("a snapshot from another agent's chat keeps an open consent block, its facts and focus (HIST-02)", async ({ page, context }) => {
-  test.setTimeout(60_000);
   const scene = await seededHistoryScene(page, {
     capabilities: { sessionList: true, loadSession: true, sessionResume: false },
     entries: [seedEntry("earlier-01", "Earlier 01", Date.now() - 60_000)],
@@ -258,13 +259,11 @@ test("a snapshot from another agent's chat keeps an open consent block, its fact
     await consentRow(page).last().click();
     const block = inlineBlock(page);
     await expect(block).toBeFocused();
-    const factsBefore = await block.locator(".agents-inline-fact").allTextContents();
+    const factsBefore = await block.locator("[data-role='agents-inline-fact']").allTextContents();
     const mark = frames.length;
 
     // A real chat with the other agent in a second tab changes the snapshot.
-    second = await context.newPage();
-    await second.goto(new URL(scene.ctx.server.url).origin);
-    await openHistoryProject(second, scene.ctx.server.url, scene.ctx.project);
+    second = await openProjectTab(context, { server: { url: scene.ctx.server.url }, project: scene.ctx.project });
     await second.locator("#new-conversation").click();
     await second.locator("#launcher-agent").selectOption("other");
     await second.locator("#launcher-start").click();
@@ -273,8 +272,7 @@ test("a snapshot from another agent's chat keeps an open consent block, its fact
       if (await consent.count() > 0) await consent.click({ timeout: 2_000 }).catch(() => {});
       expect(await second!.locator("#stop-chat").isVisible()).toBe(true);
     }).toPass({ timeout: 20_000 });
-    await second.locator("textarea[data-role='composer-input']").fill("hello other agent");
-    await second.locator("textarea[data-role='composer-input']").press("Enter");
+    await typePrompt(second, "hello other agent");
     await expect.poll(async () => (await scene.ctx.extraMarkerLines("other")).filter(line => line.startsWith("prompt-text"))).toHaveLength(1);
 
     // The first tab's snapshot really changed: the other agent's consent row is gone.
@@ -282,8 +280,8 @@ test("a snapshot from another agent's chat keeps an open consent block, its fact
     // ...and the open block, its facts and its focus survived the patch.
     await expect(block).toBeVisible();
     await expect(block).toHaveAttribute("data-kind", "consent");
-    expect(await block.locator(".agents-inline-fact").allTextContents()).toEqual(factsBefore);
-    expect(await page.evaluate(() => document.activeElement?.closest(".agents-inline") !== null)).toBe(true);
+    expect(await block.locator("[data-role='agents-inline-fact']").allTextContents()).toEqual(factsBefore);
+    expect(await page.evaluate(() => document.activeElement?.closest("[data-role='agents-inline']") !== null)).toBe(true);
     expect(commandsSince(frames, mark).filter(command => command === "agents/consent")).toEqual([]);
   } finally {
     if (second !== undefined) await second.close().catch(() => {});
@@ -292,7 +290,6 @@ test("a snapshot from another agent's chat keeps an open consent block, its fact
 });
 
 test("sign-in rows list every advertised method and only the agent method authenticates (HIST-05)", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await startHistoryServer({ env: { HISTORY_SESSIONS: "2", HISTORY_AUTH: "required" } });
   const frames = sentFrames(page);
   const errors = collectErrors(page);
@@ -307,12 +304,12 @@ test("sign-in rows list every advertised method and only the agent method authen
     await expect(agentMethod).toHaveCount(1);
     await expect(terminalMethod).toHaveCount(1);
     await expect(sessionRows(page)).toHaveCount(0);
-    await expect(terminalMethod.locator(".row-desc")).toHaveText("Terminal sign-in — run this method outside the browser.");
-    await expect(agentMethod.locator(".row-desc")).toHaveText("Sign in with this method.");
+    await expect(terminalMethod.locator("[data-role='row-desc']")).toHaveText("Terminal sign-in — run this method outside the browser.");
+    await expect(agentMethod.locator("[data-role='row-desc']")).toHaveText("Sign in with this method.");
 
     // The terminal row is inert guidance: literal executable, args, cwd and
     // env variable NAMES only — never a value.
-    const terminalTitle = await terminalMethod.locator(".row-label").getAttribute("title");
+    const terminalTitle = await terminalMethod.locator("[data-role='row-label']").getAttribute("title");
     expect(terminalTitle).toContain(process.execPath);
     expect(terminalTitle).toContain("--login");
     expect(terminalTitle).toContain(ctx.project);
@@ -330,29 +327,28 @@ test("sign-in rows list every advertised method and only the agent method authen
     await agentMethod.click();
     await expect.poll(() => commandsSince(frames, mark).filter(command => command === "agents/authenticate")).toHaveLength(1);
     await expect(sessionRows(page)).toHaveCount(2, { timeout: 30_000 });
-    expect(await sessionRows(page).locator(".row-label").allTextContents()).toEqual(["History 02", "History 01"]);
+    expect(await sessionRows(page).locator("[data-role='row-label']").allTextContents()).toEqual(["History 02", "History 01"]);
     await expect.poll(async () => (await ctx.markerLines()).filter(line => line.startsWith("authenticate"))).toEqual(["authenticate agent-login"]);
     expect(commandsSince(frames, mark).filter(command => command === "agents/authenticate")).toHaveLength(1);
     expect(chatOrAuthFrames(commandsSince(frames, mark))).toEqual([]);
-    expect(errors.page).toEqual([]);
-    expect(errors.console).toEqual([]);
+    expect(errors.pageErrors).toEqual([]);
+    expect(errors.consoleErrors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("two tabs expand, paginate, refresh, collapse and close independently over separate children (HIST-04, HIST-05)", async ({ page, context }) => {
-  test.setTimeout(60_000);
   const ctx = await startHistoryServer({ env: { HISTORY_SESSIONS: "3", HISTORY_PAGE: "2" } });
   const errors = collectErrors(page);
   let second: Page | undefined;
   try {
     await openChat(page, ctx.server.url, ctx.project);
     await expect.poll(() => ctx.pids(), { timeout: 20_000 }).toHaveLength(1);
-    second = await context.newPage();
-    const errorsB = collectErrors(second);
-    await second.goto(new URL(ctx.server.url).origin);
-    await openHistoryProject(second, ctx.server.url, ctx.project);
+    let errorsB: ReturnType<typeof collectErrors> | undefined;
+    second = await openProjectTab(context, { server: { url: ctx.server.url }, project: ctx.project }, {
+      install: async page => { errorsB = collectErrors(page); },
+    });
 
     const pageA = page;
     const pageB = second;
@@ -379,14 +375,14 @@ test("two tabs expand, paginate, refresh, collapse and close independently over 
 
     // A refreshes with a cursor remaining: a new child replaces A's; B's rows,
     // cursor and child are untouched.
-    const bLabels = await rowsB.locator(".row-label").allTextContents();
+    const bLabels = await rowsB.locator("[data-role='row-label']").allTextContents();
     await agentA.hover();
-    await agentA.locator(".icon-btn[aria-label='Refresh Sessions']").click();
+    await agentA.locator("[data-action='refresh-sessions']").click();
     await expect.poll(() => ctx.pids(), { timeout: 30_000 }).toHaveLength(4);
     const refreshedA = (await ctx.pids())[3]!;
     await expect.poll(() => isRetired(sweepA), { timeout: 10_000 }).toBe(true);
     await expect(rowsA).toHaveCount(2);
-    expect(await rowsB.locator(".row-label").allTextContents()).toEqual(bLabels);
+    expect(await rowsB.locator("[data-role='row-label']").allTextContents()).toEqual(bLabels);
     await expect(loadMoreRow(pageB)).toHaveCount(1);
     expect(await isRetired(sweepB)).toBe(false);
 
@@ -395,7 +391,7 @@ test("two tabs expand, paginate, refresh, collapse and close independently over 
     await loadMoreRow(pageA).click();
     await expect(rowsA).toHaveCount(3);
     await expect.poll(() => isRetired(refreshedA), { timeout: 10_000 }).toBe(true);
-    expect(await rowsB.locator(".row-label").allTextContents()).toEqual(bLabels);
+    expect(await rowsB.locator("[data-role='row-label']").allTextContents()).toEqual(bLabels);
     await expect(loadMoreRow(pageB)).toHaveCount(1);
     expect(await isRetired(sweepB)).toBe(false);
 
@@ -408,7 +404,7 @@ test("two tabs expand, paginate, refresh, collapse and close independently over 
 
     // A refreshes again (a third child of its own) and B expands over its own.
     await agentA.hover();
-    await agentA.locator(".icon-btn[aria-label='Refresh Sessions']").click();
+    await agentA.locator("[data-action='refresh-sessions']").click();
     await expect.poll(() => ctx.pids(), { timeout: 30_000 }).toHaveLength(5);
     const thirdA = (await ctx.pids())[4]!;
     await expect(rowsA).toHaveCount(2);
@@ -427,9 +423,9 @@ test("two tabs expand, paginate, refresh, collapse and close independently over 
     await expect(rowsB).toHaveCount(2);
     await loadMoreRow(pageB).click();
     await expect(rowsB).toHaveCount(3);
-    expect(errors.page).toEqual([]);
-    expect(errorsB.page).toEqual([]);
-    expect(errorsB.console).toEqual([]);
+    expect(errors.pageErrors).toEqual([]);
+    expect(errorsB!.pageErrors).toEqual([]);
+    expect(errorsB!.consoleErrors).toEqual([]);
   } finally {
     if (second !== undefined) await second.close().catch(() => {});
     await ctx.dispose();
@@ -437,7 +433,6 @@ test("two tabs expand, paginate, refresh, collapse and close independently over 
 });
 
 test("loading, loading more and the pagination error keep every accumulated row (HIST-03)", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await startHistoryServer({
     env: { HISTORY_SESSIONS: "3", HISTORY_PAGE: "2", HISTORY_LIST_DELAY_MS: "1200", HISTORY_LIST_FAIL: "second" },
   });
@@ -457,7 +452,7 @@ test("loading, loading more and the pagination error keep every accumulated row 
     // The failed second page keeps both accumulated rows and offers a retry.
     await expect(hintRow(page, "Couldn't load more")).toHaveCount(1, { timeout: 30_000 });
     await expect(sessionRows(page)).toHaveCount(2);
-    expect(await sessionRows(page).locator(".row-label").allTextContents()).toEqual(["History 03", "History 02"]);
+    expect(await sessionRows(page).locator("[data-role='row-label']").allTextContents()).toEqual(["History 03", "History 02"]);
     await expect(hintRow(page, "Loading more…")).toHaveCount(0);
 
     // Collapse and re-expand re-derives the state: the page error is gone.
@@ -466,15 +461,14 @@ test("loading, loading more and the pagination error keep every accumulated row 
     await agentRow(page).click();
     await expect(sessionRows(page)).toHaveCount(2, { timeout: 30_000 });
     await expect(hintRow(page, "Couldn't load more")).toHaveCount(0);
-    expect(errors.page).toEqual([]);
-    expect(errors.console).toEqual([]);
+    expect(errors.pageErrors).toEqual([]);
+    expect(errors.consoleErrors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("a first-page error, an empty live list and a cold folder each show their own leaf (HIST-03)", async ({ page }) => {
-  test.setTimeout(60_000);
   const failing = await startHistoryServer({ env: { HISTORY_SESSIONS: "2", HISTORY_LIST_FAIL: "first" } });
   const empty = await startHistoryServer({ env: { HISTORY_SESSIONS: "0" } });
   const cold = await startHistoryServer({});
@@ -506,7 +500,7 @@ test("a first-page error, an empty live list and a cold folder each show their o
     await expect(consentRow(page)).toHaveCount(1);
     await expect(hintRow(page, "No history yet")).toHaveCount(0);
     await expect(sessionRows(page)).toHaveCount(0);
-    await expect(consentRow(page).locator(".row-desc")).toHaveText("No local sessions for this folder yet.");
+    await expect(consentRow(page).locator("[data-role='row-desc']")).toHaveText("No local sessions for this folder yet.");
     expect(await cold.pids()).toEqual([]);
   } finally {
     await failing.dispose().catch(() => {});
@@ -516,7 +510,6 @@ test("a first-page error, an empty live list and a cold folder each show their o
 });
 
 test("a back/forward-cache pagehide leaves the Agents view and its bridge alive (57 IN-04)", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx: HistoryServerContext = await startHistoryServer({ env: { HISTORY_SESSIONS: "2", HISTORY_PAGE: "2" } });
   const errors = collectErrors(page);
   try {
@@ -529,14 +522,13 @@ test("a back/forward-cache pagehide leaves the Agents view and its bridge alive 
     await agentRow(page).click();
     await expect(agentRow(page)).toHaveAttribute("aria-expanded", "true");
     await expect(sessionRows(page)).toHaveCount(2);
-    expect(errors.page).toEqual([]);
+    expect(errors.pageErrors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("Refresh on a collapsed live agent expands it and lists without an error (quick-261128-esv)", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await startHistoryServer({ env: { HISTORY_SESSIONS: "3", HISTORY_PAGE: "2" } });
   const frames = sentFrames(page);
   const errors = collectErrors(page);
@@ -548,44 +540,42 @@ test("Refresh on a collapsed live agent expands it and lists without an error (q
 
     await agent.hover();
     const mark = frames.length;
-    await agent.locator(".icon-btn[aria-label='Refresh Sessions']").click();
+    await agent.locator("[data-action='refresh-sessions']").click();
     await expect(agent).toHaveAttribute("aria-expanded", "true");
     await expect(sessionRows(page)).toHaveCount(2);
     // A served refresh starts the listing; it is not a refusal.
-    await expect(page.locator("#agents-region .row-status")).toHaveCount(0);
+    await expect(page.locator("#agents-region [data-role='row-status']")).toHaveCount(0);
     await expect.poll(() => ctx.pids(), { timeout: 30_000 }).toHaveLength(2);
     expect(commandsSince(frames, mark)).toContain("agents/refresh");
-    expect(errors.page).toEqual([]);
-    expect(errors.console).toEqual([]);
+    expect(errors.pageErrors).toEqual([]);
+    expect(errors.consoleErrors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("a cold agent row offers no Refresh and still expands (quick-261128-esv)", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await startHistoryServer({});
   const errors = collectErrors(page);
   try {
     await openHistoryProject(page, ctx.server.url, ctx.project);
     const agent = agentRow(page);
     await expect(agent).toHaveAttribute("aria-expanded", "false");
-    await expect(agent.locator(".icon-btn[aria-label='Refresh Sessions']")).toHaveCount(0);
+    await expect(agent.locator("[data-action='refresh-sessions']")).toHaveCount(0);
 
     await agent.click();
     await expect(agent).toHaveAttribute("aria-expanded", "true");
     // Unconsented and cold: the branch asks for consent, it does not list.
     await expect(consentRow(page)).toHaveCount(1);
-    await expect(agent.locator(".icon-btn[aria-label='Refresh Sessions']")).toHaveCount(0);
+    await expect(agent.locator("[data-action='refresh-sessions']")).toHaveCount(0);
     expect(await ctx.pids()).toEqual([]);
-    expect(errors.page).toEqual([]);
+    expect(errors.pageErrors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("history expands after Open on a recent project, and without a project the row says why", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await startHistoryServer({ env: { HISTORY_SESSIONS: "2", HISTORY_PAGE: "2" } });
   try {
     // A real chat records the capability and the durable consent.
@@ -595,7 +585,7 @@ test("history expands after Open on a recent project, and without a project the 
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
 
     await agentRow(page).click();
-    const status = agentRow(page).locator(".row-status");
+    const status = agentRow(page).locator("[data-role='row-status']");
     await expect(status).toHaveText("Open a project to see its history.");
     // The sentence is not clipped by the rail.
     const rowBox = (await agentRow(page).boundingBox())!;
@@ -603,7 +593,7 @@ test("history expands after Open on a recent project, and without a project the 
     expect(statusBox.x + statusBox.width).toBeLessThanOrEqual(rowBox.x + rowBox.width);
 
     if (await page.locator("#shell-drawer").isHidden()) await page.locator("#projects-toggle").click();
-    await page.locator("#recents li .open-recent").first().click();
+    await page.locator("#recents li [data-role='open-recent']").first().click();
     await expect(page.locator("#project-message")).toHaveAttribute("data-result", "selected");
     await closeDrawer(page);
     await expect(status).toHaveCount(0);

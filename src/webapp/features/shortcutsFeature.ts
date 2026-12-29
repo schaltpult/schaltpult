@@ -12,7 +12,7 @@ export function createShortcutsFeature(ctx: { readonly signal: AbortSignal; read
 
   function open(): void {
     if (dialog.isOpen()) return;
-    ctx.escapeStack.open("shortcuts");
+    ctx.escapeStack.open("shortcuts", () => close());
     dialog.open();
   }
 

@@ -12,7 +12,7 @@ export type TrafficTap = (direction: TrafficDirection, frame: string) => void;
 /** The byte-level child stdio pair (with the optional traffic tap). Both
  * protocol entrypoints frame these bytes as NDJSON; the byte handling stays
  * here so the v2 layer can use its own `ndJsonStream` type. */
-export type AgentStdio = {
+type AgentStdio = {
   writable: WritableStream<Uint8Array>;
   readable: ReadableStream<Uint8Array>;
 };

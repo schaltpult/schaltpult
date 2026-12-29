@@ -3,7 +3,16 @@
 // every assertion here is v2-only; the v1 golden file guards the other path.
 
 import assert from "node:assert/strict";
-import { createV1TimelineReducer } from "./support/v1Updates.js";
+import {
+  FIXED_NOW,
+  makeReducer,
+  messageChunk,
+  plansOf,
+  text,
+  textsOf,
+  toolsOf,
+  v2Message,
+} from "./support/reducerFixtures.js";
 import type { Envelope, ImageItem, PlaceholderItem, PlanItem, TimelineBudget, TimelineItem, ToolItem } from "../src/timeline/types.js";
 import { CLEAR, KEEP, set, type NormalizedContentBlock, type NormalizedUpdate, type Patch } from "../src/protocol/normalized.js";
 import { normalizeV2Update } from "../src/protocol/v2/normalize.js";
@@ -11,64 +20,49 @@ import { IMAGE_REJECT_REASONS, MAX_CHAT_IMAGE_BYTES } from "../src/timeline/imag
 import { createTranscript } from "../src/client/transcript.js";
 import { pngWith } from "./support/png.js";
 
-const FIXED_NOW = 1_760_000_000_000;
 const make = (render?: (text: string) => string) =>
-  createV1TimelineReducer("v2-content", { now: () => FIXED_NOW, ...(render !== undefined ? { render } : {}) });
-const text = (value: string) => ({ type: "text", text: value });
-const chunk = (role: "user" | "agent" | "thought", value: string, messageId: string): NormalizedUpdate => ({
-  kind: "messageChunk", keyed: true, role, messageId, append: text(value),
-});
-const message = (
-  role: "user" | "agent" | "thought",
-  messageId: string,
-  content: Patch<readonly NormalizedContentBlock[]>,
-): NormalizedUpdate => ({ kind: "message", role, messageId, content });
+  makeReducer({ chatId: "v2-content", ...(render !== undefined ? { render } : {}) });
 const rows = (items: TimelineItem[]) => items;
-const textsOf = (items: TimelineItem[], type: "user" | "agent" | "thought") =>
-  items.filter((item): item is TimelineItem & { text: string; type: typeof type } => item.type === type)
-    .map((item) => item.text);
-const tools = (items: TimelineItem[]) => items.filter((item): item is ToolItem => item.type === "tool");
-const plans = (items: TimelineItem[]) => items.filter((item): item is PlanItem => item.type === "plan");
 
 describe("v2 timeline messages (V5)", () => {
   it("ends each thought run when a new v2 row starts", () => {
     const r = make();
-    r.apply(chunk("thought", "first", "t1"));
-    r.apply(chunk("agent", "A", "m1"));
-    r.apply(chunk("thought", "second", "t2"));
-    r.apply(message("agent", "m2", set([text("B")])));
+    r.apply(messageChunk("thought", "first", "t1"));
+    r.apply(messageChunk("agent", "A", "m1"));
+    r.apply(messageChunk("thought", "second", "t2"));
+    r.apply(v2Message("agent", "m2", set([text("B")])));
     const thoughts = r.snapshot().filter((item) => item.type === "thought");
     assert.deepEqual(thoughts.map((item) => (item as { endedAt?: number }).endedAt), [FIXED_NOW, FIXED_NOW]);
   });
 
   it("keys chunks by role and keeps each entity at its first-seen position", () => {
     const r = make();
-    r.apply(chunk("agent", "A", "m1"));
-    r.apply(chunk("agent", "B", "m2"));
-    const late = r.apply(chunk("agent", "C", "m1"));
+    r.apply(messageChunk("agent", "A", "m1"));
+    r.apply(messageChunk("agent", "B", "m2"));
+    const late = r.apply(messageChunk("agent", "C", "m1"));
     assert.ok(late && late.op.kind === "patch", "a later chunk patches its own entity");
     assert.deepEqual(textsOf(r.snapshot(), "agent"), ["AC", "B"]);
     // The same opaque id under another role is a different entity.
-    r.apply(chunk("user", "U", "m1"));
+    r.apply(messageChunk("user", "U", "m1"));
     assert.deepEqual(textsOf(r.snapshot(), "user"), ["U"]);
     assert.deepEqual(textsOf(r.snapshot(), "agent"), ["AC", "B"]);
   });
 
   it("replaces content after chunks, clears the row, and leaves it on keep", () => {
     const r = make();
-    r.apply(chunk("agent", "one", "m1"));
-    r.apply(chunk("agent", " two", "m1"));
-    const replaced = r.apply(message("agent", "m1", set([text("replacement")])));
+    r.apply(messageChunk("agent", "one", "m1"));
+    r.apply(messageChunk("agent", " two", "m1"));
+    const replaced = r.apply(v2Message("agent", "m1", set([text("replacement")])));
     assert.ok(replaced && replaced.op.kind === "patch");
     assert.deepEqual(textsOf(r.snapshot(), "agent"), ["replacement"]);
 
-    const cleared = r.apply(message("agent", "m1", CLEAR));
+    const cleared = r.apply(v2Message("agent", "m1", CLEAR));
     assert.ok(cleared && cleared.op.kind === "patch");
     const clearedRows = textsOf(r.snapshot(), "agent");
     assert.deepEqual(clearedRows, [""], "the row stays, shown empty");
     assert.equal(r.snapshot().filter((item) => item.type === "agent").length, 1);
 
-    const kept = r.apply(message("agent", "m1", KEEP));
+    const kept = r.apply(v2Message("agent", "m1", KEEP));
     assert.equal(kept, null, "keep changes no content");
     assert.deepEqual(textsOf(r.snapshot(), "agent"), [""]);
   });
@@ -79,35 +73,35 @@ describe("v2 timeline messages (V5)", () => {
     const chunked = make();
     chunked.apply({ kind: "messageChunk", keyed: true, role: "agent", messageId: "m1", append: odd });
     assert.deepEqual(label(chunked), ["[_example.com/map]"]);
-    assert.equal(chunked.apply(message("agent", "m1", set([odd]))), null, "the same message changes nothing");
+    assert.equal(chunked.apply(v2Message("agent", "m1", set([odd]))), null, "the same message changes nothing");
     const whole = make();
-    whole.apply(message("agent", "m1", set([text("see "), odd, { type: "x".repeat(500) }, { type: " " }])));
+    whole.apply(v2Message("agent", "m1", set([text("see "), odd, { type: "x".repeat(500) }, { type: " " }])));
     assert.deepEqual(label(whole), ["[_example.com/map]", `[${"x".repeat(64)}]`]);
   });
 
   it("creates a row on an empty-content primer and appends later chunks to it", () => {
     for (const empty of [CLEAR, set([])]) {
       const r = make();
-      const primer = r.apply(message("user", "u1", empty));
+      const primer = r.apply(v2Message("user", "u1", empty));
       assert.ok(primer && primer.op.kind === "append", "the primer fixates the position");
       assert.deepEqual(textsOf(r.snapshot(), "user"), [""]);
-      r.apply(chunk("user", "hello", "u1"));
-      r.apply(chunk("user", " there", "u1"));
+      r.apply(messageChunk("user", "hello", "u1"));
+      r.apply(messageChunk("user", " there", "u1"));
       assert.deepEqual(textsOf(r.snapshot(), "user"), ["hello there"]);
     }
   });
 
   it("replaces an entity in place without moving it past later rows", () => {
     const r = make();
-    r.apply(chunk("agent", "first", "m1"));
-    r.apply(chunk("agent", "second", "m2"));
-    r.apply(message("agent", "m1", set([text("first (corrected)")])));
+    r.apply(messageChunk("agent", "first", "m1"));
+    r.apply(messageChunk("agent", "second", "m2"));
+    r.apply(v2Message("agent", "m1", set([text("first (corrected)")])));
     assert.deepEqual(textsOf(r.snapshot(), "agent"), ["first (corrected)", "second"]);
   });
 
   it("renders non-text whole-message blocks as visible labels, never drops them", () => {
     const r = make();
-    r.apply(message("agent", "m1", set([text("see "), { type: "audio" }])));
+    r.apply(v2Message("agent", "m1", set([text("see "), { type: "audio" }])));
     assert.deepEqual(textsOf(r.snapshot(), "agent"), ["see "]);
     const placeholder = r.snapshot().find((item): item is PlaceholderItem => item.type === "placeholder");
     assert.equal(placeholder?.label, "[audio]", "the audio block is its own labelled row");
@@ -132,8 +126,8 @@ describe("v2 whole-message rows with images and placeholders (K5)", () => {
   const imageOf = (items: TimelineItem[]) => items.find((item): item is ImageItem => item.type === "image");
   function makeFeed(budget?: TimelineBudget) {
     const presented: Envelope[] = [];
-    const r = createV1TimelineReducer("v2-content", {
-      now: () => FIXED_NOW,
+    const r = makeReducer({
+      chatId: "v2-content",
       onPresent: (env) => { presented.push(env); },
       ...(budget !== undefined ? { budget } : {}),
     });
@@ -162,11 +156,11 @@ describe("v2 whole-message rows with images and placeholders (K5)", () => {
 
   it("whole [text, image, text] matches its chunked rows: text row then image row", () => {
     const whole = makeFeed();
-    whole.apply(message("agent", "m", set([text("a"), imageBlock(), text("b")])));
+    whole.apply(v2Message("agent", "m", set([text("a"), imageBlock(), text("b")])));
     const chunked = makeFeed();
-    chunked.apply(chunk("agent", "a", "m"));
+    chunked.apply(messageChunk("agent", "a", "m"));
     chunked.apply(chunkContent(imageBlock()));
-    chunked.apply(chunk("agent", "b", "m"));
+    chunked.apply(messageChunk("agent", "b", "m"));
     assert.deepEqual(shape(whole.r.snapshot()), ["agent:ab", "image"]);
     assert.deepEqual(shape(chunked.r.snapshot()), shape(whole.r.snapshot()));
     assert.equal(imageOf(whole.r.snapshot())?.hash, imageOf(chunked.r.snapshot())?.hash);
@@ -174,12 +168,12 @@ describe("v2 whole-message rows with images and placeholders (K5)", () => {
 
   it("the same whole message after chunks is a no-op (reuses rows, no patch)", () => {
     const f = makeFeed();
-    f.apply(chunk("agent", "a", "m"));
+    f.apply(messageChunk("agent", "a", "m"));
     f.apply(chunkContent(imageBlock()));
-    f.apply(chunk("agent", "b", "m"));
+    f.apply(messageChunk("agent", "b", "m"));
     const before = f.r.snapshot();
     f.presented.length = 0;
-    const env = f.apply(message("agent", "m", set([text("a"), imageBlock(), text("b")])));
+    const env = f.apply(v2Message("agent", "m", set([text("a"), imageBlock(), text("b")])));
     assert.equal(env, null);
     assert.equal(f.presented.length, 0, "nothing changed, so no envelope at all");
     assert.deepEqual(f.r.snapshot(), before, "rows and ids are unchanged");
@@ -190,7 +184,7 @@ describe("v2 whole-message rows with images and placeholders (K5)", () => {
     f.apply(chunkContent(imageBlock()));
     const imageId = imageOf(f.r.snapshot())!.id;
     f.presented.length = 0;
-    f.apply(message("agent", "m", set([imageBlock(), text("b")])));
+    f.apply(v2Message("agent", "m", set([imageBlock(), text("b")])));
     const items = f.r.snapshot();
     assert.deepEqual(shape(items), ["image", "agent:b"]);
     assert.equal(imageOf(items)!.id, imageId, "the shown image row is reused");
@@ -199,10 +193,10 @@ describe("v2 whole-message rows with images and placeholders (K5)", () => {
 
   it("changed text around an unchanged image patches only the text row and keeps ids", () => {
     const f = makeFeed();
-    f.apply(message("agent", "m", set([text("a"), imageBlock(), text("b")])));
+    f.apply(v2Message("agent", "m", set([text("a"), imageBlock(), text("b")])));
     const [agentRow, imageRow] = f.r.snapshot();
     f.presented.length = 0;
-    const env = f.apply(message("agent", "m", set([text("x"), imageBlock(), text("y")])));
+    const env = f.apply(v2Message("agent", "m", set([text("x"), imageBlock(), text("y")])));
     assert.ok(env && env.op.kind === "patch" && env.op.id === agentRow!.id);
     assert.deepEqual(f.presented.map((entry) => entry.op.kind), ["patch"], "the unchanged image is not patched");
     const items = f.r.snapshot();
@@ -215,11 +209,11 @@ describe("v2 whole-message rows with images and placeholders (K5)", () => {
   it("a removed image is removed with a remove op and refunds its bytes", () => {
     const budget = memoryBudget();
     const f = makeFeed(budget);
-    f.apply(message("agent", "m", set([text("a"), imageBlock(), text("b")])));
+    f.apply(v2Message("agent", "m", set([text("a"), imageBlock(), text("b")])));
     assert.equal(budget.used(), PNG.byteLength, "the shown image was charged");
     const imageId = imageOf(f.r.snapshot())!.id;
     f.presented.length = 0;
-    const env = f.apply(message("agent", "m", set([text("a"), text("b")])));
+    const env = f.apply(v2Message("agent", "m", set([text("a"), text("b")])));
     assert.ok(env && env.op.kind === "remove" && env.op.id === imageId);
     assert.equal(budget.used(), 0, "removed image bytes are given back");
     assert.deepEqual(shape(f.r.snapshot()), ["agent:ab"]);
@@ -228,7 +222,7 @@ describe("v2 whole-message rows with images and placeholders (K5)", () => {
   it("a rejected image becomes a placeholder row, costs no budget, and repeats as a no-op", () => {
     const budget = memoryBudget();
     const f = makeFeed(budget);
-    const update = message("agent", "m", set([text("see "), badImageBlock(), text("!")]));
+    const update = v2Message("agent", "m", set([text("see "), badImageBlock(), text("!")]));
     f.apply(update);
     const items = f.r.snapshot();
     assert.deepEqual(shape(items), [
@@ -248,7 +242,7 @@ describe("v2 whole-message rows with images and placeholders (K5)", () => {
     const initial = MAX_CHAT_IMAGE_BYTES - PNG.byteLength;
     const budget = memoryBudget(initial);
     const f = makeFeed(budget);
-    const update = message("agent", "m", set([text("a"), imageBlock(), text("b")]));
+    const update = v2Message("agent", "m", set([text("a"), imageBlock(), text("b")]));
     f.apply(update);
     assert.equal(budget.used(), MAX_CHAT_IMAGE_BYTES, "the image fits exactly at the cap");
     const imageId = imageOf(f.r.snapshot())?.id;
@@ -257,29 +251,29 @@ describe("v2 whole-message rows with images and placeholders (K5)", () => {
     assert.equal(f.apply(update), null, "same whole message is a no-op");
     assert.equal(budget.used(), MAX_CHAT_IMAGE_BYTES, "its own bytes are not counted twice");
     assert.equal(imageOf(f.r.snapshot())?.id, imageId);
-    f.apply(message("agent", "m", set([text("a"), text("b")])));
+    f.apply(v2Message("agent", "m", set([text("a"), text("b")])));
     assert.equal(budget.used(), initial, "removal returns the budget to before the image");
   });
 
   it("a message followed by a tool row updates in place and leaves the tool row alone", () => {
     const f = makeFeed();
-    f.apply(message("agent", "m", set([text("a"), imageBlock(), text("b")])));
+    f.apply(v2Message("agent", "m", set([text("a"), imageBlock(), text("b")])));
     f.apply(toolUpdate);
     const before = f.r.snapshot();
     assert.deepEqual(shape(before), ["agent:ab", "image", "tool:t1"]);
     const toolIndex = before.findIndex((item) => item.type === "tool");
     const toolId = before[toolIndex]!.id;
-    f.apply(message("agent", "m", set([text("x"), imageBlock(), text("y")])));
+    f.apply(v2Message("agent", "m", set([text("x"), imageBlock(), text("y")])));
     const after = f.r.snapshot();
     assert.deepEqual(shape(after), ["agent:xy", "image", "tool:t1"]);
     assert.equal(after[toolIndex]!.id, toolId, "the tool row kept its position");
     // A row that cannot be inserted before the existing tool row appends at the end
     // in both host items and the client transcript; the tool row itself does not move.
     const g = makeFeed();
-    g.apply(message("agent", "m", set([text("abc")])));
+    g.apply(v2Message("agent", "m", set([text("abc")])));
     g.apply(toolUpdate);
     const toolBefore = g.r.snapshot().findIndex((item) => item.type === "tool");
-    g.apply(message("agent", "m", set([text("abc"), imageBlock()])));
+    g.apply(v2Message("agent", "m", set([text("abc"), imageBlock()])));
     const appended = g.r.snapshot();
     assert.deepEqual(shape(appended), ["agent:abc", "tool:t1", "image"]);
     assert.equal(appended.findIndex((item) => item.type === "tool"), toolBefore);
@@ -287,7 +281,7 @@ describe("v2 whole-message rows with images and placeholders (K5)", () => {
 
   it("keeps message anchors (row/first/last) and the open thought run right", () => {
     const f = makeFeed();
-    f.apply(message("agent", "m", set([text("a"), imageBlock(), text("b")])));
+    f.apply(v2Message("agent", "m", set([text("a"), imageBlock(), text("b")])));
     const items = f.r.snapshot();
     const textId = items.find((item) => item.type === "agent")!.id;
     const imageId = imageOf(items)!.id;
@@ -296,8 +290,8 @@ describe("v2 whole-message rows with images and placeholders (K5)", () => {
     assert.equal(f.r.lastRowOfEntity("agent_message", "m"), imageId);
 
     const t = makeFeed();
-    t.apply(chunk("thought", "thinking", "t0"));
-    t.apply(message("agent", "m", set([text("a"), imageBlock(), text("b")])));
+    t.apply(messageChunk("thought", "thinking", "t0"));
+    t.apply(v2Message("agent", "m", set([text("a"), imageBlock(), text("b")])));
     const thought = t.r.snapshot().find((item) => item.type === "thought") as { endedAt?: number };
     assert.equal(thought.endedAt, FIXED_NOW, "the new whole-message row closes the open thought run");
   });
@@ -356,16 +350,16 @@ describe("v2 tool content chunks (V5)", () => {
     r.apply(tool({ title: set("Run") }));
     r.apply({ kind: "toolContentChunk", toolCallId: "t1", append: { type: "content", content: text("one ") } });
     r.apply({ kind: "toolContentChunk", toolCallId: "t1", append: { type: "content", content: text("two") } });
-    assert.equal(tools(r.snapshot())[0]!.content, "one two");
+    assert.equal(toolsOf(r.snapshot())[0]!.content, "one two");
     r.apply(tool({ content: set([{ type: "content", content: text("replacement") }]) }, false));
-    assert.equal(tools(r.snapshot())[0]!.content, "replacement");
+    assert.equal(toolsOf(r.snapshot())[0]!.content, "replacement");
   });
 
   it("creates an unseen tool call from its first content chunk", () => {
     const r = make();
     const env = r.apply({ kind: "toolContentChunk", toolCallId: "t9", append: { type: "content", content: text("born") } });
     assert.ok(env && env.op.kind === "append");
-    assert.equal(tools(r.snapshot())[0]!.content, "born");
+    assert.equal(toolsOf(r.snapshot())[0]!.content, "born");
   });
 
   it("appends a diff content chunk to the tool's blocks", () => {
@@ -394,7 +388,7 @@ describe("v2 tool content chunks (V5)", () => {
         },
       },
     });
-    const item = tools(r.snapshot())[0]!;
+    const item = toolsOf(r.snapshot())[0]!;
     assert.equal(item.diffs?.length, 1);
     assert.equal(item.diffs?.[0]?.changes?.[0]?.label, "Modified");
     assert.equal(item.diffs?.[0]?.files?.[0]?.hunks[0]?.lines[1]?.text, "b");
@@ -425,12 +419,12 @@ describe("v2 plans (V5)", () => {
     r.apply(plan("b", [entry("b1")]));
     const patched = r.apply(plan("a", [entry("a2", "completed")]));
     assert.ok(patched && patched.op.kind === "patch");
-    assert.deepEqual(plans(r.snapshot()).map((row) => row.entries.map((e) => e.content)), [["a2"], ["b1"]]);
+    assert.deepEqual(plansOf(r.snapshot()).map((row) => row.entries.map((e) => e.content)), [["a2"], ["b1"]]);
     // An empty list keeps the row and shows the existing empty label.
     const empty = r.apply(plan("a", []));
     assert.ok(empty && empty.op.kind === "patch");
-    assert.deepEqual(plans(r.snapshot())[0]!.entries, []);
-    assert.equal(plans(r.snapshot())[0]!.emptyLabel, "No plan items");
+    assert.deepEqual(plansOf(r.snapshot())[0]!.entries, []);
+    assert.equal(plansOf(r.snapshot())[0]!.emptyLabel, "No plan items");
   });
 
   it("removes one plan row with the existing remove op", () => {
@@ -441,7 +435,7 @@ describe("v2 plans (V5)", () => {
     const secondId = second?.op.kind === "append" ? (second.op.item as PlanItem).id : "";
     const removed = r.apply({ kind: "planRemoved", planId: "a" });
     assert.deepEqual(removed?.op, { kind: "remove", id: firstId });
-    assert.deepEqual(plans(r.snapshot()).map((row) => row.id), [secondId]);
+    assert.deepEqual(plansOf(r.snapshot()).map((row) => row.id), [secondId]);
     assert.equal(r.apply({ kind: "planRemoved", planId: "missing" }), null);
   });
 
@@ -450,23 +444,23 @@ describe("v2 plans (V5)", () => {
     const r = make((value) => { seen.push(value); return "<safe>"; });
     const env = r.apply(markdownPlan("md", "# Plan\n\n- one"));
     assert.ok(env && env.op.kind === "append");
-    assert.equal(plans(r.snapshot())[0]!.markdownHtml, "<safe>");
+    assert.equal(plansOf(r.snapshot())[0]!.markdownHtml, "<safe>");
     assert.deepEqual(seen, ["# Plan\n\n- one"]);
     // The previous items disappear when the same planId switches type.
     r.apply(plan("md", [entry("old")]));
-    assert.equal(plans(r.snapshot())[0]!.markdownHtml, undefined);
-    assert.deepEqual(plans(r.snapshot())[0]!.entries.map((e) => e.content), ["old"]);
+    assert.equal(plansOf(r.snapshot())[0]!.markdownHtml, undefined);
+    assert.deepEqual(plansOf(r.snapshot())[0]!.entries.map((e) => e.content), ["old"]);
   });
 
   it("keeps the markdown source beside markdownHtml and clears both when the plan becomes a list", () => {
     const r = make();
     r.apply(markdownPlan("md", "# Plan\n\n- one"));
-    assert.equal(plans(r.snapshot())[0]!.markdown, "# Plan\n\n- one");
+    assert.equal(plansOf(r.snapshot())[0]!.markdown, "# Plan\n\n- one");
     const patched = r.apply(markdownPlan("md", "# Plan\n\n- two"));
     assert.ok(patched && patched.op.kind === "patch");
-    assert.equal(plans(r.snapshot())[0]!.markdown, "# Plan\n\n- two", "a markdown patch replaces the source");
+    assert.equal(plansOf(r.snapshot())[0]!.markdown, "# Plan\n\n- two", "a markdown patch replaces the source");
     r.apply(plan("md", [entry("old")]));
-    const row = plans(r.snapshot())[0]!;
+    const row = plansOf(r.snapshot())[0]!;
     assert.equal(row.markdownHtml, undefined);
     assert.equal("markdown" in row, false, "the source is removed with markdownHtml");
   });
@@ -477,7 +471,7 @@ describe("v2 plans (V5)", () => {
       entry("odd", "_com.example/queued", "_custom/urgent"),
       entry("stopped", "cancelled", "low"),
     ]));
-    const [odd, stopped] = plans(r.snapshot())[0]!.entries;
+    const [odd, stopped] = plansOf(r.snapshot())[0]!.entries;
     assert.equal(odd!.statusKnown, false);
     assert.equal(odd!.priorityKnown, false);
     assert.equal(odd!.statusLabel, "_com.example/queued");
@@ -514,7 +508,7 @@ describe("v2 structured diff blocks (V5)", () => {
         },
       },
     }));
-    const block = tools(r.snapshot())[0]!.diffs![0]!;
+    const block = toolsOf(r.snapshot())[0]!.diffs![0]!;
     assert.equal(block.changes?.[0]?.label, "Modified");
     assert.equal(block.files?.[0]?.hunks[0]?.lines.length, 2);
     assert.equal(block.patchInvalid, undefined);
@@ -528,7 +522,7 @@ describe("v2 structured diff blocks (V5)", () => {
         patch: { format: "git_patch", text: textValue },
       },
     }));
-    const capped = tools(huge.snapshot())[0]!.diffs![0]!;
+    const capped = toolsOf(huge.snapshot())[0]!.diffs![0]!;
     assert.equal(capped.patchTruncated, true);
     assert.equal(capped.patchInvalid, true, "a truncated patch is not parsed");
     assert.equal(typeof capped.patchHtml, "string");
@@ -543,7 +537,7 @@ describe("v2 structured diff blocks (V5)", () => {
         patch: { format: "git_patch", text: "<script>alert(1)</script>" },
       },
     }));
-    const block = tools(r.snapshot())[0]!.diffs![0]!;
+    const block = toolsOf(r.snapshot())[0]!.diffs![0]!;
     assert.equal(block.patchInvalid, true);
     assert.ok(block.patchHtml!.includes("&lt;script&gt;"), "raw patch is escaped text");
   });
@@ -553,7 +547,7 @@ describe("v2 structured diff blocks (V5)", () => {
     r.apply(diffTool({
       diff: { kind: "structured", changes: [{ operation: "delete", path: "/w/old.txt", fileType: "text" }] },
     }));
-    const block = tools(r.snapshot())[0]!.diffs![0]!;
+    const block = toolsOf(r.snapshot())[0]!.diffs![0]!;
     assert.equal(block.files, undefined);
     assert.equal(block.changes?.[0]?.label, "Deleted");
     assert.equal(block.changes?.[0]?.path, "/w/old.txt");
@@ -569,7 +563,7 @@ describe("v2 structured diff blocks (V5)", () => {
         patch: { format: "_com.example/patch", text: "opaque" },
       },
     }));
-    const block = tools(r.snapshot())[0]!.diffs![0]!;
+    const block = toolsOf(r.snapshot())[0]!.diffs![0]!;
     assert.equal(block.files, undefined);
     assert.equal(block.patchInvalid, undefined);
     assert.equal(block.patchHtml, undefined);

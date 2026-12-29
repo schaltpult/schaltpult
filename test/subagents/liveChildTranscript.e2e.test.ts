@@ -9,28 +9,24 @@ import { testV1Peer } from "../support/testInitialize.js";
 // staging commit, unavailable enter/exit) re-post view + snapshot.
 
 import assert from "node:assert/strict";
-import { client, methods, type SessionUpdate } from "@agentclientprotocol/sdk/unstable";
-import {
-  loadHostPanel,
-  startChat,
-  waitFor as waitForHost,
-  flushTwice,
-  type HostHarness,
-} from "../support/panelHostHarness.js";
+import { client, methods, type LoadSessionResponse, type SessionUpdate } from "@agentclientprotocol/sdk/unstable";
+import { loadHostPanel, startChat, flushTwice, chatOf, waitForBinding, type HostHarness, waitUntil, waitForValue } from "../support/panelHostHarness.js";
 import { renderer } from "../support/fakeDom.js";
-import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE } from "../mocks/agent.js";
+import { createMockAgent } from "../mocks/agent.js";
 import { registerAgentRequestHandlers } from "../../src/connection/connection.js";
 import type { AgentRequestPort } from "../../src/connection/agentRequestTypes.js";
 import { registerSessionUpdateListener } from "../../src/protocol/sessionUpdateListener.js";
+import { deferred } from "../support/deferred.js";
+import { usageUpdate as childUsage } from "../support/sessionUpdates.js";
+import { LOAD_CAPS, RESUME_CAPS } from "../support/restoreFixtures.js";
+import { HISTORICAL_BANNER_COPY } from "../../src/host/childFactsView.js";
+import { childCostLine } from "../../src/presentation/backgroundText.js";
+import { CHILD_CHANGE_DEBOUNCE_MS } from "../../src/subagents/childChangeNotifier.js";
+import { createManualClock, manualWakeAfter } from "../support/manualClock.js";
+import { settleTicks } from "../support/ticks.js";
 
 const chunk = (t: string): SessionUpdate =>
   ({ sessionUpdate: "agent_message_chunk", messageId: "cm-1", content: { type: "text", text: t } });
-
-const childUsage = (
-  used: number,
-  cost?: { amount: number; currency: string },
-): SessionUpdate =>
-  ({ sessionUpdate: "usage_update", used, size: 200, ...(cost !== undefined ? { cost } : {}) }) as SessionUpdate;
 
 type Post = Record<string, unknown>;
 
@@ -39,15 +35,35 @@ const isChildSnapshot = (p: Post): boolean => p.t === "snapshot" && p.childId !=
 const isChildFacts = (p: Post): boolean => p.t === "child-facts";
 const count = (posts: Post[], pred: (p: Post) => boolean): number => posts.filter(pred).length;
 
-/** Exceed the 10 ms child-change debounce, then drain microtasks. */
-const settleChildChange = async (): Promise<void> => {
-  await new Promise((r) => setTimeout(r, 40));
-  await flushTwice();
-};
+/** A host harness with its child-change debounce driven by a manual clock:
+ * frames settle through ticks, then the debounce advances deterministically. */
+function loadTimedPanel(
+  agentOverrides?: Parameters<typeof loadHostPanel>[0],
+  opts?: Parameters<typeof loadHostPanel>[2],
+): { h: HostHarness; clock: ReturnType<typeof createManualClock>; settleChildChange: () => Promise<void> } {
+  const clock = createManualClock();
+  const prior = opts?.aggregateDeps;
+  const h = loadHostPanel(agentOverrides, undefined, {
+    ...opts,
+    aggregateDeps: (index) => ({
+      wakeAfter: manualWakeAfter(clock),
+      ...(prior?.(index) ?? {}),
+    }),
+  });
+  const settleChildChange = async (): Promise<void> => {
+    await settleTicks(8);
+    clock.advance(CHILD_CHANGE_DEBOUNCE_MS);
+    await flushTwice();
+  };
+  return { h, clock, settleChildChange };
+}
 
 /** Settle the child to a stored idle outcome — only an idle child's row is
  * retained (and thus presentable) across a generation retirement. */
-const settleChildIdle = async (tools: ReturnType<HostHarness["toolsFor"]>): Promise<void> => {
+const settleChildIdle = async (
+  tools: ReturnType<HostHarness["toolsFor"]>,
+  settleChildChange: () => Promise<void>,
+): Promise<void> => {
   tools.mock.announceSubagent("s1", "child-1", { state: { state: "idle", stopReason: "end_turn" } });
   await settleChildChange();
 };
@@ -57,13 +73,13 @@ const startChatWithChild = async (h: HostHarness) => {
   const chatId = await startChat(h);
   const tools = h.toolsFor(chatId);
   await h.receive({ command: "chat/send", chatId, text: "root turn" });
-  await waitForHost(() => tools.mock.received.prompt.length === 1);
+  await waitUntil(() => tools.mock.received.prompt.length === 1);
   tools.mock.announceSubagent("s1", "child-1", {
     title: "Researcher",
     state: { state: "running" },
     capabilities: { cancel: {} },
   });
-  const childId = await waitForHost(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
+  const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
   return { chatId, tools, childId };
 };
 
@@ -77,30 +93,17 @@ const openDisplayedChild = async (h: HostHarness) => {
 
 /** Wait until the child's own timeline holds at least one row on the host. */
 const waitForChildRows = (h: HostHarness, chatId: string, childId: string) =>
-  waitForHost(() =>
-    (h.registry.get(chatId)!.chat as never as {
-      childNodes(): { childId: string; snapshot(): { items: unknown[] } }[];
-    }).childNodes().find((n) => n.childId === childId)!.snapshot().items.length > 0 ? true : undefined,
-  );
-
-const LOAD_CAPS = {
-  ...DEFAULT_INITIALIZE_RESPONSE,
-  agentCapabilities: { loadSession: true },
-};
-const RESUME_CAPS = {
-  ...DEFAULT_INITIALIZE_RESPONSE,
-  agentCapabilities: { sessionCapabilities: { resume: {} } },
-};
+  waitUntil(() =>
+    chatOf(h, chatId).childNodes().find((n) => n.childId === childId)!.snapshot().items.length > 0);
 
 /** Deferred restoration RPC — the staging window stays open until release. */
-const deferredRestore = (succeed: boolean) => {
-  let release!: () => void;
-  const gate = new Promise<void>((r) => { release = r; });
+const deferredRestore = (succeed: boolean): { release: () => void; loadSession: () => Promise<LoadSessionResponse> } => {
+  const gate = deferred<void>();
   return {
-    release,
+    release: () => gate.resolve(),
     loadSession: () =>
-      gate.then(() => {
-        if (succeed) return {} as never;
+      gate.promise.then((): LoadSessionResponse => {
+        if (succeed) return {};
         const error = new Error("load rejected") as Error & { code?: number };
         error.code = -32000;
         throw error;
@@ -110,7 +113,7 @@ const deferredRestore = (succeed: boolean) => {
 
 describe("subagent live child transcript (31-01, POST-01)", () => {
   it("one child chunk becomes exactly one child op and one rendered row, never a re-shell", async () => {
-    const h = loadHostPanel();
+    const { h, settleChildChange } = loadTimedPanel();
     try {
       const { chatId, tools, childId } = await startChatWithChild(h);
 
@@ -126,17 +129,13 @@ describe("subagent live child transcript (31-01, POST-01)", () => {
       // One chunk in, exactly one child op out.
       const opsBefore = h.posts.filter((p) => p.t === "op").length;
       tools.mock.sendChildUpdate("child-1", chunk("live child text"));
-      await waitForHost(() => h.posts.filter((p) => p.t === "op").length === opsBefore + 1);
+      await waitUntil(() => h.posts.filter((p) => p.t === "op").length === opsBefore + 1);
       await flushTwice();
       const childOps = h.posts.filter((p) => p.t === "op" && p.childId === childId);
       assert.equal(childOps.length, 1, "one chunk produces exactly one child op");
       const op = childOps[0]!;
       assert.equal(op.chatId, chatId, "the op names the owning root");
-      const childRev = (
-        h.registry.get(chatId)!.chat as never as {
-          childNodes(): { childId: string; snapshot(): { rev: number } }[];
-        }
-      ).childNodes().find((n) => n.childId === childId)!.snapshot().rev;
+      const childRev = chatOf(h, chatId).childNodes().find((n) => n.childId === childId)!.snapshot().rev;
       assert.equal(op.rev, childRev, "the op carries the child reducer's own rev");
 
       // Replay the activation posts + the op through the shared renderer.
@@ -174,14 +173,14 @@ describe("subagent live child transcript (31-01, POST-01)", () => {
 
 describe("child facts differencing (31-02, POST-01)", () => {
   it("activation seeds the baseline: an unchanged timeline-only frame posts no child-facts", async () => {
-    const h = loadHostPanel();
+    const { h, settleChildChange } = loadTimedPanel();
     try {
       const { tools, childId } = await openDisplayedChild(h);
       const baseline = h.posts.length;
       tools.mock.sendChildUpdate("child-1", chunk("timeline only"));
       // The chunk itself is processed as a child op — the proof the frame
       // reached the aggregate before the debounced change fired.
-      await waitForHost(() => h.posts.some((p) => p.t === "op" && p.childId === childId));
+      await waitUntil(() => h.posts.some((p) => p.t === "op" && p.childId === childId));
       await settleChildChange();
       const after = h.posts.slice(baseline);
       assert.equal(count(after, isChildFacts), 0, "a timeline-only frame posts no child-facts");
@@ -193,14 +192,14 @@ describe("child facts differencing (31-02, POST-01)", () => {
   });
 
   it("a genuine usage change posts exactly one child-facts with the contract field set; the repeat is silent", async () => {
-    const h = loadHostPanel();
+    const { h, settleChildChange } = loadTimedPanel();
     try {
       const { chatId, tools, childId } = await openDisplayedChild(h);
       const baseline = h.posts.length;
       tools.mock.sendChildUpdate("child-1", childUsage(7, { amount: 0.3, currency: "USD" }));
-      const facts = await waitForHost(() =>
-        h.posts.slice(baseline).find(isChildFacts) as Post | undefined,
-      );
+      await settleChildChange();
+      const facts = await waitForValue(() =>
+        h.posts.slice(baseline).find(isChildFacts) as Post | undefined);
       await settleChildChange();
       const after = h.posts.slice(baseline);
       assert.equal(count(after, isChildFacts), 1, "exactly one child-facts post for one value change");
@@ -208,7 +207,7 @@ describe("child facts differencing (31-02, POST-01)", () => {
       assert.equal(facts.chatId, chatId, "the facts message names the owning root");
       assert.equal(facts.childId, childId, "the facts message names the displayed child");
       assert.deepEqual(facts.usage, { used: 7, size: 200, cost: { amount: 0.3, currency: "USD" } });
-      assert.equal(facts.costLine, "Cost: $0.3", "the host-precomputed cost line rides the patch");
+      assert.equal(facts.costLine, childCostLine({ used: 7, size: 200, cost: { amount: 0.3, currency: "USD" } }), "the host-precomputed cost line rides the patch");
       assert.equal(count(after, isChildView), 0, "a facts-only change never re-presents the view");
       assert.equal(count(after, isChildSnapshot), 0, "a facts-only change never re-posts the snapshot");
       // The explicit field set — no index signature, no `unavailable`.
@@ -234,14 +233,14 @@ describe("child facts differencing (31-02, POST-01)", () => {
   });
 
   it("a sibling child's change while another child is displayed posts nothing", async () => {
-    const h = loadHostPanel();
+    const { h, settleChildChange } = loadTimedPanel();
     try {
       const { chatId, tools } = await openDisplayedChild(h);
       tools.mock.announceSubagent("s1", "child-2", {
         title: "Sibling",
         state: { state: "running" },
       });
-      const childIds = await waitForHost(() => {
+      const childIds = await waitForValue(() => {
         const ids = h.panel.overview.childIdsByChat()[chatId];
         return ids !== undefined && ids.length === 2 ? ids : undefined;
       });
@@ -251,11 +250,8 @@ describe("child facts differencing (31-02, POST-01)", () => {
       const baseline = h.posts.length;
       tools.mock.sendChildUpdate("child-2", chunk("sibling text"));
       // Prove the sibling frame reduced on the host, then wait out the debounce.
-      await waitForHost(() =>
-        (h.registry.get(chatId)!.chat as never as {
-          childNodes(): { childId: string; snapshot(): { items: unknown[] } }[];
-        }).childNodes().some((n) => n.childId !== displayed && n.snapshot().items.length > 0) ? true : undefined,
-      );
+      await waitUntil(() =>
+        chatOf(h, chatId).childNodes().some((n) => n.childId !== displayed && n.snapshot().items.length > 0));
       await settleChildChange();
       const after = h.posts.slice(baseline);
       assert.equal(count(after, isChildFacts), 0, "a sibling change posts no facts for the displayed child");
@@ -267,15 +263,15 @@ describe("child facts differencing (31-02, POST-01)", () => {
   });
 
   it("cancel intent posts exactly one child-facts with cancelPending true and no re-shell", async () => {
-    const h = loadHostPanel();
+    const { h, settleChildChange } = loadTimedPanel();
     try {
       const { chatId, childId } = await openDisplayedChild(h);
       await settleChildChange();
       const baseline = h.posts.length;
       await h.receive({ command: "child/cancel-work", chatId, childId });
-      const facts = await waitForHost(() =>
-        h.posts.slice(baseline).find((p) => isChildFacts(p) && p.cancelPending === true) as Post | undefined,
-      );
+      await settleChildChange();
+      const facts = await waitForValue(() =>
+        h.posts.slice(baseline).find((p) => isChildFacts(p) && p.cancelPending === true) as Post | undefined);
       await settleChildChange();
       const after = h.posts.slice(baseline);
       assert.equal(count(after, isChildFacts), 1, "the cancel intent is exactly one strip patch");
@@ -290,9 +286,8 @@ describe("child facts differencing (31-02, POST-01)", () => {
 
   it("an async cancel-send rejection clears cancelPending through a second child-facts and no re-shell", async () => {
     let mockGetter: (() => ReturnType<typeof createMockAgent>) | undefined;
-    const h = loadHostPanel(
+    const { h, settleChildChange } = loadTimedPanel(
       (getMock) => { mockGetter = getMock; return {}; },
-      undefined,
       {
         aggregateDeps: () => ({
           createConnection: (_child: unknown, hooks: { onUpdate(p: unknown): void } & AgentRequestPort) => {
@@ -326,20 +321,19 @@ describe("child facts differencing (31-02, POST-01)", () => {
       await settleChildChange();
       const baseline = h.posts.length;
       const factsPosts = (): Post[] => h.posts.slice(baseline).filter(isChildFacts);
+      const node = chatOf(h, chatId).childNodes().find((n) => n.childId === childId)!;
       await h.receive({ command: "child/cancel-work", chatId, childId });
-      await waitForHost(() => factsPosts().some((p) => p.cancelPending === true) ? true : undefined);
-      const cleared = await waitForHost(() =>
-        factsPosts().find((p) => p.cancelPending === false) as Post | undefined,
-      );
       await settleChildChange();
+      await waitUntil(() => factsPosts().some((p) => p.cancelPending === true));
+      await waitForValue(() => node.cancelPending() === false ? true : undefined, "the host flag cleared");
+      await settleChildChange();
+      const cleared = await waitForValue(() =>
+        factsPosts().find((p) => p.cancelPending === false) as Post | undefined);
       const after = h.posts.slice(baseline);
       assert.equal(cleared.cancelPending, false, "the failure clear reaches the strip as a fact");
       assert.equal(count(after, isChildFacts), 2, "armed then cleared: exactly one facts post each");
       assert.equal(count(after, isChildView), 0, "the failure clear never re-presents the view");
       assert.equal(count(after, isChildSnapshot), 0, "the failure clear never re-posts the snapshot");
-      const node = (h.registry.get(chatId)!.chat as never as {
-        childNodes(): { childId: string; cancelPending(): boolean }[];
-      }).childNodes().find((n) => n.childId === childId)!;
       assert.equal(node.cancelPending(), false, "the host flag is cleared");
     } finally {
       h.dispose();
@@ -347,22 +341,22 @@ describe("child facts differencing (31-02, POST-01)", () => {
   });
 
   it("the retirement sweep posts the historical banner as child-facts, never as a re-shell", async () => {
-    const h = loadHostPanel();
+    const { h, settleChildChange } = loadTimedPanel();
     try {
       const { chatId, tools, childId } = await openDisplayedChild(h);
       tools.mock.sendChildUpdate("child-1", chunk("retained child work"));
       await waitForChildRows(h, chatId, childId);
-      await settleChildIdle(tools);
+      await settleChildIdle(tools, settleChildChange);
       const baseline = h.posts.length;
       // Connection loss retires the generation — the sweep flips the node
       // historical and schedules a NON-bulk child change.
-      await (h.registry.get(chatId)!.chat as unknown as { reconnect(): Promise<void> }).reconnect();
-      const facts = await waitForHost(() =>
-        h.posts.slice(baseline).find((p) => isChildFacts(p) && p.historical === true) as Post | undefined,
-      );
+      await chatOf(h, chatId).reconnect();
+      await settleChildChange();
+      const facts = await waitForValue(() =>
+        h.posts.slice(baseline).find((p) => isChildFacts(p) && p.historical === true) as Post | undefined);
       await settleChildChange();
       const after = h.posts.slice(baseline);
-      assert.equal(facts.historicalBanner, "Agent-reported history — may be incomplete");
+      assert.equal(facts.historicalBanner, HISTORICAL_BANNER_COPY);
       assert.equal(count(after, isChildFacts), 1, "exactly one facts patch carries the historical flip");
       assert.equal(count(after, isChildView), 0, "the historical flip is never a re-shell");
       assert.equal(count(after, isChildSnapshot), 0, "the historical flip never re-posts the snapshot");
@@ -375,28 +369,24 @@ describe("child facts differencing (31-02, POST-01)", () => {
 describe("child bulk re-present transitions (31-02, POST-01)", () => {
   it("restore rollback re-presents view + snapshot exactly once and posts no child-facts", async () => {
     const restore = deferredRestore(false);
-    const h = loadHostPanel(() => ({ initialize: LOAD_CAPS, ...restore }));
+    const { h, settleChildChange } = loadTimedPanel(() => ({ initialize: LOAD_CAPS, ...restore }));
     try {
       const { chatId, tools, childId } = await openDisplayedChild(h);
       tools.mock.sendChildUpdate("child-1", chunk("retained child work"));
       await waitForChildRows(h, chatId, childId);
-      await settleChildIdle(tools);
+      await settleChildIdle(tools, settleChildChange);
       // Drain the retirement sweep's facts patch first, then measure the
       // rollback slice alone.
-      const reconnecting = (h.registry.get(chatId)!.chat as unknown as { reconnect(): Promise<void> }).reconnect();
-      await waitForHost(() =>
-        h.posts.find((p) => isChildFacts(p) && p.historical === true) as Post | undefined,
-      );
+      const reconnecting = chatOf(h, chatId).reconnect();
       await settleChildChange();
-      await waitForHost(() => tools.mock.received.load.length >= 1 ? true : undefined);
+      await waitForValue(() =>
+        h.posts.find((p) => isChildFacts(p) && p.historical === true) as Post | undefined);
+      await settleChildChange();
+      await waitUntil(() => tools.mock.received.load.length >= 1);
       const baseline = h.posts.length;
       restore.release();
       await reconnecting;
-      await waitForHost(() =>
-        (h.registry.get(chatId)!.chat as never as {
-          state(): { binding: { state: string } };
-        }).state().binding.state === "failed-open" ? true : undefined,
-      );
+      await waitForBinding(h, chatId, "failed-open");
       await settleChildChange();
       const after = h.posts.slice(baseline);
       assert.equal(count(after, isChildView), 1, "the rollback re-presents the child view exactly once");
@@ -409,29 +399,25 @@ describe("child bulk re-present transitions (31-02, POST-01)", () => {
 
   it("staging commit re-presents view + snapshot exactly once and posts no child-facts", async () => {
     const restore = deferredRestore(true);
-    const h = loadHostPanel(() => ({ initialize: RESUME_CAPS, resumeSession: () => restore.loadSession() }));
+    const { h, settleChildChange } = loadTimedPanel(() => ({ initialize: RESUME_CAPS, resumeSession: () => restore.loadSession() }));
     try {
       const { chatId, tools, childId } = await openDisplayedChild(h);
       tools.mock.sendChildUpdate("child-1", chunk("retained child work"));
       await waitForChildRows(h, chatId, childId);
-      await settleChildIdle(tools);
-      const reconnecting = (h.registry.get(chatId)!.chat as unknown as { reconnect(): Promise<void> }).reconnect();
-      await waitForHost(() =>
-        h.posts.find((p) => isChildFacts(p) && p.historical === true) as Post | undefined,
-      );
+      await settleChildIdle(tools, settleChildChange);
+      const reconnecting = chatOf(h, chatId).reconnect();
       await settleChildChange();
-      await waitForHost(() => tools.mock.received.resume.length >= 1 ? true : undefined);
+      await waitForValue(() =>
+        h.posts.find((p) => isChildFacts(p) && p.historical === true) as Post | undefined);
+      await settleChildChange();
+      await waitUntil(() => tools.mock.received.resume.length >= 1);
       // The replay re-announces the child inside the staging window.
       tools.mock.announceSubagent("s1", "child-1", { title: "Researcher", state: { state: "running" } });
       await settleChildChange();
       const baseline = h.posts.length;
       restore.release();
       await reconnecting;
-      await waitForHost(() =>
-        (h.registry.get(chatId)!.chat as never as {
-          state(): { binding: { state: string } };
-        }).state().binding.state === "established" ? true : undefined,
-      );
+      await waitForBinding(h, chatId, "established");
       await settleChildChange();
       const after = h.posts.slice(baseline);
       assert.equal(count(after, isChildView), 1, "the staging commit re-presents the child view exactly once");
@@ -444,7 +430,7 @@ describe("child bulk re-present transitions (31-02, POST-01)", () => {
 
   it("a load replay region reset re-presents exactly once and replayed frames never stack onto stale rows", async () => {
     const restore = deferredRestore(true);
-    const h = loadHostPanel(() => ({ initialize: LOAD_CAPS, ...restore }));
+    const { h, settleChildChange } = loadTimedPanel(() => ({ initialize: LOAD_CAPS, ...restore }));
     try {
       const { chatId, tools, childId } = await openDisplayedChild(h);
       const activationStart = h.posts.findIndex((p) => isChildView(p) && p.childId === childId);
@@ -453,13 +439,13 @@ describe("child bulk re-present transitions (31-02, POST-01)", () => {
       tools.mock.sendChildUpdate("child-1", chunk("retained child work"));
       await waitForChildRows(h, chatId, childId);
       await settleChildChange();
-      await settleChildIdle(tools);
-      const reconnecting = (h.registry.get(chatId)!.chat as unknown as { reconnect(): Promise<void> }).reconnect();
-      await waitForHost(() =>
-        h.posts.find((p) => isChildFacts(p) && p.historical === true) as Post | undefined,
-      );
+      await settleChildIdle(tools, settleChildChange);
+      const reconnecting = chatOf(h, chatId).reconnect();
       await settleChildChange();
-      await waitForHost(() => tools.mock.received.load.length >= 1 ? true : undefined);
+      await waitForValue(() =>
+        h.posts.find((p) => isChildFacts(p) && p.historical === true) as Post | undefined);
+      await settleChildChange();
+      await waitUntil(() => tools.mock.received.load.length >= 1);
 
       // The replay re-announces the retained child: the host clears its region.
       const resetStart = h.posts.length;
@@ -501,31 +487,27 @@ describe("child bulk re-present transitions (31-02, POST-01)", () => {
 
   it("unavailable enter and leave each re-present view + snapshot exactly once", async () => {
     const restore = deferredRestore(true);
-    const h = loadHostPanel(() => ({ initialize: LOAD_CAPS, ...restore }));
+    const { h, settleChildChange } = loadTimedPanel(() => ({ initialize: LOAD_CAPS, ...restore }));
     try {
       // Display a child with NO retained content — the retired state is
       // `unavailable`, a structural transition.
       const { chatId, tools, childId } = await openDisplayedChild(h);
-      await settleChildIdle(tools);
+      await settleChildIdle(tools, settleChildChange);
       const baseline = h.posts.length;
-      const reconnecting = (h.registry.get(chatId)!.chat as unknown as { reconnect(): Promise<void> }).reconnect();
+      const reconnecting = chatOf(h, chatId).reconnect();
       // Enter: the retirement sweep makes the empty child unavailable, which
       // re-presents view + snapshot instead of patching the strip.
-      await waitForHost(() =>
-        h.posts.slice(baseline).find((p) => isChildSnapshot(p) && p.childId === childId) as Post | undefined,
-      );
-      await waitForHost(() => tools.mock.received.load.length >= 1 ? true : undefined);
+      await settleChildChange();
+      await waitForValue(() =>
+        h.posts.slice(baseline).find((p) => isChildSnapshot(p) && p.childId === childId) as Post | undefined);
+      await waitUntil(() => tools.mock.received.load.length >= 1);
       // The replay re-announces the child so the staged record commits.
       tools.mock.announceSubagent("s1", "child-1", { title: "Researcher", state: { state: "running" } });
       await settleChildChange();
       const leaveBaseline = h.posts.length;
       restore.release();
       await reconnecting;
-      await waitForHost(() =>
-        (h.registry.get(chatId)!.chat as never as {
-          state(): { binding: { state: string } };
-        }).state().binding.state === "established" ? true : undefined,
-      );
+      await waitForBinding(h, chatId, "established");
       await settleChildChange();
       const enterSlice = h.posts.slice(baseline, leaveBaseline);
       const leaveSlice = h.posts.slice(leaveBaseline);
@@ -546,7 +528,7 @@ describe("child burst host trace (31-02, POST-01)", () => {
     ({ sessionUpdate: "agent_message_chunk", messageId: `cm-${i}`, content: { type: "text", text: `frame ${i}` } });
 
   it("activation is one view + one snapshot + one interactions; a 20-frame burst adds no view or snapshot", async () => {
-    const h = loadHostPanel();
+    const { h, settleChildChange } = loadTimedPanel();
     try {
       const { chatId, tools, childId } = await startChatWithChild(h);
 
@@ -568,9 +550,8 @@ describe("child burst host trace (31-02, POST-01)", () => {
       const childOpCount = (): number => count(h.posts, (p) => p.t === "op" && p.childId === childId);
       const opsBefore = childOpCount();
       for (let i = 0; i < 20; i++) tools.mock.sendChildUpdate("child-1", chunkN(i));
-      await waitForHost(() => childOpCount() === opsBefore + 20);
-      await new Promise((r) => setTimeout(r, 40));
-      await flushTwice();
+      await waitUntil(() => childOpCount() === opsBefore + 20);
+      await settleChildChange();
       const burst = h.posts.slice(burstStart);
       assert.equal(childOpCount(), opsBefore + 20, "20 frames produce 20 child ops");
       assert.equal(count(burst, isChildView), 0, "a live burst re-presents no child view");

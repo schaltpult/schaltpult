@@ -5,29 +5,16 @@
 // textContent/attribute assignment only.
 
 import type { UsageView } from "../wire/protocol.js";
-import { getOwnValue } from "../storage/dictionary.js";
 import { backgroundIndicator } from "./backgroundList.js";
 import { contextText, contextTitle, hasUsageText, windowOf } from "../presentation/usageText.js";
-import { buildOptionsPanel, takesFavorites, type OptionsCategory, type PanelPicker } from "../presentation/sessionOptions.js";
-import { createOptionControl, disposeOptionControl, isToggleControl, OPTION_FOCUS_SELECTOR, updateOptionControl, type OptionControlOptions, returnFocusTo } from "./optionControl.js";
+import { buildOptionsPanel, type OptionsCategory, type PanelPicker } from "../presentation/sessionOptions.js";
+import { createOptionControl, disposeOptionControl, findPicker, isToggleControl, OPTION_FOCUS_SELECTOR, optionPickerOptions, updateOptionControl, type OptionControlOptions, returnFocusTo } from "./optionControl.js";
 import { icon } from "./icons.js";
 import type { FieldRef } from "../messages/model.js";
 import type {
   SessionOptionsView,
 } from "../domain/acpProjection.js";
 import { activeElement, h } from "./dom.js";
-
-// --- Wire shapes: the Lite aliases now point at the one
-// canonical pure projection — no forked browser semantics, and the runtime
-// dependency graph stays browser-side pure. ---
-
-export type SessionOptionsLite = SessionOptionsView;
-
-/** Thin alias over the canonical buildOptionsPanel (one home for the
- * view-model projection; main.ts imports this). */
-export function buildPanelLite(view: SessionOptionsLite | null): ReturnType<typeof buildOptionsPanel> {
-  return buildOptionsPanel(view);
-}
 
 // --- Context statistics (text is the primary representation) ---
 
@@ -83,19 +70,13 @@ function controlOptions(
   state: StatusBarState,
   cb: StatusBarCallbacks,
 ): OptionControlOptions {
-  const favorites = takesFavorites(category, picker)
-    ? { values: getOwnValue(state.favorites, picker.id) ?? [], toggle: cb.onToggleFavorite }
-    : undefined;
-  return {
-    picker,
-    pendingValue: getOwnValue(state.pendingPicks, picker.id),
-    intents: { select: cb.onSelect },
-    ...(favorites !== undefined ? { favorites } : {}),
+  return optionPickerOptions(picker, category, {
+    pendingPicks: state.pendingPicks,
+    favorites: state.favorites,
     variant: "overlay",
-    emptyLabel: category === "Model" ? "No models match" : "No matching options",
-    // The name stands before the control.
-    toggleText: "state",
-  };
+    select: cb.onSelect,
+    toggleFavorite: cb.onToggleFavorite,
+  });
 }
 
 function buildControl(category: OptionsCategory, picker: PanelPicker, state: StatusBarState, cb: StatusBarCallbacks): HTMLElement {
@@ -173,10 +154,10 @@ export function updateStatusBarStats(bar: HTMLElement, usage: UsageView | null):
 }
 
 function pickerCategory(
-  blocks: ReturnType<typeof buildPanelLite>["blocks"],
+  blocks: ReturnType<typeof buildOptionsPanel>["blocks"],
   configId: string,
 ): OptionsCategory | undefined {
-  return blocks.find((b) => b.pickers.some((p) => p.id === configId))?.category;
+  return findPicker(blocks, configId)?.category;
 }
 
 /** Patch the session controls in place from new metadata: pickers keep their
@@ -193,7 +174,7 @@ export function updateStatusBarControls(bar: HTMLElement, state: StatusBarState,
   if (state.sessionControls === false) return;
   const controls = bar.querySelector(".status-controls") as HTMLElement | null;
   if (controls === null) return;
-  const { blocks, pending } = buildPanelLite(state.sessionOptions);
+  const { blocks, pending } = buildOptionsPanel(state.sessionOptions);
   const pickers = pending ? [] : blocks.flatMap((b) => b.pickers);
   const controlEls = Array.from(controls.querySelectorAll(".session-control")) as HTMLElement[];
   const opener = controls.querySelector("[data-role='options-opener']") as HTMLButtonElement | null;
@@ -246,7 +227,7 @@ export function updateStatusBarControls(bar: HTMLElement, state: StatusBarState,
 // --- Bar builder -------------------------------------------------------------
 
 export type StatusBarState = {
-  sessionOptions: SessionOptionsLite | null;
+  sessionOptions: SessionOptionsView | null;
   usage: UsageView | null;
   pendingPicks: Record<string, string>;
   /** Per configId favorite values pushed by the host. */
@@ -261,7 +242,7 @@ export type StatusBarState = {
   /** v2: host-built "N background tasks"; empty/absent = no indicator. */
   backgroundText?: string;
 };
-export type StatusBarCallbacks = {
+type StatusBarCallbacks = {
   onSelect: (configId: string, value: string) => boolean | void;
   onToggleFavorite: (configId: string, value: string, favorite: boolean) => void;
   onOpenOptions: () => void;
@@ -281,13 +262,15 @@ export function buildStatusBar(state: StatusBarState, cb: StatusBarCallbacks): H
 
   if (state.sessionControls !== false) {
     const controls = h("div", "status-controls");
-    const { blocks, pending } = buildPanelLite(state.sessionOptions);
+    controls.dataset.role = "status-controls";
+    const { blocks, pending } = buildOptionsPanel(state.sessionOptions);
     // Ready + null options = the agent advertises none. Render
     // nothing rather than a skeleton that implies a pending answer.
     const suppressedPending = state.sessionReady === true && pending;
     if (pending && !suppressedPending) {
       // Provisional chat: compact pending state, never disabled controls.
       const note = h("span", "pending-note acp-skeleton");
+      note.dataset.role = "pending-note";
       // Stage 4: the pill is the visible form; the sentence stays as content
       // for AT and for the specs that assert the text.
       const text = h("span", "sr-only");

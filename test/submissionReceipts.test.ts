@@ -3,31 +3,14 @@
 // strings across the boundary — only identity, outcome and a host-owned reason.
 
 import assert from "node:assert/strict";
-import {
-  createSubmissionAcceptance,
-  type AcceptanceVerdict,
-  type FailureKind,
-  type SubmissionAcceptanceRecord,
-  type SubmissionIdentity,
-} from "../src/application/submissionAcceptance.js";
+import type { FailureKind } from "../src/application/submissionAcceptance.js";
 import {
   FAILURE_REASONS,
   projectReceipts,
   projectRejected,
   uncertainCount,
 } from "../src/application/submissionReceipts.js";
-import { noopLog } from "../src/util/log.js";
-
-const IDENTITY: SubmissionIdentity = { runtimeId: "rt-1", projectId: "pj-1", chatId: "chat-1", tabId: "tab-1" };
-
-function memoryStore() {
-  return createSubmissionAcceptance({ busy: () => false, log: noopLog });
-}
-
-function acceptedRecord(verdict: AcceptanceVerdict): SubmissionAcceptanceRecord {
-  assert.strictEqual(verdict.status, "accepted");
-  return (verdict as Extract<AcceptanceVerdict, { status: "accepted" }>).record;
-}
+import { IDENTITY, acceptedRecord, failedRecord, memoryStore } from "./support/submissionFixtures.js";
 
 describe("projectReceipts (49-04)", () => {
   it("projects identity + outcome and never the text or a descriptor name", () => {
@@ -89,17 +72,6 @@ describe("projectReceipts (49-04)", () => {
 
 // 49-04 (D-15): rejected work is a projection of failed records, never a
 // second store; ordinals are per chat and recompute without reordering.
-function failedRecord(
-  store: ReturnType<typeof createSubmissionAcceptance>,
-  identity: SubmissionIdentity,
-  actionId: string,
-  text: string,
-): SubmissionAcceptanceRecord {
-  const record = acceptedRecord(store.accept({ identity, actionId, text, draftRevision: 1 }));
-  store.settle(record, "failed", "boom", "busy");
-  return record;
-}
-
 describe("projectRejected / uncertainCount (49-04)", () => {
   it("numbers failed records per chat in acceptance order, never deduping by text", () => {
     const store = memoryStore();

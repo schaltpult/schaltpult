@@ -7,7 +7,7 @@ import {
   recordFromItem,
   recordKey,
   recordMessage,
-} from "../src/webview/legacyMessages.js";
+} from "../src/messages/legacyMessages.js";
 
 const T = 12_345;
 

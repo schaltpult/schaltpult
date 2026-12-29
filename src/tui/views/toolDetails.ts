@@ -14,7 +14,7 @@ export type CopyTarget = { readonly line: number; readonly from: number; readonl
 /** Click this line to go to the conversation; without a childId the root one. */
 export type SessionLine = { readonly line: number; readonly childId?: string };
 export const COPY_WORD = "copy";
-export type ToolDetails = { readonly lines: string[]; readonly copies: readonly CopyTarget[]; readonly sessions: readonly SessionLine[] };
+type ToolDetails = { readonly lines: string[]; readonly copies: readonly CopyTarget[]; readonly sessions: readonly SessionLine[] };
 
 /** One captured diff; every line starts with the indent. `onLine` learns which
  * of the returned lines, `to` excluded, show a line of the file. */

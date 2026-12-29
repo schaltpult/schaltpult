@@ -10,11 +10,37 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, d
   return el;
 }
 
+/** A `<button>` with a text label; defaults to `type="button"`. */
+export function button(label: string, opts: {
+  className?: string;
+  type?: "button" | "submit";
+  role?: string;
+  onClick?: () => void;
+} = {}): HTMLButtonElement {
+  const el = h("button", opts.className) as HTMLButtonElement;
+  el.type = opts.type ?? "button";
+  if (opts.role !== undefined) el.dataset.role = opts.role;
+  el.textContent = label;
+  if (opts.onClick !== undefined) el.addEventListener("click", opts.onClick);
+  return el;
+}
+
 /** `h` plus an id. Unlike `h`, an empty-string id or class is applied as given. */
 export function el<K extends keyof HTMLElementTagNameMap>(tag: K, id?: string, cls?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (id !== undefined) node.id = id;
   if (cls !== undefined) node.className = cls;
+  return node;
+}
+
+/** createElement plus property assignment and appended children. */
+export function element<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Partial<HTMLElementTagNameMap[K]> = {},
+  ...children: (Node | string)[]
+): HTMLElementTagNameMap[K] {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
   return node;
 }
 

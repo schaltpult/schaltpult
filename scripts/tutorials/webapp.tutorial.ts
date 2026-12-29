@@ -5,34 +5,14 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { clickHeaderMenu } from "../../test/browser/webapp/support/headerMenu";
 import { launchAgent, openProject } from "../../test/browser/webapp/support/openChat";
 import { test } from "../../test/browser/webapp/support/serverHarness";
-import { FIRST_PROMPT, SECOND_PROMPT, VIEWPORT, saveShot, scrubText, type Scheme } from "../screenshots/shared";
+import { FIRST_PROMPT, SECOND_PROMPT, VIEWPORT, capturePage, scrollRowToTop, scrollToLatest, type Scheme } from "../screenshots/shared";
 import { goToOtherProject, openWebappGallery, startOtherProject } from "../screenshots/webappSession";
 import { TUTORIALS } from "./content.mjs";
 
 const STEP_IDS = TUTORIALS.webapp.steps.map((step: { id: string }) => step.id);
 
-async function capture(page: Page, scheme: Scheme, id: string, root: string, captured: string[], focus: readonly Locator[] = [], keepFocus = false): Promise<void> {
-  await page.mouse.move(2, 2);
-  await page.evaluate(async blur => {
-    if (blur && document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    await document.fonts.ready;
-  }, !keepFocus);
-  await scrubText(page, root);
-  await saveShot(page, "webapp", scheme, id, "tutorials", focus);
-  captured.push(id);
-}
-
-async function scrollToLatest(page: Page): Promise<void> {
-  await page.locator("[data-role='timeline']").first().evaluate(el => { el.scrollTop = el.scrollHeight; });
-}
-
-/** Put a transcript row at the top of the scroller. */
-async function scrollRowToTop(page: Page, rowSelector: string): Promise<void> {
-  await page.locator(rowSelector).first().evaluate(row => {
-    const scroller = row.closest("[data-role='timeline']") as HTMLElement;
-    const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    scroller.scrollTop = Math.max(0, top - 8);
-  });
+function capture(page: Page, scheme: Scheme, id: string, root: string, captured: string[], focus: readonly Locator[] = [], keepFocus = false): Promise<void> {
+  return capturePage(page, "webapp", scheme, id, { root, collection: "tutorials", focus, keepFocus, captured });
 }
 
 for (const scheme of ["dark", "light"] as const) {
@@ -79,6 +59,7 @@ for (const scheme of ["dark", "light"] as const) {
       await composer.press("Enter");
       await expect(page.locator(".composer [data-role='composer-btn'][data-action='send']")).toBeVisible({ timeout: 30_000 });
       await expect(page.getByText("One test still fails", { exact: false })).toBeVisible();
+      await page.clock.runFor(100); // the sidebar render is a rAF under the frozen clock
       await scrollRowToTop(page, ".row.user");
       await capture(page, scheme, "05-chat", root, captured, [page.locator(".row.plan .plan-status >> nth=0"), page.locator(".row.tool .tool-target >> nth=0"), page.locator(".row.tool .tool-target >> nth=-1")]);
 

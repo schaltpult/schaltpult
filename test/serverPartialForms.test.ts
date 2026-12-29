@@ -4,34 +4,13 @@
 // pair (no child processes, nothing can hold mocha open).
 
 import assert from "node:assert/strict";
-import { createServer, type Server } from "node:http";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { client, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
 import { parsePartialFormValues } from "../src/application/partialForms.js";
-import { createRuntimeAuthorization } from "../src/server/auth.js";
-import { createViewChannel } from "../src/server/channel.js";
-import { createProjectEvents } from "../src/server/projectEvents.js";
-import { createProjectRuntimes, type ProjectRuntimes } from "../src/server/projects.js";
-import type { ActivationPorts } from "../src/server/projectTypes.js";
-import { createProjectCatalog } from "../src/server/projectCatalog.js";
-import { createStandalonePorts } from "../src/server/standalonePorts.js";
-import { registerAgentRequestHandlers } from "../src/connection/connection.js";
-import type { HostAggregateDeps } from "../src/application/chatService.js";
-import { createMockAgent, type MockAgent } from "./mocks/agent.js";
-import { openView, type View } from "./support/openView.js";
-import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
-import { settle } from "./support/serverWaits.js";
-import { registerSessionUpdateListener } from "../src/protocol/sessionUpdateListener.js";
-import { isAuthIntent, isAuthRequired } from "../src/util/errors.js";
-import type { HostMessage, PendingInteractionCard } from "../src/wire/protocol.js";
-import type { CatalogEntry } from "../src/discovery/catalog.js";
 import { messageText } from "../src/messages/catalog.js";
-import type { AcpPeer } from "../src/protocol/peer.js";
 import { sendPrompt, startChat as startHostChat } from "./support/hostChat.js";
-import { mockSpawnedAgent } from "./support/agentFixtures.js";
-import { noopLog } from "../src/util/log.js";
+import { settleTicks } from "./support/ticks.js";
+import { formCard, interactionsOf, startInMemoryChannel, type InMemoryChannel } from "./support/inMemoryChannel.js";
+import type { View } from "./support/openView.js";
+import { catalogEntry } from "./support/agentFixtures.js";
 
 describe("parsePartialFormValues: accepted shapes", () => {
   it("accepts a plain object of primitive and string-array values", () => {
@@ -105,17 +84,9 @@ describe("parsePartialFormValues: explicit refusals", () => {
 // Integration: real channel, in-memory SDK pair, no child processes.
 // ---------------------------------------------------------------------------
 
-type Fixture = {
-  projects: ProjectRuntimes;
-  origin: string;
-  cookie: string;
-  ports: ActivationPorts;
-  agent(): MockAgent;
-  counts: { spawn: number; prompts: unknown[] };
-  dispose(): Promise<void>;
-};
+type Fixture = InMemoryChannel;
 
-const ENTRY = { name: "forms", agentDefinition: { command: "mock" } } as unknown as CatalogEntry;
+const ENTRY = catalogEntry("forms");
 
 const CLIENT_PROFILE = {
   clientInfo: { name: "acp-partial-forms-test", version: "0.0.0-test" },
@@ -125,120 +96,65 @@ const CLIENT_PROFILE = {
 /** In-memory agent: prompt text drives a REAL elicitation request that stays
  * pending until the host settles it. */
 async function fixture(): Promise<Fixture> {
-  const auth = createRuntimeAuthorization();
-  const cookie = `schaltpult_session=${auth.redeem(auth.bootstrapToken)!}`;
-  const projects = createProjectRuntimes(createProjectCatalog({ stateDir: await mkdtemp(join(tmpdir(), "acp-forms-catalog-")), log: noopLog }));
-  const counts = { spawn: 0, prompts: [] as unknown[] };
-  let current: MockAgent | undefined;
-
-  const basePorts = createStandalonePorts({ log: noopLog, clientVersion: "0.0.0-test" });
-  const createHostDeps = (): HostAggregateDeps => ({
-    spawnAgent: (() => {
-      counts.spawn++;
-      return mockSpawnedAgent();
-    }),
-    createConnection: (_child: unknown, hooks: Parameters<typeof registerAgentRequestHandlers>[1]) => {
-      const agent = createMockAgent({
-        prompt: async params => {
-          counts.prompts.push(params);
-          const text = params.prompt
-            .filter((b): b is { type: "text"; text: string } => b.type === "text")
-            .map(b => b.text)
-            .join(" ");
-          if (text.includes("form")) {
-            void agent.elicitationCreate({
-              sessionId: params.sessionId,
-              mode: "form",
-              message: "Pick",
-              requestedSchema: {
-                type: "object",
-                properties: { note: { type: "string", title: "Note" } },
-                required: ["note"],
-              },
-            } as never).catch(() => {});
-          } else if (text.includes("url-bad")) {
-            void agent.elicitationCreate({
-              sessionId: params.sessionId,
-              mode: "url",
-              message: "Open",
-              url: "javascript:alert(1)",
-              elicitationId: "e-url-bad",
-            } as never).catch(() => {});
-          } else if (text.includes("url")) {
-            void agent.elicitationCreate({
-              sessionId: params.sessionId,
-              mode: "url",
-              message: "Open",
-              url: "https://example.com/path",
-              elicitationId: "e-url",
-            } as never).catch(() => {});
-          } else if (text.includes("permission")) {
-            void agent.requestPermission({
-              sessionId: params.sessionId,
-              toolCall: { toolCallId: "forms-tool", title: "Forms tool" },
-              options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-            }).catch(() => {});
-          }
-          return { stopReason: "end_turn" as const };
-        },
-      });
-      current = agent;
-      const app = registerAgentRequestHandlers(registerSessionUpdateListener(client({ name: "partial-forms-test" }), hooks), hooks);
-      const conn: ClientConnection = app.connect(agent.app);
-      return testV1Connection(conn, CLIENT_PROFILE);
-    },
-    initialize: (peer: AcpPeer) => peer.initialize(),
-    isAuthIntent,
-    isAuthRequired,
-    log: noopLog,
-  });
-  const ports: ActivationPorts = { catalog: () => [ENTRY], createHostDeps: () => createHostDeps(), log: noopLog };
-
-  const server = createServer() as Server;
-  const channel = createViewChannel(server, auth, {
-    projects,
-    ports: { ...basePorts, createHostDeps: () => createHostDeps() },
+  return startInMemoryChannel({
     runtimeId: "partial-forms-runtime",
-    catalogFor: () => [ENTRY],
-    saveAgentDefinition: async () => ({ ok: false, reason: "invalid", scope: "global", entryRevision: null, revision: null, current: null }),
-    removeAgentDefinition: async () => ({ ok: false, reason: "invalid", scope: "global", entryRevision: null, revision: null, current: null }),
-    snapshotFor: async () => [],
-    projectEvents: createProjectEvents(),
-    log: noopLog,
-  });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  return {
-    projects, origin, cookie, ports,
-    agent: () => { if (!current) throw new Error("agent not connected"); return current; },
-    counts,
-    dispose: async () => {
-      channel.dispose();
-      server.closeAllConnections();
-      await new Promise<void>(resolve => server.close(() => resolve()));
+    entry: ENTRY,
+    clientName: "partial-forms-test",
+    clientProfile: CLIENT_PROFILE,
+    prompt: async (params, agent, counts) => {
+      counts.prompts.push(params);
+      const text = params.prompt
+        .filter((b): b is { type: "text"; text: string } => b.type === "text")
+        .map((b) => b.text)
+        .join(" ");
+      if (text.includes("form")) {
+        void agent.elicitationCreate({
+          sessionId: params.sessionId,
+          mode: "form",
+          message: "Pick",
+          requestedSchema: {
+            type: "object",
+            properties: { note: { type: "string", title: "Note" } },
+            required: ["note"],
+          },
+        }).catch(() => {});
+      } else if (text.includes("url-bad")) {
+        void agent.elicitationCreate({
+          sessionId: params.sessionId,
+          mode: "url",
+          message: "Open",
+          url: "javascript:alert(1)",
+          elicitationId: "e-url-bad",
+        }).catch(() => {});
+      } else if (text.includes("url")) {
+        void agent.elicitationCreate({
+          sessionId: params.sessionId,
+          mode: "url",
+          message: "Open",
+          url: "https://example.com/path",
+          elicitationId: "e-url",
+        }).catch(() => {});
+      } else if (text.includes("permission")) {
+        void agent.requestPermission({
+          sessionId: params.sessionId,
+          toolCall: { toolCallId: "forms-tool", title: "Forms tool" },
+          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+        }).catch(() => {});
+      }
+      return { stopReason: "end_turn" as const };
     },
-  };
+  });
 }
 
-function interactionsOf(view: View): Extract<HostMessage, { t: "interactions" }> {
-  const message = view.messages.filter((m): m is Extract<HostMessage, { t: "interactions" }> => m.t === "interactions").at(-1);
-  if (!message) throw new Error("no interactions message");
-  return message;
-}
 
-function formCard(view: View): Extract<PendingInteractionCard, { kind: "elicitation" }> | undefined {
-  return interactionsOf(view).interactions.find(
-    (c): c is Extract<PendingInteractionCard, { kind: "elicitation" }> => c.kind === "elicitation" && c.mode === "form",
-  );
-}
-
-const startChat = (fx: Fixture): Promise<{ projectId: string; chatId: string }> => startHostChat(fx, ENTRY, "acp-forms-proj-");
+const startChat = async (fx: Fixture): Promise<{ projectId: string; chatId: string }> => {
+  const chat = await startHostChat(fx, ENTRY, "acp-forms-proj-");
+  fx.cleanup.push(chat.dispose);
+  return chat;
+};
 
 async function present(fx: Fixture, projectId: string): Promise<View> {
-  const view = await openView(fx);
-  view.send({ command: "webview/ready", projectId });
-  await settle(8);
-  return view;
+  return fx.present(projectId, 8);
 }
 
 describe("standalone partial forms: connection-local values and dispatch", function () {
@@ -258,17 +174,17 @@ describe("standalone partial forms: connection-local values and dispatch", funct
 
       // A types into the form; the store is per ViewContext, never the projection.
       a.send({ command: "chat/partial-form", projectId, chatId, interactionId: card!.interactionId, values: { note: "typing" } });
-      await settle(8);
+      await settleTicks(8);
 
       // An unrelated interactions change re-pushes to both connections.
       await sendPrompt(fx, projectId, chatId, "permission please");
-      await settle(10);
+      await settleTicks(10);
       assert.deepEqual(interactionsOf(a).partialForms, { [card!.interactionId]: { note: "typing" } }, "A sees its own partial value");
       assert.equal(interactionsOf(b).partialForms?.[card!.interactionId], undefined, "B never sees A's value");
 
       // B settles the card; retention drops A's now-orphaned value on the push.
       b.send({ command: "chat/elicitation-answer", projectId, chatId, requestId: card!.requestId, generation, interactionId: card!.interactionId, action: "accept", content: { note: "from-b" } });
-      await settle(10);
+      await settleTicks(10);
       assert.equal(interactionsOf(a).partialForms?.[card!.interactionId], undefined, "A's partial value is cleared after settle");
       assert.equal(interactionsOf(b).partialForms?.[card!.interactionId], undefined, "B never stored one");
       for (const view of [a, b]) {
@@ -293,20 +209,20 @@ describe("standalone partial forms: connection-local values and dispatch", funct
         const card = formCard(a);
         assert.ok(card, "form card presented");
         a.send({ command: "chat/partial-form", projectId, chatId, interactionId: card.interactionId, values: { note: "typing" } });
-        await settle(8);
+        await settleTicks(8);
         return card;
       };
 
       // No tab answers: the host settles the card itself, as a turn cancel does.
       const cancelled = await typeIntoNewForm("form please");
       assert.ok(chat.resolveInteraction(cancelled.interactionId, { action: "cancel" }));
-      await settle(10);
+      await settleTicks(10);
       assert.equal(formCard(a), undefined, "the cancelled card left A");
       assert.equal(claims(), 0, "a cancel is not an answer from another tab");
 
       const answered = await typeIntoNewForm("form again please");
       b.send({ command: "chat/elicitation-answer", projectId, chatId, requestId: answered.requestId, generation: interactionsOf(b).generation ?? 0, interactionId: answered.interactionId, action: "accept", content: { note: "from-b" } });
-      await settle(10);
+      await settleTicks(10);
       assert.equal(claims(), 1, "B's committed answer is reported to A once");
       a.close();
       b.close();
@@ -322,9 +238,9 @@ describe("standalone partial forms: connection-local values and dispatch", funct
       const card = formCard(first);
       assert.ok(card);
       first.send({ command: "chat/partial-form", projectId, chatId, interactionId: card!.interactionId, values: { note: "do not leak" } });
-      await settle(6);
+      await settleTicks(6);
       first.close();
-      await settle(6);
+      await settleTicks(6);
 
       const second = await present(fx, projectId);
       const again = formCard(second);

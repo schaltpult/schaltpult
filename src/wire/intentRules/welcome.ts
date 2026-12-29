@@ -1,6 +1,8 @@
 // Welcome-view and launcher intent rules.
 // The view, the shown chat and the allowed keys are checked before a rule runs (../panelIntents.ts).
 
+import { boundedString } from "../../protocol/intentVerdict.js";
+import { MAX_CWD_DIR_LENGTH, MAX_START_ID_LENGTH } from "../../domain/wireLimits.js";
 import { accept, chatRefusal, reject, type IntentRule } from "./shared.js";
 
 export const welcomeClick: IntentRule<"welcome/click"> = (raw, state) => {
@@ -16,17 +18,23 @@ export const welcomeClick: IntentRule<"welcome/click"> = (raw, state) => {
   if (typeof raw.name !== "string" || raw.name.length === 0) return reject("invalid agent name");
   // The unified launcher shows the working directory
   // before starting — an optional path string (bounded, path-shaped).
-  if (raw.cwdDir !== undefined && (typeof raw.cwdDir !== "string" || raw.cwdDir.length === 0 || raw.cwdDir.length > 4_096)) {
-    return reject("invalid cwdDir");
+  let cwdDir: string | undefined;
+  if (raw.cwdDir !== undefined) {
+    const checked = boundedString(raw, "cwdDir", MAX_CWD_DIR_LENGTH, "invalid cwdDir");
+    if (typeof checked !== "string") return checked;
+    cwdDir = checked;
   }
   // Opaque client correlation id: bounded, never an authority.
-  if (raw.startId !== undefined && (typeof raw.startId !== "string" || raw.startId.length === 0 || raw.startId.length > 128)) {
-    return reject("invalid startId");
+  let startId: string | undefined;
+  if (raw.startId !== undefined) {
+    const checked = boundedString(raw, "startId", MAX_START_ID_LENGTH, "invalid startId");
+    if (typeof checked !== "string") return checked;
+    startId = checked;
   }
   return accept({
     name: raw.name,
-    ...(raw.cwdDir !== undefined ? { cwdDir: raw.cwdDir } : {}),
-    ...(raw.startId !== undefined ? { startId: raw.startId } : {}),
+    ...(cwdDir !== undefined ? { cwdDir } : {}),
+    ...(startId !== undefined ? { startId } : {}),
   });
 };
 

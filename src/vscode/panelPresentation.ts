@@ -11,7 +11,7 @@
 import { attachmentsFrame } from "../presentation/attachmentsFrame.js";
 import { createRestoreRollbackWatch } from "../presentation/restoreRollback.js";
 import type { AuthAccountView, BackgroundItemView, QuotaView } from "../wire/protocol.js";
-import type { PanelDeps } from "./panelTypes.js";
+import type { PanelHost } from "./panelTypes.js";
 import type { ChatAggregate } from "../chat/chatTypes.js";
 import type { ChatOpRouter } from "../chat/chatRegistry.js";
 import type { ProjectFactEvent } from "../application/projectFacts.js";
@@ -19,39 +19,41 @@ import type { LifecycleState } from "../connection/lifecycle.js";
 import type { SessionBinding } from "../connection/sessionBinding.js";
 import type { TurnIdentity, TurnState } from "../domain/turn.js";
 import type { SessionOptionsView, SlashCommandView } from "../domain/acpProjection.js";
-import type { ChatHeaderView, ChildFactsView, HostMessage } from "../wire/protocol.js";
-import type { ChildNode, ChildSnapshot } from "../subagents/childNode.js";
+import type { ChatHeaderView, ChildFactsView } from "../wire/protocol.js";
+import { childNodeOf, type ChildNode, type ChildSnapshot } from "../subagents/childNode.js";
 import { PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
-import type { ActivationOrigin, OverviewCoordinator } from "../agentOverview/coordinator.js";
-import type { AttentionController } from "../host/attentionController.js";
+import type { OverviewCoordinator } from "../agentOverview/coordinator.js";
 import type { MessageCenter } from "../messages/messageCenter.js";
-import type { ChatDisplayStore, FlowTransition, PanelFlowState } from "../wire/panelState.js";
+import type { ChatDisplayStore } from "../wire/panelState.js";
 import { visibleViewOf } from "../wire/panelState.js";
 import { createChatViewPresenter, createSnapshotDelivery, showChatFrame, showChildFrame } from "../presentation/chatViewPresenter.js";
-import { flattenSubagentRows } from "../agentOverview/treeProjection.js";
+import { childRowOf } from "../agentOverview/treeProjection.js";
 import { buildChildFacts } from "../host/childFactsView.js";
 import { clearFieldFailures } from "../messages/optionFailures.js";
 import type { PartialFormValues } from "../application/partialForms.js";
 import { unreachableChildFacts, unreachableChildRecoveryFrame } from "../presentation/unreachableChild.js";
 import { backgroundFactOf } from "../presentation/backgroundText.js";
 import { turnHealthFrame } from "../presentation/turnHealth.js";
+import { recoveryFrame, restartFrame } from "../presentation/recoveryFrames.js";
 import {
   projectChatCommands,
   projectChatInteractions,
   projectChatOptions,
   projectQueuedPrompts,
+  projectSessionMeta,
+  projectTurn,
   accountFactsOf,
   forkFactOf,
   sendNowFactsOf,
 } from "../presentation/chatSemantics.js";
-import { hiddenOptionsForAgent } from "../discovery/catalog.js";
+import { agentDisplayName, hiddenOptionsForAgent } from "../discovery/catalog.js";
 import { recoveryKindOf as recoveryKindOfBinding } from "../host/recoveryProjection.js";
 import { projectPanelHostState, rowChildIdsByChat } from "../application/panelHostState.js";
 import { authMethodsView } from "../wire/authMethodsView.js";
 import { syncAuthMessage } from "../messages/cardMessages.js";
 import type { AuthCardState } from "../messages/catalog.js";
 import type { StatusSink } from "../messages/deliveryMessages.js";
-import type { PanelHostState, PanelViewName } from "../wire/intentValidator.js";
+import type { PanelHostState } from "../wire/intentValidator.js";
 import type { ChatViewContext } from "../application/viewContext.js";
 import type { createConversationRecovery } from "../host/conversationRecovery.js";
 import type { createAgentManagementController } from "./agentManagementController.js";
@@ -67,8 +69,11 @@ export type ChildPresentationState = {
     | undefined;
 };
 
-export type PanelPresentationCtx = {
-  readonly deps: PanelDeps;
+type PanelPresentationCtx = Pick<
+  PanelHost,
+  "deps" | "flow" | "attention" | "composerHeight" | "post" | "applyFlow" | "ui"
+  | "displayedTarget" | "showsChat" | "focusedChatId" | "focusChat" | "showWelcome" | "refreshWelcome"
+> & {
   readonly childState: ChildPresentationState;
   readonly messageCenter: MessageCenter;
   readonly presenter: ReturnType<typeof createChatViewPresenter>;
@@ -77,30 +82,13 @@ export type PanelPresentationCtx = {
   readonly display: ChatDisplayStore;
   readonly coordinator: OverviewCoordinator;
   readonly opRouter: ChatOpRouter;
-  readonly attention: AttentionController;
   readonly recoveryState: RecoveryState;
   readonly panelInitiatedClose: Set<string>;
   readonly recoveryCtl: ReturnType<typeof createConversationRecovery>;
   readonly statusSink: StatusSink;
   readonly viewContext: ChatViewContext;
   readonly mgmt: ReturnType<typeof createAgentManagementController>;
-  /** The live flow record (createPanel reassigns it on every transition). */
-  readonly flow: PanelFlowState;
-  /** The live composer height (createPanel's `let`). */
-  readonly composerHeight: number;
-  focusedChatId(): string;
-  showsChat(chatId: string): boolean;
-  applyFlow(transition: FlowTransition, expectEpoch?: number): boolean;
-  post(frame: HostMessage): void;
   updateLoadOverlayKey(): void;
-  focusChat(chatId: string, origin?: ActivationOrigin): void;
-  showWelcome(): void;
-  ui(): { view: PanelViewName; chatId: string };
-  displayedTarget():
-    | { chatId: string; childId: string; kind: "child" }
-    | { chatId: string; kind: "root" }
-    | undefined;
-  refreshWelcome(): void;
 };
 
 export function createPanelPresentation(ctx: PanelPresentationCtx) {
@@ -147,9 +135,9 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     // The child's own rev + the child view-state unread slot for the scroll.
     const firstUnseen = node.viewState().unreadMarker ?? null;
     coordinator.markChildDisplayed(chatId, childId); // Strict child-displayed clear
-    presenter.postSnapshot(operationDelivery, post, () => opRouter.snapshottedChild(chatId, childId, snap.rev), chatId, snap, firstUnseen, childId);
+    presenter.postSnapshot({ delivery: operationDelivery, post, install: () => opRouter.snapshottedChild(chatId, childId, snap.rev), chatId, snapshot: snap, firstUnseenItemId: firstUnseen, childId });
     postChildInteractions(chatId, childId); // The child's own card set rides the child view tail
-    ctx.attention?.evaluate(); // The displayed view just changed
+    ctx.attention().evaluate(); // The displayed view just changed
     });
   }
 
@@ -163,7 +151,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     childState.lastPostedFacts = { chatId, childId, facts, unavailable: true };
     postChildInteractions(chatId, childId);
     post(unreachableChildRecoveryFrame(chatId, childId));
-    ctx.attention?.evaluate(); // The displayed view just changed
+    ctx.attention().evaluate(); // The displayed view just changed
   }
 
   /** The ONE strip-field builder — presentChild's activation
@@ -180,9 +168,8 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     // An idle-grouped branch stays inspectable — its row
     // moved out of the main partition into the parent's idleRows, so child
     // presentation reads every branch through the flatten helper.
-    const row = flattenSubagentRows(entry.chat.subagentTree() ?? { rootChatId: chatId, groups: [] })
-      .find((r) => r.childId === childId);
-    const node = entry.chat.childNodes().find((n) => n.childId === childId);
+    const row = childRowOf(entry.chat.subagentTree(), childId);
+    const node = childNodeOf(entry.chat, childId);
     if (row === undefined || node === undefined) return undefined;
     const { facts, unavailable } = buildChildFacts({
       rootChatId: chatId,
@@ -224,7 +211,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
       ...favoritesOf(entry.agentName),
       loadInProgress: display.isLoading(chatId),
       loadLabel: display.loadLabelOf(chatId),
-      composerHeight: ctx.composerHeight,
+      composerHeight: ctx.composerHeight(),
     }));
     updateLoadOverlayKey();
     const snap = deps.facts.snapshot(chatId) ?? entry.chat.snapshot();
@@ -233,7 +220,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     // is displayed in a VISIBLE Chat with its snapshot installed; the
     // firstUnseen slot still rides the snapshot for the scroll.
     const firstUnseen = coordinator.markDisplayed(chatId)?.firstItemId ?? null;
-    presenter.postSnapshot(operationDelivery, post, () => opRouter.snapshotted(chatId, snap.rev), chatId, snap, firstUnseen);
+    presenter.postSnapshot({ delivery: operationDelivery, post, install: () => opRouter.snapshotted(chatId, snap.rev), chatId, snapshot: snap, firstUnseenItemId: firstUnseen });
     const state = entry.chat.state();
     presenter.replayTurn(chatId, state, headerOf(chatId)?.stateWord ?? null, deps.setTurnInProgress, post);
     presenter.replay({
@@ -242,7 +229,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
       queue: () => postQueuedPrompts(chatId),
       attachments: () => postAttachments(chatId),
       attention: () => {
-        ctx.attention?.evaluate();
+        ctx.attention().evaluate();
         if (recoveryState.pendingNewSessionChatId !== undefined && recoveryState.pendingNewSessionChatId !== chatId) {
           recoveryState.pendingNewSessionChatId = undefined;
         }
@@ -269,24 +256,13 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
 
   function postTurn(chatId: string, state: ChatStateFacts): void {
     // The background work rides the same live state push.
-    const background = backgroundFactOf(state.background);
-    if (background.backgroundText.length > 0) hadBackground.add(chatId);
+    if (backgroundFactOf(state.background).backgroundText.length > 0) hadBackground.add(chatId);
     const chat = deps.registry.get(chatId)?.chat;
-    post({
-      t: "turn",
-      chatId,
-      phase: state.turn.phase,
-      ready: state.lifecycle.phase === "ready",
-      stateWord: headerOf(chatId)?.stateWord ?? null,
-      ...(hadBackground.has(chatId) ? background : {}),
-      // The captured-cancel target rides the turn facts.
-      identity: state.turnIdentity?.status === "active"
-        ? { generation: state.turnIdentity.generation, turnToken: state.turnIdentity.turnToken }
-        : null,
-      ...sendNowFactsOf(chat, state),
-      ...forkFactOf(state),
-      ...accountFactsOf(state),
-    });
+    post(projectTurn(chatId, state, headerOf(chatId)?.stateWord ?? null, {
+      background: state.background,
+      hadBackground: hadBackground.has(chatId),
+      sendNow: chat,
+    }));
     deps.setTurnInProgress(
       state.turn.phase === "running" ||
         state.turn.phase === "waiting" ||
@@ -301,7 +277,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     if (entry === undefined) return;
     presenter.installSnapshot(operationDelivery, () => {
       const snap = deps.facts.snapshot(chatId) ?? entry.chat.snapshot();
-      presenter.postSnapshot(operationDelivery, post, () => opRouter.snapshotted(chatId, snap.rev), chatId, snap, null);
+      presenter.postSnapshot({ delivery: operationDelivery, post, install: () => opRouter.snapshotted(chatId, snap.rev), chatId, snapshot: snap, firstUnseenItemId: null });
     });
     const state = entry.chat.state();
     presenter.replayTurn(chatId, state, headerOf(chatId)?.stateWord ?? null, deps.setTurnInProgress, post);
@@ -313,7 +289,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     postRecovery(chatId);
     postRestart(chatId);
     postTurnHealth(chatId);
-    ctx.attention?.evaluate();
+    ctx.attention().evaluate();
   }
 
   function onChatState(chatId: string, state: ChatStateFacts): void {
@@ -369,16 +345,15 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
   function postSessionMeta(chatId: string): void {
     const entry = deps.registry.get(chatId);
     if (!entry) return;
-    post({
-      t: "session-meta",
+    post(projectSessionMeta({
       chatId,
-      bannerTitle: displayTitle(chatId, entry.agentName),
+      chat: entry.chat,
+      displayTitle: displayTitle(chatId, entry.agentName),
       header: headerOf(chatId),
-      usage: entry.chat.latestUsage() ?? null,
-      availableCommands: commandsOf(chatId, entry.chat),
-      sessionOptions: optionsOf(chatId, entry.chat),
-      autoApprove: entry.chat.autoApprove() ?? false,
-    });
+      cachedOptions: deps.cachedOptions?.(entry.agentName),
+      cachedCommands: deps.cachedCommands?.(entry.agentName),
+      hiddenOptions: hiddenOptionsForAgent(deps.catalog(), entry.agentName),
+    }));
   }
 
   function postAttachments(chatId: string): void {
@@ -399,17 +374,13 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
    * named chat; an unarmed push withdraws the renderer's card. */
   function postRestart(chatId: string): void {
     const entry = deps.registry.get(chatId);
-    post({
-      t: "restart",
+    post(restartFrame({
       chatId,
       agentName: entry?.agentName ?? "",
-      agentDisplayName:
-        (entry && deps.catalog().find((e) => e.name === entry.agentName)?.agentDefinition.displayName) ??
-        entry?.agentName ??
-        "",
+      agentDisplayName: entry === undefined ? "" : agentDisplayName(deps.catalog(), entry.agentName),
       cwd: entry?.cwd ?? "",
-      ...(recoveryCtl.pendingRestart()?.chatId === chatId ? { confirmRestart: true } : {}),
-    });
+      confirmRestart: recoveryCtl.pendingRestart()?.chatId === chatId,
+    }));
   }
 
   /** The named chat's inactivity health push. The aggregate is
@@ -424,17 +395,14 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
   function postRecovery(chatId: string): void {
     const entry = deps.registry.get(chatId);
     const kind = recoveryKindOf(chatId);
-    post({
-      t: "recovery",
+    post(recoveryFrame({
       chatId,
       kind,
       agentName: entry?.agentName ?? "",
-      agentDisplayName:
-        (entry && deps.catalog().find((e) => e.name === entry.agentName)?.agentDefinition.displayName) ??
-        entry?.agentName ?? "",
+      agentDisplayName: entry === undefined ? "" : agentDisplayName(deps.catalog(), entry.agentName),
       cwd: entry?.cwd ?? "",
-      ...(kind !== "none" && recoveryState.pendingNewSessionChatId === chatId ? { confirmNewSession: true } : {}),
-    });
+      confirmNewSession: kind !== "none" && recoveryState.pendingNewSessionChatId === chatId,
+    }));
   }
 
   /** Title precedence: customTitle ?? sessionTitle ?? agent
@@ -595,9 +563,10 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
    * the displayed child). */
   function repostFocusedInteractions(chatId: string): void {
     if (chatId !== focusedChatId()) return;
-    const view = visibleViewOf(ctx.flow.flow).view;
+    const shown = ctx.flow().flow;
+    const view = visibleViewOf(shown).view;
     if (view === "show-chat") postInteractions(chatId);
-    else if (view === "show-child" && ctx.flow.flow.t === "show-child") postChildInteractions(chatId, ctx.flow.flow.childId);
+    else if (view === "show-child" && shown.t === "show-child") postChildInteractions(chatId, shown.childId);
   }
 
   function postForms(chatId: string, childId?: string): void {
@@ -626,7 +595,7 @@ export function createPanelPresentation(ctx: PanelPresentationCtx) {
     // The sign-in headline follows the flow of every chat, shown or not (decision 1: a hidden
     // panel still needs the native notification).
     syncAuthMessage(statusSink, chatId, authCardFlow(chatId));
-    ctx.attention?.evaluate(); // Auth-flow changes are sign-in attention events
+    ctx.attention().evaluate(); // Auth-flow changes are sign-in attention events
     if (ui().view === "welcome") {
       refreshWelcome();
       return;

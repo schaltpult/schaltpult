@@ -13,24 +13,11 @@
 // Marker lines per prompt: "prompt-blocks <json>" (block type, mime and the
 // data/text length only — never content) then "prompt-text <first 80 chars>".
 import { Readable, Writable } from 'node:stream';
-import { appendFileSync, existsSync } from 'node:fs';
 import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk/unstable';
+import { installTransportLifetime } from "../../../support/fixtureLifetime.ts";
+import { capsFromEnv, markerMark, waitForFile } from "../../../support/smokeAgentKit.ts";
 
-const mark = (line: string): void => {
-  if (process.env.UPLOAD_MARKER) {
-    try { appendFileSync(process.env.UPLOAD_MARKER, `${line}\n`); } catch { /* markers are best-effort evidence */ }
-  }
-};
-
-const capsFromEnv = (): Record<string, boolean> => {
-  const raw = process.env.UPLOAD_CAPS;
-  const names = raw === undefined ? ['image', 'audio', 'embedded'] : raw.split(',').map(s => s.trim()).filter(s => s.length > 0);
-  return {
-    image: names.includes('image'),
-    audio: names.includes('audio'),
-    embeddedContext: names.includes('embedded'),
-  };
-};
+const mark = markerMark("UPLOAD_MARKER");
 
 const releasePath = process.env.UPLOAD_RELEASE;
 const refuseOnce = process.env.UPLOAD_REFUSE_ONCE;
@@ -38,23 +25,11 @@ let refusedOnce = false;
 
 // A vanished parent closes the transport; without this a gated prompt would
 // outlive the server that owned it.
-const transportClosed = new AbortController();
-const onTransportClosed = (): void => { transportClosed.abort(); };
-process.stdin.once('end', onTransportClosed);
-process.stdin.once('close', onTransportClosed);
-process.stdin.once('error', onTransportClosed);
-process.once('disconnect', onTransportClosed);
-transportClosed.signal.addEventListener('abort', () => {
-  mark('transport-closed');
-  process.exit(0);
-}, { once: true });
+const transportClosed = installTransportLifetime(mark);
 
 const waitForRelease = async (): Promise<void> => {
   if (releasePath === undefined) return;
-  while (!existsSync(releasePath)) {
-    await new Promise<void>(resolve => setTimeout(resolve, 20));
-    if (transportClosed.signal.aborted) return;
-  }
+  await waitForFile(releasePath, transportClosed);
 };
 
 type PromptBlock = {
@@ -81,7 +56,7 @@ const app = agent({ name: 'upload-smoke' })
     mark('initialize');
     return {
       protocolVersion: 1,
-      agentCapabilities: { promptCapabilities: capsFromEnv() },
+      agentCapabilities: { promptCapabilities: capsFromEnv("UPLOAD_CAPS", ["image", "audio", "embedded"]) },
       agentInfo: { name: 'upload-smoke', version: '1' },
       authMethods: [],
     };

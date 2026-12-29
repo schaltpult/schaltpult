@@ -8,6 +8,8 @@ import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChildProcess } from "node:child_process";
 import type { ChatAggregateDepsInput, ChatHooks } from "../src/chat/chatTypes.js";
+import type { LifecycleState } from "../src/connection/lifecycle.js";
+import type { SessionBinding } from "../src/connection/sessionBinding.js";
 import type { InitializeResult, PeerCapabilities } from "../src/connection/initializeTypes.js";
 import type { AcpPeer, OpenSessionParams, PromptParams, PromptResult, SessionOptionsResult } from "../src/protocol/peer.js";
 import { messageText } from "../src/messages/catalog.js";
@@ -16,7 +18,6 @@ import { fakeSpawned } from "./support/fakeSpawned.js";
 import { until } from "./support/ticks.js";
 import { noopLog } from "../src/util/log.js";
 
-const wait = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms));
 
 type FixtureOptions = {
   version?: 1 | 2;
@@ -89,7 +90,7 @@ function makeChat(opts: FixtureOptions = {}) {
       emit() {},
       onStateChange() {},
       ...opts.deps,
-    } as never,
+    },
   });
   return { chat, spawned, opens, hooks, sessionOptionsCalls };
 }
@@ -179,11 +180,15 @@ describe("reconnect/restore rollback fixes", () => {
           f.spawned[1]!.emitCrash({ code: 1, signal: null, stderr: "y" });
         } else {
           f.spawned[1]!.emitCrash({ code: 1, signal: null, stderr: "y" });
-          await wait();
+          await until(() => f.chat.state().lifecycle.phase === "crashed", "second crash during replay");
           fail(new Error("ACP connection closed"));
         }
         await reconnecting;
-        await wait();
+        await until(() => {
+          const items = rows(f.chat);
+          return items.at(-1)?.[0] === "crash" && items.at(-1)?.[1] === "y"
+            && !items.some(([, text]) => text === "replayed answer");
+        }, "crash rollback settled");
 
         const items = rows(f.chat);
         assert.deepEqual(items.slice(0, 3), [
@@ -255,10 +260,14 @@ describe("reconnect/restore rollback fixes", () => {
       const reconnecting = f.chat.reconnect();
       await until(() => fail !== undefined, "the v2 replay request");
       f.spawned[1]!.emitCrash({ code: 1, signal: null, stderr: "y" });
-      await wait();
+      await until(() => f.chat.state().lifecycle.phase === "crashed", "second crash during v2 replay");
       fail(new Error("ACP connection closed"));
       await reconnecting;
-      await wait();
+      await until(() => {
+        const current = rows(f.chat);
+        return current.at(-1)?.[0] === "crash" && current.at(-1)?.[1] === "y"
+          && !current.some(([, text]) => text === "replayed v2 answer");
+      }, "v2 crash rollback settled");
 
       const items = rows(f.chat);
       assert.ok(items.some(([type, text]) => type === "user" && text === "v2 precious"));
@@ -328,7 +337,14 @@ describe("reconnect/restore rollback fixes", () => {
 
       failFirst(new Error("ACP connection closed"));
       await first;
-      await wait();
+      await until(() => {
+        const texts = rows(f.chat).map(([, text]) => text);
+        return f.chat.state().binding.state === "established"
+          && f.chat.sessionTitle() === "Attempt two"
+          && texts.includes("attempt two answer")
+          && !texts.includes("attempt one answer")
+          && !texts.includes("kept answer");
+      }, "superseded reconnect stays untouched");
       assert.equal(f.chat.state().binding.state, "established");
       assert.equal(f.chat.sessionTitle(), "Attempt two");
       const texts = rows(f.chat).map(([, text]) => text);
@@ -393,10 +409,17 @@ describe("reconnect/restore rollback fixes", () => {
       const reconnecting = f.chat.reconnect();
       await until(() => fail !== undefined, "the child replay request");
       f.spawned[1]!.emitCrash({ code: 1, signal: null, stderr: "y" });
-      await wait();
+      await until(() => f.chat.state().lifecycle.phase === "crashed", "second crash during child replay");
       fail(new Error("ACP connection closed"));
       await reconnecting;
-      await wait();
+      await until(() => {
+        const child = f.chat.childNodes()[0];
+        const childTexts = child?.snapshot().items.map((item) => "text" in item ? item.text : "") ?? [];
+        const current = rows(f.chat);
+        return childTexts.includes("child kept")
+          && !childTexts.includes("replayed child")
+          && current.at(-1)?.[0] === "crash" && current.at(-1)?.[1] === "y";
+      }, "child crash rollback settled");
 
       const child = f.chat.childNodes()[0]!;
       assert.ok(child.snapshot().items.some((item) => "text" in item && item.text === "child kept"));
@@ -435,7 +458,10 @@ describe("reconnect/restore rollback fixes", () => {
       await until(() => f.chat.state().lifecycle.phase === "crashed", "the crash");
       fail(new Error("ACP connection closed"));
       await loading;
-      await wait();
+      await until(() => {
+        const current = rows(f.chat);
+        return current.length === 1 && current[0]![0] === "crash" && current[0]![1] === "x";
+      }, "partial replay discarded");
       assert.deepEqual(rows(f.chat), [["crash", "x"]]);
       assert.equal(f.chat.sessionTitle(), undefined);
       assert.equal(f.chat.latestUsage(), undefined);
@@ -670,14 +696,16 @@ describe("reconnect/restore rollback fixes", () => {
 
   it("H1: the hosts re-present a rolled-back transcript once per interrupted restore", () => {
     const watch = createRestoreRollbackWatch();
-    const at = (phase: string, state: string) => watch.rolledBack("c", { lifecycle: { phase }, binding: { state } } as never);
-    assert.equal(at("ready", "restoration-required"), false);
-    assert.equal(at("crashed", "failed-open"), true);
-    assert.equal(at("crashed", "failed-open"), false, "a later change in the same state keeps the view");
-    assert.equal(at("connecting", "failed-open"), false);
-    assert.equal(at("crashed", "failed-open"), false, "a failed launch replayed nothing");
-    assert.equal(at("ready", "restoration-required"), false);
-    assert.equal(at("crashed", "failed-open"), true, "the next interrupted restore");
+    const restored: SessionBinding = { state: "restoration-required", sessionId: "s", intent: { kind: "first-send" }, transcript: "retain" };
+    const failedOpen: SessionBinding = { state: "failed-open", intent: { kind: "first-send" }, reason: "error" };
+    const at = (phase: LifecycleState["phase"], binding: SessionBinding) => watch.rolledBack("c", { lifecycle: { phase }, binding });
+    assert.equal(at("ready", restored), false);
+    assert.equal(at("crashed", failedOpen), true);
+    assert.equal(at("crashed", failedOpen), false, "a later change in the same state keeps the view");
+    assert.equal(at("connecting", failedOpen), false);
+    assert.equal(at("crashed", failedOpen), false, "a failed launch replayed nothing");
+    assert.equal(at("ready", restored), false);
+    assert.equal(at("crashed", failedOpen), true, "the next interrupted restore");
   });
 
   it("H5: answering a request that outlived its turn never resolves the later turn's pending count", async () => {
@@ -706,7 +734,7 @@ describe("reconnect/restore rollback fixes", () => {
           },
           responder: { respond() {}, respondWithError() {} },
           cancelledResult: {},
-        } as never);
+        });
       };
       ask("early");
       await until(() => f.chat.state().turn.phase === "waiting", "turn one waiting");

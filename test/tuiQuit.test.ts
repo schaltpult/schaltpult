@@ -8,10 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openKeptTexts } from "../src/tui/keptText.js";
 import { startOwnServer, type OwnServer } from "../src/tui/ownServer.js";
-import { startTui, type RunningTui } from "./support/tuiHarness.js";
+import { ECHO_AGENT_DEF, filterMenu, startChatFromMenu, startTui, type RunningTui, CONNECTED } from "./support/tuiHarness.js";
 import { KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
+import { waitForAsync } from "./support/waitFor.js";
+import { delay } from "./support/ticks.js";
 
-const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 describe("terminal client: quitting with an own server", function () {
   this.timeout(60_000);
@@ -27,14 +28,7 @@ describe("terminal client: quitting with an own server", function () {
     project = join(root, "project");
     kept = join(root, "kept.json");
     await mkdir(project);
-    await writeFile(join(root, "agents.json"), JSON.stringify({
-      echo: {
-        command: process.execPath,
-        args: [join(process.cwd(), "dist-test/test/support/echoAgent.js")],
-        displayName: "Echo",
-        protocol: "v2",
-      },
-    }));
+    await writeFile(join(root, "agents.json"), JSON.stringify({ echo: ECHO_AGENT_DEF }));
     fd = openSync(join(root, "log"), "a");
     real = undefined;
   });
@@ -64,14 +58,8 @@ describe("terminal client: quitting with an own server", function () {
   };
 
   async function chat(t: VirtualTerminal): Promise<void> {
-    await t.waitForText("Connected");
-    await t.click("F4 new");
-    await t.waitForText(/Start a new chat with[\s\S]*Echo/);
-    await t.click("Echo");
-    await t.waitForText("Allow and start");
-    await pause(450);
-    await t.click("Allow and start");
-    await t.waitForText(/Ready \|/);
+    await t.waitForText(CONNECTED);
+    await startChatFromMenu(t, "Echo", { consent: "click" });
   }
 
   for (const how of ["keep the server", "usual"] as const) {
@@ -80,15 +68,10 @@ describe("terminal client: quitting with an own server", function () {
       await chat(t);
       t.type("HALF WRITTEN THOUGHT");
       await t.waitForText("HALF WRITTEN THOUGHT");
-      await pause(1000);
       if (how === "usual") await tui!.quit();
       else {
-        await t.click("F5 menu");
-        await t.waitForText("Letters: filter");
-        t.type(how);
-        await t.waitForText(`Filter: ${how}`);
-        t.press(KEYS.enter);
-        for (let i = 0; i < 200 && tui!.ended() === undefined; i++) await pause(50);
+        await filterMenu(t, how);
+        await waitForAsync(() => tui!.ended() !== undefined, "the client to end", { timeoutMs: 10_000, intervalMs: 50 });
         assert.equal(tui!.ended(), null);
       }
       const texts = (await openKeptTexts(kept, () => {})).list(project).map(entry => entry.text);
@@ -111,9 +94,10 @@ describe("terminal client: quitting with an own server", function () {
     await t.click("Send later");
     await t.waitForText("For example");
     t.type("20m");
-    await pause(300);
+    // The question ignores an answer this long after it appears.
+    await delay(300);
     t.press(KEYS.enter);
-    await pause(300);
+    await delay(300);
     t.press(KEYS.enter);
     await t.waitForText(/1 scheduled/);
     t.press(KEYS.ctrlC);

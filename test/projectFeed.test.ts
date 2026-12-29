@@ -10,8 +10,7 @@ import type { ClientSocket } from "../src/client/ports.js";
 import { createProjectFeedSource } from "../src/server/projectFeed.js";
 import { createFakeProject, createFakeProjects } from "./support/fakeRootChannel.js";
 import { createRecordingLog } from "./support/recordingLog.js";
-
-const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
+import { createManualClock, manualWakeAfter } from "./support/manualClock.js";
 
 function child(childId: string, workStateTag: string, over: Partial<SubagentTreeRow> = {}): SubagentTreeRow {
   return {
@@ -55,12 +54,15 @@ describe("project feed source", () => {
     const two = createFakeProject("two", [{ chatId: "chat-1", sessionTitle: "Second" }]);
     const empty = createFakeProject("empty", []);
     const log = createRecordingLog();
+    const clock = createManualClock();
     const source = createProjectFeedSource({
       projects: createFakeProjects(two, empty, one),
       displayNameFor: () => "Demo",
       log: log.log,
+      now: () => clock.now,
+      schedule: manualWakeAfter(clock),
     });
-    return { one, two, log, source };
+    return { one, two, log, source, clock };
   }
 
   it("keeps equal chat ids of two projects apart and tells nothing private", () => {
@@ -77,36 +79,37 @@ describe("project feed source", () => {
     t.source.dispose();
   });
 
-  it("sends a burst as few frames, the last state always, and an equal state never", async () => {
+  it("sends a burst as few frames, the last state always, and an equal state never", () => {
     const t = setup();
     const seen: string[] = [];
     t.source.subscribe(groups => { seen.push(groups[0]!.cards[0]!.title); });
     for (let i = 1; i <= 20; i++) {
       t.one.runtime.titles().setTitle("chat-1", `Title ${i}`);
-      await wait(5);
+      t.clock.advance(5);
     }
-    await wait(400);
+    t.clock.advance(400);
     assert.equal(seen.at(-1), "Title 20");
-    assert.ok(seen.length <= 4, `${seen.length} frames for 20 changes`);
+    assert.equal(seen.length, 3, "initial state, the first change, then one coalesced window");
     const before = seen.length;
     t.one.emitStateChange("chat-1");
-    await wait(400);
+    t.clock.advance(400);
     assert.equal(seen.length, before);
     t.source.dispose();
   });
 
-  it("does nothing after the last subscriber left", async () => {
+  it("does nothing after the last subscriber left", () => {
     const t = setup();
     let frames = 0;
     const leave = [t.source.subscribe(() => { frames += 1; }), t.source.subscribe(() => { frames += 1; })];
     assert.equal(frames, 2);
     t.one.runtime.titles().setTitle("chat-1", "changed");
     for (const off of leave) off();
-    await wait(50);
+    assert.equal(t.clock.pending(), 0, "the last unsubscribe cancels the pending timer");
+    t.clock.advance(50);
     assert.equal(frames, 2);
   });
 
-  it("leaves out a project whose facts fail, says so once, and goes on for the others", async () => {
+  it("leaves out a project whose facts fail, says so once, and goes on for the others", () => {
     const t = setup();
     const broken = t.two.runtime as { titles: unknown };
     const titles = broken.titles;
@@ -114,12 +117,12 @@ describe("project feed source", () => {
     t.source.subscribe(groups => { seen.push(groups.map(group => group.projectId)); });
     broken.titles = () => { throw new Error("boom"); };
     t.one.runtime.titles().setTitle("chat-1", "a");
-    await wait(300);
+    t.clock.advance(300);
     t.one.runtime.titles().setTitle("chat-1", "b");
-    await wait(300);
+    t.clock.advance(300);
     broken.titles = titles;
     t.one.runtime.titles().setTitle("chat-1", "c");
-    await wait(300);
+    t.clock.advance(300);
     assert.deepEqual(seen, [["one", "two"], ["one"], ["one"], ["one", "two"]]);
     assert.equal(t.log.lines().filter(line => line.includes("boom")).length, 1);
     t.source.dispose();

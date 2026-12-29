@@ -3,12 +3,12 @@
 // hint); standard DOM parentage only. Chat-scoped typed intents keep a
 // disposed controller inert.
 
-import { isSlashPrefix, rankMatches, type SlashCommandLite } from "../presentation/slashCommands.js";
+import { isSlashPrefix, rankMatches, SLASH_COPY, type SlashCommandLite } from "../presentation/slashCommands.js";
+import { createListboxPopup, stepListboxKey } from "./composerListbox.js";
 import { h } from "./dom.js";
 import { isImeComposing } from "./ime.js";
-import { createPopupState, stepIndex, type PopupState } from "./keyNav.js";
 
-export interface SlashIntents {
+interface SlashIntents {
   draft(text: string): void;
   send(text: string): void;
   /** The popup opened — sync the host schaltpult.popupOpen key. */
@@ -41,7 +41,6 @@ export interface SlashController {
 let nextSlashId = 0;
 
 export function createSlashController(opts: {
-  chatId: string;
   getInput(): HTMLTextAreaElement | undefined;
   /** Host-pushed command DTOs; null = not yet known (never claim "no commands"). */
   getCommands(): SlashCommandLite[] | null;
@@ -53,33 +52,47 @@ export function createSlashController(opts: {
   canDirectSend?(): boolean;
   refreshPlaceholder(): void;
 }): SlashController {
-  const { chatId, getInput, getCommands, getAnchor, intents, refreshPlaceholder } = opts;
+  const { getInput, getCommands, getAnchor, intents, refreshPlaceholder } = opts;
   let disposed = false;
-  let open = false;
   let active = 0;
   let rows: SlashCommandLite[] = [];
   let hint: string | null = null;
   /** A command was typed before the host sent any; its list opens when they come. */
   let awaitingCommands = false;
   const instanceId = ++nextSlashId;
-  let popup: HTMLElement | undefined;
   let emptyHint: HTMLElement | undefined;
-  let popupInput: HTMLElement | undefined;
-  let popupState: PopupState | undefined;
-
-  function stateFor(el: HTMLElement): PopupState {
-    if (popupState === undefined || popupInput !== el) {
-      popupInput = el;
-      popupState = createPopupState({ input: el, closed: "remove" });
-    }
-    return popupState;
-  }
 
   const anchor = (): { parent: HTMLElement; ref: HTMLElement | null } | null => {
     const a = getAnchor();
     if (!a || !a.parent) return null;
     return a;
   };
+
+  const listbox = createListboxPopup<SlashCommandLite>({
+    role: "slash-popup",
+    ariaLabel: SLASH_COPY.ariaLabel,
+    idPrefix: `slash-opt-${instanceId}`,
+    input: getInput,
+    anchor,
+    afterInputWhenUnanchored: true,
+    ariaSelected: false,
+    row: (cmd) => {
+      const name = h("span", "slash-name");
+      name.textContent = `/${cmd.name}`; // agent data, textContent only
+      const desc = h("span", "slash-desc");
+      desc.textContent = cmd.description;
+      desc.title = cmd.description; // full text survives truncation
+      return [name, desc];
+    },
+    empty: () => {
+      const empty = h("div", "slash-empty");
+      empty.textContent = SLASH_COPY.noMatches;
+      return empty;
+    },
+    choose: (_cmd, index) => { complete(index); },
+    onOpened: () => intents.popupOpened(),
+    onClosed: () => intents.popupClosed(),
+  });
 
   function renderEmptyHint(active2: boolean): void {
     emptyHint?.remove();
@@ -91,69 +104,22 @@ export function createSlashController(opts: {
     hintEl.dataset.role = "slash-empty-hint";
     emptyHint = hintEl;
     hintEl.setAttribute("aria-live", "polite");
-    hintEl.textContent = "This agent has no slash commands — '/' is sent as a regular message";
+    hintEl.textContent = SLASH_COPY.noCommands;
     const a = anchor();
     if (a) a.parent.insertBefore(hintEl, a.ref);
     else el.after(hintEl);
   }
 
-  function renderPopup(): void {
-    popup?.remove();
-    const inputEl = getInput();
-    if (!inputEl) return;
-    const list = h("div");
-    list.dataset.role = "slash-popup";
-    popup = list;
-    list.setAttribute("role", "listbox");
-    list.setAttribute("aria-label", "Slash commands");
-    if (rows.length === 0) {
-      const empty = h("div", "slash-empty");
-      empty.textContent = "No matching commands";
-      list.appendChild(empty);
-    }
-    for (const [i, cmd] of rows.entries()) {
-      const row = h("div", i === active ? "slash-opt active" : "slash-opt");
-      row.id = `slash-opt-${instanceId}-${i}`;
-      row.setAttribute("role", "option");
-      const name = h("span", "slash-name");
-      name.textContent = `/${cmd.name}`; // agent data, textContent only
-      const desc = h("span", "slash-desc");
-      desc.textContent = cmd.description;
-      desc.title = cmd.description; // full text survives truncation
-      row.append(name, desc);
-      row.addEventListener("mousedown", (event: Event) => event.preventDefault()); // the message keeps the focus
-      row.addEventListener("click", () => { if (!disposed) complete(i); });
-      list.appendChild(row);
-    }
-    const a = anchor();
-    if (a) a.parent.insertBefore(list, a.ref);
-    else inputEl.after(list);
-  }
-
   function openOrRefresh(): void {
-    const el = getInput();
-    if (!el) return;
-    if (!open) {
-      open = true;
-      intents.popupOpened();
-    }
-    const state = stateFor(el);
-    state.setOpen(true);
-    state.setActive(rows.length > 0 ? `slash-opt-${instanceId}-${active}` : undefined);
-    renderPopup();
-    if (rows.length > 0) popup?.children[active]?.scrollIntoView?.({ block: "nearest" });
+    if (!getInput()) return;
+    listbox.show(rows, active);
   }
 
   function close(): void {
     awaitingCommands = false;
-    if (!open) return;
-    open = false;
+    if (!listbox.open) return;
     rows = [];
-    const el = getInput();
-    if (el) stateFor(el).setOpen(false);
-    popup?.remove();
-    popup = undefined;
-    intents.popupClosed();
+    listbox.hide();
   }
 
   /** Filter: input starts with "/" and carries no whitespace yet; case-insensitive substring on name. */
@@ -188,7 +154,7 @@ export function createSlashController(opts: {
   function refreshFromPush(): void {
     const value = getInput()?.value;
     if (value === undefined) return;
-    if (open || awaitingCommands || !isSlashPrefix(value) || (getCommands()?.length ?? 0) === 0) refresh(open ? rows[active]?.name : undefined);
+    if (listbox.open || awaitingCommands || !isSlashPrefix(value) || (getCommands()?.length ?? 0) === 0) refresh(listbox.open ? rows[active]?.name : undefined);
   }
 
   function setEmptyHint(active2: boolean): void {
@@ -222,13 +188,13 @@ export function createSlashController(opts: {
   }
 
   function handleKeydown(e: KeyboardEvent): boolean {
-    if (disposed || !open) return false;
+    if (disposed || !listbox.open) return false;
     if (isImeComposing(e)) return false;
     // The popup owns navigation keys while open; Escape is consumed so
     // schaltpult.cancelCurrentTurn never fires.
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
-      const next = stepIndex(e.key, active, rows.length, { wrap: true });
+      const next = stepListboxKey(e.key, active, rows.length);
       if (next !== undefined) {
         active = next;
         openOrRefresh();
@@ -257,7 +223,7 @@ export function createSlashController(opts: {
   }
 
   return {
-    get open() { return open; },
+    get open() { return listbox.open; },
     placeholderHint: () => hint,
     handleKeydown,
     refreshFromInput,
@@ -270,9 +236,7 @@ export function createSlashController(opts: {
       if (disposed) return;
       disposed = true;
       close();
-      popup?.remove();
       emptyHint?.remove();
-      void chatId; // captured chat key — intents below stay chat-scoped until disposal
     },
   };
 }

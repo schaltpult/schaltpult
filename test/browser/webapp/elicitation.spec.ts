@@ -7,12 +7,11 @@
 // the server even when setup throws.
 import { expect, chromium, type Page } from "@playwright/test";
 import { sentFrames } from "./support/frames";
-import { openChat as openChatShared } from "./support/openChat";
-import { mkdtemp, writeFile, readFile, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { openChat } from "./support/openChat";
+import { agentServer } from "./support/agentServer";
 import { join } from "node:path";
-import { startServerWith, test } from "./support/serverHarness";
-import { createMarkerReader } from "../../support/serverWaits.js";
+import { test } from "./support/serverHarness";
+import { typePrompt } from "./support/composer";
 
 const SMOKE_AGENT = join(process.cwd(), "test/browser/webapp/support/elicitationSmokeAgent.ts");
 const TARGET_URL = "https://example.com/elicitation-target";
@@ -25,44 +24,26 @@ test.use({ launchOptions: { ignoreDefaultArgs: ["--disable-popup-blocking"] } })
 
 type WireFrame = { command?: string; [key: string]: unknown };
 
-async function elicitationServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-elicit-"));
-  const configPath = join(configDir, "agents.json");
-  const markerPath = join(configDir, "smoke-marker.log");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SMOKE_AGENT],
-      displayName: "Elicitation Agent",
-      env: { SMOKE_MARKER: markerPath, SMOKE_URL: TARGET_URL },
-    },
-  }));
+const elicitationServer = () => agentServer({
+  configPrefix: "acp-elicit-",
+  projectPrefix: "acp-project-",
   // 43-05 seam: the evidence server advertises form+url at construction while
-  // the shipped literal stays off. Task 3 flips the literal after this is green.
-  const server = await startServerWith({
-    env: { SCHALTPULT_CONFIG: configPath },
-    scriptArgs: ["--port", "0", "--elicit", "form,url"],
-  });
-  const markerLines = createMarkerReader(markerPath);
-  return { server, project, markerLines, dispose: () => server.dispose() };
-}
+  // the shipped literal stays off.
+  scriptArgs: ["--port", "0", "--elicit", "form,url"],
+  marker: { fileName: "smoke-marker.log", envName: "SMOKE_MARKER" },
+  agents: [{
+    key: "smoke",
+    displayName: "Elicitation Agent",
+    args: [SMOKE_AGENT],
+    env: { SMOKE_URL: TARGET_URL },
+  }],
+});
 
 type Ctx = Awaited<ReturnType<typeof elicitationServer>>;
 
-async function openChat(page: Page, ctx: Ctx): Promise<void> {
-  await openChatShared(page, ctx.server.url, ctx.project);
-}
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
-
-async function prompt(page: Page, text: string) {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
-
-const urlCard = (page: Page) => page.locator("#app .elicitation-card").filter({ hasText: "Agent wants to open a website" }).first();
-const formCard = (page: Page) => page.locator("#app .elicitation-card").filter({ hasText: "Agent asks" }).first();
+const urlCard = (page: Page) => page.locator("#app [data-role='elicitation-card']").filter({ hasText: "Agent wants to open a website" }).first();
+const formCard = (page: Page) => page.locator("#app [data-role='elicitation-card']").filter({ hasText: "Agent asks" }).first();
 const openButton = (page: Page) => urlCard(page).getByRole("button", { name: "Open in browser" });
 
 async function answerMarker(ctx: Ctx, action: string): Promise<Record<string, unknown> | undefined> {
@@ -76,11 +57,9 @@ async function answerMarker(ctx: Ctx, action: string): Promise<Record<string, un
 test("a trusted click opens the real URL in a new tab, sends exactly one opened result, then accepts", async ({ page, context }) => {
   const ctx = await elicitationServer();
   const frames = sentFrames<WireFrame>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
-    await prompt(page, "please elicit url");
+    await openChat(page, ctx.server.url, ctx.project);
+    await typePrompt(page, "please elicit url");
     await expect(urlCard(page)).toBeVisible();
     await expect(urlCard(page).locator(".url-host")).toHaveText("example.com");
     await expect(page.locator("#app .url-warning")).toHaveCount(0);
@@ -99,16 +78,15 @@ test("a trusted click opens the real URL in a new tab, sends exactly one opened 
     expect(frames.filter(f => f.command === "chat/elicitation-answer")).toHaveLength(0);
 
     // Acceptance is not completion: Opened + Waiting until elicitation/complete.
-    const settled = page.locator("#app .elicitation-card.frozen").filter({ hasText: "Agent wants to open a website" }).first();
+    const settled = page.locator("#app [data-role='elicitation-card'][data-frozen='true']").filter({ hasText: "Agent wants to open a website" }).first();
     await expect(settled).toBeVisible();
     await expect(settled).toContainText("Opened");
     await expect(settled).toContainText("Waiting for the website to finish");
 
-    await prompt(page, "please elicit complete");
+    await typePrompt(page, "please elicit complete");
     await expect(settled).toContainText("Interaction finished");
     await expect.poll(async () => (await ctx.markerLines()).filter(l => l === "elicitation-complete")).toHaveLength(1);
     await expect.poll(async () => (await answerMarker(ctx, "accept")) !== undefined).toBe(true);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -129,10 +107,8 @@ test("a genuinely blocked open shows the inline failure, re-enables Open, and se
     });
     const page = await browser.newPage();
     const frames = sentFrames<WireFrame>(page);
-    const errors: string[] = [];
-    page.on("pageerror", error => errors.push(error.message));
-    await openChat(page, ctx);
-    await prompt(page, "please elicit url");
+    await openChat(page, ctx.server.url, ctx.project);
+    await typePrompt(page, "please elicit url");
     await expect(urlCard(page)).toBeVisible();
     // A reload drops transient activation: the synthetic click below has none,
     // and the browser-level new-contents block makes window.open return null.
@@ -140,7 +116,7 @@ test("a genuinely blocked open shows the inline failure, re-enables Open, and se
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     await expect(urlCard(page)).toBeVisible();
     await page.evaluate(() => {
-      const button = [...document.querySelectorAll<HTMLButtonElement>("#app .elicitation-card button")]
+      const button = [...document.querySelectorAll<HTMLButtonElement>("#app [data-role='elicitation-card'] button")]
         .find(b => b.textContent === "Open in browser");
       button?.click();
     });
@@ -161,9 +137,8 @@ test("a genuinely blocked open shows the inline failure, re-enables Open, and se
     expect(frames.filter(f => f.command === "chat/url-open-result")[1].outcome).toBe("blocked");
     expect(frames.filter(f => f.command === "chat/elicitation-answer")).toHaveLength(0);
     await expect.poll(async () => (await answerMarker(ctx, "accept")) === undefined).toBe(true);
-    expect(errors).toEqual([]);
   } finally {
-    await browser.close();
+    if (browser !== undefined) await browser.close();
     await ctx.dispose();
   }
 });
@@ -171,11 +146,9 @@ test("a genuinely blocked open shows the inline failure, re-enables Open, and se
 test("form defaults prefill, required validation blocks Send, review keeps values, Confirm sends once", async ({ page }) => {
   const ctx = await elicitationServer();
   const frames = sentFrames<WireFrame>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
-    await prompt(page, "please elicit form");
+    await openChat(page, ctx.server.url, ctx.project);
+    await typePrompt(page, "please elicit form");
     await expect(formCard(page)).toBeVisible();
 
     const note = formCard(page).locator("input[data-field-name='note']");
@@ -210,25 +183,22 @@ test("form defaults prefill, required validation blocks Send, review keeps value
     await expect.poll(async () => (await answerMarker(ctx, "accept")) !== undefined).toBe(true);
     const answer = await answerMarker(ctx, "accept");
     expect(answer?.content).toEqual({ note: "release notes", count: 7, urgent: true, priority: "high" });
-    await expect(page.locator("#app .elicitation-card.frozen").filter({ hasText: "Agent asks" })).toContainText("Answered");
-    expect(errors).toEqual([]);
+    await expect(page.locator("#app [data-role='elicitation-card'][data-frozen='true']").filter({ hasText: "Agent asks" })).toContainText("Answered");
   } finally { await ctx.dispose(); }
 });
 
 test("explicit Decline and Cancel each settle once and never send an accept", async ({ page }) => {
   const ctx = await elicitationServer();
   const frames = sentFrames<WireFrame>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
-    await prompt(page, "please elicit form");
+    await openChat(page, ctx.server.url, ctx.project);
+    await typePrompt(page, "please elicit form");
     await formCard(page).getByRole("button", { name: "Decline", exact: true }).click();
     await expect.poll(() => frames.filter(f => f.command === "chat/elicitation-answer").length).toBe(1);
     await expect.poll(async () => (await answerMarker(ctx, "decline")) !== undefined).toBe(true);
-    await expect(page.locator("#app .elicitation-card.frozen").filter({ hasText: "Agent asks" })).toContainText("Declined");
+    await expect(page.locator("#app [data-role='elicitation-card'][data-frozen='true']").filter({ hasText: "Agent asks" })).toContainText("Declined");
 
-    await prompt(page, "please elicit url");
+    await typePrompt(page, "please elicit url");
     await urlCard(page).getByRole("button", { name: "Cancel", exact: true }).click();
     await expect.poll(() => frames.filter(f => f.command === "chat/elicitation-answer").length).toBe(2);
     await expect.poll(async () => {
@@ -236,18 +206,15 @@ test("explicit Decline and Cancel each settle once and never send an accept", as
       return lines.some(l => l.startsWith("elicitation-answer:") && JSON.parse(l.slice("elicitation-answer:".length)).action === "cancel");
     }).toBe(true);
     expect(frames.filter(f => f.command === "chat/url-open-result")).toHaveLength(0);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("an unsupported required field disables accept, names the gap, and only Decline/Cancel settle", async ({ page }) => {
   const ctx = await elicitationServer();
   const frames = sentFrames<WireFrame>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
-    await prompt(page, "please elicit gap");
+    await openChat(page, ctx.server.url, ctx.project);
+    await typePrompt(page, "please elicit gap");
     await expect(formCard(page)).toBeVisible();
     const notice = formCard(page).locator(".form-unsupported");
     await expect(notice).toHaveAttribute("role", "note");
@@ -257,18 +224,15 @@ test("an unsupported required field disables accept, names the gap, and only Dec
     await formCard(page).getByRole("button", { name: "Decline", exact: true }).click();
     await expect.poll(() => frames.filter(f => f.command === "chat/elicitation-answer").length).toBe(1);
     expect(frames.filter(f => f.command === "chat/elicitation-answer")[0].action).toBe("decline");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("an unconstructable form offers Decline/Cancel only and never auto-cancels", async ({ page }) => {
   const ctx = await elicitationServer();
   const frames = sentFrames<WireFrame>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
-    await prompt(page, "please elicit unconstructable");
+    await openChat(page, ctx.server.url, ctx.project);
+    await typePrompt(page, "please elicit unconstructable");
     await expect(formCard(page)).toBeVisible();
     await expect(formCard(page).locator(".form-unconstructable")).toBeVisible();
     await expect(formCard(page).getByRole("button", { name: "Send", exact: true })).toHaveCount(0);
@@ -279,18 +243,15 @@ test("an unconstructable form offers Decline/Cancel only and never auto-cancels"
     await formCard(page).getByRole("button", { name: "Cancel", exact: true }).click();
     await expect.poll(() => frames.filter(f => f.command === "chat/elicitation-answer").length).toBe(1);
     expect(frames.filter(f => f.command === "chat/elicitation-answer")[0].action).toBe("cancel");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("a pending form survives a refresh with its values restored and is still answerable", async ({ page }) => {
   const ctx = await elicitationServer();
   const frames = sentFrames<WireFrame>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
-    await prompt(page, "please elicit form");
+    await openChat(page, ctx.server.url, ctx.project);
+    await typePrompt(page, "please elicit form");
     await formCard(page).locator("input[data-field-name='note']").fill("tab-local edit");
     await page.reload();
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -304,6 +265,5 @@ test("a pending form survives a refresh with its values restored and is still an
     await formCard(page).getByRole("button", { name: "Confirm", exact: true }).click();
     await expect.poll(() => frames.filter(f => f.command === "chat/elicitation-answer").length).toBe(1);
     await expect.poll(async () => (await answerMarker(ctx, "accept")) !== undefined).toBe(true);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

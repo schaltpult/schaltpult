@@ -29,7 +29,7 @@ export const SIDEBAR_COPY = {
   gone: "This is not shown in the conversation. Its display may be set to hidden.",
 } as const;
 
-export type SidebarContext = {
+type SidebarContext = {
   /** `42k/200k`, or a bare token count; empty when only the cost is known. */
   readonly tokens: string;
   /** From 0 to 1; absent when the agent did not say how large the window is. */
@@ -39,7 +39,7 @@ export type SidebarContext = {
 };
 
 /** One usage limit of the agent's account. */
-export type SidebarQuota = {
+type SidebarQuota = {
   readonly label: string;
   /** `42%`, or empty when only an amount is known. */
   readonly percent: string;
@@ -51,7 +51,7 @@ export type SidebarQuota = {
   readonly warn: boolean;
 };
 
-export type SidebarPlan = {
+type SidebarPlan = {
   /** The row of the conversation that shows it. */
   readonly rowId: string;
   /** `2 of 4`; empty for a plan without entries. */
@@ -66,7 +66,7 @@ export type SidebarTarget =
   | { readonly kind: "child"; readonly childId: string }
   | { readonly kind: "row"; readonly rowId: string; readonly terminalId?: string };
 
-export type SidebarWork = {
+type SidebarWork = {
   readonly key: string;
   readonly label: string;
   /** What it is and how it is doing. */
@@ -79,7 +79,7 @@ export type SidebarWork = {
   readonly stopRowId?: string;
 };
 
-export type SidebarQueueRow = {
+type SidebarQueueRow = {
   readonly id: string;
   readonly text: string;
   /** Only the beginning of it. */
@@ -93,7 +93,7 @@ export type SidebarQueueRow = {
 
 /** Messages that wait to be sent, with their buttons. While the sidebar stands
  * beside the chat they are not listed above the message box too. */
-export type SidebarQueue = {
+type SidebarQueue = {
   /** `2 queued, paused, 1 scheduled`; empty when they only go out next. */
   readonly total: string;
   readonly actions: readonly QueueAction[];

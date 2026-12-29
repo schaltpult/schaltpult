@@ -3,7 +3,7 @@
 import { execFile } from "node:child_process";
 import { errorMessage } from "../util/errorMessage.js";
 
-export type ClipboardProgram = { readonly command: string; readonly args: readonly string[] };
+type ClipboardProgram = { readonly command: string; readonly args: readonly string[] };
 
 export function desktopClipboardProgram(env: NodeJS.ProcessEnv): ClipboardProgram {
   return env.WAYLAND_DISPLAY

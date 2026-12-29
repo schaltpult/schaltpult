@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Element, loadWebviewModule, minimalContext } from "./support/fakeDom.js";
+import { attentionFeatureCtx, webappSession } from "./support/webappFeatureFixtures.js";
 
 type PendingAuthority = {
   generation: number;
@@ -24,17 +25,22 @@ function setup(): { feature: AttentionFeature; pendingAuthority: Map<string, Pen
   headerActions.append(headerMore);
   env.root.append(headerActions);
   const pendingAuthority = new Map<string, PendingAuthority>();
+  type AttentionCtx = ReturnType<typeof attentionFeatureCtx>;
   const module = loadWebviewModule(
     env.context,
     join(__dirname, "..", "src", "webapp", "features", "attentionFeature.js"),
-  ) as { createAttentionFeature(ctx: Record<string, unknown>): AttentionFeature };
-  const feature = module.createAttentionFeature({
-    shell: { regions: { headerActions, headerMore, chatMount: new Element("div") } },
+  ) as { createAttentionFeature(ctx: AttentionCtx): AttentionFeature };
+  const feature = module.createAttentionFeature(attentionFeatureCtx({
+    shell: {
+      regions: {
+        headerActions: headerActions as unknown as HTMLElement,
+        headerMore: headerMore as unknown as HTMLButtonElement,
+        chatMount: new Element("div") as unknown as HTMLElement,
+      },
+    },
     pendingAuthority,
-    session: { selection: { kind: "none" }, awaitingNextInput: false, currentChatId: "chat-1" },
-    postToHost: () => {},
-    navigation: { release: () => {} },
-  });
+    session: webappSession({ currentChatId: "chat-1" }),
+  }));
   feature.mount();
   const attention = headerActions.children.find(child => child.id === "attention")!;
   const badge = (): Element => attention.children.find(child => child.className === "acp-chip")!;

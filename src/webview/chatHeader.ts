@@ -10,8 +10,9 @@ import { cssEscape } from "./cssEscape.js";
 import { h } from "./dom.js";
 import { El } from "./chatElements.js";
 import { backgroundIndicator, createBackgroundList } from "./backgroundList.js";
+import { CHILD_RECOVERY_BANNER_LABEL } from "../presentation/recoveryCopy.js";
 
-export type ChatHeaderPort = {
+type ChatHeaderPort = {
   readonly viewState: ChatViewState;
   byId(id: string): HTMLElement | null;
   /** Late-bound: the options controller that owns the status bar is created after this module. */
@@ -20,15 +21,20 @@ export type ChatHeaderPort = {
   scrollToRow(rowId: string): void;
 };
 
+export type ChatHeaderFields = Pick<ChatHeaderView, "title" | "agent" | "directoryLabel" | "directory" | "stateWord">;
+
 export type ChatHeaderHandle = {
   patchHeader(header: ChatHeaderView): void;
-  applyBackground(text: string | undefined, items: readonly BackgroundItemView[] | undefined): void;
+  /** Write the banner fields present in `view`; the initial build and partial frames use this. */
+  patchHeaderFields(view: Partial<ChatHeaderFields>): void;
+  setBannerTitle(title: string): void;
+  setBannerState(word: string): void;
+  setBannerBackground(text: string | undefined, items: readonly BackgroundItemView[] | undefined): void;
   toggleBackgroundList(opener: HTMLElement): void;
   backgroundText(): string;
   revealRow(rowId: string, terminalId?: string): boolean;
   disposeChildRecovery(): void;
   applyChildRecovery(m: ChildRecoveryView): void;
-  stateSpanClass(word: string): string;
 };
 
 export function createChatHeader(port: ChatHeaderPort): ChatHeaderHandle {
@@ -68,7 +74,7 @@ const backgroundList = createBackgroundList({
 });
 
 /** v2: the background count sits next to the state word and opens the list. */
-function applyBackground(text: string | undefined, items: readonly BackgroundItemView[] | undefined): void {
+function setBannerBackground(text: string | undefined, items: readonly BackgroundItemView[] | undefined): void {
   const value = text ?? "";
   const previous = chatBackgroundText;
   chatBackgroundText = value;
@@ -85,35 +91,57 @@ function applyBackground(text: string | undefined, items: readonly BackgroundIte
   backgroundList.update(items ?? []);
 }
 
+// The banner's DOM attributes are written only here: the title SPAN (never the
+// #banner-title flex container, which also holds #banner-controls), the agent,
+// the directory and the state word.
+function setBannerTitle(title: string): void {
+  const el = byId("banner-title-text");
+  if (!el) return;
+  el.textContent = title;
+  el.title = title;
+}
+
+function setBannerState(word: string): void {
+  const el = byId("banner-state");
+  if (!el) return;
+  el.className = stateSpanClass(word);
+  el.textContent = word;
+  el.title = word;
+}
+
+function patchHeaderFields(view: Partial<ChatHeaderFields>): void {
+  if (view.title !== undefined) setBannerTitle(view.title);
+  if (view.agent !== undefined) {
+    const el = byId("banner-agent");
+    if (el) {
+      el.textContent = view.agent;
+      el.title = view.agent;
+    }
+  }
+  if (view.directoryLabel !== undefined || view.directory !== undefined) {
+    const el = byId("banner-dir");
+    if (el) {
+      if (view.directoryLabel !== undefined) el.textContent = view.directoryLabel;
+      if (view.directory !== undefined) {
+        el.title = view.directory;
+        el.setAttribute("aria-label", view.directory);
+      }
+    }
+  }
+  if (view.stateWord !== undefined) setBannerState(view.stateWord);
+}
+
 /** Patch the mounted header's projection text in place. */
 function patchHeader(header: ChatHeaderView): void {
-  // The patcher writes the title SPAN — never the #banner-title flex
-  // container, which now also holds #banner-controls.
-  const title = byId("banner-title-text");
-  if (title) {
-    title.textContent = header.title;
-    title.title = header.title;
-  }
-  const agent = byId("banner-agent");
-  if (agent) {
-    agent.textContent = header.agent;
-    agent.title = header.agent;
-  }
+  patchHeaderFields({ title: header.title, agent: header.agent });
   viewState.session.sessionAgentName = header.agent;
   viewState.handles.timelineView?.refreshEmpty();
-  const dir = byId("banner-dir");
-  if (dir) {
-    dir.textContent = header.directoryLabel;
-    dir.title = header.directory;
-    dir.setAttribute("aria-label", header.directory);
-  }
-  const state = byId("banner-state");
-  if (state) {
-    state.className = stateSpanClass(header.stateWord);
-    state.textContent = header.stateWord;
-    state.title = header.stateWord;
-  }
-  applyBackground(header.backgroundText, header.backgroundItems);
+  patchHeaderFields({
+    directoryLabel: header.directoryLabel,
+    directory: header.directory,
+    stateWord: header.stateWord,
+  });
+  setBannerBackground(header.backgroundText, header.backgroundItems);
   if (header.forkOffered !== undefined) viewState.handles.visibilityControls?.setForkOffered(header.forkOffered);
   if (header.account !== undefined) viewState.handles.visibilityControls?.setAccount(header.account);
 }
@@ -144,7 +172,7 @@ function applyChildRecovery(m: ChildRecoveryView): void {
     const banner = h("div", "child-recovery-banner");
     banner.id = "child-recovery-banner";
     banner.setAttribute("role", "group");
-    banner.setAttribute("aria-label", "Subagent recovery");
+    banner.setAttribute("aria-label", CHILD_RECOVERY_BANNER_LABEL);
     childRecoveryBanner = banner;
     const app = byId(El.App)!;
     // The anchor is the child shell's middle region; a missing one (defensive)
@@ -158,12 +186,14 @@ function applyChildRecovery(m: ChildRecoveryView): void {
 
   return {
     patchHeader,
-    applyBackground,
+    patchHeaderFields,
+    setBannerTitle,
+    setBannerState,
+    setBannerBackground,
     toggleBackgroundList: backgroundList.toggle,
     backgroundText: () => chatBackgroundText,
     revealRow,
     disposeChildRecovery,
     applyChildRecovery,
-    stateSpanClass,
   };
 }

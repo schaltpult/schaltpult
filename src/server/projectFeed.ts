@@ -12,12 +12,16 @@ import type { ProjectRuntimes } from "./projects.js";
 import type { ProjectRuntime } from "./projectTypes.js";
 import { browserDetailFor, sharedRootFacts } from "./rootChatFacts.js";
 
-const FEED_INTERVAL_MS = 250;
+export const FEED_INTERVAL_MS = 250;
 
-export type ProjectFeedSourceDeps = {
+type ProjectFeedSourceDeps = {
   readonly projects: Pick<ProjectRuntimes, "all" | "onActivated">;
   displayNameFor(projectId: string, agentName: string): string | undefined;
   readonly log: Log;
+  /** Monotonic clock (ms). Absent = `performance.now`. */
+  now?(): number;
+  /** Run once after `ms`; returns the cancel. Absent = `setTimeout`. */
+  schedule?(ms: number, run: () => void): () => void;
 };
 
 export type ProjectFeedSource = {
@@ -42,8 +46,14 @@ export function createProjectFeedSource(deps: ProjectFeedSourceDeps): ProjectFee
   const attached = new Map<ProjectRuntime, () => void>();
   const failing = new Set<string>();
   let offActivated: (() => void) | undefined;
-  let timer: NodeJS.Timeout | undefined;
+  let cancelTimer: (() => void) | undefined;
   let sentAt = Number.NEGATIVE_INFINITY;
+  const now = deps.now ?? (() => performance.now());
+  const scheduleTimer = deps.schedule ?? ((ms: number, run: () => void): (() => void) => {
+    const timer = setTimeout(run, ms);
+    timer.unref();
+    return () => clearTimeout(timer);
+  });
 
   function groupOf(runtime: ProjectRuntime): ProjectGroup | undefined {
     const chats = sharedRootFacts(runtime, agentName => deps.displayNameFor(runtime.projectId, agentName));
@@ -81,8 +91,8 @@ export function createProjectFeedSource(deps: ProjectFeedSourceDeps): ProjectFee
   }
 
   function publish(): void {
-    timer = undefined;
-    sentAt = performance.now();
+    cancelTimer = undefined;
+    sentAt = now();
     const groups = build();
     const key = contentKey(groups);
     for (const [listener, known] of [...subscribers]) {
@@ -94,9 +104,8 @@ export function createProjectFeedSource(deps: ProjectFeedSourceDeps): ProjectFee
 
   /** The first change goes out at once, the following ones wait their turn. */
   function schedule(): void {
-    if (timer !== undefined || subscribers.size === 0) return;
-    timer = setTimeout(publish, Math.max(0, sentAt + FEED_INTERVAL_MS - performance.now()));
-    timer.unref();
+    if (cancelTimer !== undefined || subscribers.size === 0) return;
+    cancelTimer = scheduleTimer(Math.max(0, sentAt + FEED_INTERVAL_MS - now()), publish);
   }
 
   function attach(runtime: ProjectRuntime): void {
@@ -111,8 +120,8 @@ export function createProjectFeedSource(deps: ProjectFeedSourceDeps): ProjectFee
   }
 
   function stop(): void {
-    clearTimeout(timer);
-    timer = undefined;
+    cancelTimer?.();
+    cancelTimer = undefined;
     offActivated?.();
     offActivated = undefined;
     for (const detach of attached.values()) detach();

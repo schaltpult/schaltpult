@@ -4,18 +4,18 @@
 // accessor stay live (never copied at construction).
 
 import type { EmitCommand } from "../wire/clientCommands.js";
-import { h } from "./dom.js";
-import { buildPanelLite } from "./statusBar.js";
-import { cssEscape } from "./cssEscape.js";
+import { buildOptionsPanel } from "../presentation/sessionOptions.js";
+import { rowOf } from "./timelineDom.js";
+import { buildNoticeRow } from "./timelineRows/notice.js";
 import { createHostMessageFeed } from "../client/hostMessages.js";
 import { createMessageBarHandle, type MessageBarHandle } from "./messageView.js";
 import type { FieldRef, MessageAnchor, UserMessage } from "../messages/model.js";
 import { OPEN_CHAT_ACTION_ID, chatOfMessage } from "../messages/messageActions.js";
 import type { BarView, ScopeNames } from "../presentation/messagePlacement.js";
-import { recordFromItem, recordMessage } from "./legacyMessages.js";
+import { recordFromItem, recordMessage } from "../messages/legacyMessages.js";
 import type { createChatViewState } from "./chatViewState.js";
 
-export type ChatMessageRecordsPort = {
+type ChatMessageRecordsPort = {
   readonly root: HTMLElement;
   readonly injectedMessages: MessageBarHandle | undefined;
   readonly viewState: ReturnType<typeof createChatViewState>;
@@ -77,7 +77,7 @@ function barView(): BarView {
 
 /** The picker a field names: by config id, or by the option name `option-error` reports. */
 function pickerFor(name: string): { id: string; name: string } | undefined {
-  const pickers = buildPanelLite(viewState.session.sessionOptions).blocks.flatMap((b) => b.pickers);
+  const pickers = buildOptionsPanel(viewState.session.sessionOptions).blocks.flatMap((b) => b.pickers);
   return pickers.find((p) => p.id === name) ?? pickers.find((p) => p.name === name);
 }
 
@@ -96,20 +96,19 @@ const barNames: Partial<ScopeNames> = {
 };
 
 function rowIn(timeline: HTMLElement | null, rowId: string): HTMLElement | null {
-  if (timeline === null) return null;
-  return timeline.querySelector<HTMLElement>(`[data-id="${cssEscape(rowId)}"]`)
-    ?? timeline.querySelector<HTMLElement>(`[data-message-row="${cssEscape(rowId)}"]`)
-    ?? null;
+  return timeline === null ? null : rowOf(timeline, rowId);
 }
 
-/** A chat-scoped toned notice: the timeline row stays as before; the bar gets a record entry. */
+/** A chat-scoped toned notice: the timeline owns the row; the bar gets a record entry. */
 function appendNoticeRow(chatId: string, childId: string | undefined, tone: "error" | "warning", text: string): void {
   const rowId = `notice-row-${++localRowSeq}`;
-  const row = h("div", `row notice tone-${tone}`);
-  row.dataset.messageRow = rowId;
-  row.textContent = text;
-  byId("timeline")?.appendChild(row);
-  viewState.handles.timelineView?.refreshViewport();
+  const timelineView = viewState.handles.timelineView;
+  if (timelineView !== null) {
+    timelineView.appendNoticeRow({ id: rowId, tone, text, local: true });
+    timelineView.refreshViewport();
+  } else {
+    byId("timeline")?.appendChild(buildNoticeRow({ type: "notice", id: rowId, tone, text, local: true }).el);
+  }
   raiseRecord(chatId, childId, { type: "notice", id: rowId, text, tone });
 }
 

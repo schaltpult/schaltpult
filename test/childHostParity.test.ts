@@ -8,13 +8,9 @@ import assert from "node:assert/strict";
 import { projectChildRows } from "../src/agentOverview/childRows.js";
 import { flattenSubagentRows } from "../src/agentOverview/treeProjection.js";
 import type { ChildRowSummary } from "../src/agentOverview/contract.js";
-import {
-  flushTwice,
-  loadHostPanel,
-  startChat,
-  waitFor,
-  type HostHarness,
-} from "./support/panelHostHarness.js";
+import { flushTwice, loadHostPanel, startChat, type HostHarness, waitUntil, waitForValue } from "./support/panelHostHarness.js";
+import { deferred } from "./support/deferred.js";
+import type { LoadSessionResponse } from "@agentclientprotocol/sdk/unstable";
 
 /** The card's child rows as the coordinator published them. */
 function postedChildRows(h: HostHarness, chatId: string): readonly ChildRowSummary[] {
@@ -34,7 +30,7 @@ async function treeFixture(h: HostHarness): Promise<string> {
   const chatId = await startChat(h);
   const tools = h.toolsFor(chatId);
   await h.receive({ command: "chat/send", chatId, text: "root turn" });
-  await waitFor(() => (tools.mock.received.prompt.length === 1 ? true : undefined));
+  await waitUntil(() => tools.mock.received.prompt.length === 1 ? true : undefined);
   tools.mock.announceSubagent("s1", "child-1", {
     title: "Researcher",
     state: { state: "running" },
@@ -52,7 +48,7 @@ async function treeFixture(h: HostHarness): Promise<string> {
     title: "Idle Two",
     state: { state: "idle", stopReason: "end_turn" },
   });
-  await waitFor(() => {
+  await waitForValue(() => {
     const rows = postedChildRows(h, chatId);
     return rows.length === 5 &&
       rows.some((r) => r.idleGroup !== undefined) &&
@@ -171,19 +167,18 @@ const LOAD_CAPS = {
 };
 
 /** Deferred session/load — holds the restoration window open until release. */
-function deferredLoad(): { release(): void; loadSession(): Promise<never> } {
-  let release!: () => void;
-  const gate = new Promise<void>((r) => { release = r; });
+function deferredLoad(): { release(): void; loadSession(): Promise<LoadSessionResponse> } {
+  const gate = deferred<void>();
   return {
-    release,
+    release: () => gate.resolve(),
     loadSession: () =>
-      gate.then(() => ({}) as never),
+      gate.promise.then((): LoadSessionResponse => ({})),
   };
 }
 
-/** Settle the 10 ms child-change debounce, then drain microtasks. */
-const settleChildChange = async (): Promise<void> => {
-  await new Promise((r) => setTimeout(r, 40));
+/** Wait for the 10 ms child-change debounce to publish the child's new state. */
+const settleChildChange = async (h: HostHarness, chatId: string): Promise<void> => {
+  await waitUntil(() => postedChildRows(h, chatId).some((row) => row.stateLabel?.startsWith("Idle") === true), "child idle row published");
   await flushTwice();
 };
 
@@ -195,24 +190,23 @@ async function liveChild(
   const chatId = await startChat(h);
   const tools = h.toolsFor(chatId);
   await h.receive({ command: "chat/send", chatId, text: "root turn" });
-  await waitFor(() => (tools.mock.received.prompt.length === 1 ? true : undefined));
+  await waitUntil(() => tools.mock.received.prompt.length === 1 ? true : undefined);
   tools.mock.announceSubagent("s1", "child-1", {
     title: "Researcher",
     state: { state: "running" },
     capabilities: { cancel: {} },
   });
-  const childId = await waitFor(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
+  const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
   if (withContent) {
     tools.mock.sendChildUpdate("child-1", {
       sessionUpdate: "agent_message_chunk",
       messageId: "cm-1",
       content: { type: "text", text: "retained child work" },
     });
-    await waitFor(() =>
-      (h.registry.get(chatId)!.chat.childNodes().find((n) => n.childId === childId)!.snapshot().items.length > 0
+    await waitUntil(() =>
+      h.registry.get(chatId)!.chat.childNodes().find((n) => n.childId === childId)!.snapshot().items.length > 0
         ? true
-        : undefined),
-    );
+        : undefined);
   }
   return { chatId, childId, tools };
 }
@@ -222,18 +216,16 @@ async function reconnectChat(
   h: HostHarness,
   chatId: string,
   tools: ReturnType<HostHarness["toolsFor"]>,
-  restore: ReturnType<typeof deferredLoad>,
 ): Promise<{ reconnecting: Promise<void> }> {
   tools.mock.announceSubagent("s1", "child-1", {
     state: { state: "idle", stopReason: "end_turn" },
   });
-  await settleChildChange();
-  const reconnecting = (h.registry.get(chatId)!.chat as unknown as { reconnect(): Promise<void> }).reconnect();
-  await waitFor(() =>
-    (h.registry.get(chatId)!.chat.state().binding.state === "restoration-required"
+  await settleChildChange(h, chatId);
+  const reconnecting = h.registry.get(chatId)!.chat.reconnect();
+  await waitUntil(() =>
+    h.registry.get(chatId)!.chat.state().binding.state === "restoration-required"
       ? true
-      : undefined),
-  );
+      : undefined);
   return { reconnecting };
 }
 
@@ -244,12 +236,11 @@ describe("child host parity: native panel strip facts (56-03)", () => {
     const h = loadHostPanel(() => ({ initialize: LOAD_CAPS, loadSession: restore.loadSession }));
     try {
       const { chatId, childId, tools } = await liveChild(h, true);
-      const { reconnecting } = await reconnectChat(h, chatId, tools, restore);
+      const { reconnecting } = await reconnectChat(h, chatId, tools);
       restore.release();
       await reconnecting;
-      await waitFor(() =>
-        (h.registry.get(chatId)!.chat.state().binding.state === "established" ? true : undefined),
-      );
+      await waitUntil(() =>
+        h.registry.get(chatId)!.chat.state().binding.state === "established" ? true : undefined);
 
       const posted = await presentChildAgain(h, chatId, childId);
       const facts = assertFactsMatch(h, chatId, childId, posted);
@@ -268,12 +259,11 @@ describe("child host parity: native panel strip facts (56-03)", () => {
     const h = loadHostPanel(() => ({ initialize: LOAD_CAPS, loadSession: restore.loadSession }));
     try {
       const { chatId, childId, tools } = await liveChild(h, false);
-      const { reconnecting } = await reconnectChat(h, chatId, tools, restore);
+      const { reconnecting } = await reconnectChat(h, chatId, tools);
       restore.release();
       await reconnecting;
-      await waitFor(() =>
-        (h.registry.get(chatId)!.chat.state().binding.state === "established" ? true : undefined),
-      );
+      await waitUntil(() =>
+        h.registry.get(chatId)!.chat.state().binding.state === "established" ? true : undefined);
 
       const posted = await presentChildAgain(h, chatId, childId);
       const facts = assertFactsMatch(h, chatId, childId, posted);
@@ -290,7 +280,7 @@ describe("child host parity: native panel strip facts (56-03)", () => {
     const h = loadHostPanel(() => ({ initialize: LOAD_CAPS, loadSession: restore.loadSession }));
     try {
       const { chatId, childId, tools } = await liveChild(h, true);
-      const { reconnecting } = await reconnectChat(h, chatId, tools, restore);
+      const { reconnecting } = await reconnectChat(h, chatId, tools);
 
       const posted = await presentChildAgain(h, chatId, childId);
       const facts = assertFactsMatch(h, chatId, childId, posted);

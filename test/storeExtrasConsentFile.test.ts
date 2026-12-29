@@ -2,13 +2,12 @@
 // unknown top-level keys, survive every rewrite in their parsed order.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createConsentFile } from "../src/server/consentFile.js";
 import { noopLog } from "../src/util/log.js";
+import { tempDirs } from "./support/tempDir.js";
 
-const GOLDEN = join(__dirname, "..", "..", "test", "fixtures", "storeGolden", "consentFile.json");
 const demoAgent = { command: "demo-agent", args: ["--acp"] };
 const other = { command: "demo-agent", args: ["--other"] };
 
@@ -56,15 +55,11 @@ const SEED = `{
 const KNOWN_GRANT_KEYS = ["v", "agent", "command", "args", "envKeys", "envDigest", "grantedAt"];
 
 describe("consent.json extras", () => {
-  const roots: string[] = [];
-  afterEach(async () => {
-    for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
-  });
+  const temp = tempDirs();
+  afterEach(temp.afterEachCleanup);
 
   async function stateDir(): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), "acp-extras-consent-"));
-    roots.push(dir);
-    return dir;
+    return temp.dir("acp-extras-consent-");
   }
 
   function assertDocumentExtras(document: Record<string, unknown>): void {

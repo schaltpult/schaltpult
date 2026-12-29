@@ -21,6 +21,7 @@ import {
 import type { AuthMethodView, InitializeResult } from "../../connection/initializeTypes.js";
 import type { PeerCapabilities } from "../../connection/initializeTypes.js";
 import { isPlainObject as isObject } from "../../util/guards.js";
+import { errorMessage } from "../../util/errorMessage.js";
 
 /** The client side of the v2 handshake, split the same way as v1's profile. */
 export type V2ClientProfile = {
@@ -165,7 +166,7 @@ export function parseV2AuthMethods(raw: unknown): AuthMethodView[] {
  * `protocolVersion` before the v2 SDK validates (and rejects) it. A v1-only
  * agent's reply is exactly the case the SDK's parse error cannot describe.
  */
-export type InitializeExchangeObserver = {
+type InitializeExchangeObserver = {
   stream: Stream;
   protocolVersion(): unknown;
 };
@@ -225,7 +226,7 @@ export function mapV2InitializeError(error: unknown, observedProtocolVersion: un
   if (typeof observedProtocolVersion === "number" && observedProtocolVersion !== 2) {
     return new ProtocolVersionMismatchError(observedProtocolVersion);
   }
-  const detail = error instanceof Error ? error.message : String(error);
+  const detail = errorMessage(error);
   return new MalformedInitializeResponseError(detail);
 }
 

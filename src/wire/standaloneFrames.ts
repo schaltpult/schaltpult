@@ -239,7 +239,7 @@ export type StandaloneAgentInfo = {
   fellBackFromV2?: true;
 };
 
-export type StandaloneProjectFacts = {
+type StandaloneProjectFacts = {
   projectId: string;
   layers: StandaloneLayers;
   launchShapes: LaunchShape[];

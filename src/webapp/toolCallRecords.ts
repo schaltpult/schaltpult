@@ -11,7 +11,7 @@ import { permissionLocationsOf, toolCwdOf, toolLocationsOf, type ToolPathLocatio
 type ChatItem = Record<string, unknown>;
 type TranscriptOp = Parameters<Transcript["apply"]>[0];
 
-export type ToolCallRecords = {
+type ToolCallRecords = {
   /** Observe one host frame (unknown shapes are ignored). */
   noteFrame(frame: Record<string, unknown>): void;
   /** The current items of one displayed scope (root when childId is absent). */

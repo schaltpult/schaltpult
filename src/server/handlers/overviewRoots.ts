@@ -4,25 +4,14 @@
 // stores, binding and stop flow stay on the connection and are read/written
 // through ctx. No module-scope mutable state.
 
-import type { ServerFrame } from "../../wire/standaloneFrames.js";
-import type { ChildRowSummary } from "../../agentOverview/contract.js";
-import type { ExpansionState, IdleGroupExpansionState } from "../../agentOverview/expansion.js";
-import { flattenSubagentRows } from "../../agentOverview/treeProjection.js";
-import type { ChatApplication } from "../../application/chatApplication.js";
-import type { RetainedDraft } from "../../application/stoppedWork.js";
-import type { HostMessage } from "../../wire/protocol.js";
+import { childRowOf } from "../../agentOverview/treeProjection.js";
+import { hasRealChildRow, idleGroupParentKeyOf } from "../../agentOverview/childRows.js";
 import { noticeFrame } from "../../messages/noticeFrames.js";
 import { nextInputOwner } from "../../subagents/attention.js";
-import type { ProjectEvents } from "../projectEvents.js";
-import type { ProjectRuntimes } from "../projects.js";
-import type { ProjectRuntime, StopOutcome } from "../projectTypes.js";
 import { runStopTransaction } from "../stopTransaction.js";
 import type { AuthorizedOf } from "../authority/types.js";
-import type { ConnectionState } from "../connectionState.js";
-import type { ConnectionAccess } from "../connectionAccess.js";
+import type { ViewChannelDeps, ViewPort } from "../channelDeps.js";
 
-
-import type { Log } from "../../util/log.js";
 export const OVERVIEW_ROOTS_COMMANDS = [
   "roots/ack",
   "overview/activate",
@@ -32,6 +21,7 @@ export const OVERVIEW_ROOTS_COMMANDS = [
   "overview/rename",
   "overview/pin",
   "overview/mark-unread",
+  "overview/mark-all-read",
   "overview/next-input",
   "overview/start",
   "overview/close-request",
@@ -39,40 +29,21 @@ export const OVERVIEW_ROOTS_COMMANDS = [
   "overview/close-cancel",
 ] as const;
 
-export type OverviewRootsCommand = (typeof OVERVIEW_ROOTS_COMMANDS)[number];
+type OverviewRootsCommand = (typeof OVERVIEW_ROOTS_COMMANDS)[number];
 
 type OverviewRootsAuthorized = AuthorizedOf<OverviewRootsCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
 export type OverviewRootsHandlersCtx = {
-  readonly deps: {
-    readonly projects: ProjectRuntimes;
-    readonly projectEvents: ProjectEvents;
-  };
-  readonly tabId: string;
-  readonly send: (message: ServerFrame) => void;
-  readonly post: (message: HostMessage) => void;
-  readonly log: Log;
-  readonly childExpansion: ExpansionState;
-  readonly idleGroupExpansion: IdleGroupExpansionState;
-  presentChild(
-    runtime: ProjectRuntime,
-    application: ChatApplication,
-    chatId: string,
-    childId: string,
-    recovery?: "auto" | "defer",
-    restored?: boolean,
-  ): void;
-  presentLiveChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void;
-  publishRoots(): void;
-  scheduleRoots(): void;
-  readonly state: Pick<ConnectionState, "rootsPresentation" | "boundProjectId" | "stopFlow" | "context">;
-  childRowsOf(chatId: string, unreadOf?: (childId: string) => boolean): readonly ChildRowSummary[];
-  bindProject(projectId: string): { resumed: boolean } | undefined;
-  draftOfChat(chatId: string): RetainedDraft;
-  applyStopOutcome(chatId: string, outcome: StopOutcome): void;
-} & Pick<ConnectionAccess, "runSafely" | "authorizedRuntime">;
+  readonly deps: Pick<ViewChannelDeps, "projects" | "projectEvents">;
+  readonly state: Pick<ViewPort["state"], "rootsPresentation" | "boundProjectId" | "stopFlow" | "context">;
+} & Pick<
+  ViewPort,
+  | "tabId" | "send" | "post" | "log" | "childExpansion" | "idleGroupExpansion"
+  | "presentChild" | "presentLiveChat" | "publishRoots" | "scheduleRoots"
+  | "childRowsOf" | "bindProject" | "draftOfChat" | "applyStopOutcome" | "runSafely" | "authorizedRuntime"
+>;
 
 export type OverviewRootsHandlers = {
   handle(authorized: OverviewRootsAuthorized): void;
@@ -138,7 +109,7 @@ export function createOverviewRootsHandlers(ctx: OverviewRootsHandlersCtx): Over
         const chatId = authorized.target.chatId;
         const childId = authorized.intent.childId;
         const tree = runtime.application()?.registry.get(chatId)?.chat.subagentTree();
-        if (tree === undefined || !flattenSubagentRows(tree).some(row => row.childId === childId)) {
+        if (!hasRealChildRow(tree, childId)) {
           ctx.log.warn("channel: overview/toggle-expand refused — no longer an announced child");
           return;
         }
@@ -156,7 +127,12 @@ export function createOverviewRootsHandlers(ctx: OverviewRootsHandlersCtx): Over
           ctx.log.warn("channel: overview/toggle-idle-group refused — no live idle group");
           return;
         }
-        ctx.idleGroupExpansion.toggle(chatId, groupId.slice("ig:".length));
+        const parentKey = idleGroupParentKeyOf(groupId);
+        if (parentKey === undefined) {
+          ctx.log.warn("channel: overview/toggle-idle-group refused — no live idle group");
+          return;
+        }
+        ctx.idleGroupExpansion.toggle(chatId, parentKey);
         ctx.publishRoots();
         return;
       }
@@ -186,6 +162,14 @@ export function createOverviewRootsHandlers(ctx: OverviewRootsHandlersCtx): Over
       case "overview/mark-unread": {
         // This connection's read state only, like roots/ack.
         ctx.state.rootsPresentation?.markUnread(authorized.target.chatId);
+        ctx.publishRoots();
+        return;
+      }
+      case "overview/mark-all-read": {
+        // This connection's read state only. An open transcript drops its marker.
+        for (const chatId of ctx.state.rootsPresentation?.markAllRead() ?? []) {
+          ctx.post({ t: "unseen", chatId, firstUnseen: null });
+        }
         ctx.publishRoots();
         return;
       }
@@ -219,10 +203,8 @@ export function createOverviewRootsHandlers(ctx: OverviewRootsHandlersCtx): Over
         }
         if (owner.childId !== undefined) {
           const tree = entry.chat.subagentTree();
-          const row = tree === undefined
-            ? undefined
-            : flattenSubagentRows(tree).find(candidate => candidate.childId === owner.childId && candidate.needsInput);
-          if (row === undefined) {
+          const row = childRowOf(tree, owner.childId);
+          if (row?.needsInput !== true) {
             ctx.post(noticeFrame("overview.none-need-input"));
             return;
           }

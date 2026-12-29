@@ -2,12 +2,12 @@
 // real smoke agent; every activation goes through the shipped path (drawer
 // toggle, project open, theme choice), and focus restoration is the evidence
 // for the Escape-stack registration.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { openChat } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
+import { openAuthorized, openChat } from "./support/openChat";
+import { startServerWith, test, tempDir } from "./support/serverHarness";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
 
 
@@ -16,15 +16,10 @@ const options = (page: Page) => page.locator("#palette-listbox .palette-option")
 const rootTheme = (page: Page): Promise<string | null> =>
   page.evaluate(() => document.documentElement.dataset.theme ?? null);
 
-async function authorized(page: Page, url: string): Promise<void> {
-  await page.goto(url);
-  await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-}
-
 test("the header button opens the palette, filtering marks the match and Enter activates", async ({ page }) => {
   const server = await startServerWith();
   try {
-    await authorized(page, server.url);
+    await openAuthorized(page, server.url);
     await page.locator("#command-palette").click();
     await expect(dialog(page)).toBeVisible();
 
@@ -43,7 +38,7 @@ test("the header button opens the palette, filtering marks the match and Enter a
 test("Ctrl+K opens the palette, and Escape and the backdrop close it with focus restored", async ({ page }) => {
   const server = await startServerWith();
   try {
-    await authorized(page, server.url);
+    await openAuthorized(page, server.url);
     await page.locator("#files-toggle").focus();
     await page.keyboard.press("Control+k");
     await expect(dialog(page)).toBeVisible();
@@ -65,7 +60,7 @@ test("Ctrl+K opens the palette, and Escape and the backdrop close it with focus 
 test("arrow keys move the active option and Enter applies the chosen theme", async ({ page }) => {
   const server = await startServerWith();
   try {
-    await authorized(page, server.url);
+    await openAuthorized(page, server.url);
     await page.keyboard.press("Control+k");
     await page.locator("#palette-input").fill("theme");
     await expect(options(page)).toHaveCount(7);
@@ -84,15 +79,15 @@ test("arrow keys move the active option and Enter applies the chosen theme", asy
 });
 
 test("a saved project entry opens that project", async ({ page }) => {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-palette-project-config-"));
+  const configDir = await tempDir("acp-palette-project-config-");
   const configPath = join(configDir, "agents.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-palette-project-")));
+  const project = await realpath(await tempDir("acp-palette-project-"));
   await writeFile(configPath, JSON.stringify({
-    smoke: { command: process.execPath, args: [SMOKE_AGENT], displayName: "Smoke Agent" },
+    smoke: { command: process.execPath, args: [SMOKE_AGENT], displayName: SMOKE_AGENT_NAME },
   }));
   const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
   try {
-    await authorized(page, server.url);
+    await openAuthorized(page, server.url);
     // Record the project through the shipped form so the catalog has a row.
     await page.locator("#projects-toggle").click();
     await page.locator("#directory").fill(project);
@@ -114,11 +109,11 @@ test("a saved project entry opens that project", async ({ page }) => {
 });
 
 test("a live chat offers its conversation, the launcher agents and the panels", async ({ page }) => {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-palette-config-"));
+  const configDir = await tempDir("acp-palette-config-");
   const configPath = join(configDir, "agents.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-palette-chat-")));
+  const project = await realpath(await tempDir("acp-palette-chat-"));
   await writeFile(configPath, JSON.stringify({
-    smoke: { command: process.execPath, args: [SMOKE_AGENT], displayName: "Smoke Agent" },
+    smoke: { command: process.execPath, args: [SMOKE_AGENT], displayName: SMOKE_AGENT_NAME },
   }));
   const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
   try {
@@ -140,7 +135,7 @@ test("the Files command toggles the docked column like the header button, never 
   const server = await startServerWith();
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await authorized(page, server.url);
+    await openAuthorized(page, server.url);
     const run = async (): Promise<void> => {
       await page.keyboard.press("Control+k");
       await page.locator("#palette-input").fill("Files");

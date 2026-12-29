@@ -6,26 +6,25 @@
 // `postReceipts`) stay on the connection and are reached through ctx. No
 // module-scope mutable state.
 
-import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import type { DraftFact, DraftOwner } from "../../application/byteOwnership.js";
-import type { ChatApplication } from "../../application/chatApplication.js";
-import type { RetainedDraft } from "../../application/stoppedWork.js";
 import type { PartialForm, ViewSelection, Viewport } from "../../application/viewContext.js";
 import type { ChatAggregate } from "../../chat/chatTypes.js";
 import { noticeFrame } from "../../messages/noticeFrames.js";
-import type { HostMessage } from "../../wire/protocol.js";
 import type { CloneTicketSource, CloneTickets } from "../cloneTickets.js";
 import type { AuthorizedOf } from "../authority/types.js";
-import type { ProjectRuntimes } from "../projects.js";
 import type { ProjectRuntime } from "../projectTypes.js";
-import type { ConsentPending } from "./launchConsent.js";
-import type { ConnectionState } from "../connectionState.js";
-import type { ConnectionAccess } from "../connectionAccess.js";
+import type { ViewChannelDeps, ViewPort } from "../channelDeps.js";
+import {
+  planWebviewReady,
+  planWebviewReadyBind,
+  readyRegistryOf,
+  type ReadyAction,
+} from "../webviewReadyPlan.js";
 
 
 /** Exactly the recoverable per-tab facts a clone copies — no
  * retained work, no unread state, no lease, no credentials. */
-import type { Log } from "../../util/log.js";
+import { errorMessage } from "../../util/errorMessage.js";
 export type ClonePayload = {
   selection: ViewSelection;
   viewport: Viewport;
@@ -45,44 +44,28 @@ export const TAB_COMMANDS = [
   "webview/ready",
 ] as const;
 
-export type TabCommand = (typeof TAB_COMMANDS)[number];
+type TabCommand = (typeof TAB_COMMANDS)[number];
 type TabAuthorized = AuthorizedOf<TabCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
 export type TabHandlersCtx = {
-  readonly deps: {
-    readonly projects: ProjectRuntimes;
-  };
+  readonly deps: Pick<ViewChannelDeps, "projects">;
   readonly cloneTickets: CloneTickets<ClonePayload>;
-  readonly tabId: string;
-  readonly send: (message: ServerFrame) => void;
-  readonly post: (message: HostMessage) => void;
-  readonly log: Log;
-  readonly state: Pick<ConnectionState, "lease" | "view" | "focusedChatId" | "viewContext" | "context" | "boundProjectId" | "pendingResumeToken" | "receivesProjectBroadcasts" | "displayedChild" | "rootsPresentation">;
-  bindProject(projectId: string): { resumed: boolean } | undefined;
-  unbindProject(): void;
-  holdsNoProjectState(): boolean;
-  postWelcome(): void;
-  presentLiveChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void;
-  presentChild(
-    runtime: ProjectRuntime,
-    application: ChatApplication,
-    chatId: string,
-    childId: string,
-    recovery?: "auto" | "defer",
-    restored?: boolean,
-  ): void;
-  draftOfChat(chatId: string): RetainedDraft;
-  consentPending(): ConsentPending | undefined;
-  consentMessage(runtime: ProjectRuntime, pending: ConsentPending): HostMessage & { t: "view"; view: "consent" };
-  postReceipts(): void;
-  resumeSurface(runtime: ProjectRuntime, application: ChatApplication | undefined, mountedChatId: string | undefined): void;
-  /** Show a child of the chat just presented, or say that it is gone. */
-  restoreChild(runtime: ProjectRuntime, application: ChatApplication, chatId: string, childId: string): void;
+  readonly state: Pick<
+    ViewPort["state"],
+    | "lease" | "view" | "focusedChatId" | "viewContext" | "context" | "boundProjectId"
+    | "pendingResumeToken" | "receivesProjectBroadcasts" | "displayedChild" | "rootsPresentation"
+  >;
   /** End this connection now: what it owned is free before the socket closes. */
   release(): void;
-} & Pick<ConnectionAccess, "show">;
+} & Pick<
+  ViewPort,
+  | "tabId" | "send" | "post" | "log" | "bindProject" | "unbindProject"
+  | "holdsNoProjectState" | "postWelcome" | "presentLiveChat" | "presentChild"
+  | "draftOfChat" | "consentPending" | "consentMessage" | "postReceipts"
+  | "resumeSurface" | "restoreChild" | "show"
+>;
 
 export type TabHandlers = {
   /** `envelope` is read by webview/ready (resume/restore/mounted hints). */
@@ -111,7 +94,60 @@ export function createTabHandlers(ctx: TabHandlersCtx): TabHandlers {
     return ctx.state.viewContext.partialFormsOf(chatId).filter(form => pending.has(form.interactionId));
   }
 
-  /** `webview/ready`: bind the selected project, then resume, restore or re-present the tab's surface. */
+  /** The effect interpreter of the pure `webview/ready` plan. */
+  function applyReadyAction(action: ReadyAction): void {
+    switch (action.kind) {
+      case "logWarn":
+        ctx.log.warn(action.message);
+        return;
+      case "presentChat": {
+        const runtime = ctx.deps.projects.get(action.projectId);
+        const application = runtime?.application();
+        if (runtime !== undefined && application !== undefined) ctx.presentLiveChat(runtime, application, action.chatId);
+        return;
+      }
+      case "restoreChild": {
+        const runtime = ctx.deps.projects.get(action.projectId);
+        const application = runtime?.application();
+        if (runtime !== undefined && application !== undefined) {
+          ctx.restoreChild(runtime, application, action.chatId, action.childId);
+        }
+        return;
+      }
+      case "presentChild": {
+        const runtime = ctx.deps.projects.get(action.projectId);
+        const application = runtime?.application();
+        if (runtime !== undefined && application !== undefined) {
+          ctx.presentChild(runtime, application, action.chatId, action.childId, "defer", true);
+        }
+        return;
+      }
+      case "restoreSurface": {
+        const runtime = ctx.deps.projects.get(action.projectId);
+        if (runtime !== undefined) ctx.resumeSurface(runtime, runtime.application(), action.mountedChatId);
+        return;
+      }
+      case "showLauncher":
+        ctx.show({ kind: "launcher" });
+        return;
+      case "postWelcome":
+        ctx.postWelcome();
+        return;
+      case "sendConsent": {
+        const runtime = ctx.deps.projects.get(action.projectId);
+        if (runtime !== undefined) ctx.send(ctx.consentMessage(runtime, action.pending));
+        return;
+      }
+      case "postReceipts":
+        ctx.postReceipts();
+        return;
+      case "postNotice":
+        ctx.post(noticeFrame(action.notice));
+        return;
+    }
+  }
+
+  /** `webview/ready`: bind the selected project, then run the pure plan's surface effects. */
   function handleWebviewReady(authorized: Extract<TabAuthorized, { command: "webview/ready" }>, envelope: Record<string, unknown>): void {
     // Readiness for the selected project binds this
     // connection, so a tab that never launched a chat still receives the
@@ -119,133 +155,36 @@ export function createTabHandlers(ctx: TabHandlersCtx): TabHandlers {
     // presents nothing may follow its selection to another project; one
     // that holds a conversation keeps its binding.
     const wantedProject = authorized.target.projectId;
+    const bind = planWebviewReadyBind(wantedProject, envelope, {
+      boundProjectId: ctx.state.boundProjectId,
+      holdsNoProjectState: ctx.holdsNoProjectState(),
+    });
+    if (bind.kind === "refuse") {
+      ctx.log.warn(bind.warn);
+      return;
+    }
     let resolution: { resumed: boolean } | undefined;
-    if (wantedProject !== null) {
-      if (ctx.state.boundProjectId !== undefined && ctx.state.boundProjectId !== wantedProject) {
-        if (!ctx.holdsNoProjectState()) {
-          ctx.log.warn("channel: webview/ready refused — this connection already holds another project's conversation");
-          return;
-        }
-        ctx.unbindProject();
-      }
+    if (bind.kind === "bind") {
+      if (bind.unbind) ctx.unbindProject();
       // Only this handshake may present a stored token.
-      ctx.state.pendingResumeToken = typeof envelope.resumeToken === "string" ? envelope.resumeToken : undefined;
+      ctx.state.pendingResumeToken = bind.resumeToken;
       try {
-        resolution = ctx.bindProject(wantedProject);
+        resolution = ctx.bindProject(bind.projectId);
       } finally {
         ctx.state.pendingResumeToken = undefined;
       }
     }
-    const openChatId = typeof envelope.openChatId === "string" ? envelope.openChatId : undefined;
-    if (openChatId === undefined) return presentAfterBind(authorized, envelope, resolution);
-    // The chat the user chose comes instead of the one this tab showed last:
-    // showing that one first could mark it read.
-    const runtime = ctx.state.boundProjectId === wantedProject && wantedProject !== null ? ctx.deps.projects.get(wantedProject) : undefined;
-    const application = runtime?.application();
-    if (runtime !== undefined && application?.registry.get(openChatId) !== undefined) {
-      ctx.presentLiveChat(runtime, application, openChatId);
-      if (typeof envelope.openChildId === "string") ctx.restoreChild(runtime, application, openChatId, envelope.openChildId);
-      if (resolution?.resumed === true) ctx.postReceipts();
-      return;
-    }
-    presentAfterBind(authorized, envelope, resolution);
-    ctx.post(noticeFrame("restore.origin-gone"));
-  }
-
-  /** What a connection shows that names no chat to open. */
-  function presentAfterBind(
-    authorized: Extract<TabAuthorized, { command: "webview/ready" }>,
-    envelope: Record<string, unknown>,
-    resolution: { resumed: boolean } | undefined,
-  ): void {
-    // A resumed context presents its own live selection first
-    // (the refresh path). A selection that is no longer live presents no
-    // other root — the ended surface belongs to a later plan.
-    const tabContext = ctx.state.context;
-    if (resolution?.resumed === true && tabContext !== undefined) {
-      const runtime = ctx.deps.projects.get(tabContext.projectId);
-      if (runtime !== undefined) {
-        // A resumed tab always returns to its recorded
-        // surface — never to the project's latest chat. A consent/launcher
-        // surface needs no activated application.
-        ctx.resumeSurface(runtime, runtime.application(), typeof envelope.mountedChatId === "string" ? envelope.mountedChatId : undefined);
-        // One receipts push for this context, AFTER the
-        // resume tail — every unacknowledged receipt across chats plus the
-        // rejected rows (both empty when nothing is outstanding).
-        ctx.postReceipts();
-        return;
-      }
-    }
-    // Refresh reconnection — a tab may re-present its last live
-    // chat by id; authority revalidates the chat against the runtime
-    // before any snapshot is replayed (a stale/foreign id is a no-op).
-    const restoreChatId = typeof envelope.restoreChatId === "string" && envelope.restoreChatId.length > 0 ? envelope.restoreChatId : undefined;
-    if (restoreChatId !== undefined) {
-      const runtime = authorized.target.projectId !== null ? ctx.deps.projects.get(authorized.target.projectId) : undefined;
-      const application = runtime?.application();
-      // A restore may only present the bound project. A mismatch is
-      // a refusal, never a rebind.
-      if (runtime !== undefined && ctx.state.boundProjectId !== undefined && ctx.state.boundProjectId !== runtime.projectId) {
-        ctx.log.warn("channel: webview/ready restore refused — the connection is bound to another project");
-        return;
-      }
-      if (application && application.registry.get(restoreChatId) !== undefined) {
-        // A FRESH delivery per presentation: a repeated restore (or a
-        // re-ready) must never finish an already-finished delivery.
-        ctx.presentLiveChat(runtime!, application, restoreChatId);
-        return;
-      }
-      ctx.log.warn("channel: webview/ready restore refused for unknown chat");
-      ctx.post(noticeFrame("chat.previous-not-live"));
-    }
-    // A reload handshake restores the surface the tab left — a
-    // token-only reload whose context resolved fresh (evicted, unknown,
-    // duplicate) must not auto-present the project's latest live chat.
-    if (envelope.reloadRestore === true && restoreChatId === undefined && resolution?.resumed !== true) {
-      ctx.show({ kind: "launcher" });
-      ctx.postWelcome();
-      return;
-    }
-    // A fresh view of an already-selected project re-presents the
-    // runtime's current live chat — pending root requests stay reachable
-    // from any connected view of the project.
-    if (restoreChatId === undefined && resolution?.resumed !== true && authorized.target.projectId !== null && ctx.state.view !== "consent") {
-      const runtime = ctx.deps.projects.get(authorized.target.projectId);
-      const application = runtime?.application();
-      // A re-ready on a connection that already displays a
-      // child keeps that child. Presenting the focused root here would
-      // silently replace the restored child scope with the root.
-      const displayed = ctx.state.displayedChild;
-      if (runtime !== undefined && application !== undefined && ctx.state.view === "show-child" && displayed !== undefined) {
-        ctx.presentChild(runtime, application, displayed.chatId, displayed.childId, "defer", true);
-        return;
-      }
-      // A re-ready on the same connection keeps its
-      // selected root. Only a connection that has presented nothing picks
-      // the runtime's latest chat. Presenting latest here would let a
-      // chat-mount remount bounce an explicit switch.
-      const focused = ctx.state.focusedChatId !== "" ? application?.registry.get(ctx.state.focusedChatId) : undefined;
-      const target = focused ?? (application?.registry.all() ?? []).at(-1);
-      if (runtime && application && target) {
-        // A FRESH delivery per presentation: a re-ready (e.g. the mount
-        // ping of a second view) must never finish an already-finished one.
-        ctx.presentLiveChat(runtime, application, target.chatId);
-        return;
-      }
-    }
-    const reReadyConsent = ctx.state.view === "consent" ? ctx.consentPending() : undefined;
-    const reReadyProjectId = ctx.state.boundProjectId;
-    const reReadyRuntime = reReadyProjectId !== undefined ? ctx.deps.projects.get(reReadyProjectId) : undefined;
-    if (reReadyConsent !== undefined && reReadyRuntime !== undefined) ctx.send(ctx.consentMessage(reReadyRuntime, reReadyConsent));
-    else if (ctx.state.view === "show-chat" && ctx.state.focusedChatId !== "") {
-      const focusedProjectId = ctx.state.boundProjectId;
-      const runtime = focusedProjectId !== undefined ? ctx.deps.projects.get(focusedProjectId) : undefined;
-      const application = runtime?.application();
-      if (runtime !== undefined && application?.registry.get(ctx.state.focusedChatId) !== undefined) {
-        ctx.presentLiveChat(runtime, application, ctx.state.focusedChatId);
-      }
-    }
-    return;
+    const view = ctx.state.view;
+    const actions = planWebviewReady(authorized, envelope, {
+      boundProjectId: ctx.state.boundProjectId,
+      resolution,
+      view,
+      focusedChatId: ctx.state.focusedChatId,
+      displayedChild: ctx.state.displayedChild,
+      tabContextProjectId: ctx.state.context?.projectId,
+      consent: view === "consent" ? ctx.consentPending() : undefined,
+    }, readyRegistryOf(ctx.deps.projects));
+    for (const action of actions) applyReadyAction(action);
   }
 
   function handle(authorized: TabAuthorized, envelope: Record<string, unknown>): void {
@@ -287,7 +226,7 @@ export function createTabHandlers(ctx: TabHandlersCtx): TabHandlers {
           const minted = ctx.cloneTickets.mint(source, projectId, payload);
           ctx.send({ t: "tab/clone-ticket", ticket: minted.ticket, expiresAt: minted.expiresAt });
         } catch (error) {
-          ctx.log.error(`channel: clone ticket mint failed (${error instanceof Error ? error.message : String(error)})`);
+          ctx.log.error(`channel: clone ticket mint failed (${errorMessage(error)})`);
           ctx.send({ t: "tab/clone-result", outcome: "failed", reason: "mint-failed" });
         }
         return;

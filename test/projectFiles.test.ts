@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import * as fsp from "node:fs/promises";
-import { mkdir, mkdtemp, readFile, realpath, rename, symlink, unlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, realpath, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { MAX_FILE_BYTES } from "../src/files/contract.js";
 import { listProjectDirectory, readProjectFile, type ProjectFilesIo } from "../src/files/projectFiles.js";
+import { tempDirs } from "./support/tempDir.js";
+import { withTimeout } from "./support/ticks.js";
 
 const defaultIo: ProjectFilesIo = {
   open: fsp.open,
@@ -16,8 +17,11 @@ const defaultIo: ProjectFilesIo = {
   readdir: fsp.readdir,
 };
 
+const temp = tempDirs();
+afterEach(temp.afterEachCleanup);
+
 async function tempRoot(prefix = "acp-files-root-"): Promise<string> {
-  return realpath(await mkdtemp(join(tmpdir(), prefix)));
+  return realpath(await temp.dir(prefix));
 }
 
 function textOf(result: Awaited<ReturnType<typeof readProjectFile>>): string {
@@ -170,12 +174,7 @@ describe("projectFiles.readProjectFile containment", () => {
     const root = await tempRoot();
     execFileSync("mkfifo", [join(root, "pipe")]);
     await symlink("pipe", join(root, "link-to-pipe"));
-    let timer: NodeJS.Timeout | undefined;
-    const outcome = await Promise.race([
-      readProjectFile(root, "link-to-pipe"),
-      new Promise((resolve) => { timer = setTimeout(() => resolve({ hung: true }), 1_500); }),
-    ]);
-    clearTimeout(timer);
+    const outcome = await withTimeout(readProjectFile(root, "link-to-pipe"), 1_500, "FIFO refusal");
     assert.deepEqual(outcome, { ok: false, reason: "not-a-file" }, "the followed target is classified before open");
   });
 });

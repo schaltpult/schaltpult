@@ -8,7 +8,7 @@ import type { AuthMethodView } from "./initializeTypes.js";
 /** Asks the user; false = do not launch. */
 export type ConfirmTerminalLaunch = (review: TerminalLaunchReview) => Promise<boolean>;
 
-export type TerminalLaunchReview = { text: string; detail: string; riskyNames: string[] };
+type TerminalLaunchReview = { text: string; detail: string; riskyNames: string[] };
 
 /** Program lookup, dynamic loading, interpreter/shell startup, proxy and TLS trust. */
 const RISKY_NAMES: ReadonlySet<string> = new Set([

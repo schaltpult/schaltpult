@@ -20,17 +20,13 @@ import type { AcpPeer } from "../src/protocol/peer.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { connectMockAgent } from "./support/agentFixtures.js";
 import { createRecordingLog, type RecordingLog } from "./support/recordingLog.js";
-import { settle } from "./support/ticks.js";
+import { settleTicks } from "./support/ticks.js";
 
 const agentDefinition: AgentDefinition = { command: "mock", args: [], displayName: "Mock" };
 const CHAT = "chat-1";
 
 type Mock = ReturnType<typeof createMockAgent>;
 type Chat = ReturnType<typeof createChatAggregate>;
-
-async function settleAll() {
-  for (let i = 0; i < 8; i++) await settle();
-}
 
 type FixtureOptions = {
   /** Overrides the aggregate's authenticate (deferred-settlement fixtures). */
@@ -50,7 +46,23 @@ type Fixture = {
   events: Array<{ state: string | undefined; failure: string | undefined }>;
   rec: RecordingLog;
   notify(error: unknown): void;
+  /** Close the chat and retire the flow (idempotent; run by the suite afterEach). */
+  dispose(): Promise<void>;
 };
+
+const liveFixtures: Fixture[] = [];
+
+afterEach(async () => {
+  let firstError: unknown;
+  for (const f of liveFixtures.splice(0).reverse()) {
+    try {
+      await f.dispose();
+    } catch (error) {
+      firstError ??= error;
+    }
+  }
+  if (firstError !== undefined) throw firstError;
+});
 
 function makeFixture(mock: Mock, options: FixtureOptions = {}): Fixture {
   const spawned = fakeSpawned();
@@ -79,7 +91,7 @@ function makeFixture(mock: Mock, options: FixtureOptions = {}): Fixture {
 
   const deps = {
     spawnAgent: () => spawned,
-    createConnection: connectMockAgent(mock, "test", "cancelled"),
+    createConnection: connectMockAgent(mock, "test", { legacyRequestHandler: "cancelled" }),
     initialize: (peer: AcpPeer) => peer.initialize(),
     isAuthIntent,
     isAuthRequired,
@@ -103,7 +115,7 @@ function makeFixture(mock: Mock, options: FixtureOptions = {}): Fixture {
     events.push({ state: description?.state, failure: description?.failure });
   });
 
-  return {
+  const fixture: Fixture = {
     chat,
     flow,
     mock,
@@ -113,7 +125,16 @@ function makeFixture(mock: Mock, options: FixtureOptions = {}): Fixture {
     events,
     rec,
     notify: (error) => flow.notifyRpcError(handleFor(chat), error),
+    dispose: async () => {
+      try {
+        await chat.close();
+      } finally {
+        flow.dispose();
+      }
+    },
   };
+  liveFixtures.push(fixture);
+  return fixture;
 }
 
 const authError = () => new RequestError(-32000, "Authentication required");
@@ -140,7 +161,7 @@ describe("standalone auth flow (46-01)", () => {
     await f.chat.start();
 
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
 
     assert.deepStrictEqual(mock.received.authenticate, [{ methodId: "agent-login" }], "exactly one authenticate");
     assert.strictEqual(f.flow.state(CHAT), undefined, "success retires the flow");
@@ -149,7 +170,6 @@ describe("standalone auth flow (46-01)", () => {
     assert.strictEqual(mock.received.prompt.length, 0, "the failed prompt is never replayed");
     assert.strictEqual(mock.received.sessionNew.length, 0, "no second session/new");
     assert.notStrictEqual(f.chat.state().lifecycle.phase, "closed", "the chat survives sign-in");
-    await f.chat.close();
   });
 
   it("a successful agent method settles the chat lifecycle once (authInitiated → authSucceeded)", async () => {
@@ -159,13 +179,12 @@ describe("standalone auth flow (46-01)", () => {
     const f = makeFixture(mock);
     await f.chat.start();
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
 
     assert.deepStrictEqual(f.authEvents, [
       { type: "authInitiated" },
       { type: "authSucceeded" },
     ]);
-    await f.chat.close();
   });
 
   it("a failed agent method settles the chat lifecycle as authFailed", async () => {
@@ -176,17 +195,16 @@ describe("standalone auth flow (46-01)", () => {
     const f = makeFixture(mock, { authenticate: () => Promise.reject(new Error("denied")) });
     await f.chat.start();
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthIntent(e));
-    await settleAll();
+    await settleTicks();
 
     f.flow.pick(CHAT, "m1");
-    await settleAll();
+    await settleTicks();
 
     assert.strictEqual(f.flow.state(CHAT), "auth-failed");
     assert.deepStrictEqual(f.authEvents, [
       { type: "authInitiated" },
       { type: "authFailed" },
     ]);
-    await f.chat.close();
   });
 
   it("cancel during agent-running applies no late lifecycle failure (REVIEW WR-01)", async () => {
@@ -203,17 +221,16 @@ describe("standalone auth flow (46-01)", () => {
     });
     await f.chat.start();
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthIntent(e));
-    await settleAll();
+    await settleTicks();
 
     f.flow.pick(CHAT, "m1");
     assert.strictEqual(f.flow.state(CHAT), "agent-running");
     f.flow.cancel(CHAT);
     rejectAuth(new Error("late failure"));
-    await settleAll();
+    await settleTicks();
 
     assert.deepStrictEqual(f.authEvents, [{ type: "authInitiated" }], "the cancelled attempt settles nothing");
     assert.strictEqual(f.flow.state(CHAT), "waiting-pick", "the card returns to a retryable state");
-    await f.chat.close();
   });
 
   it("a single agent method auto-starts even beside a terminal manual method", async () => {
@@ -230,11 +247,10 @@ describe("standalone auth flow (46-01)", () => {
     await f.chat.start();
 
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
 
     assert.deepStrictEqual(mock.received.authenticate, [{ methodId: "agent-login" }]);
     assert.strictEqual(f.flow.state(CHAT), undefined, "the automatic attempt retired the flow");
-    await f.chat.close();
   });
 
   it("a retained load-gated success issues exactly one auto retry with the original session id and no replay", async () => {
@@ -245,7 +261,7 @@ describe("standalone auth flow (46-01)", () => {
     const f = makeFixture(mock);
 
     await assert.rejects(() => f.chat.loadExisting("s1"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
 
     assert.deepStrictEqual(mock.received.authenticate, [{ methodId: "agent-login" }], "authenticate called once");
     assert.deepStrictEqual(f.retries, [true], "exactly one automatic establishment retry");
@@ -254,7 +270,6 @@ describe("standalone auth flow (46-01)", () => {
     assert.strictEqual(mock.received.prompt.length, 0, "no prompt replay");
     assert.strictEqual(mock.received.resume.length, 0, "no resume frame");
     assert.strictEqual(f.flow.state(CHAT), undefined, "the retried success retires the flow");
-    await f.chat.close();
   });
 
   it("a repeated auth-required after the auto retry waits for the user (autoRetrySpent)", async () => {
@@ -269,7 +284,7 @@ describe("standalone auth flow (46-01)", () => {
     const f = makeFixture(mock);
 
     await assert.rejects(() => f.chat.loadExisting("s1"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
 
     assert.strictEqual(mock.received.authenticate.length, 1, "no automatic re-authentication loop");
     assert.strictEqual(mock.received.load.length, 2, "exactly one automatic retry");
@@ -277,9 +292,8 @@ describe("standalone auth flow (46-01)", () => {
     assert.deepStrictEqual(f.flow.describe(CHAT)?.methodIds, ["agent-login"]);
 
     assert.strictEqual(f.flow.pick(CHAT, "agent-login"), true, "an explicit pick clears the guard");
-    await settleAll();
+    await settleTicks();
     assert.strictEqual(mock.received.authenticate.length, 2, "the explicit pick authenticates once more");
-    await f.chat.close();
   });
 
   it("a repeated notification updates the same flow instead of creating a competitor", async () => {
@@ -298,7 +312,6 @@ describe("standalone auth flow (46-01)", () => {
       "one flow, updated in place",
     );
     assert.strictEqual(mock.received.authenticate.length, 0, "an existing waiting flow never auto-starts a pick");
-    await f.chat.close();
   });
 
   it("a chat with no advertised methods gets a manual card, and a reconnect leaves the gate", async () => {
@@ -307,7 +320,7 @@ describe("standalone auth flow (46-01)", () => {
     await f.chat.start();
 
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
 
     assert.strictEqual(f.flow.state(CHAT), "manual-waiting");
     assert.deepStrictEqual(f.flow.describe(CHAT)?.methodIds, []);
@@ -315,7 +328,6 @@ describe("standalone auth flow (46-01)", () => {
     await f.chat.reconnect();
     assert.strictEqual(f.chat.state().lifecycle.phase, "ready");
     assert.strictEqual(f.chat.state().binding.state, "provisional");
-    await f.chat.close();
   });
 
   it("a late authenticate resolution after retire mutates nothing and emits nothing", async () => {
@@ -333,7 +345,7 @@ describe("standalone auth flow (46-01)", () => {
     await f.chat.start();
 
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthIntent(e));
-    await settleAll();
+    await settleTicks();
     assert.strictEqual(f.flow.pick(CHAT, "m1"), true);
     assert.strictEqual(f.flow.state(CHAT), "agent-running");
 
@@ -342,11 +354,10 @@ describe("standalone auth flow (46-01)", () => {
     const emitted = f.events.length;
 
     resolveAuth();
-    await settleAll();
+    await settleTicks();
 
     assert.strictEqual(f.flow.state(CHAT), undefined, "a retired flow stays retired");
     assert.strictEqual(f.events.length, emitted, "no projection after retirement");
-    await f.chat.close();
   });
 
   it("cancel in manual-waiting keeps the manual guidance and never closes the chat", async () => {
@@ -356,7 +367,7 @@ describe("standalone auth flow (46-01)", () => {
     const f = makeFixture(mock);
     await f.chat.start();
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
     assert.strictEqual(f.flow.state(CHAT), "manual-waiting");
 
     f.flow.cancel(CHAT);
@@ -364,7 +375,6 @@ describe("standalone auth flow (46-01)", () => {
     assert.strictEqual(f.flow.state(CHAT), "manual-waiting", "the manual guidance is retained");
     assert.strictEqual(mock.received.authenticate.length, 0);
     assert.notStrictEqual(f.chat.state().lifecycle.phase, "closed");
-    await f.chat.close();
   });
 
   it("retry is refused while an attempt is in flight", async () => {
@@ -381,7 +391,7 @@ describe("standalone auth flow (46-01)", () => {
     });
     await f.chat.start();
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthIntent(e));
-    await settleAll();
+    await settleTicks();
     f.flow.pick(CHAT, "m1");
     assert.strictEqual(f.flow.state(CHAT), "agent-running");
 
@@ -390,8 +400,7 @@ describe("standalone auth flow (46-01)", () => {
 
     f.flow.retire(CHAT);
     resolveAuth();
-    await settleAll();
-    await f.chat.close();
+    await settleTicks();
   });
 
   it("cancel during agent-running aborts only the attempt; a later resolution is inert", async () => {
@@ -408,18 +417,17 @@ describe("standalone auth flow (46-01)", () => {
     });
     await f.chat.start();
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthIntent(e));
-    await settleAll();
+    await settleTicks();
     f.flow.pick(CHAT, "m1");
 
     f.flow.cancel(CHAT);
     assert.strictEqual(f.flow.state(CHAT), "waiting-pick", "an agent method remains → retryable pick");
 
     resolveAuth();
-    await settleAll();
+    await settleTicks();
     assert.strictEqual(f.flow.state(CHAT), "waiting-pick", "the cancelled attempt never settles the projection");
     assert.deepStrictEqual(f.retries, [], "no retry was issued");
     assert.notStrictEqual(f.chat.state().lifecycle.phase, "closed");
-    await f.chat.close();
   });
 
   it("dismiss retains the flow facts and open re-projects them without an RPC", async () => {
@@ -436,10 +444,10 @@ describe("standalone auth flow (46-01)", () => {
     });
     await f.chat.start();
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthIntent(e));
-    await settleAll();
+    await settleTicks();
     f.flow.pick(CHAT, "m1");
     rejectAuth(new Error("method failed"));
-    await settleAll();
+    await settleTicks();
     assert.strictEqual(f.flow.state(CHAT), "auth-failed");
     assert.strictEqual(f.flow.describe(CHAT)?.failure, "method-failed");
     const authenticateCalls = mock.received.authenticate.length;
@@ -456,7 +464,6 @@ describe("standalone auth flow (46-01)", () => {
     assert.strictEqual(f.flow.describe(CHAT)?.failure, "method-failed");
     assert.strictEqual(mock.received.authenticate.length, authenticateCalls, "dismiss/open issue no RPC");
     assert.deepStrictEqual(f.retries, []);
-    await f.chat.close();
   });
 
   it("retry with a retained establishment runs exactly one read-only attempt and zero prompt frames", async () => {
@@ -470,13 +477,13 @@ describe("standalone auth flow (46-01)", () => {
     });
     const f = makeFixture(mock);
     await assert.rejects(() => f.chat.loadExisting("s1"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
     assert.strictEqual(f.flow.state(CHAT), "waiting-pick");
     assert.strictEqual(f.chat.retainedEstablishment(), true);
 
     mock.clearAuthGate(); // the sign-in completed out of band; the user retries
     assert.strictEqual(f.flow.retry(CHAT), "retried");
-    await settleAll();
+    await settleTicks();
 
     assert.deepStrictEqual(f.retries, [false], "explicit retry is not the automatic one");
     assert.deepStrictEqual(mock.received.load.map((l) => l.sessionId), ["s1", "s1"]);
@@ -484,7 +491,6 @@ describe("standalone auth flow (46-01)", () => {
     assert.strictEqual(mock.received.sessionNew.length, 0, "a retry never creates a session");
     assert.strictEqual(mock.received.resume.length, 0);
     assert.strictEqual(f.flow.state(CHAT), undefined, "a successful retry retires the flow");
-    await f.chat.close();
   });
 
   it("a failed retry records establishment-failed without replaying anything", async () => {
@@ -498,10 +504,10 @@ describe("standalone auth flow (46-01)", () => {
     });
     const f = makeFixture(mock);
     await assert.rejects(() => f.chat.loadExisting("s1"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
 
     assert.strictEqual(f.flow.retry(CHAT), "retried");
-    await settleAll();
+    await settleTicks();
 
     assert.strictEqual(f.flow.state(CHAT), "auth-failed");
     assert.strictEqual(f.flow.describe(CHAT)?.failure, "establishment-failed");
@@ -509,7 +515,6 @@ describe("standalone auth flow (46-01)", () => {
     assert.strictEqual(mock.received.authenticate.length, 0, "retry never authenticates");
     assert.strictEqual(mock.received.prompt.length, 0);
     assert.strictEqual(mock.received.sessionNew.length, 0);
-    await f.chat.close();
   });
 
   it("cancel on an establishment failure keeps the retained failure", async () => {
@@ -523,9 +528,9 @@ describe("standalone auth flow (46-01)", () => {
     });
     const f = makeFixture(mock);
     await assert.rejects(() => f.chat.loadExisting("s1"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
     assert.strictEqual(f.flow.retry(CHAT), "retried");
-    await settleAll();
+    await settleTicks();
     assert.strictEqual(f.flow.describe(CHAT)?.failure, "establishment-failed");
 
     f.flow.cancel(CHAT);
@@ -534,7 +539,6 @@ describe("standalone auth flow (46-01)", () => {
     assert.strictEqual(f.flow.describe(CHAT)?.failure, "establishment-failed");
     assert.strictEqual(mock.received.authenticate.length, 0, "cancel never authenticates");
     assert.notStrictEqual(f.chat.state().lifecycle.phase, "closed");
-    await f.chat.close();
   });
 
   it("retry without a retained establishment is refused with zero session frames", async () => {
@@ -544,7 +548,7 @@ describe("standalone auth flow (46-01)", () => {
     const f = makeFixture(mock);
     await f.chat.start();
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
     assert.strictEqual(f.flow.state(CHAT), "waiting-pick");
     const before = {
       sessionNew: mock.received.sessionNew.length,
@@ -554,7 +558,7 @@ describe("standalone auth flow (46-01)", () => {
     };
 
     assert.strictEqual(f.flow.retry(CHAT), "no-retained-establishment");
-    await settleAll();
+    await settleTicks();
 
     assert.deepStrictEqual(f.retries, [], "a refused retry never calls the aggregate");
     assert.deepStrictEqual(
@@ -568,7 +572,6 @@ describe("standalone auth flow (46-01)", () => {
       "no establishment or prompt frame is issued",
     );
     assert.strictEqual(f.flow.state(CHAT), "waiting-pick", "the flow is unchanged by a refusal");
-    await f.chat.close();
   });
 
   it("a rejected automatic establishment retry is one error line, never a second from the flow", async () => {
@@ -579,7 +582,7 @@ describe("standalone auth flow (46-01)", () => {
     });
     const f = makeFixture(mock);
     await assert.rejects(() => f.chat.loadExisting("s1"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
     const errors = f.rec.entries.filter((entry) => entry.level === "error");
     assert.strictEqual(errors.length, 1, JSON.stringify(f.rec.entries));
     assert.match(errors[0]!.line, /session\/load failed.*retry boom/);
@@ -587,7 +590,6 @@ describe("standalone auth flow (46-01)", () => {
       f.rec.entries.some((entry) => entry.level === "debug" && entry.line.includes("establishment retry failed")),
       "the standalone flow logs the rejected retry at debug",
     );
-    await f.chat.close();
   });
 
   it("retry logs one error line when the handle cannot retry the establishment", () => {
@@ -647,7 +649,7 @@ describe("standalone auth flow (46-01)", () => {
     const f = makeFixture(mock);
     await f.chat.start();
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
 
     const described = f.flow.describe(CHAT)!;
     assert.strictEqual(described.state, "manual-waiting");
@@ -666,7 +668,6 @@ describe("standalone auth flow (46-01)", () => {
     ]);
     assert.strictEqual(manual.copyText, "cd '/ws'\nexport SHARED='recipe'\nexport T='1'\n'mock' 'serve' '--login'");
     assert.strictEqual(mock.received.authenticate.length, 0, "MUST NOT authenticate a terminal method");
-    await f.chat.close();
   });
 
   it("a mixed advertisement offers agent selection and manual blocks together", async () => {
@@ -683,7 +684,7 @@ describe("standalone auth flow (46-01)", () => {
     const f = makeFixture(mock);
     await f.chat.start();
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
 
     assert.strictEqual(f.flow.state(CHAT), "waiting-pick");
     const described = f.flow.describe(CHAT)!;
@@ -698,8 +699,7 @@ describe("standalone auth flow (46-01)", () => {
     assert.strictEqual(f.flow.pick(CHAT, "terminal-login"), false, "terminal pick refused");
     assert.strictEqual(mock.received.authenticate.length, 0);
     assert.strictEqual(f.flow.pick(CHAT, "agent-one"), true);
-    await settleAll();
+    await settleTicks();
     assert.deepStrictEqual(mock.received.authenticate, [{ methodId: "agent-one" }], "only the agent method authenticates");
-    await f.chat.close();
   });
 });

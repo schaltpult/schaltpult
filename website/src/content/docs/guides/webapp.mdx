@@ -4,8 +4,12 @@ description: Projects, roots, tabs, files, history, themes and more in the stand
 ---
 
 import { Aside } from '@astrojs/starlight/components';
+import Gallery from '../../../components/Gallery.astro';
 import HostBadge from '../../../components/HostBadge.astro';
 import Kbd from '../../../components/Kbd.astro';
+import BusySendNote from '../../../components/docs/BusySendNote.astro';
+import NoOpenPort from '../../../components/docs/NoOpenPort.astro';
+import ThisChatList from '../../../components/docs/ThisChatList.astro';
 
 <HostBadge host="webapp" />
 
@@ -86,13 +90,9 @@ A tab is a recoverable context. Refreshing the page or a transient disconnect ke
 
 <Kbd>Alt+I</Kbd>, or the panel button above the conversation, opens **This chat** at the right. It shows what the open chat is doing, and leaves out sections without content.
 
-- **Context**: how full the context window is and what the chat has cost, with a warning from 80 % on.
-- **Plan usage**: how much of each usage limit of your account is used and when it resets, for agents that report it.
-- **Queued**: messages that wait to be sent, with their buttons. They are then not shown above the message box too.
-- **Plan**: the agent's latest plan and how many steps are done. Click it to go to the plan in the conversation.
-- **Running**: subagents and background work. Click one to open the subagent or go to the tool, and **Stop** to end it where the agent offers that.
+<ThisChatList />
 
-It shares the right column with [Files](#files), as two tabs. In a narrow window it is a drawer that opens from the menu above the conversation. It stays closed until you open it, and the browser remembers your choice.
+It shares the right column with [Files](#files), as two tabs. On a wide window it opens by default, once a conversation is shown, when the conversation keeps at least 560 px beside it; <Kbd>Alt+I</Kbd> or the panel button toggles it. In a narrow window it is a drawer that opens from the menu above the conversation. An open column returns on reload.
 
 ## Files
 
@@ -150,7 +150,7 @@ The clock button beside **Send** sends the message later, at a time you choose. 
 
 Drafts and waiting messages survive a restart of the server as text: open the session again, and the draft is in the message box and the queue is paused. Nothing is sent by itself. The setting `keepUnsent` turns this off and removes what is saved.
 
-On ACP v2 agents, a send-action button appears next to the main button while the chat is busy. With the default `busySendMode: "queue"`, <Kbd>Enter</Kbd> queues your message and the button reads **Send now**; with `busySendMode: "sendNow"`, <Kbd>Enter</Kbd> sends at once and the button reads **Queue**. Clicking the button (or pressing <Kbd>Alt+Enter</Kbd>) sends the current draft with the other mode through the same path as <Kbd>Enter</Kbd>; like Send, it does nothing with an empty draft. A send-now sends the message ahead of the queue immediately and the agent decides whether to insert it into the running turn or hold it until the turn settles. If another request is already in flight, the message waits as a `Sends next` row above the queued rows and is sent as soon as that request finishes. On ACP v1, and while the protocol is not yet known, the control is not shown, <Kbd>Enter</Kbd> behaves as before and messages always queue. The setting is explicit user choice and is never inferred from agent options.
+<BusySendNote />
 
 ### After a usage limit
 
@@ -196,7 +196,11 @@ The **Settings** view groups `autoApprovePermissions`, `busySendMode` and `inact
 ## Appearance
 
 - **Themes.** Catppuccin Mocha (dark) is the default. Settings offer Catppuccin Mocha, Macchiato, Frappe and Latte, Tokyo Night and Tokyo Night Day, plus **System**, which follows `prefers-color-scheme` live with a chosen dark and light theme. The choice is stored per browser and applied before first paint.
-- **Density.** **Compact** (default) or **Comfortable**, stored per browser.
+- **Density.** **Extra dense** (no boxes, least space), **Dense** (little space,
+  plain look), **Compact** (default) or **Comfortable**, for the whole page and stored per browser.
+
+<Gallery surface="webapp" ids={['15-extra-dense', '13-dense', '14-comfortable']} />
+
 - **Fonts.** Inter and JetBrains Mono ship with the app and fall back to system faces.
 - Interactive targets are at least 24 px, and the shell honours forced colors and reduced motion.
 
@@ -207,7 +211,7 @@ The **Diagnostics** drawer shows the project's launch, handshake, stderr and cra
 ## Limitations
 
 - **Browser.** Development and testing use Chromium. Firefox, Safari and other modern browsers are expected to work, but are not covered by the test suite.
-- **Phones.** Phone widths use the narrow shell and are covered by Chromium mobile emulation at 360 × 640 CSS pixels plus 390 × 844 visual captures; physical phones, virtual keyboards and iOS Safari are not in the test suite. The server remains on your computer: reach it from the phone over a VPN such as WireGuard, and do not open or port-forward the Schaltpult port — the server has no per-user accounts, and the optional single-operator password gate speaks plain HTTP.
+- **Phones.** Phone widths use the narrow shell and are covered by Chromium mobile emulation at 360 × 640 CSS pixels plus 390 × 844 visual captures; physical phones, virtual keyboards and iOS Safari are not in the test suite. The server remains on your computer. <NoOpenPort as="span" />
 - **Platform.** Linux is the tested platform. macOS is expected to work but untested; on Windows, run the server inside WSL2.
 - No remote or multi-user access, no per-user accounts, no telemetry, and no project-tree uploads or editor actions.
 - Two servers sharing one state root are unsupported.

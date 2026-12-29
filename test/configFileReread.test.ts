@@ -3,26 +3,22 @@
 // client's own save is not announced a second time.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createAgentDefinitionFile } from "../src/server/config.js";
 import type { ProjectEvent } from "../src/server/projectEvents.js";
 import { startStandalone } from "../src/server/server.js";
 import { createSettingsStore } from "../src/server/settingsStore.js";
 import { noopLog } from "../src/util/log.js";
-import { delay } from "./support/ticks.js";
+import { waitForValue } from "./support/waitFor.js";
+import { tempDirs } from "./support/tempDir.js";
 
-const temporary = (name: string) => mkdtemp(join(tmpdir(), `acp-reread-${name}-`));
+const temp = tempDirs();
+afterEach(() => temp.cleanup());
+
+const temporary = (name: string) => temp.dir(`acp-reread-${name}-`);
 const write = (path: string, value: unknown) => writeFile(path, typeof value === "string" ? value : JSON.stringify(value));
-
-async function until<T>(read: () => T | undefined, label: string): Promise<T> {
-  for (const end = Date.now() + 8_000; Date.now() < end; await delay(20)) {
-    const value = read();
-    if (value !== undefined) return value;
-  }
-  throw new Error(`timed out waiting for ${label}`);
-}
+const waitOptions = { timeoutMs: 8_000, intervalMs: 20 };
 
 describe("agents.json read again after an edit by hand", () => {
   async function file(content: unknown) {
@@ -101,20 +97,20 @@ describe("a running server", () => {
       const messages = () => server.messageCenters.forProject("p1").snapshot({ projectId: "p1" });
 
       await write(real, { a: { command: "a", protocol: "v2" } });
-      const effective = await until(() => events.find(event => event.t === "configuration/effective"), "the new definitions");
+      const effective = await waitForValue(() => events.find(event => event.t === "configuration/effective"), "the new definitions", waitOptions);
       assert.deepEqual(effective.changed, ["a"]);
       assert.equal(server.agentDefinitions.forSpawn("p1")[0]!.agentDefinition.protocol, "v2");
       assert.ok(events.some(event => event.t === "agents/changed"));
 
       await write(real, "{ broken");
-      const problem = await until(() => messages()[0], "the problem");
+      const problem = await waitForValue(() => messages()[0], "the problem", waitOptions);
       assert.equal(problem.code, "configuration.file-problem");
       assert.equal(server.agentDefinitions.forSpawn("p1")[0]!.agentDefinition.protocol, "v2", "the last good version");
       await write(real, { a: { command: "a" } });
-      await until(() => messages().length === 0 ? true : undefined, "the problem to go");
+      await waitForValue(() => messages().length === 0 ? true : undefined, "the problem to go", waitOptions);
 
       await write(join(configDir, "settings.json"), { version: 1, settings: { busySendMode: "sendNow" } });
-      const settings = await until(() => events.find(event => event.t === "settings/effective"), "the new settings");
+      const settings = await waitForValue(() => events.find(event => event.t === "settings/effective"), "the new settings", waitOptions);
       assert.deepEqual(settings.changed, ["busySendMode"]);
       stop();
     } finally {

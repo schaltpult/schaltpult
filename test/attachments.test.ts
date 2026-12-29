@@ -11,13 +11,14 @@ import {
   resolveIds,
   sanitizeBasename,
 } from "../src/attachments/attachmentDraft.js";
-import { attachFiles, loadHostPanel, postedMessages, startChat, flushTwice, takesFiles, waitFor } from "./support/panelHostHarness.js";
+import { attachFiles, loadHostPanel, postedMessages, startChat, flushTwice, takesFiles, waitForValue, lastAttachments } from "./support/panelHostHarness.js";
 import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
 import { appendClientFile } from "../src/attachments/clientFile.js";
 import { appendPastedImage } from "../src/attachments/pasteImage.js";
 import { MAX_CLIENT_FILE_BYTES } from "../src/attachments/limits.js";
 import { createTimelineReducer } from "../src/timeline/reducer.js";
 import { renderer } from "./support/fakeDom.js";
+import { PNG_1X1 as PNG } from "./support/png.js";
 
 const textFile = (fileName: string) => ({ fileName, bytes: new TextEncoder().encode(`text of ${fileName}`) });
 
@@ -63,10 +64,8 @@ describe("attach end-to-end against the mock agent (ATT-01 tracer)", () => {
     await attachFiles(h, chatId, "notes a.txt", "main.rs");
 
     // The webview-facing DTO carries sanitized names + opaque ids only.
-    const dto = [...h.posts].reverse().find((p) => p.t === "chat-attachments") as
-      | { chatId: string; attachments: { id: string; name: string }[] }
-      | undefined;
-    assert.ok(dto, "chat-attachments DTO posted");
+    const dto = lastAttachments(h, chatId);
+    assert.ok(dto.attachments.length > 0, "chat-attachments DTO posted");
     assert.equal(dto.chatId, chatId);
     assert.deepEqual(
       dto.attachments.map((a) => a.name),
@@ -87,7 +86,7 @@ describe("attach end-to-end against the mock agent (ATT-01 tracer)", () => {
     });
 
     const tools = h.toolsFor(chatId);
-    const frame = await waitFor(() => tools.mock.received.prompt.at(-1));
+    const frame = await waitForValue(() => tools.mock.received.prompt.at(-1));
     assert.ok(frame, "session/prompt reached the mock agent");
     assert.deepEqual(frame.prompt, [
       { type: "text", text: "review these" },
@@ -106,11 +105,10 @@ describe("attach end-to-end against the mock agent (ATT-01 tracer)", () => {
     const h = loadHostPanel(takesFiles);
     const chatId = await startChat(h);
     await attachFiles(h, chatId, "a.txt");
-    const dto = [...h.posts].reverse().find((p) => p.t === "chat-attachments") as
-      { chatId: string; attachments: { id: string }[] } | undefined;
-    assert.ok(dto && dto.attachments.length === 1, "one attachment drafted");
+    const dto = lastAttachments(h, chatId);
+    assert.ok(dto.attachments.length === 1, "one attachment drafted");
     await h.receive({ command: "chat/send", chatId, text: "", attachmentIds: dto.attachments.map((a) => a.id) });
-    const frame = await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+    const frame = await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     assert.ok(frame, "session/prompt reached the mock agent");
     assert.equal(h.posts.filter((p) => p.t === "prompt-error").length, 0, "no silent rejection");
     assert.deepEqual(frame.prompt.map((block) => block.type), ["resource"]);
@@ -122,16 +120,15 @@ describe("attach end-to-end against the mock agent (ATT-01 tracer)", () => {
     const h = loadHostPanel(takesFiles);
     const chatId = await startChat(h);
     await attachFiles(h, chatId, "a.txt", "b.txt");
-    const dto = [...h.posts].reverse().find((p) => p.t === "chat-attachments") as
-      { chatId: string; attachments: { id: string }[] } | undefined;
-    assert.ok(dto && dto.attachments.length === 2);
+    const dto = lastAttachments(h, chatId);
+    assert.ok(dto.attachments.length === 2);
     await h.receive({
       command: "chat/send",
       chatId,
       text: "hi",
       attachmentIds: [dto.attachments[0]!.id, "att-forged"],
     });
-    const frame = await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+    const frame = await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     assert.deepEqual(frame.prompt, [
       { type: "text", text: "hi" },
       { type: "resource", resource: { uri: `attachment://${dto.attachments[0]!.id}/a.txt`, text: "text of a.txt" } },
@@ -218,12 +215,9 @@ describe("prompt echo carries attachment metadata (ATT-01, 06.3-11 extension)", 
     );
     const chatId = await startChat(h);
     await attachFiles(h, chatId, "f.txt");
-    const ids = (h.posts.filter((p) => p.t === "chat-attachments") as
-      { chatId: string; attachments: { id: string }[] }[])
-      .filter((p) => p.chatId === chatId)
-      .pop()!.attachments.map((a) => a.id);
+    const ids = lastAttachments(h, chatId).attachments.map((a) => a.id);
     await h.receive({ command: "chat/send", chatId, text: "look", attachmentIds: ids });
-    await waitFor(() => h.posts.find((p) => p.t === "prompt-error"));
+    await waitForValue(() => h.posts.find((p) => p.t === "prompt-error"));
     const entry = h.registry.get(chatId)!;
     const users = entry.chat.snapshot().items.filter((i) => i.type === "user");
     assert.equal(users.length, 0, "no echo row survives a failed send");
@@ -233,12 +227,9 @@ describe("prompt echo carries attachment metadata (ATT-01, 06.3-11 extension)", 
     const h = loadHostPanel(takesFiles);
     const chatId = await startChat(h);
     await attachFiles(h, chatId, "ok.txt");
-    const ids = (h.posts.filter((p) => p.t === "chat-attachments") as
-      { chatId: string; attachments: { id: string }[] }[])
-      .filter((p) => p.chatId === chatId)
-      .pop()!.attachments.map((a) => a.id);
+    const ids = lastAttachments(h, chatId).attachments.map((a) => a.id);
     await h.receive({ command: "chat/send", chatId, text: "look", attachmentIds: ids });
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+    await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     await flushTwice();
     const entry = h.registry.get(chatId)!;
     const users = entry.chat.snapshot().items.filter((i) => i.type === "user");
@@ -264,12 +255,9 @@ describe("prompt echo carries attachment metadata (ATT-01, 06.3-11 extension)", 
       bytesBase64: mp3.toString("base64"),
       name: "clip.mp3",
     });
-    const ids = (h.posts.filter((p) => p.t === "chat-attachments") as
-      { chatId: string; attachments: { id: string }[] }[])
-      .filter((p) => p.chatId === chatId)
-      .pop()!.attachments.map((a) => a.id);
+    const ids = lastAttachments(h, chatId).attachments.map((a) => a.id);
     await h.receive({ command: "chat/send", chatId, text: "listen", attachmentIds: ids });
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+    await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     await flushTwice();
     const entry = h.registry.get(chatId)!;
     const users = entry.chat.snapshot().items.filter((i) => i.type === "user");
@@ -282,24 +270,19 @@ describe("prompt echo carries attachment metadata (ATT-01, 06.3-11 extension)", 
 
 // 09-03 (ATT-01): per-attachment send errors.
 describe("attachment send-path gating end-to-end (09-03)", () => {
-  const lastAttachmentsDto = (h: ReturnType<typeof loadHostPanel>, chatId: string) =>
-    (h.posts.filter((p) => p.t === "chat-attachments") as Record<string, unknown>[])
-      .filter((p) => p.chatId === chatId)
-      .pop()!;
-
   it("a file the agent cannot take yields a per-attachment error, no frame, retained draft", async () => {
     const h = loadHostPanel(() => ({}));
     const chatId = await startChat(h);
     await attachFiles(h, chatId, "gone.txt");
-    const ids = (lastAttachmentsDto(h, chatId).attachments as { id: string }[]).map((a) => a.id);
+    const ids = (lastAttachments(h, chatId).attachments as { id: string }[]).map((a) => a.id);
     await h.receive({ command: "chat/send", chatId, text: "look", attachmentIds: ids });
-    await waitFor(() => [...h.posts].reverse().find((p) => p.t === "prompt-error"));
+    await waitForValue(() => [...h.posts].reverse().find((p) => p.t === "prompt-error"));
     await flushTwice();
     assert.equal(h.toolsFor(chatId).mock.received.prompt.length, 0, "no prompt frame");
     const errPost = [...h.posts].reverse().find((p) => p.t === "prompt-error") as { draft: string } | undefined;
     assert.ok(errPost, "prompt-error posted");
     assert.equal(errPost!.draft, "look", "draft text restored");
-    const dto = lastAttachmentsDto(h, chatId);
+    const dto = lastAttachments(h, chatId);
     const atts = dto.attachments as { id: string; name: string; error?: string }[];
     assert.equal(atts.length, 1, "failed attachment retained in the draft");
     assert.match(atts[0]!.error ?? "", /does not support file attachments/);
@@ -326,10 +309,6 @@ describe("blockBuilder image-branch gating (09.1-01, T-9.1-01/T-9.1-05)", () => 
 // the OWNING connection's capabilities. NEVER BlobResourceContents (demo-agent
 // silently drops blob resources — verified interop 2026-10-06).
 describe("blockBuilder client-file bytes branch (09-05)", () => {
-  const PNG = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-    "base64",
-  );
   const TXT = Buffer.from("hello embedded file\n", "utf8");
   const WAV = Buffer.concat([Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt "), Buffer.alloc(32)]);
   const caps = (over: Partial<{ embeddedContext: boolean; promptImage: boolean; promptAudio: boolean }> = {}) => ({

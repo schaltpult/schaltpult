@@ -46,7 +46,7 @@ export type LogChannels = {
   bindDiscoveryTraffic(agentName: string): (direction: TrafficDirection, frame: string) => void;
 };
 
-export type CreateLogChannelsOptions = {
+type CreateLogChannelsOptions = {
   createChannel: (name: string) => LogChannel;
   logTraffic: boolean;
   logLevel: LogLevel;

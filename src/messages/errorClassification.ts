@@ -45,7 +45,7 @@ export type ErrorContext = {
   expectedSessionId?: string;
 };
 
-export type ErrorClassification = {
+type ErrorClassification = {
   code: MessageCode;
   severity: Severity;
   retryable: boolean;

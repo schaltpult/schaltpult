@@ -3,32 +3,19 @@
 // control the user moved to. Runs the compiled webview bundle via the shared
 // fake DOM.
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { loadWebviewModule, minimalContext, type Element } from "./support/fakeDom.js";
+import { disposeChatMounts, mountChatViewHarness } from "./support/chatMountHarness.js";
+import type { Element } from "./support/fakeDom.js";
 
 const DRAFT_RECOVERED = "draft-recovered";
 
-function mountChat(): {
-  env: ReturnType<typeof minimalContext>;
-  receive(message: unknown): void;
-  input: Element;
-  dispose(): void;
-} {
-  const env = minimalContext();
-  const module = loadWebviewModule(env.context, join(__dirname, "..", "src", "webview", "chatMount.js"));
-  const mount = module.mountChatView as (options: {
-    root: HTMLElement;
-    bridge: { post(message: Record<string, unknown>): void; subscribe(listener: (message: unknown) => void): () => void; ready(): void };
-  }) => { update(message: unknown): void; dispose(): void };
-  const view = mount({
-    root: env.root as unknown as HTMLElement,
-    bridge: { post: () => undefined, subscribe: () => () => undefined, ready: () => undefined },
-  });
-  view.update({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws" });
-  const input = env.document.getElementById("composer-input");
+function mountChat() {
+  const harness = mountChatViewHarness({ prime: { t: "view", view: "show-chat", chatId: "c", cwd: "/ws" } });
+  const input = harness.document.getElementById("composer-input");
   assert.ok(input !== undefined, "the chat view mounts its composer");
-  return { env, receive: (message) => view.update(message), input, dispose: () => view.dispose() };
+  return { ...harness, input: input! as Element };
 }
+
+afterEach(disposeChatMounts);
 
 describe("restore-tail draft mirror (52-WR-03)", () => {
   it("never overwrites text the composer already holds", () => {

@@ -8,13 +8,13 @@ import assert from "node:assert/strict";
 import { errorSummary, failureOf, failureText, raiseFailure, raiseUnexpected, runBoundary } from "../src/messages/boundary.js";
 import type { BoundarySink } from "../src/messages/boundary.js";
 import type { Failure } from "../src/messages/failure.js";
-import { createMessageCenter } from "../src/messages/messageCenter.js";
-import type { MessageFrame, PublishTarget } from "../src/messages/messageCenter.js";
+import { createCenterHarness } from "./support/messageCenterFixture.js";
+import type { MessageCenter, MessageFrame, PublishTarget } from "../src/messages/messageCenter.js";
 import { createDiagnostics } from "../src/server/diagnostics.js";
 import { createDispatchBoundary, scopeOfTarget } from "../src/server/dispatchBoundary.js";
 import type { CommandTarget } from "../src/server/authority/types.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 type Result<T> = { ok: true; value: T } | { ok: false; failure: Failure };
 const ok = <T>(value: T): Result<T> => ({ ok: true, value });
@@ -92,13 +92,8 @@ describe("runBoundary (3B)", () => {
 
 describe("raiseFailure / raiseUnexpected on a real MessageCenter (3B)", () => {
   function center() {
-    const frames: Array<{ frame: MessageFrame; target?: PublishTarget }> = [];
-    const c = createMessageCenter({
-      now: () => 1000,
-      dismissals: { has: () => false, add: () => undefined },
-      publish: (frame, target) => frames.push({ frame, ...(target === undefined ? {} : { target }) }),
-    });
-    return { c, frames };
+    const harness = createCenterHarness({ now: 1000 });
+    return { c: harness.center, frames: harness.published };
   }
 
   it("raises the catalog sentence under the given scope with params, detail and ref", () => {
@@ -158,7 +153,7 @@ describe("scopeOfTarget (3B server)", () => {
 describe("createDispatchBoundary (3B server)", () => {
   function fixture(options: { withCenter?: boolean; bound?: string } = {}) {
     const frames: Array<{ frame: MessageFrame; target?: PublishTarget }> = [];
-    const centers = new Map<string, ReturnType<typeof createMessageCenter>>();
+    const centers = new Map<string, MessageCenter>();
     const diagnostics = createDiagnostics();
     const posted: unknown[] = [];
     const logs: string[] = [];
@@ -166,11 +161,10 @@ describe("createDispatchBoundary (3B server)", () => {
       forProject(projectId: string) {
         let c = centers.get(projectId);
         if (c === undefined) {
-          c = createMessageCenter({
-            now: () => 5,
-            dismissals: { has: () => false, add: () => undefined },
-            publish: (frame, target) => frames.push({ frame, ...(target === undefined ? {} : { target }) }),
-          });
+          c = createCenterHarness({
+            now: 5,
+            publish: (frame, target) => frames.push(target === undefined ? { frame } : { frame, target }),
+          }).center;
           centers.set(projectId, c);
         }
         return c;
@@ -183,7 +177,7 @@ describe("createDispatchBoundary (3B server)", () => {
       tabId: "tab-1",
       boundProjectId: () => options.bound,
       post: (frame) => posted.push(frame),
-      log: collectLog((line) => logs.push(line)),
+      log: sinkLog((line) => logs.push(line)),
     });
     return { boundary, frames, diagnostics, posted, logs };
   }

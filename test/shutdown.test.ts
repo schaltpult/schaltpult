@@ -16,13 +16,17 @@ import sinon from "sinon";
 import { createChatRegistry } from "../src/chat/chatRegistry.js";
 import type { ChatAggregate, ChatAggregateDeps, ChatConnection, ChatHooks } from "../src/chat/chatTypes.js";
 import { isAuthRequired } from "../src/util/errors.js";
-import type { SpawnedAgent } from "../src/connection/spawnTypes.js";
 import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE, type MockAgentOverrides } from "./mocks/agent.js";
 import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { noopLog } from "../src/util/log.js";
 import { createHistoryStore, HISTORY_STORAGE_KEY } from "../src/chat/historyStore.js";
 import { createShutdown, resetShutdownCompletion } from "../src/vscode/shutdown.js";
+import { createVersionedStores } from "../src/vscode/versionedStores.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
+import { permissionRequest } from "./support/sessionUpdates.js";
+import { settle } from "./support/ticks.js";
+import type { ProcessOwnership } from "../src/host/processOwnership.js";
 
 type KillHandle = { killCount: number };
 
@@ -45,31 +49,23 @@ function chatFixture(
   });
   const handle: KillHandle = { killCount: 0 };
   const deps: ChatAggregateDeps = {
-    spawnAgent: () => ({
-      child: {} as ChildProcess,
-      mechanism: "posix" as const,
-      exited: new Promise<never>(() => {}),
-      kill: opts.kill
-        ? async () => {
-            handle.killCount++;
-            killLog.push(chatId);
-            await opts.kill!();
-          }
-        : async () => {
-            handle.killCount++;
-            killLog.push(chatId);
-            if (hangKill) return new Promise<void>(() => {});
-            if (killDelayMs > 0) await new Promise((r) => setTimeout(r, killDelayMs));
-          },
-      // Required force signature ahead of the public contract (28-05); force
-      // shares the double's termination record.
-      forceKill() {
+    spawnAgent: () => fakeSpawned({
+      onKill: () => {
         handle.killCount++;
         killLog.push(chatId);
       },
-      onStderrLine: () => {},
-      onCrash: () => {},
-    } satisfies SpawnedAgent & { forceKill(): void }),
+      kill: opts.kill ?? (() => {
+        if (hangKill) return new Promise<void>(() => {});
+        if (killDelayMs > 0) return new Promise<void>((r) => setTimeout(r, killDelayMs));
+        return undefined;
+      }),
+      // Required force signature ahead of the public contract (28-05); force
+      // shares the double's termination record.
+      onForceKill: () => {
+        handle.killCount++;
+        killLog.push(chatId);
+      },
+    }),
     createConnection: (_child: ChildProcess, hooks: ChatHooks): ChatConnection => {
       const app = client({ name: "shutdown-test" })
         .onNotification(methods.client.session.update, (ctx) => deliverV1(hooks, ctx.params))
@@ -98,23 +94,46 @@ function chatFixture(
   return { deps, mock, handle };
 }
 
+type RegisterChatOptions = Parameters<typeof chatFixture>[4] & {
+  hangKill?: boolean;
+  killDelayMs?: number;
+};
+
+function registerChat(
+  registry: ReturnType<typeof createChatRegistry>,
+  chatId: string,
+  killLog: string[],
+  opts: RegisterChatOptions = {},
+): ReturnType<typeof chatFixture> & { chat: ChatAggregate } {
+  const { hangKill = false, killDelayMs = 0, ...fixtureOptions } = opts;
+  const f = chatFixture(chatId, killLog, hangKill, killDelayMs, fixtureOptions);
+  const { chat } = registry.register({
+    chatId, agentName: "mock", cwd: "/ws",
+    agentDefinition: { command: "mock", args: [] }, deps: f.deps,
+  });
+  return { ...f, chat };
+}
+
 function registerStartedChat(
   registry: ReturnType<typeof createChatRegistry>,
   chatId: string,
   killLog: string[],
   hangKill = false,
 ): ReturnType<typeof chatFixture> & { chat: ChatAggregate } {
-  const f = chatFixture(chatId, killLog, hangKill);
-  const { chat } = registry.register({
-    chatId, agentName: "mock", cwd: "/ws",
-    agentDefinition: { command: "mock", args: [] }, deps: f.deps,
-  });
-  void chat.start();
-  return { ...f, chat };
+  const f = registerChat(registry, chatId, killLog, { hangKill });
+  void f.chat.start();
+  return f;
 }
 
-function settle() {
-  return new Promise((r) => setImmediate(r));
+function idleOwnership(): ProcessOwnership {
+  return {
+    acquire: () => {},
+    release: () => {},
+    size: () => 0,
+    settled: async () => {},
+    killAll: () => {},
+    forceAll: () => {},
+  };
 }
 
 describe("shutdownAll (CON-09)", () => {
@@ -147,11 +166,7 @@ describe("shutdownAll (CON-09)", () => {
     await settle();
 
     // A pending agent→client permission request must settle as cancelled.
-    const pending = a.mock.requestPermission({
-      sessionId: "sess-a",
-      toolCall: { toolCallId: "t1" },
-      options: [],
-    } as never);
+    const pending = a.mock.requestPermission(permissionRequest("sess-a", { options: [] }));
     await settle();
 
     await registry.shutdownAll(3000);
@@ -202,7 +217,7 @@ describe("shutdownAll (CON-09)", () => {
     const registry = createChatRegistry();
     const killLog: string[] = [];
     const never = new Promise<unknown>(() => {});
-    const f = chatFixture("a", killLog, false, 0, {
+    const f = registerChat(registry, "a", killLog, {
       overrides: {
         initialize: {
           ...DEFAULT_INITIALIZE_RESPONSE,
@@ -211,12 +226,8 @@ describe("shutdownAll (CON-09)", () => {
         closeSession: () => never,
       },
     });
-    const { chat } = registry.register({
-      chatId: "a", agentName: "mock", cwd: "/ws",
-      agentDefinition: { command: "mock", args: [] }, deps: f.deps,
-    });
-    await chat.start();
-    await chat.prompt("hi"); // establish the session the close RPC would target
+    await f.chat.start();
+    await f.chat.prompt("hi"); // establish the session the close RPC would target
 
     const clock = sinon.useFakeTimers();
     try {
@@ -236,25 +247,21 @@ describe("shutdownAll (CON-09)", () => {
     const registry = createChatRegistry();
     const killLog: string[] = [];
     const holder: { chat?: ChatAggregate } = {};
-    const f = chatFixture("a", killLog, false, 0, {
+    const f = registerChat(registry, "a", killLog, {
       // Reenter close() from inside revoke — the retirement completion must
       // already be published, so the reentrant call joins it (one kill).
       onRetire: () => { void holder.chat?.close("shutdown"); },
     });
-    const { chat } = registry.register({
-      chatId: "a", agentName: "mock", cwd: "/ws",
-      agentDefinition: { command: "mock", args: [] }, deps: f.deps,
-    });
-    holder.chat = chat;
-    await chat.start();
+    holder.chat = f.chat;
+    await f.chat.start();
 
-    const first = chat.close("shutdown");
-    const again = chat.close();
+    const first = f.chat.close("shutdown");
+    const again = f.chat.close();
     assert.strictEqual(again, first, "duplicate shutdown shares the one completion");
     await Promise.all([first, again]);
     assert.strictEqual(f.handle.killCount, 1, "reentrant retirement joined — exactly one kill");
     assert.deepStrictEqual(killLog, ["a"]);
-    assert.strictEqual(chat.state().lifecycle.phase, "closed");
+    assert.strictEqual(f.chat.state().lifecycle.phase, "closed");
   });
 
   it("A02: retirement stays tracked after the registry entry is gone (kill settles later)", async () => {
@@ -262,11 +269,8 @@ describe("shutdownAll (CON-09)", () => {
     const killLog: string[] = [];
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const f = chatFixture("a", killLog, false, 0, { kill: () => gate });
-    const { chat } = registry.register({
-      chatId: "a", agentName: "mock", cwd: "/ws",
-      agentDefinition: { command: "mock", args: [] }, deps: f.deps,
-    });
+    const f = registerChat(registry, "a", killLog, { kill: () => gate });
+    const { chat } = f;
     await chat.start();
 
     const clock = sinon.useFakeTimers();
@@ -290,20 +294,12 @@ describe("shutdownAll (CON-09)", () => {
   it("A02: retired callbacks lose authority before teardown dismissals execute", async () => {
     const registry = createChatRegistry();
     const events: string[] = [];
-    const f = chatFixture("a", [], false, 0, {
+    const f = registerChat(registry, "a", [], {
       onRetire: () => events.push("revoke"),
       onSettled: () => events.push("settled"),
     });
-    const { chat } = registry.register({
-      chatId: "a", agentName: "mock", cwd: "/ws",
-      agentDefinition: { command: "mock", args: [] }, deps: f.deps,
-    });
-    await chat.start();
-    const pending = f.mock.requestPermission({
-      sessionId: "sess-a",
-      toolCall: { toolCallId: "t1" },
-      options: [],
-    } as never);
+    await f.chat.start();
+    const pending = f.mock.requestPermission(permissionRequest("sess-a", { options: [] }));
     await settle();
 
     await registry.shutdownAll(3000);
@@ -326,12 +322,8 @@ describe("shutdownAll policy (FIX-15)", () => {
     const killLog: string[] = [];
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    const f = chatFixture("a", killLog, false, 0, { kill: () => gate });
-    const { chat } = registry.register({
-      chatId: "a", agentName: "mock", cwd: "/ws",
-      agentDefinition: { command: "mock", args: [] }, deps: f.deps,
-    });
-    await chat.start();
+    const f = registerChat(registry, "a", killLog, { kill: () => gate });
+    await f.chat.start();
 
     const clock = sinon.useFakeTimers();
     try {
@@ -352,20 +344,37 @@ describe("shutdownAll policy (FIX-15)", () => {
     registerStartedChat(registry, "a", killLog);
     await settle();
 
-    const realSetTimeout = globalThis.setTimeout;
-    let captured: NodeJS.Timeout | undefined;
-    (globalThis as unknown as { setTimeout: typeof setTimeout }).setTimeout = ((fn: () => void, ms?: number) => {
-      captured = realSetTimeout(fn, ms);
-      return captured;
-    }) as unknown as typeof setTimeout;
+    const clock = sinon.useFakeTimers();
     try {
-      await registry.shutdownAll(60_000);
+      const done = registry.shutdownAll(60_000);
+      await clock.runAllAsync();
+      await done;
+      assert.strictEqual(clock.countTimers(), 0, "the budget timer is cleared once the sweep won");
     } finally {
-      (globalThis as unknown as { setTimeout: typeof setTimeout }).setTimeout = realSetTimeout;
+      clock.restore();
     }
-    assert.ok(captured !== undefined, "numeric policy scheduled its budget");
-    assert.strictEqual(captured.hasRef(), true, "referenced while pending");
-    assert.strictEqual((captured as unknown as { _destroyed?: boolean })._destroyed, true, "cleared once the sweep won");
+  });
+
+  it("numeric policy resolves at its budget when a stalled sweep never retires", async () => {
+    const registry = createChatRegistry();
+    const killLog: string[] = [];
+    const never = new Promise<void>(() => {});
+    const f = registerChat(registry, "a", killLog, { kill: () => never });
+    await f.chat.start();
+    await settle();
+
+    const clock = sinon.useFakeTimers();
+    try {
+      let settled = false;
+      const done = registry.shutdownAll(1_000).then(() => { settled = true; });
+      await clock.tickAsync(0);
+      assert.ok(clock.countTimers() > 0, "a referenced budget timer is pending while the sweep stalls");
+      await clock.tickAsync(1_000);
+      await done;
+      assert.strictEqual(settled, true, "the bounded wait resolves at the budget");
+    } finally {
+      clock.restore();
+    }
   });
 });
 
@@ -376,11 +385,11 @@ describe("extension shutdown: history", () => {
       { get: (key) => saved.get(key), update: (key, value) => { saved.set(key, value); } },
       { flushMs: 60_000 },
     );
-    const flushed = { flush: async () => {} };
+    const flushed = { flush: async () => {}, latch: () => {} };
     resetShutdownCompletion();
     try {
       await createShutdown({
-        ownership: { killAll() {}, forceAll() {}, size: () => 0, settled: async () => {} } as never,
+        ownership: idleOwnership(),
         discovery: { dispose: async () => {} },
         registry: {
           shutdownAll: async () => {
@@ -388,17 +397,21 @@ describe("extension shutdown: history", () => {
             historyStore.upsert({ agentName: "mock", cwd: "/ws", sessionId: "late" });
           },
         },
-        historyStore,
-        unsent: { ...flushed, close: async () => {} },
-        capabilityCache: flushed,
-        optionsCache: flushed,
-        modelFavorites: flushed,
-        promptHistory: flushed,
-        savedPrompts: flushed,
-        permissionRules: flushed,
-        commandsCache: flushed,
-        consent: flushed,
-        panel: { flushMessageDismissals: async () => {} },
+        stores: createVersionedStores({
+          history: historyStore,
+          unsent: { ...flushed, close: async () => {} },
+          capabilityCache: flushed,
+          optionsCache: flushed,
+          modelFavorites: flushed,
+          promptHistory: flushed,
+          savedPrompts: flushed,
+          permissionRules: flushed,
+          commandsCache: flushed,
+          consent: flushed,
+          displayModes: { latch: () => {} },
+          location: { latch: () => {} },
+          panel: { flushMessageDismissals: async () => {}, latchMessageDismissals: () => {} },
+        }),
         log: noopLog,
       })();
     } finally {

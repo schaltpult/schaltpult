@@ -6,6 +6,7 @@ import type { ClientHttp, KeyValueStore } from "../../client/ports.js";
 import { clearSwitchTarget, writeSwitchTarget, type SwitchTarget } from "../../client/switchTarget.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
 import { fieldsOf } from "../../util/guards.js";
+import type { ConnectionPort } from "../featurePorts.js";
 
 export const DISCARD_EDITS_QUESTION = "Discard unsaved changes and switch project?";
 
@@ -16,11 +17,10 @@ export type SwitchOutcome =
   | { kind: "stayed" }
   | { kind: "refused"; reason: string };
 
-export type ProjectSwitchFeatureCtx = {
+type ProjectSwitchFeatureCtx = Pick<ConnectionPort, "connectionIsUsable"> & {
   readonly http: ClientHttp;
   readonly storage: KeyValueStore;
   readonly session: Pick<ViewSessionState, "selection">;
-  connectionIsUsable(): boolean;
   /** Edits of agent management or settings that only this app holds. */
   hasUnsavedEdits(): boolean;
   confirm(question: string): boolean;
@@ -37,7 +37,7 @@ export type ProjectSwitchFeatureCtx = {
   restart(target: SwitchTarget, canonicalDir: string): void;
 };
 
-export type ProjectSwitchFeature = {
+type ProjectSwitchFeature = {
   switchProject(target: SwitchTarget): Promise<SwitchOutcome>;
 };
 

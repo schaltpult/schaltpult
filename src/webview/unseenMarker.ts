@@ -7,7 +7,7 @@ import { awayParts, awayText, UNSEEN_TEXT, type AwaySummary } from "../presentat
 
 export type UnseenLinks = { files(): void; questions(): void };
 
-export interface UnseenMarker {
+interface UnseenMarker {
   /** Insert before `beforeRow` inside `container`; a detached or foreign row removes it. */
   place(container: HTMLElement, beforeRow: HTMLElement | null): void;
   /** What to say beside the fixed text; undefined: nothing. */

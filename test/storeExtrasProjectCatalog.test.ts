@@ -2,13 +2,12 @@
 // top-level keys survive every catalog rewrite, after the known fields.
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createProjectCatalog } from "../src/server/projectCatalog.js";
 import { noopLog } from "../src/util/log.js";
+import { tempDirs } from "./support/tempDir.js";
 
-const GOLDEN = join(__dirname, "..", "..", "test", "fixtures", "storeGolden", "projectCatalog.json");
 
 const SEED = `{
   "version": 1,
@@ -35,15 +34,11 @@ const SEED = `{
 const KNOWN_RECORD_KEYS = ["id", "displayName", "chosenPath", "canonicalDir", "createdAt", "lastOpenedAt"];
 
 describe("projects.json extras", () => {
-  const roots: string[] = [];
-  afterEach(async () => {
-    for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
-  });
+  const temp = tempDirs();
+  afterEach(temp.afterEachCleanup);
 
   async function root(): Promise<string> {
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "acp-extras-catalog-")));
-    roots.push(dir);
-    return dir;
+    return realpath(await temp.dir("acp-extras-catalog-"));
   }
 
   async function project(rootDir: string, name: string): Promise<string> {

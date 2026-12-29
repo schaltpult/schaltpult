@@ -10,15 +10,15 @@ import {
 import { copyFileSync, existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import * as path from "path";
 
-describe("installer B07 manual fallback", function () {
-  let fx: InstallFixture;
-  beforeEach(() => {
-    fx = createInstallFixture();
-  });
-  afterEach(() => {
-    fx.dispose();
-  });
+let fx: InstallFixture;
+beforeEach(() => {
+  fx = createInstallFixture();
+});
+afterEach(() => {
+  fx.dispose();
+});
 
+describe("installer B07 manual fallback", function () {
   function seedOld(): void {
     fx.seedInstall("0.1.0", {
       "package.json": '{"version":"0.1.0"}',
@@ -130,14 +130,6 @@ describe("installer B07 manual fallback", function () {
 });
 
 describe("installer explicit VSIX path", function () {
-  let fx: InstallFixture;
-  beforeEach(() => {
-    fx = createInstallFixture();
-  });
-  afterEach(() => {
-    fx.dispose();
-  });
-
   it("installs the named VSIX as-is even when its inputs are newer", () => {
     fx.seedInstall("0.1.0", {
       "package.json": '{"version":"0.1.0"}',
@@ -183,14 +175,6 @@ describe("installer explicit VSIX path", function () {
 });
 
 describe("installer rebuild inputs", function () {
-  let fx: InstallFixture;
-  beforeEach(() => {
-    fx = createInstallFixture();
-  });
-  afterEach(() => {
-    fx.dispose();
-  });
-
   /** A source checkout whose default VSIX sits two hours behind `files` and
    * an hour ahead of package.json, with a failing npm shim to observe rebuilds. */
   function seedStaleCheckout(files: Record<string, Date>): string {
@@ -246,14 +230,6 @@ describe("installer rebuild inputs", function () {
 // promotes. A stale entry for a deleted folder keeps the whole host from
 // starting (fs.access ENOENT in _createExtensionPathIndex).
 describe("installer extension registry", function () {
-  let fx: InstallFixture;
-  beforeEach(() => {
-    fx = createInstallFixture();
-  });
-  afterEach(() => {
-    fx.dispose();
-  });
-
   type RegistryEntry = { identifier: { id: string }; version: string; relativeLocation: string; location: { path: string } };
   const registryPath = () => path.join(fx.extDir, "extensions.json");
   const obsoletePath = () => path.join(fx.extDir, ".obsolete");

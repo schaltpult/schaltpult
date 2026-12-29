@@ -2,11 +2,11 @@
 // Every device's screencast is drawn into a canvas, so the clip shows what the
 // real clients do at the same moment; nothing is cut or replayed.
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import type { Browser, Locator, Page } from "@playwright/test";
+import { fontFile } from "../lib/fonts.mjs";
 import { VIEWPORT, type Scheme, type Viewport } from "../screenshots/shared";
 
-const FONT = join(process.cwd(), "website/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2");
+const FONT = fontFile(process.cwd(), "inter");
 const MOVE_MS = 900;
 const QUALITY = 92;
 

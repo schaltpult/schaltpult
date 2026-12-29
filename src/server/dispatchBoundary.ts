@@ -19,7 +19,7 @@ import type { ProjectMessageCenters } from "./messageCenters.js";
 
 import type { Log } from "../util/log.js";
 
-export type DispatchBoundaryDeps = {
+type DispatchBoundaryDeps = {
   /** Absent in hand-built channels: failures then fall back to one unscoped notice. */
   messages?: ProjectMessageCenters;
   diagnostics: Pick<Diagnostics, "record">;
@@ -31,7 +31,7 @@ export type DispatchBoundaryDeps = {
   log: Log;
 };
 
-export type DispatchBoundary = {
+type DispatchBoundary = {
   /** Run one handler under the boundary; never throws. */
   run(target: CommandTarget, work: () => unknown): void;
 };

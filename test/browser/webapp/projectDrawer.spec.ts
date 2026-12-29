@@ -2,18 +2,17 @@
 // the shared path placeholder and completion, and the row's "Open in new tab"
 // is a labelled external-link icon revealed on hover/focus.
 import { expect } from "@playwright/test";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { realpath, rm } from "node:fs/promises";
 import { openProject } from "./support/openChat";
-import { test, startServerWith } from "./support/serverHarness";
+import { test, startServerWith, tempDir } from "./support/serverHarness";
+import { SHORT } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SHORT });
 
 test("Projects drawer opens the add field empty with path completion and a labelled hover new-tab icon", async ({ page }) => {
-  test.setTimeout(60_000);
   const server = await startServerWith();
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "acp-drawer-project-")));
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
+  const dir = await realpath(await tempDir("acp-drawer-project-"));
   try {
     await page.goto(server.url);
     await openProject(page, server.url, dir);
@@ -30,8 +29,8 @@ test("Projects drawer opens the add field empty with path completion and a label
     await expect(options).toHaveCount(1);
     expect(await options.first().getAttribute("value")).toBe(dir);
 
-    const name = (await row.locator(".recents-name").textContent()) ?? "";
-    const openTab = row.locator(".open-in-new-tab");
+    const name = (await row.locator("[data-role='recents-name']").textContent()) ?? "";
+    const openTab = row.locator("[data-role='open-in-new-tab']");
     await expect(openTab).toHaveCount(1);
     await expect(openTab).toHaveAttribute("aria-label", `Open ${name} in new tab`);
     await expect(openTab).toHaveAttribute("title", `Open ${name} in new tab`);
@@ -40,7 +39,7 @@ test("Projects drawer opens the add field empty with path completion and a label
     // Positioned in the row's top-right corner.
     const geometry = await row.evaluate(el => {
       const rowRect = el.getBoundingClientRect();
-      const button = el.querySelector(".open-in-new-tab")!.getBoundingClientRect();
+      const button = el.querySelector("[data-role='open-in-new-tab']")!.getBoundingClientRect();
       return {
         topGap: button.top - rowRect.top,
         rightGap: rowRect.right - button.right,
@@ -64,7 +63,6 @@ test("Projects drawer opens the add field empty with path completion and a label
     await openTab.focus();
     await expect.poll(opacity).toBe("1");
     await openTab.evaluate(el => (el as HTMLElement).blur());
-    expect(errors).toEqual([]);
   } finally {
     await server.dispose();
     await rm(dir, { recursive: true, force: true });

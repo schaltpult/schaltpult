@@ -10,9 +10,8 @@ import { normalizeV2Update } from "../src/protocol/v2/normalize.js";
 import type { PlanItem, SessionTarget, TimelineItem, ToolItem, ToolSessionBlock } from "../src/timeline/types.js";
 import { createTheme } from "../src/tui/theme.js";
 import { ChatRow } from "../src/tui/views/chatRow.js";
-import { loadHostPanel, startChat, waitFor as waitForValue } from "./support/panelHostHarness.js";
-
-const waitFor = (holds: () => boolean) => waitForValue(() => holds() || undefined, 5000);
+import { loadHostPanel, startChat } from "./support/panelHostHarness.js";
+import { waitFor } from "./support/waitFor.js";
 const entry = (content: string) => ({ content, status: "pending", priority: "high" });
 const markdownPlan = (content: string, path?: string) => ({
   sessionUpdate: "plan_update", plan: { type: "markdown", planId: "p", content, ...(path === undefined ? {} : { path }) },

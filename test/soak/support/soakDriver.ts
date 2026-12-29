@@ -31,6 +31,7 @@ import {
 import type { AttachmentDraft } from "../../../src/attachments/attachmentDraft.js";
 import { TEST_CLIENT_VERSION, testV1Connection } from "../../support/testInitialize.js";
 import type { AcpPeer } from "../../../src/protocol/peer.js";
+import { waitFor as waitForCondition } from "../../support/waitFor.js";
 
 const AGENT_CHILD = resolve(__dirname, "agentChild.js");
 
@@ -72,6 +73,9 @@ export type SoakHarness = {
   sendSoakPrompt(chatId: string): Promise<void>;
   /** Bounded poll until the chat's timeline holds >= `items` items. */
   waitForItems(chatId: string, items: number, ms?: number): Promise<void>;
+  /** How many aggregate-deps factories have been invoked so far (the next
+   * chat's `chatIndex`). */
+  aggregateCalls(): number;
   /** Kills every spawned child (idempotent, best-effort per child). */
   dispose(): Promise<void>;
 };
@@ -153,6 +157,42 @@ export type SoakHarnessOpts = {
   onChatReady?: (index: number) => void;
 };
 
+/** Waits until `chatId`'s aggregate reports lifecycle phase `ready`. */
+export async function waitForChatReady(harness: HostHarness, chatId: string, ms = 15_000): Promise<void> {
+  await waitForCondition(
+    () => harness.registry.get(chatId)?.chat.state().lifecycle.phase === "ready",
+    () => {
+      const entry = harness.registry.get(chatId);
+      return entry === undefined
+        ? `chat ${chatId} left the registry`
+        : `chat ${chatId} stuck in ${entry.chat.state().lifecycle.phase}`;
+    },
+    { intervalMs: 10, timeoutMs: ms },
+  );
+}
+
+/** Runs one soak body against a fresh harness and disposes it exactly once,
+ * on success or failure. */
+export async function withSoak(
+  sizes: readonly number[],
+  instrument: SoakHarnessOpts["instrument"],
+  body: (s: SoakHarness) => Promise<void>,
+  opts: Omit<SoakHarnessOpts, "instrument"> = {},
+): Promise<void> {
+  const s = await startSoakHarness(sizes, { ...opts, ...(instrument !== undefined ? { instrument } : {}) });
+  try {
+    await body(s);
+  } finally {
+    await s.dispose();
+  }
+}
+
+/** Prompts every chat and waits until each timeline holds `items` items. */
+export async function primeSoak(s: SoakHarness, items: number, ms?: number): Promise<void> {
+  for (const chatId of s.chatIds) await s.sendSoakPrompt(chatId);
+  for (const chatId of s.chatIds) await s.waitForItems(chatId, items, ms);
+}
+
 export async function startSoakHarness(
   sizes: readonly number[],
   opts?: SoakHarnessOpts,
@@ -163,6 +203,7 @@ export async function startSoakHarness(
   const queued: { index: number; deliver: () => void }[] = [];
   const sockets = new Set<Socket>();
   let harness: HostHarness | undefined;
+  let aggregateCallCount = 0;
   const server = opts?.subagents ? createServer((socket) => {
     sockets.add(socket);
     socket.once("close", () => sockets.delete(socket));
@@ -174,8 +215,10 @@ export async function startSoakHarness(
   });
   const address = server?.address();
   const controlPort = address && typeof address !== "string" ? address.port : undefined;
+  let controlClosed = false;
   const closeControl = async () => {
-    if (!server) return;
+    if (!server || controlClosed) return;
+    controlClosed = true;
     const closed = new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
     for (const socket of sockets) socket.destroy();
     await closed;
@@ -184,6 +227,7 @@ export async function startSoakHarness(
     if (controlPort !== undefined) await opts?.onControlListening?.(controlPort);
     harness = loadHostPanel(undefined, opts?.wrapRegistry, {
       aggregateDeps: (chatIndex) => {
+        aggregateCallCount += 1;
         let child: SoakChild | undefined;
         const deps: Partial<import("../../../src/application/chatService.js").HostAggregateDeps> = {
           spawnAgent: (_agentDefinition, cwd) => {
@@ -237,16 +281,6 @@ export async function startSoakHarness(
       },
     });
 
-    const waitForReady = async (h: HostHarness, chatId: string, ms = 15_000) => {
-      const deadline = Date.now() + ms;
-      for (;;) {
-        const phase = h.registry.get(chatId)!.chat.state().lifecycle.phase;
-        if (phase === "ready") return;
-        if (Date.now() > deadline) throw new Error(`chat ${chatId} stuck in ${phase}`);
-        await new Promise((r) => setTimeout(r, 10));
-      }
-    };
-
     const activeHarness = harness;
     const chatIds: string[] = [];
     for (let i = 0; i < sizes.length; i++) {
@@ -260,11 +294,12 @@ export async function startSoakHarness(
       );
       // welcome/click settles before the wire handshake does — wait for the
       // aggregate to reach ready before setup returns.
-      await waitForReady(harness, chatId);
+      await waitForChatReady(harness, chatId);
       opts?.onChatReady?.(i);
     }
 
-    const dispose = async (): Promise<void> => {
+    let disposing: Promise<void> | undefined;
+    const dispose = (): Promise<void> => (disposing ??= (async () => {
       for (const chatId of chatIds) {
         try {
           await activeHarness.registry.close(chatId);
@@ -275,7 +310,7 @@ export async function startSoakHarness(
       await Promise.allSettled(children.map((c) => c.spawned.kill()));
       activeHarness.dispose();
       await closeControl();
-    };
+    })());
 
     return {
       harness,
@@ -303,17 +338,15 @@ export async function startSoakHarness(
         const i = activeHarness.registry.get(chatId)!.chat.snapshot().rev;
         await activeHarness.registry.get(chatId)!.chat.prompt(`soak turn`, soakDrafts(i));
       },
-      waitForItems: async (chatId, items, ms = 60_000) => {
-        const deadline = Date.now() + ms;
-        for (;;) {
-          const count = activeHarness.registry.get(chatId)!.chat.snapshot().items.length;
-          if (count >= items) return;
-          if (Date.now() > deadline) {
-            throw new Error(`waitForItems: ${chatId} has ${count}/${items} items`);
-          }
-          await new Promise((r) => setTimeout(r, 10));
-        }
-      },
+      waitForItems: (chatId, items, ms = 60_000) => waitForCondition(
+        () => (activeHarness.registry.get(chatId)?.chat.snapshot().items.length ?? 0) >= items,
+        () => {
+          const count = activeHarness.registry.get(chatId)?.chat.snapshot().items.length ?? 0;
+          return `waitForItems: ${chatId} has ${count}/${items} items`;
+        },
+        { intervalMs: 10, timeoutMs: ms },
+      ),
+      aggregateCalls: () => aggregateCallCount,
       dispose,
     };
   } catch (err) {

@@ -6,15 +6,15 @@
 // directory — never the developer's home.
 
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { createProjectRuntimes } from "../src/server/projects.js";
 import { createProjectCatalog } from "../src/server/projectCatalog.js";
 import { resolveStateDir } from "../src/util/stateDir.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { HostAggregateDeps } from "../src/application/chatService.js";
 import { noopLog } from "../src/util/log.js";
+import { tempDirs } from "./support/tempDir.js";
+import { newProjectRuntimes } from "./support/projectRuntimeFixture.js";
 
 
 const first: CatalogEntry = { name: "first", agentDefinition: { command: "first-agent" } };
@@ -22,38 +22,44 @@ const second: CatalogEntry = { name: "second", agentDefinition: { command: "seco
 
 const hostDeps = (): HostAggregateDeps => { throw new Error("host deps used"); };
 
-const tempState = () => mkdtemp(join(tmpdir(), "acp-catalog-"));
-const tempProject = () => mkdtemp(join(tmpdir(), "acp-catalog-project-"));
+const temp = tempDirs();
+afterEach(temp.afterEachCleanup);
+const tempState = () => temp.dir("acp-catalog-");
+const tempProject = async () => realpath(await temp.dir("acp-catalog-project-"));
 
 describe("project catalog provider", () => {
   it("replaces the effective catalog on a later activation", async () => {
-    const projects = createProjectRuntimes(createProjectCatalog({ stateDir: await tempState(), log: noopLog }));
-    const dir = await realpath(await tempProject());
-    const selected = await projects.select(dir);
-    assert.equal(selected.ok, true);
-    if (!selected.ok) return;
-    const runtime = projects.get(selected.projectId)!;
-    runtime.consent.grant(second.name, second.agentDefinition);
+    const fx = await newProjectRuntimes();
+    try {
+      const runtime = await fx.selectRuntime("acp-catalog-project-");
+      runtime.consent.grant(second.name, second.agentDefinition);
 
-    const { application } = runtime.activate({ catalog: () => [first], createHostDeps: hostDeps, log: noopLog });
-    // A second connection/launcher sees a different effective catalog; the
-    // already-constructed application must observe it.
-    runtime.activate({ catalog: () => [first, second], createHostDeps: hostDeps, log: noopLog });
+      const { application } = runtime.activate({ catalog: () => [first], createHostDeps: hostDeps, log: noopLog });
+      // A second connection/launcher sees a different effective catalog; the
+      // already-constructed application must observe it.
+      runtime.activate({ catalog: () => [first, second], createHostDeps: hostDeps, log: noopLog });
 
-    // Reaching the host-deps seam proves the second entry was recognized; a
-    // frozen catalog would return `unknown-agent` instead.
-    await assert.rejects(application.service.startConversation(second), /host deps used/);
+      // Reaching the host-deps seam proves the second entry was recognized; a
+      // frozen catalog would return `unknown-agent` instead.
+      await assert.rejects(application.service.startConversation(second), /host deps used/);
+    } finally {
+      await fx.dispose();
+    }
   });
 });
 
 describe("forgetting a project that has a runtime", () => {
+  const fixtures: Awaited<ReturnType<typeof newProjectRuntimes>>[] = [];
+  afterEach(async () => {
+    for (const fx of fixtures.splice(0).reverse()) await fx.dispose();
+  });
   async function selected() {
-    const catalog = createProjectCatalog({ stateDir: await tempState(), log: noopLog });
-    const projects = createProjectRuntimes(catalog);
-    const dir = await realpath(await tempProject());
-    const outcome = await projects.select(dir);
-    assert.ok(outcome.ok);
-    return { catalog, projects, dir, projectId: outcome.projectId, runtime: projects.get(outcome.projectId)! };
+    const fx = await newProjectRuntimes();
+    fixtures.push(fx);
+    const runtime = await fx.selectRuntime("acp-catalog-project-");
+    const dir = fx.projectDirs.at(-1)!;
+    assert.ok(runtime);
+    return { ...fx, dir, projectId: runtime.projectId, runtime };
   }
 
   it("refuses while a connection, a launch or an application uses it", async () => {
@@ -104,7 +110,7 @@ describe("forgetting a project that has a runtime", () => {
 
 describe("project catalog persistence", () => {
   it("a fresh state dir loads ready with zero projects and is not created by the load", async () => {
-    const parent = await mkdtemp(join(tmpdir(), "acp-catalog-parent-"));
+    const parent = await temp.dir("acp-catalog-parent-");
     const stateDir = join(parent, "state");
     const catalog = createProjectCatalog({ stateDir, log: noopLog });
     const snapshot = await catalog.load();
@@ -117,7 +123,7 @@ describe("project catalog persistence", () => {
 
   it("ensureProject writes a versioned record and a second instance reuses the id", async () => {
     const stateDir = await tempState();
-    const dir = await realpath(await tempProject());
+    const dir = await tempProject();
     const firstCatalog = createProjectCatalog({ stateDir, log: noopLog });
     const ensured = await firstCatalog.ensureProject({ chosenPath: dir, canonicalDir: dir });
     assert.equal(ensured.ok, true);
@@ -149,13 +155,13 @@ describe("project catalog persistence", () => {
   it("a failed durable write reports write-failed and keeps the previous document", async () => {
     const stateDir = await tempState();
     const catalog = createProjectCatalog({ stateDir, log: noopLog });
-    const firstDir = await realpath(await tempProject());
+    const firstDir = await tempProject();
     const first = await catalog.ensureProject({ chosenPath: firstDir, canonicalDir: firstDir });
     assert.equal(first.ok, true);
     const before = await readFile(join(stateDir, "projects.json"), "utf8");
     await chmod(stateDir, 0o500);
     try {
-      const secondDir = await realpath(await tempProject());
+      const secondDir = await tempProject();
       const failed = await catalog.ensureProject({ chosenPath: secondDir, canonicalDir: secondDir });
       assert.equal(failed.ok, false);
       if (failed.ok) return;
@@ -195,23 +201,25 @@ describe("project catalog persistence", () => {
   });
 
   it("gives a project in use its record back under the same id", async () => {
-    const stateDir = await tempState();
-    const catalog = createProjectCatalog({ stateDir, log: noopLog });
-    const projects = createProjectRuntimes(catalog);
-    const dir = await realpath(await tempProject());
-    const selected = await projects.select(dir);
-    assert.ok(selected.ok);
-    await rm(join(stateDir, "projects.json"));
-    assert.equal((await catalog.touchOpenedAt(selected.projectId)).ok, false);
-    assert.equal((await projects.open(selected.projectId)).ok, false);
-    const again = await projects.select(dir);
-    assert.equal(again.ok && again.projectId, selected.projectId);
-    assert.equal((await projects.open(selected.projectId)).ok, true);
+    const fx = await newProjectRuntimes();
+    try {
+      const runtime = await fx.selectRuntime("acp-catalog-project-");
+      const dir = fx.projectDirs.at(-1)!;
+      assert.ok(runtime);
+      await rm(join(fx.stateDir, "projects.json"));
+      assert.equal((await fx.catalog.touchOpenedAt(runtime.projectId)).ok, false);
+      assert.equal((await fx.projects.open(runtime.projectId)).ok, false);
+      const again = await fx.projects.select(dir);
+      assert.equal(again.ok && again.projectId, runtime.projectId);
+      assert.equal((await fx.projects.open(runtime.projectId)).ok, true);
+    } finally {
+      await fx.dispose();
+    }
   });
 
   it("saving never creates an entry inside the selected project directory", async () => {
     const stateDir = await tempState();
-    const dir = await realpath(await tempProject());
+    const dir = await tempProject();
     await mkdir(join(dir, "src"));
     const before = await readdir(dir);
     const ensured = await createProjectCatalog({ stateDir, log: noopLog }).ensureProject({ chosenPath: dir, canonicalDir: dir });
@@ -246,7 +254,7 @@ describe("state root resolution", () => {
   });
 
   it("an unresolvable root refuses writes and creates nothing", async () => {
-    const dir = await realpath(await tempProject());
+    const dir = await tempProject();
     const unreadable = resolveStateDir({ SCHALTPULT_STATE_DIR: "relative-state" });
     const catalog = createProjectCatalog({ stateDir: unreadable, log: noopLog });
     const snapshot = await catalog.load();
@@ -267,7 +275,7 @@ describe("catalog failure contract", () => {
     const file = join(stateDir, "projects.json");
     const payload = "{ this is not json";
     await writeFile(file, payload);
-    const dir = await realpath(await tempProject());
+    const dir = await tempProject();
     const catalog = createProjectCatalog({ stateDir, log: noopLog });
     const snapshot = await catalog.load();
     assert.equal(snapshot.state, "error");
@@ -284,7 +292,7 @@ describe("catalog failure contract", () => {
     const file = join(stateDir, "projects.json");
     const payload = `${JSON.stringify({ version: 2, projects: [] }, null, 2)}\n`;
     await writeFile(file, payload);
-    const dir = await realpath(await tempProject());
+    const dir = await tempProject();
     const catalog = createProjectCatalog({ stateDir, log: noopLog });
     const snapshot = await catalog.load();
     assert.equal(snapshot.state, "error");
@@ -317,7 +325,7 @@ describe("catalog failure contract", () => {
     assert.equal(snapshot.diagnostics.length, 1);
     assert.match(snapshot.diagnostics[0], /#0/);
 
-    const dir = await realpath(await tempProject());
+    const dir = await tempProject();
     const ensured = await catalog.ensureProject({ chosenPath: dir, canonicalDir: dir });
     assert.equal(ensured.ok, true);
     const written = JSON.parse(await readFile(file, "utf8")) as { projects: unknown[] };
@@ -327,7 +335,7 @@ describe("catalog failure contract", () => {
 
   it("ten concurrent ensures of one directory produce one record and one id", async () => {
     const stateDir = await tempState();
-    const dir = await realpath(await tempProject());
+    const dir = await tempProject();
     const catalog = createProjectCatalog({ stateDir, log: noopLog });
     const results = await Promise.all(Array.from({ length: 10 }, () => catalog.ensureProject({ chosenPath: dir, canonicalDir: dir })));
     const ids = new Set(results.flatMap(result => result.ok ? [result.record.id] : []));

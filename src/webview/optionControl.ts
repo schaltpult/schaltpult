@@ -5,6 +5,8 @@
 
 import { h } from "./dom.js";
 import { createOptionPicker, disposeOptionPicker, returnFocusToPicker, updateOptionPicker, type OptionPickerOptions } from "./optionPicker.js";
+import { buildOptionsPanel, takesFavorites, type OptionsCategory, type PanelPicker } from "../presentation/sessionOptions.js";
+import { getOwnValue } from "../storage/dictionary.js";
 
 const TOGGLE_CLASS = "option-toggle";
 
@@ -16,6 +18,46 @@ export type OptionControlOptions = OptionPickerOptions & {
   /** Beside a checkbox: the option's name, or On/Off where the name already stands before it. */
   toggleText: "name" | "state";
 };
+
+/** The one option-control option mapping for both mount sites (status bar
+ * overlay and inline options panel). */
+export function optionPickerOptions(
+  picker: PanelPicker,
+  category: OptionsCategory | undefined,
+  env: {
+    pendingPicks: Record<string, string>;
+    favorites: Record<string, readonly string[]>;
+    variant: "overlay" | "inline";
+    select: (configId: string, value: string) => boolean | void;
+    toggleFavorite: (configId: string, value: string, favorite: boolean) => void;
+  },
+): OptionControlOptions {
+  const favorites = takesFavorites(category, picker)
+    ? { values: getOwnValue(env.favorites, picker.id) ?? [], toggle: env.toggleFavorite }
+    : undefined;
+  return {
+    picker,
+    pendingValue: getOwnValue(env.pendingPicks, picker.id),
+    intents: { select: env.select },
+    ...(favorites !== undefined ? { favorites } : {}),
+    variant: env.variant,
+    emptyLabel: category === "Model" ? "No models match" : "No matching options",
+    // The name stands before the control.
+    toggleText: "state",
+  };
+}
+
+/** The picker block a configId belongs to, with its category. */
+export function findPicker(
+  blocks: ReturnType<typeof buildOptionsPanel>["blocks"],
+  configId: string,
+): { picker: PanelPicker; category: OptionsCategory } | undefined {
+  for (const block of blocks) {
+    const picker = block.pickers.find((p) => p.id === configId);
+    if (picker !== undefined) return { picker, category: block.category };
+  }
+  return undefined;
+}
 
 const toggles = new WeakMap<HTMLElement, { box: HTMLInputElement; text: HTMLElement; opts: OptionControlOptions }>();
 

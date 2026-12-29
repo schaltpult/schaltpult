@@ -25,13 +25,12 @@ import type {
   ChatHooks,
   OutEnvelope,
 } from "../src/chat/chatTypes.js";
-import { createChatRegistry } from "../src/chat/chatRegistry.js";
-import type { AgentDefinition, SpawnedAgent } from "../src/connection/spawnTypes.js";
+import { createChatRegistry, type ChatRegistryEntry } from "../src/chat/chatRegistry.js";
+import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { HistoryRecorder } from "../src/chat/historyStore.js";
 import type { AuthChatHandle } from "../src/connection/authController.js";
 import {
-  createChatService,
   ReconnectRefusedError,
   type ChatService,
   type OpenSessionOutcome,
@@ -43,162 +42,32 @@ import {
   type MockAgent,
   type MockAgentOverrides,
 } from "./mocks/agent.js";
-import type { InitializeResponse } from "@agentclientprotocol/sdk/unstable";
-import { settle } from "./support/serverWaits.js";
+import type { InitializeResponse, SetSessionConfigOptionResponse } from "@agentclientprotocol/sdk/unstable";
+import { settleTicks } from "./support/ticks.js";
 import { mockSpawnedAgent } from "./support/agentFixtures.js";
+import { fakeChat } from "./support/fakeChat.js";
 import { createConfigurationStore } from "../src/server/configurationStore.js";
 import { createAgentDefinitionResolver } from "../src/server/agentDefinitions.js";
-import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
+import { testV1Connection } from "./support/testInitialize.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { noopLog } from "../src/util/log.js";
 import { isAuthRequired } from "../src/util/errors.js";
-import { createRecordingLog, type RecordingLog } from "./support/recordingLog.js";
+import type { RecordingLog } from "./support/recordingLog.js";
+import {
+  mockChatServiceFixture,
+  type MockChatServiceFixture,
+  type MockChatServiceOptions,
+} from "./support/chatServiceFixture.js";
+import {
+  ENTRY,
+  SESSION_CAPS,
+  disposeServiceFixtures,
+  serviceFixture,
+  type Fixture,
+} from "./support/chatServiceTestFixture.js";
 
-const SESSION_CAPS: InitializeResponse = {
-  ...DEFAULT_INITIALIZE_RESPONSE,
-  agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, resume: {} } },
-};
 
-const ENTRY: CatalogEntry = {
-  name: "demo-agent",
-  agentDefinition: { command: "mock" },
-} as unknown as CatalogEntry;
-
-type Fixture = {
-  service: ChatService;
-  history: HistoryRecorder & {
-    calls: { kind: string; agentName: string; cwd: string; sessionId: string; extra?: string }[];
-  };
-  registry: ReturnType<typeof createChatRegistry>;
-  makeChat: (overrides?: MockAgentOverrides) => ChatAggregate;
-  chatRegistered: string[];
-  loadOverlay: { chatId: string; up: boolean; label?: string }[];
-  /** Every agent definition handed to a service-built aggregate's spawnAgent. */
-  spawns: AgentDefinition[];
-  /** Auth handles captured from onRpcError (the guarded reconnect seam). */
-  authHandles: AuthChatHandle[];
-  /** Every mock agent the service connected to, in spawn order. */
-  mocks: MockAgent[];
-  log: RecordingLog;
-};
-
-function serviceFixture(opts?: {
-  agentOverrides?: MockAgentOverrides;
-  consent?: boolean | (() => boolean);
-  consentFlush?: () => Promise<void>;
-  catalog?: () => CatalogEntry[];
-  resolveCwd?: () => Promise<{ dir: string } | { aborted: true }>;
-  skipAttach?: boolean;
-  /** 49-06: force a pre-request frame-budget failure. */
-  maxPromptFrameBytes?: number;
-  /** Auth-intent classifier for aggregates the service builds (default: none). */
-  isAuthIntent?: (error: unknown) => boolean;
-}): Fixture {
-  const chatRegistered: string[] = [];
-  const spawns: AgentDefinition[] = [];
-  const authHandles: AuthChatHandle[] = [];
-  const mocks: MockAgent[] = [];
-  const isAuthIntent = opts?.isAuthIntent ?? (() => false);
-  const consentAllowed = (): boolean => (typeof opts?.consent === "function" ? opts.consent() : opts?.consent ?? true);
-  const loadOverlay: { chatId: string; up: boolean; label?: string }[] = [];
-  const historyCalls: Fixture["history"]["calls"] = [];
-  const history: Fixture["history"] = {
-    calls: historyCalls,
-    onSessionNew: (agentName, cwd, sessionId, firstPrompt) =>
-      historyCalls.push({ kind: "new", agentName, cwd, sessionId, extra: firstPrompt }),
-    onTitle: (agentName, cwd, sessionId, title) =>
-      historyCalls.push({ kind: "title", agentName, cwd, sessionId, extra: title }),
-    onActivity: (agentName, cwd, sessionId) =>
-      historyCalls.push({ kind: "activity", agentName, cwd, sessionId }),
-    forget: (agentName, cwd, sessionId) =>
-      historyCalls.push({ kind: "forget", agentName, cwd, sessionId }),
-  };
-  const registry = createChatRegistry();
-  const log = createRecordingLog();
-  const makeChat = (overrides: MockAgentOverrides = {}): ChatAggregate => {
-    const mock = createMockAgent({ initialize: SESSION_CAPS, ...overrides });
-    const deps: ChatAggregateDeps = {
-      spawnAgent: () => mockSpawnedAgent(),
-      createConnection: (_child: ChildProcess, hooks: ChatHooks): ChatConnection => {
-        const app = client({ name: "chat-service-test" }).onNotification(
-          methods.client.session.update,
-          (ctx) => deliverV1(hooks, ctx.params),
-        );
-        const conn: ClientConnection = app.connect(mock.app);
-        return testV1Connection(conn);
-      },
-      initialize: (peer: AcpPeer) => peer.initialize(),
-      isAuthIntent,
-      isAuthRequired,
-      log: log.log,
-      emit: () => {},
-      onStateChange: () => {},
-    };
-    return createChatAggregate({ agentDefinition: { command: "mock", args: [] }, cwd: "/w", chatId: "unit", deps });
-  };
-  const service = createChatService({
-    registry,
-    catalog: opts?.catalog ?? (() => [ENTRY]),
-    consent: {
-      has: () => consentAllowed(),
-      ...(opts?.consentFlush !== undefined ? { flush: opts.consentFlush } : {}),
-    },
-    auth: {
-      notifyRpcError: (handle) => { authHandles.push(handle); },
-      retire: () => {},
-    },
-    resolveCwd:
-      opts?.resolveCwd ??
-      (async () => ({ dir: "/w" })),
-    createHostDeps: () =>
-      ({
-        spawnAgent: (launched: AgentDefinition) => {
-          spawns.push(launched);
-          return {
-          child: {} as ChildProcess,
-          mechanism: "posix" as const,
-          exited: new Promise<never>(() => {}),
-          kill: async () => {},
-          // Required force signature ahead of the public contract (28-05).
-          forceKill() {},
-          onStderrLine: () => {},
-          onCrash: () => {},
-          } satisfies SpawnedAgent & { forceKill(): void };
-        },
-        createConnection: (_c: unknown, hooks: ChatHooks): ChatConnection => {
-          const mock = createMockAgent({ initialize: SESSION_CAPS, ...(opts?.agentOverrides ?? {}) });
-          mocks.push(mock);
-          const app = client({ name: "chat-service-test" }).onNotification(
-            methods.client.session.update,
-            (ctx) => deliverV1(hooks, ctx.params),
-          );
-          const conn: ClientConnection = app.connect(mock.app);
-          return testV1Connection(conn);
-        },
-        initialize: (peer: AcpPeer) => peer.initialize(),
-        isAuthIntent,
-        isAuthRequired,
-        log: log.log,
-        ...(opts?.maxPromptFrameBytes !== undefined
-          ? { maxPromptFrameBytes: opts.maxPromptFrameBytes }
-          : {}),
-      }) as unknown as ReturnType<() => never>,
-    history,
-    log: log.log,
-  });
-  // Presentation seams are inert: an application open must complete with a
-  // disposed/absent presenter (A08 — pane lifetime is not chat lifetime).
-  if (!opts?.skipAttach) {
-    service.attach({
-      makeView: () => ({ emit: () => {}, onStateChange: () => {}, onSessionInfo: () => {}, onInteractionsChange: () => {} }),
-      events: {
-        chatRegistered: (chatId) => chatRegistered.push(chatId),
-        loadOverlay: (chatId, up, label) => loadOverlay.push({ chatId, up, label }),
-      },
-    });
-  }
-  return { service, history, registry, makeChat, chatRegistered, loadOverlay, spawns, authHandles, mocks, log };
-}
+afterEach(disposeServiceFixtures);
 
 describe("chatService (06.2-21, A08/R02)", () => {
   describe("openSession", () => {
@@ -428,17 +297,17 @@ describe("chatService (06.2-21, A08/R02)", () => {
       agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, resume: {}, options: {} } },
     };
     async function cancelledAfterSessionNew() {
-      let releaseOption!: (value: unknown) => void;
-      const optionGate = new Promise((resolve) => { releaseOption = resolve; });
+      let releaseOption!: (value: SetSessionConfigOptionResponse) => void;
+      const optionGate = new Promise<SetSessionConfigOptionResponse>((resolve) => { releaseOption = resolve; });
       let optionRequested!: () => void;
       const optionSeen = new Promise<void>((resolve) => { optionRequested = resolve; });
       const f = serviceFixture({
         agentOverrides: {
           initialize: OPTION_CAPS,
-          newSession: async () => ({ sessionId: "s1", configOptions: [MODEL_OPTION] }) as never,
-          setConfigOption: (): never => {
+          newSession: async () => ({ sessionId: "s1", configOptions: [MODEL_OPTION] }),
+          setConfigOption: () => {
             optionRequested();
-            return optionGate as never;
+            return optionGate;
           },
           prompt: async () => ({ stopReason: "end_turn" }),
         },
@@ -474,7 +343,7 @@ describe("chatService (06.2-21, A08/R02)", () => {
     it("a queued prompt after a cancelled first send creates the history entry when it is sent", async () => {
       const { f, chat } = await cancelledAfterSessionNew();
       chat.enqueuePrompt({ text: "queued after cancel" });
-      await settle(40);
+      await settleTicks(40);
       assert.strictEqual(f.mocks[0]!.received.prompt.length, 1, "the queued prompt went out");
       assert.deepStrictEqual(
         f.history.calls.filter((c) => c.kind === "new").map((c) => c.extra),
@@ -488,7 +357,7 @@ describe("chatService (06.2-21, A08/R02)", () => {
       const f = serviceFixture({
         agentOverrides: {
           initialize: SESSION_CAPS,
-          loadSession: async () => ({}) as never,
+          loadSession: async () => ({}),
           prompt: async () => ({ stopReason: "end_turn" }),
         },
       });
@@ -572,7 +441,7 @@ describe("chatService (06.2-21, A08/R02)", () => {
     it("publishes the reservation before begin — a reentrant open joins the in-flight promise", async () => {
       const registry = createChatRegistry();
       let begins = 0;
-      const entry = { chatId: "c1", agentName: "a", cwd: "/w", chat: {} } as never;
+      const entry: ChatRegistryEntry = { chatId: "c1", agentName: "a", cwd: "/w", chat: fakeChat({}) };
       let joined: Promise<unknown> | undefined;
       const first = registry.reserveBySession("a", "/w", "s1", async () => {
         begins += 1;
@@ -582,7 +451,7 @@ describe("chatService (06.2-21, A08/R02)", () => {
           begins += 1;
           throw new Error("second begin must never run");
         });
-        await settle(1);
+        await settleTicks(1);
         return entry;
       });
       const settled = await first;
@@ -610,7 +479,7 @@ describe("chatService (06.2-21, A08/R02)", () => {
       chatRegistered: () => undefined,
       loadOverlay: () => undefined,
     };
-    const envelope = { chatId: "c1", rev: 1, op: { kind: "append" } } as never as OutEnvelope;
+    const envelope: OutEnvelope = { chatId: "c1", rev: 1, op: { kind: "remove", id: "row-1" } };
 
     it("attach returns an identity-owned disposer; detached seams are inert and the state is explicit", () => {
       const f = serviceFixture({ skipAttach: true });
@@ -619,7 +488,7 @@ describe("chatService (06.2-21, A08/R02)", () => {
       assert.strictEqual(f.service.attachmentState(), "attached");
       const deps = f.service.aggregateDeps("c1", "demo-agent", "/w");
       deps.emit(envelope);
-      deps.onStateChange({ lifecycle: { phase: "ready" } as never, turn: { phase: "idle" } as never, creatingSession: false, turnIdentity: { status: "absent" } });
+      deps.onStateChange({ lifecycle: { phase: "ready" }, turn: { phase: "idle" }, creatingSession: false, turnIdentity: { status: "absent" } });
       deps.onSessionInfo?.({});
       deps.onInteractionsChange?.([], []);
       assert.deepStrictEqual(calls, ["emit", "onStateChange", "onSessionInfo", "onInteractionsChange"]);
@@ -627,7 +496,7 @@ describe("chatService (06.2-21, A08/R02)", () => {
       detach();
       assert.strictEqual(f.service.attachmentState(), "detached");
       deps.emit(envelope);
-      deps.onStateChange({ lifecycle: { phase: "ready" } as never, turn: { phase: "idle" } as never, creatingSession: false, turnIdentity: { status: "absent" } });
+      deps.onStateChange({ lifecycle: { phase: "ready" }, turn: { phase: "idle" }, creatingSession: false, turnIdentity: { status: "absent" } });
       deps.onSessionInfo?.({ title: "late" });
       deps.onInteractionsChange?.([], []);
       assert.deepStrictEqual(calls, ["emit", "onStateChange", "onSessionInfo", "onInteractionsChange"],
@@ -640,16 +509,25 @@ describe("chatService (06.2-21, A08/R02)", () => {
       const f = serviceFixture({ skipAttach: true });
       const { calls, view } = recorderView();
       const detach = f.service.attach({ makeView: () => view, events: inertEvents });
-      const entry = {
+      const entry: ChatRegistryEntry = {
         chatId: "c1",
         agentName: "demo-agent",
         cwd: "/w",
-        chat: {
-          state: () => ({ sessionId: "s1" }),
+        chat: fakeChat({
+          state: () => ({
+            lifecycle: { phase: "ready" },
+            turn: { phase: "idle" },
+            binding: { state: "provisional", intent: { kind: "first-send" } },
+            sessionId: "s1",
+            background: [],
+            sendNowOffered: false,
+            sendNowDefault: false,
+            turnIdentity: { status: "absent" },
+          }),
           sessionTitle: () => "A title",
-        },
-      } as never;
-      (f.registry as unknown as { get: (id: string) => unknown }).get = () => entry;
+        }),
+      };
+      f.registry.get = () => entry;
       const deps = f.service.aggregateDeps("c1", "demo-agent", "/w");
       detach();
       deps.onSessionInfo?.({ title: "late" });
@@ -719,7 +597,6 @@ describe("chatService (06.2-21, A08/R02)", () => {
         && error.reason === "missing-agent-definition"
         && /management surface/.test(error.message));
       assert.strictEqual(f.spawns.length, 1, "zero additional spawns");
-      for (const entry of f.registry.all()) await entry.chat.dispose();
     });
 
     it("a current tuple without consent refuses as consent-required and spawns nothing", async () => {
@@ -730,7 +607,6 @@ describe("chatService (06.2-21, A08/R02)", () => {
       await assert.rejects(authHandle(f, chatId).reconnect(), (error: unknown) =>
         error instanceof ReconnectRefusedError && error.reason === "consent-required");
       assert.strictEqual(f.spawns.length, 1, "zero additional spawns");
-      for (const entry of f.registry.all()) await entry.chat.dispose();
     });
 
     it("a refused reconnect logs its reason once at error", async () => {
@@ -742,7 +618,6 @@ describe("chatService (06.2-21, A08/R02)", () => {
       const errors = f.log.entries.filter((entry) => entry.level === "error");
       assert.strictEqual(errors.length, 1, JSON.stringify(errors));
       assert.match(errors[0]!.line, /reconnect refused.*management surface/);
-      for (const entry of f.registry.all()) await entry.chat.dispose();
     });
 
     it("consent present: the durable flush settles before the reconnect respawns", async () => {
@@ -757,13 +632,12 @@ describe("chatService (06.2-21, A08/R02)", () => {
       });
       const chatId = await startedChat(f);
       const reconnecting = authHandle(f, chatId).reconnect();
-      await settle(3);
+      await settleTicks(3);
       assert.strictEqual(flushCalls, 1, "consent.flush() was awaited");
       assert.strictEqual(f.spawns.length, 1, "no spawn before the flush settles");
       release();
       await reconnecting;
       assert.strictEqual(f.spawns.length, 2, "the reconnect spawned after the flush settled");
-      for (const entry of f.registry.all()) await entry.chat.dispose();
     });
 
     it("an override removal keeps the live chat and the next start uses the effective global agent definition", async () => {
@@ -804,257 +678,10 @@ describe("chatService (06.2-21, A08/R02)", () => {
         const next = await f.service.startConversation(captured);
         assert.strictEqual(next.status, "started");
         assert.deepStrictEqual(f.spawns.map((agentDefinition) => agentDefinition.command), ["project-cmd", "global-cmd"]);
-        for (const entry of f.registry.all()) await entry.chat.dispose();
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
     });
   });
 
-  // 49-06 (D-14, SEND-03): the prompt path distinguishes pre-request failures
-  // (definite no execution) from a transport close after the RPC was issued
-  // (bytes may have reached the agent). Nothing is inferred from silence,
-  // a timeout or message text.
-  describe("submission uncertainty (49-06)", () => {
-    const identity = (chatId: string) => ({
-      runtimeId: "runtime-1",
-      projectId: "project-1",
-      chatId,
-      tabId: "tab-1",
-    });
-
-    it("a transport close after the prompt RPC settles uncertain with exactly one prompt request", async () => {
-      let promptCalls = 0;
-      const f = serviceFixture({
-        agentOverrides: {
-          prompt: () => {
-            promptCalls += 1;
-            // Never answer; the transport close below rejects the request.
-            return new Promise<never>(() => {});
-          },
-        },
-      });
-      const started = await f.service.startConversation(ENTRY);
-      assert.strictEqual(started.status, "started");
-      if (started.status !== "started") return;
-      const pending = f.service.acceptSubmission({
-        chatId: started.chatId,
-        text: "hello",
-        actionId: "act-1",
-        draftRevision: 1,
-        identity: identity(started.chatId),
-      });
-      await settle(3);
-      assert.strictEqual(promptCalls, 1, "the prompt RPC was issued");
-      f.mocks[0]!.connection!.close(new Error("ACP connection closed"));
-      const outcome = await pending;
-      const uncertain = outcome as {
-        status: string;
-        acceptance: { outcome: string };
-      };
-      assert.strictEqual(uncertain.status, "uncertain");
-      assert.strictEqual(uncertain.acceptance.outcome, "uncertain");
-      assert.strictEqual(promptCalls, 1, "one session/prompt request per accepted action");
-    });
-
-    it("a RequestError answer settles failed/agent-refused", async () => {
-      let promptCalls = 0;
-      const f = serviceFixture({
-        agentOverrides: {
-          prompt: async () => {
-            promptCalls += 1;
-            throw new RequestError(-32602, "agent refused the prompt");
-          },
-        },
-      });
-      const started = await f.service.startConversation(ENTRY);
-      assert.strictEqual(started.status, "started");
-      if (started.status !== "started") return;
-      const outcome = await f.service.acceptSubmission({
-        chatId: started.chatId,
-        text: "hello",
-        actionId: "act-1",
-        draftRevision: 1,
-        identity: identity(started.chatId),
-      });
-      assert.strictEqual(outcome.status, "failed");
-      if (outcome.status !== "failed") return;
-      assert.strictEqual(outcome.acceptance.outcome, "failed");
-      assert.strictEqual(outcome.acceptance.failureKind, "agent-refused");
-      assert.strictEqual(promptCalls, 1);
-    });
-
-    it("a pre-request budget failure settles failed/pre-delivery and never emits the echo", async () => {
-      const f = serviceFixture({ maxPromptFrameBytes: 8 });
-      const started = await f.service.startConversation(ENTRY);
-      assert.strictEqual(started.status, "started");
-      if (started.status !== "started") return;
-      const text = "budget busting text";
-      const outcome = await f.service.acceptSubmission({
-        chatId: started.chatId,
-        text,
-        actionId: "act-1",
-        draftRevision: 1,
-        identity: identity(started.chatId),
-      });
-      assert.strictEqual(outcome.status, "failed");
-      if (outcome.status !== "failed") return;
-      assert.strictEqual(outcome.acceptance.outcome, "failed");
-      assert.strictEqual(outcome.acceptance.failureKind, "pre-delivery");
-      const items = f.registry.get(started.chatId)!.chat.snapshot().items;
-      assert.ok(
-        !items.some((item) => "text" in item && item.text === text),
-        "the user echo is never emitted for a pre-request failure",
-      );
-      assert.ok(
-        items.some(
-          (item) => "text" in item && item.text.startsWith("prompt failed:"),
-        ),
-        "the host failure notice remains a timeline row",
-      );
-    });
-
-    it("an agent internal error after the prompt RPC keeps the user echo as the record", async () => {
-      // CR-05: the SDK reports any exception an agent handler throws as
-      // -32603. Such an answer can follow streamed output and tool side
-      // effects, so it is `uncertain` — the echoed user row must stay.
-      const f = serviceFixture({
-        agentOverrides: {
-          prompt: async () => {
-            throw new RequestError(-32603, "internal error");
-          },
-        },
-      });
-      const started = await f.service.startConversation(ENTRY);
-      assert.strictEqual(started.status, "started");
-      if (started.status !== "started") return;
-      const text = "uncertain prompt text 49";
-      const outcome = await f.service.acceptSubmission({
-        chatId: started.chatId,
-        text,
-        actionId: "act-1",
-        draftRevision: 1,
-        identity: identity(started.chatId),
-      });
-      assert.strictEqual(outcome.status, "uncertain");
-      assert.strictEqual((outcome as { acceptance: { outcome: string } }).acceptance.outcome, "uncertain");
-      const items = f.registry.get(started.chatId)!.chat.snapshot().items;
-      assert.ok(
-        items.some((item) => "text" in item && item.text === text),
-        "the user echo is the transcript record of an uncertain prompt",
-      );
-    });
-  });
-
-  // 49-06 (D-17, G-PARITY): descriptors are captured in the immutable
-  // acceptance but never reach the agent request; the native failure surface
-  // keeps its HEAD shape and notice text.
-  describe("submission descriptors and native parity (49-06)", () => {
-    const identity = (chatId: string) => ({
-      runtimeId: "runtime-1",
-      projectId: "project-1",
-      chatId,
-      tabId: "tab-1",
-    });
-
-    it("captures attachment descriptors while the agent request stays text-only", async () => {
-      const seen: { sessionId: string; prompt: { type: string }[] }[] = [];
-      const f = serviceFixture({
-        agentOverrides: {
-          prompt: async (params) => {
-            seen.push(params as unknown as { sessionId: string; prompt: { type: string }[] });
-            throw new RequestError(-32602, "agent refused the prompt");
-          },
-        },
-      });
-      const started = await f.service.startConversation(ENTRY);
-      assert.strictEqual(started.status, "started");
-      if (started.status !== "started") return;
-      const descriptor = { id: "a", name: "n.txt", kind: "text", size: 4 };
-      const outcome = await f.service.acceptSubmission({
-        chatId: started.chatId,
-        text: "hello",
-        actionId: "act-1",
-        draftRevision: 1,
-        identity: identity(started.chatId),
-        attachments: [descriptor],
-      });
-      assert.strictEqual(outcome.status, "failed");
-      if (outcome.status !== "failed") return;
-      assert.deepStrictEqual(outcome.acceptance.attachments, [descriptor]);
-      assert.strictEqual(seen.length, 1);
-      assert.deepStrictEqual(seen[0]!.prompt, [{ type: "text", text: "hello" }]);
-      assert.ok(
-        !Object.prototype.hasOwnProperty.call(seen[0], "attachments"),
-        "descriptor-only fields never reach the agent request",
-      );
-    });
-
-    it("records an omitted attachment list as an empty frozen array", async () => {
-      const f = serviceFixture({
-        agentOverrides: {
-          prompt: async () => {
-            throw new RequestError(-32602, "agent refused the prompt");
-          },
-        },
-      });
-      const started = await f.service.startConversation(ENTRY);
-      assert.strictEqual(started.status, "started");
-      if (started.status !== "started") return;
-      const outcome = await f.service.acceptSubmission({
-        chatId: started.chatId,
-        text: "hello",
-        actionId: "act-1",
-        draftRevision: 1,
-        identity: identity(started.chatId),
-      });
-      assert.strictEqual(outcome.status, "failed");
-      if (outcome.status !== "failed") return;
-      assert.deepStrictEqual(outcome.acceptance.attachments, []);
-      assert.ok(Object.isFrozen(outcome.acceptance.attachments));
-    });
-
-    it("one real prompt failure is one error line across service and aggregate; a cancellation is debug only", async () => {
-      const failing = serviceFixture({ agentOverrides: { prompt: async () => { throw new RequestError(-32602, "agent refused"); } } });
-      const failedChat = await failing.service.startConversation(ENTRY);
-      assert.strictEqual(failedChat.status, "started");
-      if (failedChat.status !== "started") return;
-      const failed = await failing.service.submitPrompt(failedChat.chatId, "go");
-      assert.strictEqual(failed.status, "failed");
-      assert.strictEqual(
-        failing.log.entries.filter((entry) => entry.level === "error" && entry.line.includes("prompt failed")).length,
-        1,
-        JSON.stringify(failing.log.entries),
-      );
-
-      const cancelling = serviceFixture({ agentOverrides: { prompt: async () => { throw new RequestError(-32800, "cancelled"); } } });
-      const cancelChat = await cancelling.service.startConversation(ENTRY);
-      assert.strictEqual(cancelChat.status, "started");
-      if (cancelChat.status !== "started") return;
-      await cancelling.service.submitPrompt(cancelChat.chatId, "go");
-      assert.strictEqual(cancelling.log.entries.some((entry) => entry.level === "error"), false, JSON.stringify(cancelling.log.entries));
-    });
-
-    it("a pre-request failure outcome is a superset of the HEAD keys and keeps the notice text", async () => {
-      const f = serviceFixture({ maxPromptFrameBytes: 8 });
-      const started = await f.service.startConversation(ENTRY);
-      assert.strictEqual(started.status, "started");
-      if (started.status !== "started") return;
-      const outcome = await f.service.submitPrompt(started.chatId, "budget busting text");
-      assert.strictEqual(outcome.status, "failed");
-      if (outcome.status !== "failed") return;
-      assert.deepStrictEqual(
-        Object.keys(outcome).filter((key) => ["status", "chatId", "error"].includes(key)).sort(),
-        ["chatId", "error", "status"],
-        "HEAD keys are all present",
-      );
-      assert.strictEqual(outcome.failureKind, "pre-delivery");
-      const message = (outcome.error as Error).message;
-      const items = f.registry.get(started.chatId)!.chat.snapshot().items;
-      assert.ok(
-        items.some((item) => "text" in item && item.text === `prompt failed: ${message}`),
-        "the appended notice text is unchanged",
-      );
-    });
-  });
 });

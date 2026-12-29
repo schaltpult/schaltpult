@@ -3,46 +3,21 @@
 // calls the feature's focusEntry(ref, refresh); the next diagnostics frame marks
 // and scrolls to the entry whose sequence matches. Real feature module on the
 // shared fake DOM.
-import type { DiagnosticEntry } from "../src/wire/standaloneFrames.js";
 import assert from "node:assert/strict";
-import { createDiagnosticsFeature } from "../src/webapp/features/diagnosticsFeature.js";
-import { Element, minimalContext } from "./support/fakeDom.js";
+import { bootDiagnostics, diagnosticEntry, diagnosticsFrame } from "./support/diagnosticsFeatureHarness.js";
+import { Element } from "./support/fakeDom.js";
 
-function boot(socketOpen: () => boolean = () => true) {
-  const env = minimalContext();
-  const previous = (globalThis as { document?: unknown }).document;
-  (globalThis as { document?: unknown }).document = env.context.document;
-  const drawerHome = new Element("div");
-  const sent: Array<Record<string, unknown>> = [];
-  const feature = createDiagnosticsFeature({
-    shell: { regions: { diagnosticsToggle: new Element("button") }, registerDrawer: () => undefined },
-    drawerHome,
-    browserActions: {},
-    session: { selection: { kind: "absent" } },
-    recentRecords: () => [],
-    lastOverviewSnapshot: () => undefined,
-    postToHost: (message: Record<string, unknown>) => { sent.push(message); },
-    socketOpen,
-  } as never);
-  feature.mount();
-  return {
-    feature,
-    drawerHome,
-    sent,
-    restore: () => { (globalThis as { document?: unknown }).document = previous; },
-  };
-}
-
-const entry = (seq: number, kind: string, extra: Record<string, unknown> = {}) => ({
-  seq, at: "2026-12-10T10:00:00.000Z", projectId: "p", kind, outcome: "o", detail: "d", text: "t", ...extra,
-});
+const entriesOf = (root: Element): Element[] => root.querySelectorAll("[data-role='diagnostic-entry']");
+const frame = diagnosticsFrame;
+const entry = (seq: number, kind: "stderr" | "error" | "lifecycle", extra: Record<string, unknown> = {}) =>
+  diagnosticEntry({ seq, kind, outcome: "o", ...extra });
 
 describe("diagnostics drawer reads again when the connection is ready", () => {
-  const ready = (feature: ReturnType<typeof createDiagnosticsFeature>) =>
-    (feature as unknown as { onConnectionReady(): void }).onConnectionReady();
+  const ready = (feature: ReturnType<typeof bootDiagnostics>["feature"]) =>
+    feature.onConnectionReady();
 
   it("re-reads diagnostics and traffic only while the drawer is open — never the report", () => {
-    const t = boot();
+    const t = bootDiagnostics();
     try {
       t.feature.open();
       assert.deepEqual(t.sent.map((m) => m.command), ["diagnostics/read", "traffic/read"]);
@@ -64,7 +39,7 @@ describe("diagnostics drawer reads again when the connection is ready", () => {
 
   it("sends nothing until the host accepts commands", () => {
     let open = false;
-    const t = boot(() => open);
+    const t = bootDiagnostics({ socketOpen: () => open });
     try {
       t.feature.open();
       assert.equal(t.sent.length, 0, "the socket is not ready yet");
@@ -78,17 +53,9 @@ describe("diagnostics drawer reads again when the connection is ready", () => {
     }
   });
 });
-const frame = (entries: unknown[]) => ({
-  t: "diagnostics" as const, projectId: "p", entries: entries as DiagnosticEntry[], truncated: { project: 0, chat: 0 }, limits: { project: 200, chat: 200 },
-});
-
-function entriesOf(root: Element): Element[] {
-  return root.querySelectorAll("[data-role='diagnostic-entry']");
-}
-
 describe("Details opens the diagnostics drawer at the entry (3B)", () => {
   it("marks and scrolls to the entry named by the ref once the drawer has it", () => {
-    const t = boot();
+    const t = bootDiagnostics();
     try {
       t.feature.open();
       assert.deepEqual(t.sent.map((m) => m.command), ["diagnostics/read", "traffic/read"]);
@@ -106,7 +73,7 @@ describe("Details opens the diagnostics drawer at the entry (3B)", () => {
   });
 
   it("an already-open drawer re-reads the ring first, and a later frame moves the mark", () => {
-    const t = boot();
+    const t = bootDiagnostics();
     try {
       t.feature.open();
       t.feature.handleDiagnosticsMessage(frame([entry(1, "error")]));
@@ -126,7 +93,7 @@ describe("Details opens the diagnostics drawer at the entry (3B)", () => {
   });
 
   it("a ref the ring no longer holds says so; no ref asks for nothing", () => {
-    const t = boot();
+    const t = bootDiagnostics();
     try {
       t.feature.open();
       const before = t.sent.length;

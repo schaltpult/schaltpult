@@ -2,7 +2,7 @@ import { createChatService, type ChatServiceDeps } from "./chatService.js";
 import { createProjectFacts } from "./projectFacts.js";
 import type { ChatRegistry } from "../chat/chatRegistry.js";
 
-export type ChatApplicationPorts = Omit<ChatServiceDeps, "registry"> & {
+type ChatApplicationPorts = Omit<ChatServiceDeps, "registry"> & {
   registry: ChatRegistry;
 };
 

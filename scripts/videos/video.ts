@@ -5,11 +5,11 @@
 // frame loop. Mobile recordings scale the overlay to the phone CSS viewport and
 // use tap ripples instead of a desktop pointer.
 import { mkdir, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import type { Locator, Page } from "@playwright/test";
+import type { VideoSurface } from "../lib/siteMedia.mjs";
 import { MOBILE_VIEWPORT, VIEWPORT, type Scheme } from "../screenshots/shared";
-
-const SITE = join(process.cwd(), "website/src/assets/videos");
+import { videoPath as siteVideoPath, videoPosterPath as siteVideoPosterPath } from "../lib/siteLayout.mjs";
 export const FPS = 25;
 const QUALITY = 90;
 const OVERLAY_ID = "sp-video-overlay";
@@ -20,12 +20,16 @@ const MOVE_MS_PER_PX = 0.9;
 /** Touch taps have no pointer glide, so give each one a readable beat. */
 const TAP_DELAY_MS = 450;
 
-export type VideoSurface = "tour" | "webapp" | "mobile" | "vscode" | "tui";
+export type { VideoSurface };
 
 /** One clip per surface and colour scheme; the website hero plays the clip
  * that matches the site theme. */
 export function videoPath(surface: VideoSurface, scheme: Scheme): string {
-  return join(SITE, scheme, `${surface}.webm`);
+  return siteVideoPath(process.cwd(), surface, scheme);
+}
+
+export function videoPosterPath(surface: VideoSurface, scheme: Scheme): string {
+  return siteVideoPosterPath(process.cwd(), surface, scheme);
 }
 
 type OverlayMetrics = {
@@ -362,4 +366,24 @@ export async function startVideo(page: Page, surface: VideoSurface, scheme: Sche
       return { path, bytes: info.size };
     },
   };
+}
+
+/** Run a video body and stop the recording on every exit path. */
+export async function withVideo<T>(
+  page: Page,
+  surface: VideoSurface,
+  scheme: Scheme,
+  body: (video: Video) => Promise<T>,
+): Promise<{ value: T; clip: { path: string; bytes: number } }> {
+  const video = await startVideo(page, surface, scheme);
+  let stopped = false;
+  try {
+    const value = await body(video);
+    const clip = await video.stop();
+    stopped = true;
+    return { value, clip };
+  } catch (error) {
+    if (!stopped) await video.stop().catch(() => {});
+    throw error;
+  }
 }

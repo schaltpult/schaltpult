@@ -24,6 +24,8 @@ import { createMemoryDismissalStore } from "./support/memoryDismissals.js";
 import type { RecoveryKind } from "../src/wire/protocol.js";
 import type { HostMessage } from "../src/wire/protocol.js";
 import { recoveryCopy } from "../src/presentation/recoveryCopy.js";
+import { messageText } from "../src/messages/catalog.js";
+import { composeChildRecovery } from "../src/host/childRecoveryCopy.js";
 
 function fixture() {
   const published: { frame: MessageFrame; target: PublishTarget | undefined }[] = [];
@@ -87,30 +89,24 @@ describe("card messages (4D)", () => {
 
   describe("auth", () => {
     it("is the card's title for every state with a Go to anchor, the sign-in row for dismissed", () => {
-      const titles: Record<string, string> = {
-        "waiting-pick": "Sign-in required. Choose a method:",
-        "agent-running": "Authenticating…",
-        "manual-waiting": "Manual sign-in required.",
-        "setup-failed": "Could not start sign-in. Retry sign-in or cancel.",
-        "terminal-waiting": "Waiting for sign-in in the terminal…",
-      };
+      const states = ["waiting-pick", "agent-running", "manual-waiting", "setup-failed", "terminal-waiting"] as const;
       const f = fixture();
-      for (const [state, title] of Object.entries(titles)) {
-        syncAuthMessage(f.sink, "c", { state: state as never });
+      for (const state of states) {
+        syncAuthMessage(f.sink, "c", { state });
         const message = f.center.get(authCardKey("c"))!;
-        assert.equal(message.text, title, state);
+        assert.equal(message.text, messageText("auth.card", { state }), state);
         assert.deepEqual(message.anchor, { kind: "card", cardId: CARD_AUTH }, state);
         assert.equal(message.lifetime, "sticky");
         assert.equal(message.needsAction, true);
         assert.equal(message.code, "auth.card");
       }
       syncAuthMessage(f.sink, "c", { state: "auth-failed", failure: "establishment-failed" });
-      assert.equal(f.center.get(authCardKey("c"))!.text, "Establishment did not complete.");
+      assert.equal(f.center.get(authCardKey("c"))!.text, messageText("auth.card", { state: "auth-failed", failure: "establishment-failed" }));
       syncAuthMessage(f.sink, "c", { state: "auth-failed", failure: "method-failed" });
-      assert.equal(f.center.get(authCardKey("c"))!.text, "Sign-in did not complete.");
+      assert.equal(f.center.get(authCardKey("c"))!.text, messageText("auth.card", { state: "auth-failed", failure: "method-failed" }));
       syncAuthMessage(f.sink, "c", { state: "dismissed" });
       const row = f.center.get(authCardKey("c"))!;
-      assert.equal(row.text, "Sign-in required.");
+      assert.equal(row.text, messageText("auth.card", { state: "dismissed" }));
       assert.deepEqual(row.anchor, { kind: "card", cardId: CARD_AUTH_ROW });
     });
 
@@ -145,7 +141,7 @@ describe("card messages (4D)", () => {
       const f = observer();
       f.cards.observe(restart("c", true));
       const message = f.center.get(restartCardKey("c"))!;
-      assert.equal(message.text, "Restart Claude in /work? The running turn stops immediately.");
+      assert.equal(message.text, messageText("restart.confirm", { agent: "Claude", cwd: "/work" }));
       assert.equal(message.lifetime, "sticky");
       assert.equal(message.needsAction, undefined, "the user armed it themselves");
       assert.deepEqual(message.anchor, { kind: "card", cardId: CARD_RESTART });
@@ -165,15 +161,15 @@ describe("card messages (4D)", () => {
       const f = observer();
       f.cards.observe(child("failed", "Could not restore. This subagent view is read-only."));
       const failed = f.center.get(childRecoveryKey("c", "k"))!;
-      assert.equal(failed.text, "Could not restore. This subagent view is read-only.");
+      assert.equal(failed.text, composeChildRecovery({ kind: "failed", reason: "Could not restore" }));
       assert.equal(failed.severity, "warning");
       assert.deepEqual(failed.scope, { kind: "chat", chatId: "c", childId: "k" });
       assert.deepEqual(failed.anchor, { kind: "card", cardId: CARD_CHILD_RECOVERY });
-      f.cards.observe(child("retired", "This subagent is no longer available. Open an ancestor to choose another conversation."));
+      f.cards.observe(child("retired", composeChildRecovery({ kind: "retired" })));
       assert.equal(f.center.get(childRecoveryKey("c", "k"))!.severity, "info");
-      f.cards.observe(child("staging", "Restoring this conversation."));
+      f.cards.observe(child("staging", composeChildRecovery({ kind: "staging" })));
       assert.deepEqual(f.live(), [], "staging is progress, not a condition");
-      f.cards.observe(child("unavailable", "This subagent's transcript is unavailable."));
+      f.cards.observe(child("unavailable", composeChildRecovery({ kind: "unavailable" })));
       f.cards.observe(child("none", ""));
       assert.deepEqual(f.live(), []);
     });
@@ -181,7 +177,7 @@ describe("card messages (4D)", () => {
     it("a view change withdraws what the new view does not show", () => {
       const f = observer();
       f.cards.observe(restart("c", true));
-      f.cards.observe(child("failed", "x. This subagent view is read-only."));
+      f.cards.observe(child("failed", composeChildRecovery({ kind: "failed", reason: "x" })));
       // The same root shown again keeps its lease and drops the subagent banner.
       f.cards.observe(showChat("c"));
       assert.deepEqual(f.live(), [restartCardKey("c")]);
@@ -192,7 +188,7 @@ describe("card messages (4D)", () => {
       f.cards.observe(restart("d", true));
       f.cards.observe({ t: "view", view: "show-child", chatId: "d", childId: "k", cwd: "/work" } as HostMessage);
       assert.deepEqual(f.live(), [], "the restricted child view shows no root card");
-      f.cards.observe(child("failed", "x. This subagent view is read-only.", "k"));
+      f.cards.observe(child("failed", composeChildRecovery({ kind: "failed", reason: "x" }), "k"));
       f.cards.observe({ t: "view", view: "show-child", chatId: "c", childId: "k", cwd: "/work" } as HostMessage);
       assert.deepEqual(f.live(), [childRecoveryKey("c", "k")], "that child is the one shown");
       f.cards.observe({ t: "view", view: "show-child", chatId: "c", childId: "other", cwd: "/work" } as HostMessage);
@@ -209,7 +205,7 @@ describe("card messages (4D)", () => {
     it("retire withdraws everything the view raised", () => {
       const f = observer();
       f.cards.observe(restart("c", true));
-      f.cards.observe(child("failed", "x. This subagent view is read-only."));
+      f.cards.observe(child("failed", composeChildRecovery({ kind: "failed", reason: "x" })));
       f.cards.retire();
       assert.deepEqual(f.live(), []);
     });

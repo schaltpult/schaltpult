@@ -50,6 +50,7 @@ export function mountOverviewView(args: {
     ),
     rename: (chatId, title) => bridge.post({ command: "overview/rename", chatId, title }),
     markUnread: chatId => bridge.post({ command: "overview/mark-unread", chatId }),
+    markAllRead: () => bridge.post({ command: "overview/mark-all-read" }),
     pin: (chatId, pinned) => bridge.post({ command: "overview/pin", chatId, pinned }),
     cancelTurn: (chatId) => bridge.post({ command: "overview/cancel-turn", chatId }),
     restartRequest: (chatId) => bridge.post({ command: "overview/restart-request", chatId }),

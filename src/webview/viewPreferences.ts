@@ -3,6 +3,8 @@
 // is persisted (no vscode.setState, no host round-trip), so webview
 // recreation resets every disclosure to its default.
 
+import type { VisibilityMode } from "../wire/visibilityMode.js";
+
 export type DisclosureKind = "tool" | "tool-run" | "raw-input" | "raw-output" | "stderr" | "thought" | "compaction";
 
 export interface DisclosureKey {
@@ -13,6 +15,30 @@ export interface DisclosureKey {
    * per transcript, so the key must not collide across them. Required so a
    * new key site cannot silently drop the scope. */
   scope: string;
+}
+
+/** Build one disclosure key from a transcript's identity. */
+export function disclosureKey(
+  env: { chatId(): string; scope(): string },
+  itemId: string,
+  kind: DisclosureKind,
+): DisclosureKey {
+  return { chatId: env.chatId(), scope: env.scope(), itemId, kind };
+}
+
+/** The shared open policy: an explicit choice wins; the display mode's
+ * `show`/`collapsed` overrides the row's default; `auto` keeps the default.
+ * `hide` is the timeline's mount filter and never reaches a mounted row. */
+export function resolveDisclosureOpen(
+  prefs: ViewPreferences,
+  key: DisclosureKey,
+  mode: VisibilityMode,
+  autoDefault: boolean,
+): boolean {
+  if (prefs.hasExplicitChoice(key)) return prefs.isOpen(key);
+  if (mode === "show") return true;
+  if (mode === "collapsed") return false;
+  return autoDefault;
 }
 
 export class ViewPreferences {

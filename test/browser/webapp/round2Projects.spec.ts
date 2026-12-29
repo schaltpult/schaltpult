@@ -1,25 +1,19 @@
 // R2-7 (F6/F7/F8, D2): project flows and the consent card. A successful add
 // lands on the launcher; a pinned tab is honest about new-tab-only switching;
 // the consent card is a centred, refreshed surface with no composer under it.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { launchAgent, openProject } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
 
 
-async function projectServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-r2-projects-"));
-  const configPath = join(configDir, "agents.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-r2-projects-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: { command: process.execPath, args: [SMOKE_AGENT], displayName: "Smoke Agent" },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  return { server, project, configPath, dispose: () => server.dispose() };
-}
+const projectServer = () => agentServer({
+  configPrefix: "acp-r2-projects-",
+  projectPrefix: "acp-r2-projects-project-",
+  agents: [{ key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT] }],
+});
 
 type Ctx = Awaited<ReturnType<typeof projectServer>>;
 
@@ -29,8 +23,6 @@ const composer = (page: Page) => page.locator("#app .composer");
 
 test("a successful open closes the drawer, lands on the launcher and focuses its first control", async ({ page }) => {
   const ctx: Ctx = await projectServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -54,18 +46,15 @@ test("a successful open closes the drawer, lands on the launcher and focuses its
     await page.locator("#projects-toggle").click();
     const current = page.locator("#recents li[data-current='true']");
     await expect(current).toHaveCount(1);
-    await expect(current.locator(".recents-current")).toHaveText("Current");
-    await expect(current.locator(".open-recent")).toHaveCount(0);
-    await expect(current.locator(".open-in-new-tab")).toHaveCount(1);
+    await expect(current.locator("[data-role='recents-current']")).toHaveText("Current");
+    await expect(current.locator("[data-role='open-recent']")).toHaveCount(0);
+    await expect(current.locator("[data-role='open-in-new-tab']")).toHaveCount(1);
     await expect(page.locator("#canonical-dir")).toHaveCSS("width", "1px");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("the consent card is centred, keeps its facts and hides the composer until Accept", async ({ page }) => {
   const ctx: Ctx = await projectServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openProject(page, ctx.server.url, ctx.project);
     await launchAgent(page, "smoke");
@@ -98,6 +87,5 @@ test("the consent card is centred, keeps its facts and hides the composer until 
     await card.locator(".btn-primary").click();
     await expect(page.locator("#stop-chat")).toBeVisible({ timeout: 20_000 });
     await expect(composer(page).locator("textarea")).toBeVisible();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

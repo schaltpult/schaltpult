@@ -4,10 +4,12 @@ import { readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { posixQuote, toolInvocation } from './lib/exec.mjs';
+import { readBuildVersion, vsixArtifactPath } from './package-version.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const fields = ['operator', 'editor', 'editorVersion', 'platformDisplay', 'userDataDir', 'extensionsDir', 'workspaceDir', 'agentCommand', 'capture', 'artifact'];
-const quote = value => `'${value.replaceAll("'", "'\\''")}'`;
+const quote = posixQuote;
 const within = (parent, child) => { const r = relative(parent, child); return r === '' || (!r.startsWith(`..${sep}`) && r !== '..' && !isAbsolute(r)); };
 
 export function loadRoute(path) {
@@ -45,12 +47,18 @@ export function runFinal(route, run = spawnSync) {
   const steps = [['npm', ['run', 'typecheck']], ['npm', ['run', 'test:unit:all']], ['npm', ['run', 'package']], ['npm', ['run', 'test:unit:all']]];
   for (let i = 0; i < steps.length; i++) {
     const [cmd, args] = steps[i];
-    const result = run(cmd, args, { cwd: root, stdio: 'inherit', env: { ...process.env, ...(i === 3 ? { ACP_VERIFY_PACKAGE: '1' } : {}) } });
+    const invocation = toolInvocation(cmd, args, { root });
+    const result = run(invocation.command, invocation.args, {
+      cwd: root,
+      stdio: 'inherit',
+      ...(invocation.shell !== undefined ? { shell: invocation.shell } : {}),
+      env: { ...process.env, ...(i === 3 ? { ACP_VERIFY_PACKAGE: '1' } : {}) },
+    });
     if (result.error) throw result.error;
     if (result.status !== 0) return result.status ?? 1;
   }
-  const version = readFileSync(resolve(root, '.vsix-version'), 'utf8').trim();
-  if (!/^\d+\.\d+\.\d+$/.test(version) || resolve(route.artifact) !== resolve(root, `schaltpult-${version}.vsix`)) throw new Error('artifact must be the freshly packaged VSIX');
+  const version = readBuildVersion(root);
+  if (!/^\d+\.\d+\.\d+$/.test(version) || resolve(route.artifact) !== resolve(vsixArtifactPath(root, version))) throw new Error('artifact must be the freshly packaged VSIX');
   const revision = run('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' });
   if (revision.error) throw revision.error;
   if (revision.status !== 0) return revision.status ?? 1;

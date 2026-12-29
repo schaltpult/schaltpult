@@ -1,7 +1,6 @@
 import { cancelCapturedTurn } from "./support/capturedCancel.js";
 import { deliverV1, createV1TimelineReducer } from "./support/v1Updates.js";
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
 import { client, methods, RequestError, type PromptResponse } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatHooks, OutEnvelope } from "../src/chat/chatTypes.js";
@@ -16,7 +15,8 @@ import type { AcpPeer } from "../src/protocol/peer.js";
 import { deferred } from "./support/deferred.js";
 import { tick } from "./support/ticks.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
 
 function fixture() {
   const response = deferred<PromptResponse>();
@@ -27,7 +27,7 @@ function fixture() {
   let hooks!: ChatHooks;
   const mock = createMockAgent({ prompt: () => { entered.resolve(); return response.promise; } });
   const chat = createChatAggregate({ chatId: "c", agentDefinition: { command: "mock" }, cwd: "/ws", deps: {
-    spawnAgent: () => ({ child: {} as ChildProcess, mechanism: "posix" as const, exited: new Promise(() => {}), onStderrLine() {}, onCrash() {}, async kill() {}, forceKill() {} }),
+    spawnAgent: () => fakeSpawned(),
     createConnection: (_child, h) => {
       hooks = h;
       const conn = client({ name: "settlement" })
@@ -41,7 +41,7 @@ function fixture() {
     },
     initialize: (peer: AcpPeer) => peer.initialize(), isAuthIntent: () => false,
       isAuthRequired: () => false,
-    log: collectLog(line => logs.push(line)), emit: op => ops.push(structuredClone(op)), onStateChange() {},
+    log: sinkLog(line => logs.push(line)), emit: op => ops.push(structuredClone(op)), onStateChange() {},
   } });
   return { chat, mock, response, entered, permissionEntered, ops, logs, hooks: () => hooks };
 }

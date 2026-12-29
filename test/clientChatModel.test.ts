@@ -19,6 +19,7 @@ import {
   createChatModel,
   dropForeignRecovery,
   frameInScope,
+  headerPatchOf,
   noteCrashRow,
   presentChat,
   presentChild,
@@ -106,6 +107,19 @@ describe("client chat model", () => {
     assert.equal(next("waiting"), true, "a later turn starts a new one");
     assert.equal(next("idle"), false);
     assert.equal(next("running"), true);
+  });
+
+  it("a session-meta push renames the banner, and a turn frame projects its header patch", () => {
+    const model = shown();
+    applySessionMeta(model, { t: "session-meta", chatId: CHAT, bannerTitle: "Renamed", usage: null } as HostFrame<"session-meta">);
+    assert.equal(model.session.bannerText, "Renamed");
+    applySessionMeta(model, { t: "session-meta", chatId: CHAT, usage: null } as HostFrame<"session-meta">);
+    assert.equal(model.session.bannerText, "Renamed", "a frame without a banner title keeps the current one");
+    const account = { text: "Not signed in", accounts: [], signIn: true, signOut: false };
+    assert.deepEqual(headerPatchOf(turn("running", { stateWord: "Running", account, forkOffered: true })), {
+      stateWord: "Running", account, forkOffered: true,
+    });
+    assert.deepEqual(headerPatchOf(turn("idle", { stateWord: null, account: null })), { account: null });
   });
 
   it("an options push confirms, keeps or drops each optimistic pick", () => {

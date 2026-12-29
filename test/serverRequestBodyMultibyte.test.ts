@@ -4,10 +4,10 @@
 
 import { strict as assert } from "node:assert";
 import http from "node:http";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createStandaloneServer } from "../src/server/server.js";
+import { disposeHttpServer, redeemCookie, startHttpServer } from "./support/httpServer.js";
 
 type HttpResult = { status: number; body: string };
 
@@ -46,57 +46,11 @@ function postSplitBody(port: number, path: string, cookie: string, bodyText: str
   });
 }
 
-async function redeemCookie(port: number, token: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const body = JSON.stringify({ token });
-    const req = http.request({
-      host: "127.0.0.1",
-      port,
-      path: "/api/session",
-      method: "POST",
-      headers: {
-        host: `127.0.0.1:${port}`,
-        origin: `http://127.0.0.1:${port}`,
-        "content-type": "application/json",
-        "content-length": Buffer.byteLength(body),
-      },
-    }, (res) => {
-      res.resume();
-      res.on("end", () => {
-        const header = res.headers["set-cookie"]?.[0];
-        if (res.statusCode !== 200 || header === undefined) reject(new Error(`redeem failed ${res.statusCode}`));
-        else resolve(header.split(";")[0]!);
-      });
-    });
-    req.on("error", reject);
-    req.end(body);
-  });
-}
-
 async function start(root: string) {
-  const stateDir = join(root, "state");
-  await mkdir(stateDir, { recursive: true });
   await writeFile(join(root, "agents.json"), "{}");
-  const server = createStandaloneServer({
-    host: "127.0.0.1",
-    config: { kind: "path", path: join(root, "agents.json") },
-    stateDir,
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => { server.off("error", reject); resolve(); });
-  });
-  const address = server.address();
-  assert.ok(address && typeof address !== "string");
-  const port = address.port;
-  const cookie = await redeemCookie(port, server.bootstrapToken);
-  return { server, port, cookie, stateDir };
-}
-
-async function dispose(server: Awaited<ReturnType<typeof start>>["server"]): Promise<void> {
-  server.disposeChannels();
-  server.closeAllConnections();
-  await new Promise<void>(resolve => server.close(() => resolve()));
+  const handle = await startHttpServer({ root });
+  const cookie = await redeemCookie(handle.port, handle.server.bootstrapToken);
+  return { server: handle.server, port: handle.port, cookie, stateDir: join(root, "state") };
 }
 
 async function withRoot<T>(run: (root: string) => Promise<T>): Promise<T> {
@@ -119,7 +73,7 @@ describe("bounded body reader multibyte chunks", () => {
         const parsed = JSON.parse(response.body) as { canonicalDir?: string };
         assert.equal(parsed.canonicalDir, projectDir);
       } finally {
-        await dispose(server);
+        await disposeHttpServer(server);
       }
     });
   });
@@ -144,7 +98,7 @@ describe("bounded body reader multibyte chunks", () => {
         const parsed = JSON.parse(response.body) as { ok?: boolean };
         assert.equal(parsed.ok, true);
       } finally {
-        await dispose(server);
+        await disposeHttpServer(server);
       }
     });
   });
@@ -173,7 +127,7 @@ describe("bounded body reader limit", () => {
         assert.deepEqual(await send("GET", "/api/projects"), { status: 200, localPort: refused.localPort });
       } finally {
         agent.destroy();
-        await dispose(server);
+        await disposeHttpServer(server);
       }
     });
   });

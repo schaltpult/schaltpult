@@ -8,7 +8,7 @@ export type RetainedDraft =
   | { kind: "absent"; revision: number }
   | { kind: "present"; text: string; revision: number };
 
-export type RetainInput = {
+type RetainInput = {
   projectId: string;
   chatId: string;
   tabId: string;

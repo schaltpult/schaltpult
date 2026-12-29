@@ -60,3 +60,11 @@ export type AnsweredElicitation = {
   finished?: boolean;
   child?: ChildIdentity;
 };
+
+/** A card's owner scope: no `child` is the root; a `child` is that child's card. */
+export type OwnerScopeCard = { readonly child?: { readonly childId: string } };
+
+/** The one root/child ownership rule: `childId` undefined matches root cards only. */
+export function ownerInScope(card: OwnerScopeCard, childId: string | undefined): boolean {
+  return (card.child?.childId ?? undefined) === childId;
+}

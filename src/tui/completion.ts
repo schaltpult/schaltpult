@@ -3,11 +3,11 @@
 
 import type { AutocompleteItem, AutocompleteProvider, AutocompleteSuggestions } from "@earendil-works/pi-tui";
 import type { FilesEntryView } from "../files/contract.js";
-import { createFileMatcher, typedFilePath } from "../presentation/fileReferences.js";
+import { applyFileMatch, createFileMatcher, typedFilePath } from "../presentation/fileReferences.js";
 import { isSlashPrefix, rankMatches, type SlashCommandLite } from "../presentation/slashCommands.js";
 import { cleanLine, cleanText } from "./sanitize.js";
 
-export type CompletionSource = {
+type CompletionSource = {
   commands(): readonly SlashCommandLite[];
   listFiles(directory: string): Promise<readonly FilesEntryView[]>;
 };
@@ -47,11 +47,11 @@ export function createCompletion(source: CompletionSource): AutocompleteProvider
     applyCompletion(lines, cursorLine, cursorCol, item, prefix) {
       const line = lines[cursorLine] ?? "";
       // After a directory the completion goes on inside it.
-      const text = item.value.endsWith("/") ? item.value : `${item.value} `;
-      const start = cursorCol - prefix.length;
+      const match = { value: item.value, name: item.value, directory: item.value.endsWith("/") };
+      const applied = applyFileMatch(line, cursorCol, prefix.slice(1), match);
       const next = [...lines];
-      next[cursorLine] = line.slice(0, start) + text + line.slice(cursorCol).replace(/^ /, "");
-      return { lines: next, cursorLine, cursorCol: start + text.length };
+      next[cursorLine] = applied.text;
+      return { lines: next, cursorLine, cursorCol: applied.cursor };
     },
     // Tab moves the focus; it completes only while the menu is open.
     shouldTriggerFileCompletion: () => false,

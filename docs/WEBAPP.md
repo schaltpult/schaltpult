@@ -468,8 +468,13 @@ agents, marked `Pinned`, in every client of the project. The pin belongs to the
 session: it is there again when the session is reopened.
 
 **Mark as unread** in the same menu puts a chat aside for later: it stays unread
-in every client, whatever else is read, until someone opens it or writes in it.
-The mark is kept while the server runs.
+in this tab, whatever else is read, until you open it, write in it or mark all
+as read. The mark is kept while the server runs.
+
+**Mark all read** beside the counts is there while a chat or subagent of the open
+project is unread. It clears new activity, the marks of **Mark as unread** and the
+line where new text begins, without a question. Other tabs, VS Code and the
+terminal client keep their own marks. What comes later is unread again.
 
 ## Project files
 
@@ -674,11 +679,13 @@ as a current claude-agent-acp; Codex does not. When a limit is nearly reached,
 one message in the chat says so, also in VS Code. "Nearly" is what the agent
 says, or 80 % when it does not say.
 
-The column has two tabs, "This chat" and "Files", and one width. In a narrow
-window it is a drawer; "This chat" is then in the menu above the conversation.
-It is closed until you open it, and the choice is kept per browser
-(`localStorage["schaltpult.chatSidebar"]`). The content comes from
-`src/client/chatSidebar.ts`, which the terminal client uses too.
+The column has two tabs, "This chat" and "Files", and one width. On a wide
+window it opens by default, once a conversation is shown, when the conversation
+keeps at least 560 px beside it; `Alt+I` or the panel button toggles it. An open column returns on reload
+(`localStorage["schaltpult.chatSidebar"]`), and a closed one opens again on a
+wide window. In a narrow window it is a drawer; "This chat" is then in the menu
+above the conversation. The content comes from `src/client/chatSidebar.ts`,
+which the terminal client uses too.
 
 ### The line after a finished turn
 
@@ -2229,10 +2236,23 @@ bell and the pane are right afterwards.
   Published palettes are shipped unmodified; only blend roles no palette
   publishes (`*-soft`, diff beds, shadows, scrim) are derived from their
   swatches.
-- **Density.** **Compact** is the default and is exactly the shipped geometry.
-  **Comfortable** adds row padding and list gaps on top of those floors and is
-  stored per browser in `localStorage["schaltpult.density"]`. Neither value is a
-  server-backed setting.
+- **Density.** One switch for the whole page, drawers and dialogs included.
+  **Compact** is the default. **Dense** has less space, smaller secondary text
+  and lower bars and controls, and drops decoration: rounded corners, shadows,
+  hover and entrance motion, and separators inside a surface. Selection and
+  warnings get a thin outline there. **Extra dense** goes on from Dense: one flat
+  surface without boxes, fills or meters, no gap between the rows of a turn,
+  buttons as words in brackets and `>` before a prompt. Icons stay. Above 600px
+  with a mouse, every line there is as high as its text: 12px body text, rows
+  and controls from 18px, a chat in the list on two lines, an empty message box
+  of one line, and no key hint below it. Touch screens keep larger controls.
+  **Comfortable** adds space in the same
+  places. No density hides a fact or a state. Dense makes no control lower than
+  24px, keeps the header icon buttons at 32px, and changes no control height at
+  600px and below. The choice is stored per browser in
+  `localStorage["schaltpult.density"]`; it is not a server-backed setting. All
+  values are tokens in `src/webview/standalone/density.css`; the rules of Extra
+  dense are in `extraDense.css`.
 - **Command palette.** `Ctrl+K` / `⌘K`, or the header's search icon, opens it.
   Sources: saved projects (opens the project), open conversations (activates the
   chat), "New conversation with <agent>" (launcher preselected), the Files,

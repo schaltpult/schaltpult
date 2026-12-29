@@ -18,17 +18,19 @@ import {
   type ThemeMapping,
 } from "../appearance.js";
 import { isThemeId, THEMES, type ThemeId } from "../../presentation/themes.js";
+import { rovingGroup, syncRoving } from "../roving.js";
+import { settingsSection } from "../settingsSection.js";
 
 /** The pre-shell apply is main's appearance leaf pair; the settings shell
  * arrives later as the `mountPanel` argument. */
-export type AppearanceFeatureCtx = {
+type AppearanceFeatureCtx = {
   readonly appRoot: HTMLElement;
   systemPrefersDark(): boolean;
   applyTheme(documentElement: HTMLElement, theme: ThemeId): void;
   applyDensity(appRoot: HTMLElement, density: DensityChoice): void;
 };
 
-export type AppearanceFeature = {
+type AppearanceFeature = {
   /** Apply the persisted choice before the shell mounts. */
   begin(): void;
   /** Stop following the system theme. */
@@ -92,11 +94,7 @@ export function createAppearanceFeature(ctx: AppearanceFeatureCtx): AppearanceFe
     const nodes: HTMLButtonElement[] = [];
     const sync = (): void => {
       const current = args.current();
-      for (const node of nodes) {
-        const checked = node.dataset.value === current;
-        node.setAttribute("aria-checked", checked ? "true" : "false");
-        node.tabIndex = checked ? 0 : -1;
-      }
+      syncRoving(nodes, args.options.findIndex(option => option.value === current), { checked: true });
     };
     for (const [index, option] of args.options.entries()) {
       const node = document.createElement("button");
@@ -129,19 +127,14 @@ export function createAppearanceFeature(ctx: AppearanceFeatureCtx): AppearanceFe
         sync();
       });
       node.addEventListener("keydown", event => {
-        const key = event.key;
-        if (key !== "ArrowRight" && key !== "ArrowDown" && key !== "ArrowLeft" && key !== "ArrowUp"
-          && key !== "Home" && key !== "End") return;
-        event.preventDefault();
-        let next = index;
-        if (key === "Home") next = 0;
-        else if (key === "End") next = args.options.length - 1;
-        else if (key === "ArrowRight" || key === "ArrowDown") next = (index + 1) % args.options.length;
-        else next = (index - 1 + args.options.length) % args.options.length;
-        const chosen = args.options[next]!;
-        nodes[next]?.focus();
-        args.choose(chosen.value);
-        sync();
+        rovingGroup(event, {
+          items: nodes,
+          index,
+          activate: next => {
+            args.choose(args.options[next]!.value);
+            sync();
+          },
+        });
       });
       nodes.push(node);
       group.append(node);
@@ -191,12 +184,9 @@ export function createAppearanceFeature(ctx: AppearanceFeatureCtx): AppearanceFe
   let densityGroup: { root: HTMLElement; sync: () => void };
 
   function mountPanel(settingsShell: HTMLElement): void {
-    const appearancePanel = document.createElement("section");
-    appearancePanel.id = "appearance-panel";
-    appearancePanel.setAttribute("aria-labelledby", "appearance-heading");
-    const appearanceHeading = document.createElement("h3");
-    appearanceHeading.id = "appearance-heading";
-    appearanceHeading.textContent = "Appearance";
+    const {
+      section: appearancePanel,
+    } = settingsSection("appearance-panel", "Appearance", { headingClass: "", list: false });
 
     const themeOptions: AppearanceOption<ThemeChoice>[] = THEMES.map(theme => ({
       value: theme.id,
@@ -247,8 +237,10 @@ export function createAppearanceFeature(ctx: AppearanceFeatureCtx): AppearanceFe
       id: "appearance-density",
       label: "Density",
       options: [
+        { value: "extra-dense", label: "Extra dense", detail: "No boxes, least space" },
+        { value: "dense", label: "Dense", detail: "Little space, plain look" },
         { value: "compact", label: "Compact", detail: "Default spacing" },
-        { value: "comfortable", label: "Comfortable", detail: "Extra row spacing" },
+        { value: "comfortable", label: "Comfortable", detail: "Extra spacing" },
       ],
       current: () => densityChoice,
       choose: value => setDensityChoice(value),
@@ -257,7 +249,7 @@ export function createAppearanceFeature(ctx: AppearanceFeatureCtx): AppearanceFe
     const appearanceHint = document.createElement("p");
     appearanceHint.className = "settings-hint";
     appearanceHint.textContent = "Theme and density apply to this browser only.";
-    appearancePanel.append(appearanceHeading, themeGroup.root, systemPanel, densityGroup.root, appearanceHint);
+    appearancePanel.append(themeGroup.root, systemPanel, densityGroup.root, appearanceHint);
     settingsShell.append(appearancePanel);
     syncAppearanceChoices();
   }

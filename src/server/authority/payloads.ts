@@ -17,27 +17,41 @@ import {
 import type { AuthorityFacts, CommandPayloads } from "./types.js";
 import { browserKeysOf } from "../../wire/browserCommands.js";
 import { isPlainObject } from "../../util/guards.js";
+import {
+  MAX_ANCHOR_ITEM_ID,
+  MAX_CAPTURED_TOKEN,
+  MAX_FAILED_CHAT_ID,
+  MAX_FILE_LINE,
+  MAX_FILE_WIRE_PATH,
+  MAX_NAME_LENGTH,
+  MAX_URL_RESULT_REASON,
+} from "../../domain/wireLimits.js";
+import {
+  ACTION_ID_SHAPE,
+  CHAT_ID_SHAPE,
+  CLONE_TICKET_SHAPE,
+  FAILED_ID_SHAPE,
+  RESUME_TOKEN_SHAPE,
+} from "../../wire/ids.js";
 
 /** Explicit bounds for configuration payloads. */
-export const MAX_AGENT_DEFINITION_BYTES = 64 * 1024;
-export const MAX_ARGS = 256;
-export const MAX_ENV_KEYS = 128;
-export const MAX_NAME_LENGTH = 256;
-export const AGENT_DEFINITION_KEYS: readonly string[] = ["command", "args", "env", "displayName", "protocol", "hiddenOptions"];
-/** The chat/anchor anchor bound, reused so both reports share one ceiling. */
-export const MAX_ANCHOR_ITEM_ID = 256;
-export const MAX_URL_RESULT_REASON = 200;
-/** The exact shape a minted ticket can have. */
-export const CLONE_TICKET_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
-/** The exact shape an item or recovery id can have. */
-export const FAILED_ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
-export const MAX_FAILED_CHAT_ID = 256;
-export const MAX_CAPTURED_TOKEN = 256;
-export const MAX_FILE_WIRE_PATH = 1_024;
-/** The one line ceiling stored locations are also sanitized to. */
-export const MAX_FILE_LINE = 10_000_000;
+const MAX_AGENT_DEFINITION_BYTES = 64 * 1024;
+const MAX_ARGS = 256;
+const MAX_ENV_KEYS = 128;
+const AGENT_DEFINITION_KEYS: readonly string[] = ["command", "args", "env", "displayName", "protocol", "hiddenOptions"];
+export {
+  ACTION_ID_SHAPE,
+  CHAT_ID_SHAPE,
+  CLONE_TICKET_SHAPE,
+  FAILED_ID_SHAPE,
+  MAX_ANCHOR_ITEM_ID,
+  MAX_FAILED_CHAT_ID,
+  MAX_FILE_LINE,
+  MAX_NAME_LENGTH,
+  RESUME_TOKEN_SHAPE,
+};
 
-export function invalidAgentDefinitionSave(reason: string): { ok: false; reason: string } {
+function invalidAgentDefinitionSave(reason: string): { ok: false; reason: string } {
   return { ok: false, reason };
 }
 
@@ -50,7 +64,7 @@ export function checkKeys(envelope: Record<string, unknown>, command: Parameters
   return undefined;
 }
 
-export function checkName(value: unknown, command: string): { ok: true; name: string } | { ok: false; reason: string } {
+function checkName(value: unknown, command: string): { ok: true; name: string } | { ok: false; reason: string } {
   if (typeof value !== "string" || value.length === 0 || value.length > MAX_NAME_LENGTH) {
     return { ok: false, reason: `${command} needs a bounded non-empty name` };
   }
@@ -68,11 +82,9 @@ export function validateAgentDefinitionRemovePayload(
   }
   const name = checkName(envelope.name, "configuration/agent-definition-remove");
   if (!name.ok) return invalidAgentDefinitionSave(name.reason);
-  const expectedRevision = envelope.expectedRevision;
-  if (expectedRevision !== null && (typeof expectedRevision !== "string" || expectedRevision.length === 0)) {
-    return invalidAgentDefinitionSave("configuration/agent-definition-remove needs expectedRevision null or a non-empty string");
-  }
-  return { ok: true, payload: { scope: "project", name: name.name, expectedRevision } };
+  const revisionError = checkExpectedRevision(envelope.expectedRevision, "configuration/agent-definition-remove");
+  if (revisionError !== undefined) return invalidAgentDefinitionSave(revisionError);
+  return { ok: true, payload: { scope: "project", name: name.name, expectedRevision: envelope.expectedRevision as string | null } };
 }
 
 /** 53: shape gate only. Lexical containment is the reader's job and
@@ -195,7 +207,7 @@ export function validateRemovalConfirmPayload(
   return { ok: true, payload: { name: name.name } };
 }
 
-export function checkSettingsKey(value: unknown, command: string): { ok: true; key: SettingsKey } | { ok: false; reason: string } {
+function checkSettingsKey(value: unknown, command: string): { ok: true; key: SettingsKey } | { ok: false; reason: string } {
   if (typeof value !== "string" || !isSettingsKey(value)) {
     return { ok: false, reason: `${command} needs a known settings key` };
   }
@@ -203,14 +215,14 @@ export function checkSettingsKey(value: unknown, command: string): { ok: true; k
 }
 
 /** Catalog scope predicate shared by save and remove payload gates. */
-export function checkSettingsScope(key: SettingsKey, scope: unknown, command: string): string | undefined {
+function checkSettingsScope(key: SettingsKey, scope: unknown, command: string): string | undefined {
   if (scope !== "global" && scope !== "project") return `${command} needs scope global or project`;
   if (!settingAllowsScope(key, scope)) return `${command} does not allow ${key} in the ${scope} scope`;
   return undefined;
 }
 
 /** A finite integer within [0, 86400] — no absurd timers. */
-export function checkSettingsValue(key: SettingsKey, value: unknown): string | undefined {
+function checkSettingsValue(key: SettingsKey, value: unknown): string | undefined {
   const check = validateSettingValue(key, value);
   if (!check.ok) return check.diagnostic;
   if (key === "inactivityWarningSeconds" && (!Number.isInteger(value) || (value as number) > MAX_INACTIVITY_WARNING_SECONDS)) {
@@ -219,18 +231,20 @@ export function checkSettingsValue(key: SettingsKey, value: unknown): string | u
   return undefined;
 }
 
-export function checkExpectedRevision(value: unknown, command: string): string | undefined {
+function checkExpectedRevision(value: unknown, command: string): string | undefined {
   if (value !== null && (typeof value !== "string" || value.length === 0)) {
     return `${command} needs expectedRevision null or a non-empty string`;
   }
   return undefined;
 }
 
-/** Strict settings-save payload (unknown keys refused). */
-export function validateSettingsSavePayload(
+/** The sequence both settings payloads share: strict keys, scope, key, scope
+ * predicate, optional value check and expectedRevision. */
+function validateSettingsTarget(
   envelope: Record<string, unknown>,
-): PayloadResult<CommandPayloads["settings/save"]> {
-  const command = "settings/save";
+  command: "settings/save" | "settings/remove",
+  options: { withValue: boolean },
+): { ok: true; scope: "global" | "project"; key: SettingsKey; value: unknown } | { ok: false; reason: string } {
   const keys = checkKeys(envelope, command);
   if (keys !== undefined) return { ok: false, reason: keys };
   const scope = envelope.scope;
@@ -239,11 +253,30 @@ export function validateSettingsSavePayload(
   if (!key.ok) return { ok: false, reason: key.reason };
   const scopeError = checkSettingsScope(key.key, scope, command);
   if (scopeError !== undefined) return { ok: false, reason: scopeError };
-  const valueError = checkSettingsValue(key.key, envelope.value);
-  if (valueError !== undefined) return { ok: false, reason: valueError };
+  if (options.withValue) {
+    const valueError = checkSettingsValue(key.key, envelope.value);
+    if (valueError !== undefined) return { ok: false, reason: valueError };
+  }
   const revisionError = checkExpectedRevision(envelope.expectedRevision, command);
   if (revisionError !== undefined) return { ok: false, reason: revisionError };
-  return { ok: true, payload: { scope, key: key.key, value: envelope.value, expectedRevision: envelope.expectedRevision as string | null } };
+  return { ok: true, scope, key: key.key, value: envelope.value };
+}
+
+/** Strict settings-save payload (unknown keys refused). */
+export function validateSettingsSavePayload(
+  envelope: Record<string, unknown>,
+): PayloadResult<CommandPayloads["settings/save"]> {
+  const target = validateSettingsTarget(envelope, "settings/save", { withValue: true });
+  if (!target.ok) return target;
+  return {
+    ok: true,
+    payload: {
+      scope: target.scope,
+      key: target.key,
+      value: target.value,
+      expectedRevision: envelope.expectedRevision as string | null,
+    },
+  };
 }
 
 /** A rule is named by the digest the host listed it under. */
@@ -260,18 +293,16 @@ export function validatePermissionRuleRemovePayload(
 export function validateSettingsRemovePayload(
   envelope: Record<string, unknown>,
 ): PayloadResult<CommandPayloads["settings/remove"]> {
-  const command = "settings/remove";
-  const keys = checkKeys(envelope, command);
-  if (keys !== undefined) return { ok: false, reason: keys };
-  const scope = envelope.scope;
-  if (scope !== "global" && scope !== "project") return { ok: false, reason: `${command} needs scope global or project` };
-  const key = checkSettingsKey(envelope.key, command);
-  if (!key.ok) return { ok: false, reason: key.reason };
-  const scopeError = checkSettingsScope(key.key, scope, command);
-  if (scopeError !== undefined) return { ok: false, reason: scopeError };
-  const revisionError = checkExpectedRevision(envelope.expectedRevision, command);
-  if (revisionError !== undefined) return { ok: false, reason: revisionError };
-  return { ok: true, payload: { scope, key: key.key, expectedRevision: envelope.expectedRevision as string | null } };
+  const target = validateSettingsTarget(envelope, "settings/remove", { withValue: false });
+  if (!target.ok) return target;
+  return {
+    ok: true,
+    payload: {
+      scope: target.scope,
+      key: target.key,
+      expectedRevision: envelope.expectedRevision as string | null,
+    },
+  };
 }
 
 /**
@@ -328,11 +359,8 @@ export function validateAgentDefinitionSavePayload(
   if (keys !== undefined) return invalidAgentDefinitionSave(keys);
   const scope = envelope.scope;
   if (scope !== "project" && scope !== "global") return invalidAgentDefinitionSave("configuration/agent-definition-save needs scope project or global");
-  const name = envelope.name;
-  if (typeof name !== "string" || name.length === 0 || name.length > MAX_NAME_LENGTH) {
-    return invalidAgentDefinitionSave("configuration/agent-definition-save needs a bounded non-empty name");
-  }
-  if (name.includes(".") || name !== name.trim()) return invalidAgentDefinitionSave("configuration/agent-definition-save name has an invalid form");
+  const name = checkName(envelope.name, "configuration/agent-definition-save");
+  if (!name.ok) return invalidAgentDefinitionSave(name.reason);
   const value = envelope.agentDefinition;
   if (!isPlainObject(value)) {
     return invalidAgentDefinitionSave("configuration/agent-definition-save needs an agent definition object");
@@ -379,10 +407,9 @@ export function validateAgentDefinitionSavePayload(
     }
     hiddenOptions = dedupeHiddenOptions(agentDefinition.hiddenOptions as string[]);
   }
-  const expectedRevision = envelope.expectedRevision;
-  if (expectedRevision !== null && (typeof expectedRevision !== "string" || expectedRevision.length === 0)) {
-    return invalidAgentDefinitionSave("configuration/agent-definition-save needs expectedRevision null or a non-empty string");
-  }
+  const revisionError = checkExpectedRevision(envelope.expectedRevision, "configuration/agent-definition-save");
+  if (revisionError !== undefined) return invalidAgentDefinitionSave(revisionError);
+  const expectedRevision = envelope.expectedRevision as string | null;
   const normalized: AgentDefinition = {
     command: agentDefinition.command,
     ...(agentDefinition.args !== undefined ? { args: [...(agentDefinition.args as string[])] } : {}),
@@ -394,18 +421,11 @@ export function validateAgentDefinitionSavePayload(
   if (JSON.stringify(normalized).length > MAX_AGENT_DEFINITION_BYTES) {
     return invalidAgentDefinitionSave(`configuration/agent-definition-save agent definition exceeds ${MAX_AGENT_DEFINITION_BYTES} bytes`);
   }
-  return { ok: true, payload: { scope, name, agentDefinition: normalized, expectedRevision } };
+  return { ok: true, payload: { scope, name: name.name, agentDefinition: normalized, expectedRevision } };
 }
 
 /** Server-authority-only fields stripped before the shared intent validator. */
 export const AUTHORITY_KEYS: readonly string[] = ["projectId", "tabId", "turnToken", "requestId", "generation", "actionId", "restoreChatId", "resumeToken", "mountedChatId", "openChatId", "openChildId", "reloadRestore", "recordId", "resolution", "itemId", "recoveryId", "expectedRevision"];
-/** The exact shape a server-minted resume token has. */
-export const RESUME_TOKEN_SHAPE = /^[A-Za-z0-9_-]{22}$/;
-/** The host-minted chat id shape (`chat-<suffix>`). */
-export const CHAT_ID_SHAPE = /^chat-[A-Za-z0-9-]{1,64}$/;
-/** The exact shape an action id can have. */
-export const ACTION_ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
-
 export type PayloadResult<T> = { ok: true; payload: T } | { ok: false; reason: string };
 
 export type ChildScopedPayload = { childId?: string };

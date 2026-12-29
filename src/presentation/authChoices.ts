@@ -11,7 +11,7 @@ export function authHeadline(m: Pick<AuthCardMessage, "state" | "failure">): str
 }
 
 /** Who cannot run the agent's own sign-in command. */
-export type AuthClientName = "The browser" | "This client";
+type AuthClientName = "The browser" | "This client";
 
 export function authManualGuidance(client: AuthClientName): string {
   return `${client} cannot run or observe this process. Run the command in an external terminal, then retry.`;

@@ -1,6 +1,8 @@
 // 56-02 (SUB-02/SUB-05, T-56-03): the child-select authority matrix. Every
 // forged selection is refused before any presentation.
 import assert from "node:assert/strict";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
 import type { PanelHostState } from "../src/wire/intentValidator.js";
@@ -18,38 +20,25 @@ function spy(): Spy {
 }
 
 function facts(overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
-  return {
-    lease: () => "active",
+  return authorityFacts({
     tabId: () => tabId,
     boundProjectId: () => "p1",
     projectExists: projectId => projectId === "p1" || projectId === "p2",
     chatExists: (projectId, chatId) => (projectId === "p1" || projectId === "p2") && chatId === "c1",
     generationOf: () => 3,
-    turnTokenOf: () => undefined,
-    requestOwnerOf: () => "unknown",
-    authRetryable: () => false,
-    authFlowState: () => undefined,
     openChatIds: projectId => projectId === "p1" || projectId === "p2" ? ["c1"] : [],
     childIdsByChat: projectId => projectId === "p1" ? { c1: ["k-researcher", "k-reader"] } : { c1: ["k-foreign"] },
     ...overrides,
-  };
+  });
 }
 
 function childState(overrides: Partial<PanelHostState> = {}): PanelHostState {
-  return {
+  return panelHostState({
     view: "show-child",
-    chatId: "c1",
     live: false,
-    crashed: false,
-    openChatIds: ["c1"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
-    pendingInteractions: [],
     childIdsByChat: { c1: ["k-researcher", "k-reader"] },
     ...overrides,
-  };
+  });
 }
 
 describe("child authority: accepted local selections", () => {

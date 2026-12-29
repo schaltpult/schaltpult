@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { promises as fs } from "node:fs";
 import { join, resolve } from "node:path";
-import { attachFiles, takesFiles, loadHostPanel, startChat, activateChat, waitFor } from "./support/panelHostHarness.js";
+import { attachFiles, takesFiles, loadHostPanel, startChat, activateChat, waitForValue } from "./support/panelHostHarness.js";
 import {
   createHistoryStore,
   createHistoryRecorder,
@@ -83,7 +83,7 @@ describe("COMP-02 matrix: settings compatibility", () => {
     const h = loadHostPanel(() => ({}));
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text: "plain turn" });
-    const frame = await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1))!;
+    const frame = await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1))!;
     assert.deepEqual(frame.prompt, [{ type: "text", text: "plain turn" }]);
     assert.equal(h.toolsFor(chatId).mock.received.prompt.length, 1);
     for (const p of h.posts.filter((p) => p.t === "chat-attachments")) {
@@ -109,9 +109,8 @@ describe("COMP-02 matrix: two-chat attachment isolation", () => {
     const aIds = (lastDto(h, a).attachments as { id: string }[]).map((x) => x.id);
     await h.receive({ command: "chat/send", chatId: a, text: "from A", attachmentIds: aIds });
     assert.equal(h.toolsFor(a).mock.received.prompt.length, 0, "A sent no frame");
-    const errPost = (await waitFor(() =>
-      [...h.posts].reverse().find((p) => p.t === "prompt-error"),
-    )) as { chatId?: string };
+    const errPost = (await waitForValue(() =>
+      [...h.posts].reverse().find((p) => p.t === "prompt-error"))) as { chatId?: string };
     assert.equal(errPost!.chatId, a, "the error belongs to A only");
 
     // B attaches a real file and sends — A's failure must not disturb it.
@@ -119,7 +118,7 @@ describe("COMP-02 matrix: two-chat attachment isolation", () => {
     await attachFiles(h, b, "b-notes.txt");
     const bIds = (lastDto(h, b).attachments as { id: string }[]).map((x) => x.id);
     await h.receive({ command: "chat/send", chatId: b, text: "from B", attachmentIds: bIds });
-    const frame = await waitFor(() => h.toolsFor(b).mock.received.prompt.at(-1))!;
+    const frame = await waitForValue(() => h.toolsFor(b).mock.received.prompt.at(-1))!;
     assert.deepEqual({ ...(frame.prompt[0] as object) }, { type: "text", text: "from B" });
     assert.equal(frame.prompt[1]!.type, "resource");
     assert.equal((frame.prompt[1] as { resource: { text: string } }).resource.text, "text of b-notes.txt");
@@ -151,7 +150,7 @@ describe("COMP-02 matrix: metadata-only persistence (HIST-03)", () => {
     const ids = (dto.attachments as { id: string }[]).map((x) => x.id);
     await h.receive({ command: "chat/send", chatId, text: "read this", attachmentIds: ids });
     // The wire frame carries the embedded content (the leak WOULD show here).
-    const frame = await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1))!;
+    const frame = await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1))!;
     assert.ok(JSON.stringify(frame).includes(content), "fixture sanity: content flowed on the wire");
 
     await store.dispose();

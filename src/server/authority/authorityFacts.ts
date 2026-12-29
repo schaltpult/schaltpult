@@ -10,7 +10,7 @@ import { liveChat } from "../liveChat.js";
 import type { AuthorityFacts } from "./types.js";
 
 /** What the authority facts read from the connection. */
-export type AuthorityFactsPort = {
+type AuthorityFactsPort = {
   readonly conn: ConnectionState;
   readonly tabId: string;
   readonly deps: Pick<ViewChannelDeps, "projects">;

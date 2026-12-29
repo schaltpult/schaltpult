@@ -1,13 +1,31 @@
-// Appearance choices
-// are per-browser presentation state, never server-backed settings. The theme
-// is also read by the served document's pre-paint bootstrap (server.ts), so the
-// keys, the stored values and the applied attribute live here as the one
-// source of truth.
+// Appearance choices are per-browser presentation state, never server-backed
+// settings. The theme keys and defaults live in presentation/themeBootstrap.ts
+// so the served document's pre-paint script and this runtime store share one
+// source of truth; the applied attribute rule lives here.
 
 import { isThemeId, type ThemeId } from "../presentation/themes.js";
+import {
+  DEFAULT_DARK_THEME,
+  DEFAULT_LIGHT_THEME,
+  DEFAULT_THEME,
+  SYSTEM_THEME_CHOICE,
+  THEME_DARK_STORAGE_KEY,
+  THEME_LIGHT_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+} from "../presentation/themeBootstrap.js";
+import { safeGet, safeRemove, safeSet } from "./safeStorage.js";
+
+export {
+  DEFAULT_DARK_THEME,
+  DEFAULT_LIGHT_THEME,
+  DEFAULT_THEME,
+  THEME_DARK_STORAGE_KEY,
+  THEME_LIGHT_STORAGE_KEY,
+  THEME_STORAGE_KEY,
+} from "../presentation/themeBootstrap.js";
 
 export type ThemeChoice = ThemeId | "system";
-export type DensityChoice = "compact" | "comfortable";
+export type DensityChoice = "extra-dense" | "dense" | "compact" | "comfortable";
 
 export interface ThemeMapping {
   /** Theme used when the OS reports a dark color scheme and System is chosen. */
@@ -16,19 +34,8 @@ export interface ThemeMapping {
   light: ThemeId;
 }
 
-const SYSTEM_THEME_CHOICE = "system" as const;
-
-/** Mocha is the default regardless of the OS setting, so it is never stored. */
-export const THEME_STORAGE_KEY = "schaltpult.theme";
-export const THEME_DARK_STORAGE_KEY = "schaltpult.theme.dark";
-export const THEME_LIGHT_STORAGE_KEY = "schaltpult.theme.light";
-export const DEFAULT_THEME: ThemeId = "mocha";
-export const DEFAULT_DARK_THEME: ThemeId = "mocha";
-export const DEFAULT_LIGHT_THEME: ThemeId = "latte";
-
-/** Compact is today's geometry, so only Comfortable is stored. */
+/** Compact is the default and is stored as the absence of the key. */
 export const DENSITY_STORAGE_KEY = "schaltpult.density";
-const DENSITY_STORED_COMFORTABLE = "comfortable";
 
 /** The subset of `Storage` this module touches. A missing or hostile storage
  * (private mode, a disabled cookie jar) degrades to the defaults. */
@@ -43,20 +50,12 @@ export function browserStorage(): AppearanceStorage | undefined {
 }
 
 function read(storage: AppearanceStorage | undefined, key: string): string | null {
-  try {
-    return storage?.getItem(key) ?? null;
-  } catch {
-    return null;
-  }
+  return safeGet(storage, key);
 }
 
 function write(storage: AppearanceStorage | undefined, key: string, value: string | null): void {
-  try {
-    if (value === null) storage?.removeItem(key);
-    else storage?.setItem(key, value);
-  } catch {
-    /* storage is a hint only */
-  }
+  if (value === null) safeRemove(storage, key);
+  else safeSet(storage, key, value);
 }
 
 function readThemeId(storage: AppearanceStorage | undefined, key: string, fallback: ThemeId): ThemeId {
@@ -120,11 +119,12 @@ export function watchSystemTheme(onChange: (prefersDark: boolean) => void): () =
 }
 
 export function readDensity(storage: AppearanceStorage | undefined): DensityChoice {
-  return read(storage, DENSITY_STORAGE_KEY) === DENSITY_STORED_COMFORTABLE ? "comfortable" : "compact";
+  const value = read(storage, DENSITY_STORAGE_KEY);
+  return value === "extra-dense" || value === "dense" || value === "comfortable" ? value : "compact";
 }
 
 export function writeDensity(storage: AppearanceStorage | undefined, density: DensityChoice): void {
-  write(storage, DENSITY_STORAGE_KEY, density === "comfortable" ? DENSITY_STORED_COMFORTABLE : null);
+  write(storage, DENSITY_STORAGE_KEY, density === "compact" ? null : density);
 }
 
 /** The density tokens hang off `#app[data-density]`; the attribute is always

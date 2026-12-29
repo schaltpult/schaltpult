@@ -1,57 +1,43 @@
 // 06-05 (G-06-2): shared compiled-extension harness for the session-discovery
-// refresh regressions. Adapted from the diagnosis artifact
-// (temp/session-discovery-refresh-loop.cjs) into a typed harness that drives
-// the REAL activate() / provider / discoveryListing / initializeConnection /
-// model / stores — only VS Code, the spawn/transport/RPC boundaries, and the
-// unused chat panel are stubbed. The real agent-version greeting is observed
-// from the real initialize path (D-02), never fabricated.
+// refresh regressions. Drives the REAL activate() / provider /
+// discoveryListing / initializeConnection / model / stores — only VS Code, the
+// spawn/transport/RPC boundaries, and the unused chat panel are stubbed. The
+// real agent-version greeting is observed from the real initialize path
+// (D-02), never fabricated.
 //
-// The Module._load patch lives ONLY inside loadExtension() and is restored on
-// every exit (incl. setup exceptions); module-cache state is reset the same
-// way. No real child processes exist (fake process boundaries), so the
-// AGENTS.md leak mode cannot trigger here.
+// Composition facade: vscodeExtensionProbe owns the vscode API/loader,
+// discoveryAgentFake owns the discovery RPC/spawn seams, and
+// sessionDiscoveryQueries owns the webview row/provider adapter.
 
 import assert from "node:assert/strict";
 import * as path from "node:path";
-import type { ChildProcess } from "node:child_process";
 import { encodeConsentIdentity } from "../../src/storage/consentIdentity.js";
-import type { SpawnedAgent } from "../../src/connection/spawnTypes.js";
 import { messageText } from "../../src/messages/catalog.js";
 import type { MessageCode } from "../../src/messages/model.js";
 import { failureText } from "../../src/messages/boundary.js";
 import type { Failure } from "../../src/messages/failure.js";
+import {
+  loadExtension,
+  createVscodeExtensionProbe,
+  type QuickPickView,
+  type TerminalLaunchView,
+  type QuickPickResponder,
+} from "./vscodeExtensionProbe.js";
+import {
+  createDiscoveryAgentFake,
+  type FakeDiscoveryConn,
+} from "./discoveryAgentFake.js";
+import {
+  createDiscoveryQueries,
+  type ProviderLike,
+  type SessionRowLike,
+  type WebviewSnapshot,
+} from "./sessionDiscoveryQueries.js";
 
-/** Root repo dir (this file runs compiled from dist-test/test/support/). */
-const ROOT = path.resolve(__dirname, "..", "..", "..");
-const EXT_PATH = path.join(ROOT, "dist-test", "src", "extension.js");
-// 27-05: the SDK client factory moved into this module when the discovery
-// connector was extracted; the SDK fake must follow it or the real SDK is
-// used with a stub child that has no stdio.
-const DISCOVERY_CONNECTION_PATH = path.join(ROOT, "dist-test", "src", "discovery", "discoveryConnection.js");
+export type { QuickPickView, TerminalLaunchView, FakeDiscoveryConn, ProviderLike, SessionRowLike };
 
 /** One SessionInfo-shaped row the fake agent reports. */
 export type FakeSession = { sessionId: string; cwd: string; title?: string; updatedAt?: string };
-
-/** Minimal discovery-connection surface the fake RPC boundary exposes. */
-export type FakeDiscoveryConn = {
-  agent: { request(method: unknown, params: Record<string, unknown>): Promise<unknown> };
-  close(): void;
-};
-
-/** One native Quick Pick presentation observed by the harness (06.2-08). */
-export type QuickPickView = {
-  title: string | undefined;
-  items: Array<{ label: string; description: string | undefined; detail: string | undefined; methodId?: string }>;
-};
-
-/** One terminal launch observed by the harness (06.2-08, D-08 literal argv). */
-export type TerminalLaunchView = {
-  name: string;
-  cwd: string;
-  command: string;
-  args: string[];
-  env: Record<string, string>;
-};
 
 export type HarnessOpts = {
   agentName?: string;
@@ -88,35 +74,9 @@ export type HarnessOpts = {
   /** 06.2-08 (B09/D-03): native picker responder. Default: Escape (undefined). */
   /** Decline the review shown before a terminal sign-in (default: approve). */
   declineTerminal?: boolean;
-  quickPick?: (
-    items: QuickPickView["items"],
-    options: { title: string | undefined },
-  ) => Promise<{ label: string; methodId?: string } | undefined>;
+  quickPick?: QuickPickResponder;
   /** 06.2-08 (T-06.2-14): make window.createTerminal throw after recording. */
   terminalCreateError?: string;
-};
-
-export type SessionRowLike = {
-  type: string;
-  id: string;
-  agentName?: string;
-  label: string;
-  icon: string;
-  command?: string;
-  args?: unknown[];
-  description?: string | undefined;
-  tooltip?: string;
-  cwd?: string;
-  sessionId?: string;
-};
-
-export type ProviderLike = {
-  onDidChangeTreeData(listener: (e: SessionRowLike | undefined) => void): { dispose(): void };
-  getChildren(parent?: SessionRowLike): SessionRowLike[];
-  getTreeItem(row: SessionRowLike): {
-    iconPath?: { id?: string };
-    command?: { command: string; arguments?: unknown[] };
-  };
 };
 
 export type SessionDiscoveryHarness = {
@@ -214,18 +174,21 @@ export type SessionDiscoveryHarness = {
   agentName: string;
 };
 
-type ExtModule = {
-  activate(context: unknown): void;
-  deactivate(): Thenable<void>;
-  __chatInitializeForTest?(): (agentName: string, peer: unknown) => Promise<unknown>;
-};
+/** Root repo dir (this file runs compiled from dist-test/test/support/). */
+const ROOT = path.resolve(__dirname, "..", "..", "..");
+const EXT_PATH = path.join(ROOT, "dist-test", "src", "extension.js");
+// 27-05: the SDK client factory moved into this module when the discovery
+// connector was extracted; the SDK fake must follow it or the real SDK is
+// used with a stub child that has no stdio.
+const DISCOVERY_CONNECTION_PATH = path.join(ROOT, "dist-test", "src", "discovery", "discoveryConnection.js");
+const PEER_CONNECT_PATH = path.join(ROOT, "dist-test", "src", "protocol", "peerConnect.js");
+const SRC_DIR = path.join(ROOT, "dist-test", "src");
 
 export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDiscoveryHarness {
   const agentName = opts.agentName ?? "mock";
   const agentNames = [agentName, ...(opts.extraAgents ?? [])];
   const agentDefinitionCommand = opts.agentDefinitionCommand ?? "discovery-agent";
   const cwd = opts.cwd ?? "/ws";
-  const agentDefinition = { command: agentDefinitionCommand, args: [] };
   const caps = {
     sessionList: true,
     loadSession: true,
@@ -241,34 +204,11 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
   // Depth of the coordinator's own local-history membership probe: entriesFor
   // calls made inside it are authorization, not downstream lookup.
   let gateProbeDepth = 0;
-  const cursors: string[] = [];
-  const killLog: number[] = [];
-  const forceLog: number[] = [];
-  const closeLog: number[] = [];
-  const listConnLog: number[] = [];
-  const logs: string[] = [];
-  const agentIcons: string[] = [];
-  const authRequests: string[] = [];
-  const listCwds: string[] = [];
   const consentRequests: string[] = [];
-  const refreshQueue: number[] = [];
-  const commands = new Map<string, (...args: unknown[]) => unknown>();
-  // 06.2-07 (B06/A03): mutable host inputs the tests flip mid-flight.
-  const mutable = {
-    setting: opts.defaultWorkingDirectory as string | undefined,
-    agentDefinitionCommand,
-    folders: [{ name: "ws", uri: { fsPath: cwd } }],
-  };
-  const configListeners: Array<(e: { affectsConfiguration(key: string): boolean }) => void> = [];
-  const workspaceFolderListeners: (() => void)[] = [];
   const openSessionRequests: Array<{ agentName: string; cwd: string; sessionId: string }> = [];
-  const quickPicks: QuickPickView[] = [];
-  const executedCommands: Array<{ command: string; args: unknown[] }> = [];
-  const windowMessages: string[] = [];
-  const terminalLaunches: TerminalLaunchView[] = [];
-  const terminalShows: string[] = [];
-  const closeTerminalListeners: Array<(terminal: { exitStatus: { code: number } | undefined; dispose(): void }) => void> = [];
-  const terminals: Array<{ exitStatus: { code: number } | undefined; disposed: boolean; dispose(): void }> = [];
+  let consentStore:
+    | { grant(agentName: string, launchTuple: { command: string; args?: string[] }): void }
+    | undefined;
 
   const store = new Map<string, unknown>();
   if (opts.consented !== false) {
@@ -292,227 +232,44 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
     });
   }
 
-  const disposable = { dispose(): void {} };
-  class Emitter<T> {
-    listeners: ((v: T) => void)[] = [];
-    event = (fn: (v: T) => void) => {
-      this.listeners.push(fn);
-      return disposable;
-    };
-    fire = (value: T) => {
-      for (const fn of [...this.listeners]) fn(value);
-    };
-  }
+  const probe = createVscodeExtensionProbe({
+    agentName,
+    agentNames,
+    cwd,
+    agentDefinitionCommand,
+    defaultWorkingDirectory: opts.defaultWorkingDirectory,
+    trusted: opts.trusted !== false,
+    ...(opts.quickPick !== undefined ? { quickPick: opts.quickPick } : {}),
+    ...(opts.openDialogResult !== undefined ? { openDialogResult: opts.openDialogResult } : {}),
+    ...(opts.declineTerminal !== undefined ? { declineTerminal: opts.declineTerminal } : {}),
+    ...(opts.terminalCreateError !== undefined ? { terminalCreateError: opts.terminalCreateError } : {}),
+  });
 
-  // 13-01: the agents view is a webview — the harness captures the
-  // WebviewViewProvider, resolves a fake visible view, and reads rows from
-  // the posted snapshots (Plan 02 will move this fully behind a snapshot API).
-  type WebviewRow = {
-    id: string;
-    type: "agent" | "session" | "hint" | "load-more";
-    label: string;
-    description?: string;
-    tooltip?: string;
-    expanded?: boolean;
-    spinner?: boolean;
-    source?: "live" | "local";
-    commandHint?: string;
-    agentName?: string;
-    cwd?: string;
-    sessionId?: string;
-  };
-  type WebviewSnapshot = { rev: number; rows: WebviewRow[]; focusedRowId: string | null };
-  let webviewProvider: {
-    resolveWebviewView(view: unknown, resolveContext: { state?: unknown }, token?: unknown): void;
-  } | undefined;
-  let provider!: ProviderLike;
+  const fake = createDiscoveryAgentFake({
+    counters: counts,
+    agentName,
+    cwd,
+    ...(opts.initializeRequest !== undefined ? { initializeRequest: opts.initializeRequest } : {}),
+    ...(opts.listRequest !== undefined ? { listRequest: opts.listRequest } : {}),
+    ...(opts.connect !== undefined ? { connect: opts.connect } : {}),
+    ...(opts.connectFailures !== undefined ? { connectFailures: opts.connectFailures } : {}),
+    ...(opts.kill !== undefined ? { kill: opts.kill } : {}),
+  });
+
+  const queries = createDiscoveryQueries();
   let sendIntent: ((raw: unknown) => void) | undefined;
-  const snapshots: WebviewSnapshot[] = [];
-  const rowsNow = (): WebviewRow[] =>
-    (snapshots.length > 0 ? snapshots[snapshots.length - 1]!.rows : []);
 
-  const hintIcon = (r: WebviewRow): string => {
-    if (r.type === "load-more") return "$(chevron-down)";
-    if (r.id.endsWith(":loading")) return "$(loading~spin)";
-    if (r.id.endsWith(":error")) return "$(error)";
-    if (r.id.endsWith(":auth")) return "$(key)";
-    if (r.id.endsWith(":consent")) return "$(shield)";
-    return "$(info)";
-  };
-  const rowLike = (r: WebviewRow): SessionRowLike =>
-    r.type === "agent"
-      ? {
-          type: "agent", id: r.id, agentName: r.agentName, label: r.label,
-          description: r.description, tooltip: r.tooltip ?? "",
-          icon: r.spinner ? "$(sync~spin)" : "$(robot)",
-        }
-      : r.type === "session"
-        ? {
-            type: "session", id: r.id, agentName: r.agentName ?? "", cwd: r.cwd ?? "",
-            sessionId: r.sessionId ?? "", label: r.label, description: r.description,
-            tooltip: r.tooltip ?? "", icon: "$(comment-discussion)",
-          }
-        : {
-            type: "hint", id: r.id, label: r.label, icon: hintIcon(r),
-            command: r.commandHint,
-            args: r.commandHint === undefined ? undefined
-              : r.commandHint === "schaltpult.chooseHistoryFolder" ? []
-                : r.commandHint === "schaltpult.grantAgentAccess" ? [{ agentName: r.agentName }]
-                  : [{ agentName: r.agentName, cwd: r.cwd }],
-          };
-
-  const api: Record<string, unknown> = {
-    EventEmitter: Emitter,
-    TreeItem: class {
-      constructor(label: string, collapsibleState: number) {
-        Object.assign(this, { label, collapsibleState });
-      }
-    },
-    ThemeIcon: class {
-      id: string;
-      constructor(id: string) {
-        this.id = id;
-      }
-    },
-    TreeItemCollapsibleState: { None: 0, Collapsed: 1, Expanded: 2 },
-    languages: { registerCodeActionsProvider: () => ({ dispose() {} }) },
-    CodeActionKind: { QuickFix: "quickfix" },
-    workspace: {
-      isTrusted: opts.trusted !== false,
-      get workspaceFolders() {
-        return mutable.folders;
-      },
-      getConfiguration: () => ({
-        get: (key: string) => (key === "agents"
-          ? Object.fromEntries(agentNames.map((n) => [n, { command: mutable.agentDefinitionCommand, args: [] }]))
-          : key === "defaultWorkingDirectory" ? mutable.setting : undefined),
-        inspect: (key: string) => (key === "agents" ? {} : undefined),
-        update: async () => {},
-      }),
-      registerFileSystemProvider: () => ({ dispose: () => undefined }),
-      onDidCloseTextDocument: () => ({ dispose: () => undefined }),
-      registerTextDocumentContentProvider: () => disposable,
-      onDidChangeConfiguration: (cb: (e: { affectsConfiguration(key: string): boolean }) => void) => {
-        configListeners.push(cb);
-        return disposable;
-      },
-      onDidChangeWorkspaceFolders: (cb: () => void) => {
-        workspaceFolderListeners.push(cb);
-        return disposable;
-      },
-    },
-    window: {
-      createOutputChannel: () => ({
-        appendLine: (line: string) => logs.push(line),
-        append() {},
-        show() {},
-        dispose() {},
-      }),
-      onDidCloseTerminal: (cb: (terminal: { exitStatus: { code: number } | undefined; dispose(): void }) => void) => {
-        closeTerminalListeners.push(cb);
-        return disposable;
-      },
-      createTerminal: (raw: {
-        name?: string;
-        cwd?: string;
-        shellPath?: string;
-        shellArgs?: string[];
-        command?: string;
-        args?: string[];
-        env?: Record<string, string>;
-      }) => {
-        const launch: TerminalLaunchView = {
-          name: raw.name ?? "",
-          cwd: raw.cwd ?? "",
-          command: raw.shellPath ?? raw.command ?? "",
-          args: raw.shellArgs ?? raw.args ?? [],
-          env: raw.env ?? {},
-        };
-        terminalLaunches.push(launch);
-        if (opts.terminalCreateError !== undefined) throw new Error(opts.terminalCreateError);
-        const terminal = {
-          exitStatus: undefined as { code: number } | undefined,
-          disposed: false,
-          show() {
-            terminalShows.push(launch.name);
-          },
-          dispose() {
-            this.disposed = true;
-          },
-        };
-        terminals.push(terminal);
-        return terminal;
-      },
-      createTreeView: () => {
-        throw new Error("13-01: the schaltpult-sessions view is a webview — createTreeView is gone");
-      },
-      registerWebviewPanelSerializer: () => ({ dispose: () => undefined }),
-      registerWebviewViewProvider: (
-        id: string,
-        p: { resolveWebviewView(view: unknown, resolveContext: { state?: unknown }, token?: unknown): void },
-      ) => {
-        if (id === "schaltpult-sessions") webviewProvider = p;
-        return disposable;
-      },
-      showWarningMessage: async (message: string, ...rest: unknown[]) => {
-        windowMessages.push(message);
-        // The review of a terminal sign-in's added arguments and variables.
-        return rest.includes("Run in terminal") && opts.declineTerminal !== true ? "Run in terminal" : undefined;
-      },
-      showErrorMessage: async (message: string) => {
-        windowMessages.push(message);
-        return undefined;
-      },
-      showInformationMessage: async (message: string) => {
-        windowMessages.push(message);
-        return undefined;
-      },
-      showQuickPick: async (rawItems: unknown[], options: { title?: string }) => {
-        const items = (rawItems as Array<{ label: string; description?: string; detail?: string; methodId?: string }>).map((i) => ({
-          label: i.label,
-          description: i.description,
-          detail: i.detail,
-          ...(i.methodId !== undefined ? { methodId: i.methodId } : {}),
-        }));
-        quickPicks.push({ title: options?.title, items });
-        const answer = opts.quickPick !== undefined
-          ? await opts.quickPick(items, { title: options?.title })
-          : undefined;
-        if (answer === undefined) return undefined;
-        return (rawItems as Array<{ label: string; methodId?: string }>).find((i) =>
-          i.methodId !== undefined && answer.methodId !== undefined
-            ? i.methodId === answer.methodId
-            : i.label === answer.label);
-      },
-      showWorkspaceFolderPick: async () => undefined,
-      showOpenDialog: async () =>
-        opts.openDialogResult?.map((fsPath) => ({ fsPath, toString: () => `file://${fsPath}` })),
-      showTextDocument: async () => ({ document: {} }),
-    },
-    env: {
-      appName: "test",
-      uriScheme: "vscode-test",
-      appHost: "test",
-      createTelemetryLogger: () => ({ logUsage() {}, logError() {} }),
-      openExternal: async () => true,
-      clipboard: { writeText: async () => {} },
-    },
-    commands: {
-      registerCommand: (id: string, fn: (...args: unknown[]) => unknown) => {
-        commands.set(id, fn);
-        return disposable;
-      },
-      executeCommand: async (command: string, ...args: unknown[]) => {
-        executedCommands.push({ command, args });
-        return undefined;
-      },
-    },
-    Uri: { file: (p: string) => ({ fsPath: p }), joinPath: (a: unknown) => a },
-    ConfigurationTarget: { Global: 1, Workspace: 2, WorkspaceFolder: 3 },
-    Position: class {},
-    Selection: class {},
-    Range: class {},
-  };
+  const bustPaths = [
+    EXT_PATH,
+    // 27-05: the connector module caches its `client`/`connectTransport`
+    // bindings; re-resolve it per activation against THIS harness's fakes.
+    DISCOVERY_CONNECTION_PATH,
+    PEER_CONNECT_PATH,
+    // The provider binds vscode at require time; under the full suite an
+    // earlier harness may have cached it against a stub without
+    // TreeItemCollapsibleState. Re-resolve it against this harness's api.
+    path.join(ROOT, "dist-test", "src", "agentsView", "provider.js"),
+  ];
 
   const context = {
     subscriptions: [] as unknown[],
@@ -525,186 +282,75 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
     },
   };
 
-  const initializeRequest =
-    opts.initializeRequest ??
-    (() => ({
-      protocolVersion: 1,
-      agentInfo: { name: agentName, version: "1.2.3" },
-      agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
-    }));
-  const listRequest =
-    opts.listRequest ??
-    (() => ({ sessions: [{ sessionId: "s1", cwd, title: "Session one" }] }));
-
-  // --- fake RPC boundary (only for the discovery spawn path) ---------------
-  type FakeConn = FakeDiscoveryConn;
-  let spawnOrdinal = 0;
-  let connectFailuresLeft = opts.connectFailures ?? 0;
-  const fakeConnection = (connOrdinal: number): FakeConn => ({
-    agent: {
-      request: async (method: unknown, params: Record<string, unknown>) => {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const sdk = require("@agentclientprotocol/sdk/unstable") as {
-          methods: { agent: { initialize: unknown; session: { list: unknown } } };
-        };
-        if (method === sdk.methods.agent.initialize) {
-          counts.initialize += 1;
-          return initializeRequest();
-        }
-        if (method === sdk.methods.agent.session.list) {
-          counts.list += 1;
-          listConnLog.push(connOrdinal);
-          listCwds.push(typeof params.cwd === "string" ? params.cwd : "");
-          cursors.push(typeof params.cursor === "string" ? params.cursor : "FIRST");
-          return listRequest(params as { cwd?: string; cursor?: string });
-        }
-        if (String(method) === "authenticate") {
-          authRequests.push(String(params.methodId));
-          return {};
-        }
-        throw new Error(`unexpected RPC: ${String(method)}`);
-      },
-    },
-    close() {
-      counts.closes += 1;
-      closeLog.push(connOrdinal);
-    },
-  });
-
-  let ext: ExtModule | undefined;
-  let origLoad: ((...args: unknown[]) => unknown) | undefined;
-  let consentStore:
-    | { grant(agentName: string, launchTuple: { command: string; args?: string[] }): void }
-    | undefined;
-
-  const activate = (): void => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const Module = require("node:module") as { _load: (...args: unknown[]) => unknown };
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const realSdk = require("@agentclientprotocol/sdk/unstable") as Record<string, unknown>;
-    const srcDir = path.join(ROOT, "dist-test", "src");
-    origLoad = Module._load;
-    Module._load = function (
-      this: unknown,
-      request: string,
-      ...rest: unknown[]
-    ) {
-      if (request === "vscode") return api;
-      const parent = rest[0] as { filename?: string } | undefined;
+  const loaded = loadExtension({
+    api: probe.api,
+    bust: bustPaths,
+    extensionPath: EXT_PATH,
+    srcDir: SRC_DIR,
+    intercept: (ctx) => {
+      const { request, rest, parent, origLoad, thisArg } = ctx;
       // 9B: the extension and the discovery connector now sit in different
       // directories, so a relative request is compared by its resolved path.
       const canon = (name: string): boolean =>
         request.startsWith(".") && parent?.filename !== undefined
-          ? path.resolve(path.dirname(parent.filename), request) === path.join(srcDir, name)
+          ? path.resolve(path.dirname(parent.filename), request) === path.join(SRC_DIR, name)
           : false;
-      if (parent?.filename === EXT_PATH || parent?.filename === DISCOVERY_CONNECTION_PATH) {
-        if (request === "@agentclientprotocol/sdk/unstable") {
-          return {
-            ...realSdk,
-            client: () => ({
-              connect: () => {
-                if (opts.connect !== undefined) return opts.connect(spawnOrdinal);
-                if (connectFailuresLeft > 0) {
-                  connectFailuresLeft -= 1;
-                  throw new Error(`discovery connect failure (spawn ${spawnOrdinal})`);
-                }
-                return fakeConnection(spawnOrdinal);
-              },
-            }),
-          };
-        }
-        if (canon("connection/spawn.js")) {
-          return {
-            warmShellEnv: async () => {},
-            captureShellEnv: () => ({}),
-            spawnAgent: (
-              _agentDefinition: unknown,
-              _cwd: unknown,
-              options?: { onRetired?: () => void },
-            ): SpawnedAgent & { forceKill(): void } => {
-              counts.spawns += 1;
-              spawnOrdinal = counts.spawns;
-              const ordinal = spawnOrdinal;
-              let retired = false;
-              // FIX-15: the production adapter releases ownership through
-              // SpawnOptions.onRetired — fire it once on actual retirement.
-              const observeRetired = (): void => {
-                if (retired) return;
-                retired = true;
-                try { options?.onRetired?.(); } catch { /* observer errors never disturb retirement */ }
-              };
-              let killCompletion: Promise<void> | undefined;
-              return {
-                child: {} as ChildProcess,
-                mechanism: "posix" as const,
-                // 13-05: full SpawnedAgent surface — discoveryListing wires
-                // stderr/crash/exit observation on every spawned child.
-                exited: new Promise<never>(() => {}),
-                onStderrLine() {},
-                onCrash() {},
-                // Idempotent like the production owner: the shutdown inventory
-                // may initiate ordinary retirement before the branch/map
-                // teardown does; one completion, one counted kill.
-                kill: () => {
-                  if (killCompletion === undefined) {
-                    counts.kills += 1;
-                    killLog.push(ordinal);
-                    killCompletion = opts.kill !== undefined ? opts.kill(ordinal) : Promise.resolve();
-                    void killCompletion.then(observeRetired, observeRetired);
-                  }
-                  return killCompletion;
-                },
-                // Required force signature ahead of the public contract
-                // (28-05); force records the same synchronous accounting.
-                forceKill() {
-                  counts.kills += 1;
-                  killLog.push(ordinal);
-                  forceLog.push(ordinal);
-                  observeRetired();
-                },
-              };
-            },
-          };
-        }
-        if (canon("connection/transport.js")) return { connectTransport: () => ({}) };
-        if (canon("discovery/consent.js")) {
-          const real = origLoad!.apply(this, [request, ...rest]) as {
-            createConsentStore: (...args: unknown[]) => NonNullable<typeof consentStore>;
-          };
-          return {
+      if (!(parent?.filename === EXT_PATH || parent?.filename === DISCOVERY_CONNECTION_PATH || parent?.filename === PEER_CONNECT_PATH)) {
+        return { matched: false };
+      }
+      if (request === "@agentclientprotocol/sdk/unstable") {
+        // eslint-disable-next-line @typescript-eslint/no-var-requires
+        const realSdk = require("@agentclientprotocol/sdk/unstable") as Record<string, unknown>;
+        return { matched: true, value: fake.sdkClientModule(realSdk) };
+      }
+      if (canon("connection/spawn.js")) return { matched: true, value: fake.spawnModule() };
+      if (canon("connection/transport.js")) return { matched: true, value: { connectTransport: () => ({}) } };
+      if (canon("discovery/consent.js")) {
+        const real = origLoad.apply(thisArg, [request, ...rest]) as {
+          createConsentStore: (...args: unknown[]) => NonNullable<typeof consentStore>;
+        };
+        return {
+          matched: true,
+          value: {
             ...real,
             createConsentStore: (...args: unknown[]) => {
               consentStore = real.createConsentStore(...args);
               return consentStore;
             },
+          },
+        };
+      }
+      if (canon("chat/historyStore.js")) {
+        const real = origLoad.apply(thisArg, [request, ...rest]) as {
+          createHistoryStore: (...args: unknown[]) => {
+            entriesFor(agentName: string, cwd: string): unknown[];
           };
-        }
-        if (canon("chat/historyStore.js")) {
-          const real = origLoad!.apply(this, [request, ...rest]) as {
-            createHistoryStore: (...args: unknown[]) => {
-              entriesFor(agentName: string, cwd: string): unknown[];
-            };
-          };
-          return {
+        };
+        return {
+          matched: true,
+          value: {
             ...real,
             createHistoryStore: (...args: unknown[]) => {
-              const store = real.createHistoryStore(...args);
-              const entriesFor = store.entriesFor.bind(store);
-              store.entriesFor = (name: string, cwd: string) => {
+              const store_ = real.createHistoryStore(...args);
+              const entriesFor = store_.entriesFor.bind(store_);
+              store_.entriesFor = (name: string, cwd_: string) => {
                 if (gateProbeDepth === 0) counts.historyLookups += 1;
-                return entriesFor(name, cwd);
+                return entriesFor(name, cwd_);
               };
-              return store;
+              return store_;
             },
+          },
+        };
+      }
+      if (request === "./host/historyDiscoveryCoordinator.js") {
+        const real = origLoad.apply(thisArg, [request, ...rest]) as {
+          createHistoryDiscoveryCoordinator: (deps: Record<string, unknown>) => {
+            openSessionAllowed(agentName: string, cwd: string, sessionId: string): boolean;
           };
-        }
-        if (request === "./host/historyDiscoveryCoordinator.js") {
-          const real = origLoad!.apply(this, [request, ...rest]) as {
-            createHistoryDiscoveryCoordinator: (deps: Record<string, unknown>) => {
-              openSessionAllowed(agentName: string, cwd: string, sessionId: string): boolean;
-            };
-          };
-          return {
+        };
+        return {
+          matched: true,
+          value: {
             ...real,
             createHistoryDiscoveryCoordinator: (deps: Record<string, unknown>) => {
               const local = deps.hasLocalEntry as
@@ -714,10 +360,10 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
                 ? deps
                 : {
                     ...deps,
-                    hasLocalEntry: (name: string, cwd: string, sessionId: string) => {
+                    hasLocalEntry: (name: string, cwd_: string, sessionId: string) => {
                       gateProbeDepth += 1;
                       try {
-                        return local(name, cwd, sessionId);
+                        return local(name, cwd_, sessionId);
                       } finally {
                         gateProbeDepth -= 1;
                       }
@@ -725,37 +371,43 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
                   };
               const coordinator = real.createHistoryDiscoveryCoordinator(wrapped);
               const allowed = coordinator.openSessionAllowed.bind(coordinator);
-              coordinator.openSessionAllowed = (name: string, cwd: string, sessionId: string) => {
-                gateChecks.push({ agentName: name, cwd, sessionId });
-                return allowed(name, cwd, sessionId);
+              coordinator.openSessionAllowed = (name: string, cwd_: string, sessionId: string) => {
+                gateChecks.push({ agentName: name, cwd: cwd_, sessionId });
+                return allowed(name, cwd_, sessionId);
               };
               return coordinator;
             },
+          },
+        };
+      }
+      if (canon("chat/chatRegistry.js")) {
+        const real = origLoad.apply(thisArg, [request, ...rest]) as {
+          createChatRegistry: (deps: unknown) => {
+            findBySession(agentName: string, cwd: string, sessionId: string): { chatId: string } | undefined;
           };
-        }
-        if (canon("chat/chatRegistry.js")) {
-          const real = origLoad!.apply(this, [request, ...rest]) as {
-            createChatRegistry: (deps: unknown) => {
-              findBySession(agentName: string, cwd: string, sessionId: string): { chatId: string } | undefined;
-            };
-          };
-          return {
+        };
+        return {
+          matched: true,
+          value: {
             ...real,
             createChatRegistry: (deps: unknown) => {
               const registry = real.createChatRegistry(deps);
               const findBySession = registry.findBySession.bind(registry);
-              registry.findBySession = (name: string, cwd: string, sessionId: string) =>
+              registry.findBySession = (name: string, cwd_: string, sessionId: string) =>
                 openSessionRefs.find(
-                  (o) => o.agentName === name && o.cwd === cwd && o.sessionId === sessionId,
-                ) ?? findBySession(name, cwd, sessionId);
+                  (o) => o.agentName === name && o.cwd === cwd_ && o.sessionId === sessionId,
+                ) ?? findBySession(name, cwd_, sessionId);
               return registry;
             },
-          };
-        }
-        if (request === "./application/chatApplication.js") {
-          // A08 (06.2-21): the tree now invokes the service directly —
-          // record the same reopen trace the panel stub used to capture.
-          return {
+          },
+        };
+      }
+      if (request === "./application/chatApplication.js") {
+        // A08 (06.2-21): the tree now invokes the service directly —
+        // record the same reopen trace the panel stub used to capture.
+        return {
+          matched: true,
+          value: {
             createChatApplication: (ports: { registry: unknown }) => ({ registry: ports.registry, service: {
               attach() {},
               aggregateDeps: () => ({}),
@@ -767,10 +419,13 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
               submitPrompt: async () => ({ status: "sent", chatId: "stub", firstPrompt: false }),
               closeConversation: async (chatId: string) => ({ status: "closed", chatId }),
             } }),
-          };
-        }
-        if (request === "./vscode/panel.js") {
-          return {
+          },
+        };
+      }
+      if (request === "./vscode/panel.js") {
+        return {
+          matched: true,
+          value: {
             PANEL_VIEW_ID: "schaltpult.chat.view",
             createPanel: () => ({
               overviewPort: {
@@ -814,35 +469,22 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
               // 4G: the real handle routes these to the bar or a native notification;
               // this harness records the sentence the user would see.
               notify: (code: MessageCode, params?: unknown) => {
-                windowMessages.push((messageText as (c: MessageCode, p?: unknown) => string)(code, params));
+                probe.windowMessages.push((messageText as (c: MessageCode, p?: unknown) => string)(code, params));
               },
               reportFailure: (failure: Failure) => {
-                windowMessages.push(failureText(failure));
+                probe.windowMessages.push(failureText(failure));
               },
             }),
-          };
-        }
-        void srcDir;
+          },
+        };
       }
-      return origLoad!.apply(this, [request, ...rest]);
-    } as typeof Module._load;
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-var-requires
-      const requireCache = require.cache as Record<string, unknown>;
-      delete requireCache[EXT_PATH];
-      // 27-05: the connector module caches its `client`/`connectTransport`
-      // bindings; re-resolve it per activation against THIS harness's fakes.
-      delete requireCache[DISCOVERY_CONNECTION_PATH];
-      // The provider binds vscode at require time; under the full suite an
-      // earlier harness may have cached it against a stub without
-      // TreeItemCollapsibleState. Re-resolve it against this harness's api.
-      delete requireCache[path.join(ROOT, "dist-test", "src", "agentsView", "provider.js")];
-      ext = require(EXT_PATH) as ExtModule;
-      ext.activate(context);
-    } finally {
-      Module._load = origLoad as typeof Module._load;
-      origLoad = undefined;
-    }
+      return { matched: false };
+    },
+  });
+
+  const activate = (): void => {
+    loaded.activate(context);
+    const webviewProvider = probe.webviewProvider;
     assert.ok(webviewProvider, "activate() must register the agents webview view");
     const fakeView = {
       visible: true,
@@ -854,161 +496,74 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
           if (m?.t === "agents" && m.snapshot) {
             // The resolve-time replay mirrors the old adapter's observational
             // model (no invalidation); later pushes are refresh invalidations.
-            if (snapshots.length > 0) refreshQueue.push(refreshQueue.length);
-            snapshots.push(m.snapshot);
+            queries.recordSnapshot(m.snapshot);
           }
           return Promise.resolve(true);
         },
         onDidReceiveMessage: (fn: (raw: unknown) => void) => {
           sendIntent = fn;
-          return disposable;
+          return { dispose(): void {} };
         },
       },
-      onDidDispose: () => disposable,
-      onDidChangeVisibility: () => disposable,
+      onDidDispose: () => ({ dispose(): void {} }),
+      onDidChangeVisibility: () => ({ dispose(): void {} }),
     };
     webviewProvider.resolveWebviewView(fakeView, { state: {} }, undefined);
     assert.ok(sendIntent, "resolveWebviewView must wire the intent handler");
-    provider = {
-      onDidChangeTreeData: () => disposable,
-      getChildren: (parent?: SessionRowLike): SessionRowLike[] => {
-        const rows = rowsNow();
-        if (parent === undefined) return rows.filter((r) => r.type === "agent").map(rowLike);
-        const at = rows.findIndex((r) => r.id === parent.id);
-        if (at < 0) return [];
-        const out: WebviewRow[] = [];
-        for (let i = at + 1; i < rows.length && rows[i]!.type !== "agent"; i += 1) out.push(rows[i]!);
-        return out.map(rowLike);
-      },
-      getTreeItem: (row: SessionRowLike) => {
-        const r = rowsNow().find((x) => x.id === row.id);
-        const icon = r === undefined
-          ? "$(info)"
-          : r.type === "agent" ? (r.spinner ? "$(sync~spin)" : "$(robot)")
-            : r.type === "session" ? "$(comment-discussion)" : hintIcon(r);
-        const command = r === undefined || r.type === "agent" || r.commandHint === undefined ? undefined
-          : r.type === "session"
-            ? { command: "schaltpult.openSession", arguments: [{ agentName: r.agentName, cwd: r.cwd, sessionId: r.sessionId }] }
-            : {
-                command: r.commandHint,
-                arguments: r.commandHint === "schaltpult.chooseHistoryFolder" ? []
-                  : r.commandHint === "schaltpult.grantAgentAccess" ? [{ agentName: r.agentName }]
-                    : [{ agentName: r.agentName, cwd: r.cwd }],
-              };
-        return { iconPath: { id: icon.replace(/^\$\(|\)$/g, "") }, ...(command ? { command } : {}) };
-      },
-    };
   };
 
   const deactivate = async (): Promise<void> => {
-    if (ext !== undefined) await ext.deactivate();
-    const requireCache = require.cache as Record<string, unknown>;
-    delete requireCache[EXT_PATH];
-    delete requireCache[DISCOVERY_CONNECTION_PATH];
-    delete requireCache[path.join(ROOT, "dist-test", "src", "agentsView", "provider.js")];
-    ext = undefined;
-  };
-
-  let expanded = false;
-  const readRoot = (): SessionRowLike[] => {
-    const top = provider.getChildren(undefined) as SessionRowLike[];
-    const agent = top[0];
-    if (agent !== undefined) agentIcons.push(agent.icon);
-    return top;
-  };
-  const readChildren = (agent: SessionRowLike): SessionRowLike[] =>
-    provider.getChildren(agent) as SessionRowLike[];
-
-  const turn = async (times = 30): Promise<void> => {
-    for (let i = 0; i < times; i += 1) await Promise.resolve();
-  };
-
-  const drainWorkbench = async (maxTurns = 24): Promise<number> => {
-    let drained = 0;
-    // Settle in-flight promise continuations first: a just-resolved deferred
-    // schedules its discovery events on the microtask queue before any
-    // invalidation lands here.
-    await turn();
-    while (refreshQueue.length > 0) {
-      drained += 1;
-      assert.ok(drained <= maxTurns, `workbench queue never quiesced within ${maxTurns} turns`);
-      refreshQueue.splice(0); // one coalesced root invalidation per workbench turn
-      readRoot();
-      if (expanded) {
-        const agent = provider.getChildren(undefined) as SessionRowLike[];
-        if (agent[0] !== undefined) readChildren(agent[0]);
-      }
-      await turn();
-    }
-    return drained;
+    await loaded.deactivate();
   };
 
   return {
     activate,
     deactivate,
     get provider() {
-      return provider;
+      return queries.provider;
     },
-    commands,
-    executedCommands,
-    readRoot,
-    readChildren,
+    commands: probe.commands,
+    executedCommands: probe.executedCommands,
+    readRoot: queries.readRoot,
+    readChildren: queries.readChildren,
     fireExpand: (element) => {
-      expanded = true;
-      // Renderer parity (D13-15): expanding a collapsed branch toggles open;
-      // the old tree's expand-event-on-expanded-row quirk (D-07 genuine
-      // re-expansion) is the Refresh row action under the webview UI.
-      if (rowsNow().find((r) => r.id === element.id)?.expanded !== true) {
-        sendIntent?.({ command: "agents/toggle-expand", agentName: element.agentName });
-      }
+      queries.fireExpand(element, (raw) => sendIntent?.(raw));
     },
     fireCollapse: (element) => {
-      expanded = false;
-      if (rowsNow().find((r) => r.id === element.id)?.expanded === true) {
-        sendIntent?.({ command: "agents/toggle-expand", agentName: element.agentName });
-      }
+      queries.fireCollapse(element, (raw) => sendIntent?.(raw));
     },
-    turn,
-    drainWorkbench,
-    pendingRefreshes: () => refreshQueue.length,
+    turn: queries.turn,
+    drainWorkbench: queries.drainWorkbench,
+    pendingRefreshes: queries.pendingRefreshes,
     counts,
-    cursors,
-    killLog,
-    forceLog,
-    closeLog,
-    listConnLog,
+    cursors: fake.cursors,
+    killLog: fake.killLog,
+    forceLog: fake.forceLog,
+    closeLog: fake.closeLog,
+    listConnLog: fake.listConnLog,
     greetingCount: () => {
       const greeting = `${agentName} 1.2.3 · ACP v1`;
-      return logs.filter((l) =>
+      return probe.logs.filter((l) =>
         /^\S+ \[(?:error|warn|info|debug)\] /.test(l) && l.endsWith(`] ${greeting}`)).length;
     },
-    logs,
-    agentIcons,
+    logs: probe.logs,
+    agentIcons: queries.agentIcons,
     store,
-    authRequests,
-    listCwds,
+    authRequests: fake.authRequests,
+    listCwds: fake.listCwds,
     consentRequests,
-    setSetting: (value) => {
-      mutable.setting = value;
-    },
-    fireConfiguration: (key) => {
-      for (const fn of [...configListeners]) fn({ affectsConfiguration: (k) => k === key });
-    },
-    setWorkspaceFolders: (paths) => {
-      mutable.folders = paths.map((p) => ({ name: p, uri: { fsPath: p } }));
-      for (const fn of [...workspaceFolderListeners]) fn();
-    },
-    setAgentDefinitionCommand: (command) => {
-      mutable.agentDefinitionCommand = command;
-    },
-    grantConsent: (agentName, launchTuple) => {
+    setSetting: probe.setSetting,
+    fireConfiguration: probe.fireConfiguration,
+    setWorkspaceFolders: probe.setWorkspaceFolders,
+    setAgentDefinitionCommand: probe.setAgentDefinitionCommand,
+    grantConsent: (name, launchTuple) => {
       assert.ok(consentStore, "activate() must create the real consent store");
-      consentStore.grant(agentName, launchTuple);
+      consentStore.grant(name, launchTuple);
     },
-    chatInitialize: (agentName, init) => {
-      const hook = ext?.__chatInitializeForTest?.();
+    chatInitialize: (name, init) => {
+      const hook = loaded.module?.__chatInitializeForTest?.();
       assert.ok(hook, "activate() must publish the chat-initialize hook");
-      return hook(agentName, { initialize: async () => init });
+      return hook(name, { initialize: async () => init });
     },
     openSessionRequests,
     gateChecks,
@@ -1019,16 +574,11 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
     markSessionOpen: (ref) => {
       openSessionRefs.push({ ...ref, chatId: `open:${ref.agentName}:${ref.cwd}:${ref.sessionId}` });
     },
-    quickPicks,
-    windowMessages,
-    terminalLaunches,
-    terminalShows,
-    closeTerminal: (exitCode) => {
-      const terminal = terminals[terminals.length - 1];
-      if (terminal === undefined) return;
-      terminal.exitStatus = exitCode === undefined ? undefined : { code: exitCode };
-      for (const fn of [...closeTerminalListeners]) fn(terminal);
-    },
+    quickPicks: probe.quickPicks,
+    windowMessages: probe.windowMessages,
+    terminalLaunches: probe.terminalLaunches,
+    terminalShows: probe.terminalShows,
+    closeTerminal: probe.closeTerminal,
     cwd,
     agentName,
   };

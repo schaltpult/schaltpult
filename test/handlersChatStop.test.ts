@@ -14,7 +14,8 @@ import {
   type ChatStopHandlersCtx,
 } from "../src/server/handlers/chatStop.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
+import { createWorkQueue } from "./support/workQueue.js";
 
 type Fixture = {
   handlers: ChatStopHandlers;
@@ -24,6 +25,7 @@ type Fixture = {
   presented: string[];
   publishes(): number;
   flow(): StopFlow;
+  flush(): Promise<void>;
 };
 
 function fixture(initialFlow: StopFlow = noStopFlow()): Fixture {
@@ -40,11 +42,12 @@ function fixture(initialFlow: StopFlow = noStopFlow()): Fixture {
   const logs: string[] = [];
   const outcomes: Array<{ chatId: string; kind: string }> = [];
   const presented: string[] = [];
+  const queue = createWorkQueue();
   const ctx: ChatStopHandlersCtx = {
     deps: { projects },
     send: message => { frames.push(message); },
-    log: collectLog((line) => { logs.push(line); }),
-    runSafely: (_label, work) => { void work; },
+    log: sinkLog((line) => { logs.push(line); }),
+    runSafely: queue.runSafely,
     authorizedRuntime: projectId => {
       const runtime = projects.get(projectId);
       if (runtime === undefined) throw new Error("unknown project");
@@ -66,6 +69,7 @@ function fixture(initialFlow: StopFlow = noStopFlow()): Fixture {
     presented,
     publishes: () => publishes,
     flow: () => state.stopFlow,
+    flush: queue.flush,
   };
 }
 
@@ -78,7 +82,7 @@ describe("8E2 chatStop handlers", () => {
     };
     fx.handlers.handle(stop);
     assert.deepEqual(fx.flow(), { phase: "stopping", chatId: "chat-1", order: ["chat-1"] });
-    await new Promise(resolve => setImmediate(resolve));
+    await fx.flush();
     assert.deepEqual(fx.outcomes, [{ chatId: "chat-1", kind: "stopped" }]);
   });
 
@@ -90,7 +94,7 @@ describe("8E2 chatStop handlers", () => {
     };
     fx.handlers.handle(closeStop);
     assert.deepEqual(fx.flow(), { phase: "stopping", chatId: "chat-1", order: ["chat-1"] });
-    await new Promise(resolve => setImmediate(resolve));
+    await fx.flush();
     assert.deepEqual(fx.outcomes, [{ chatId: "chat-1", kind: "stopped" }]);
   });
 

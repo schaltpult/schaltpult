@@ -1,12 +1,13 @@
 // The rows of the chat list that belong to more than one project: a header per
 // project, and the chats of the projects that are not open.
 
-import { isWaitingState, type AgentGroup, type AgentGroupsModel, type OtherRow } from "../../agentOverview/agentGroups.js";
+import type { AgentGroup, AgentGroupsModel, OtherRow } from "../../agentOverview/agentGroups.js";
 import type { CardPrimaryState } from "../../agentOverview/contract.js";
 import type { ProjectChildRow } from "../../agentOverview/projectFeed.js";
-import { ERROR_STATES, PRIMARY_STATE_LABELS } from "../../agentOverview/projection.js";
+import { ERROR_STATES, isWaitingState, PRIMARY_STATE_LABELS } from "../../agentOverview/projection.js";
 import type { OtherSearchHit } from "../../agentOverview/search.js";
 import type { SwitchTarget } from "../../client/switchTarget.js";
+import { truncateToWidth } from "@earendil-works/pi-tui";
 import { cleanLine } from "../sanitize.js";
 import type { Theme } from "../theme.js";
 import type { ListRow } from "./listView.js";
@@ -14,6 +15,19 @@ import type { ListRow } from "./listView.js";
 /** Below its project's header, so that the next header stands out. */
 export const indented = (rows: readonly ListRow[]): ListRow[] =>
   rows.map(row => ({ ...row, label: `  ${row.label}`, ...(row.detail === undefined ? {} : { detail: `  ${row.detail}` }) }));
+
+const MAX_AGENT_NAME = 12;
+
+/** The title of a chat with the agent before it. */
+export const chatLabel = (agent: string, title: string, theme: Theme): string => {
+  const name = cleanLine(agent);
+  return `${name === "" ? "" : `${theme.dim(`[${truncateToWidth(name, MAX_AGENT_NAME, "…")}]`)} `}${cleanLine(title)}`;
+};
+
+/** An empty line between two chats, each with its subagents, and before the
+ * next project; none below a header. */
+export const spaced = (rows: readonly ListRow[], startsBlock: (id: string) => boolean): ListRow[] =>
+  rows.map((row, at) => at > 0 && startsBlock(row.id) && !rows[at - 1]!.id.startsWith(GROUP) ? { ...row, gap: true } : row);
 
 const GROUP = "group:";
 const OTHER = "other:";
@@ -60,28 +74,29 @@ export function headerRow(group: AgentGroup, model: AgentGroupsModel, theme: The
 const childMark = (child: ProjectChildRow, theme: Theme): Pick<ListRow, "mark"> =>
   child.needsInput ? { mark: theme.warning("Needs input") } : child.stateLabel === undefined ? {} : { mark: theme.dim(cleanLine(child.stateLabel)) };
 
-/** `find`: outside its group a row has to name the project. */
-function chatRow(project: { projectId: string; name: string }, row: OtherRow, theme: Theme, find: boolean): ListRow {
+/** `find`: outside its group a row has to name the project. `agentName`: before
+ * the title, otherwise below it. */
+function chatRow(project: { projectId: string; name: string }, row: OtherRow, theme: Theme, find: boolean, agentName: boolean): ListRow {
   const { card, hiddenChildren: more } = row;
   const facts = [
     card.pinned === true ? "Pinned" : "",
-    cleanLine(card.agentDisplayName),
+    agentName ? "" : cleanLine(card.agentDisplayName),
     find ? `project ${cleanLine(project.name)}` : "",
     more === 0 ? "" : `${more} active ${more === 1 ? "subagent" : "subagents"}`,
     card.stalled === true ? "possibly stalled" : "",
   ];
   return {
     id: otherId(project.projectId, card.chatId),
-    label: cleanLine(card.title),
+    label: chatLabel(agentName ? card.agentDisplayName : "", card.title, theme),
     detail: facts.filter(fact => fact !== "").join(", "),
     mark: stateMark(card.primary, theme),
   };
 }
 
-export function otherRows(group: AgentGroup, theme: Theme, find = false): ListRow[] {
+export function otherRows(group: AgentGroup, theme: Theme, find = false, agentName = true): ListRow[] {
   if (group.open) return [];
   return group.rows.flatMap(row => [
-    chatRow(group, row, theme, find),
+    chatRow(group, row, theme, find, agentName),
     ...row.children.map(child => ({
       id: otherId(group.projectId, row.card.chatId, child.childId),
       label: `${"  ".repeat(Math.min(child.depth, 4))}${cleanLine(child.title)}`,
@@ -91,7 +106,7 @@ export function otherRows(group: AgentGroup, theme: Theme, find = false): ListRo
 }
 
 export function otherHitRow({ group, card, child }: OtherSearchHit, theme: Theme): ListRow {
-  if (child === undefined) return chatRow(group, { card, children: [], hiddenChildren: 0 }, theme, true);
+  if (child === undefined) return chatRow(group, { card, children: [], hiddenChildren: 0 }, theme, true, true);
   return {
     id: otherId(group.projectId, card.chatId, child.childId),
     label: cleanLine(child.title),

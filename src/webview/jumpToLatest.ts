@@ -3,7 +3,7 @@
 // never reads scroll geometry and never scrolls except through env.onJump.
 // The cue latch and the accessible-name refresh live here too.
 
-import type { ViewportState } from "./timelineView.js";
+import type { ViewportState } from "./timelineTypes.js";
 import { h } from "./dom.js";
 import { icon } from "./icons.js";
 
@@ -13,7 +13,7 @@ const JUMP_TO_LATEST_NAME = "Jump to latest message";
 const NEW_ACTIVITY_CUE = "New activity below";
 const JUMP_TO_LATEST_NAME_WITH_CUE = "New activity below — jump to latest message";
 
-export interface JumpToLatestEnv {
+interface JumpToLatestEnv {
   onJump(): void;
   focusNewest(): boolean;
 }

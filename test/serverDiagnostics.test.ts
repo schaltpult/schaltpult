@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { createDiagnostics, sanitizeDiagnosticText, type DiagnosticInput } from "../src/server/diagnostics.js";
 import { createStandalonePorts } from "../src/server/standalonePorts.js";
 import { noopLog, createLevelledLog } from "../src/util/log.js";
+import { waitFor } from "./support/waitFor.js";
 
 const text = (value: string, chatId?: string): DiagnosticInput => ({ kind: "stderr", text: value, ...(chatId ? { chatId } : {}) });
 
@@ -93,11 +94,9 @@ describe("launch privacy sentinels (T-40-31)", () => {
     }, process.cwd());
     try {
       // Wait for the agent to echo its credential to stderr.
-      let entries = ports.diagnostics.read("project-privacy", "chat-privacy")?.entries ?? [];
-      for (let i = 0; i < 50 && !entries.some(entry => entry.kind === "stderr" && entry.text.startsWith("credential=")); i++) {
-        await new Promise(resolve => setTimeout(resolve, 20));
-        entries = ports.diagnostics.read("project-privacy", "chat-privacy")?.entries ?? [];
-      }
+      await waitFor(() => (ports.diagnostics.read("project-privacy", "chat-privacy")?.entries ?? [])
+        .some(entry => entry.kind === "stderr" && entry.text.startsWith("credential=")), "the credential stderr entry", 5_000);
+      const entries = ports.diagnostics.read("project-privacy", "chat-privacy")?.entries ?? [];
       const launch = entries.find(entry => entry.kind === "launch");
       assert.ok(launch && launch.kind === "launch");
       assert.equal(launch.executable, process.execPath);
@@ -126,11 +125,9 @@ describe("diagnostics ring independence from the levelled log", () => {
       args: ["test/support/diagnosticsAgent.ts"],
     }, process.cwd());
     try {
-      let entries = ports.diagnostics.read("project-level", "chat-level")?.entries ?? [];
-      for (let i = 0; i < 50 && !entries.some(entry => entry.kind === "stderr"); i++) {
-        await new Promise(resolve => setTimeout(resolve, 20));
-        entries = ports.diagnostics.read("project-level", "chat-level")?.entries ?? [];
-      }
+      await waitFor(() => (ports.diagnostics.read("project-level", "chat-level")?.entries ?? [])
+        .some(entry => entry.kind === "stderr"), "the stderr entry", 5_000);
+      const entries = ports.diagnostics.read("project-level", "chat-level")?.entries ?? [];
       assert.ok(entries.some(entry => entry.kind === "launch"), "the launch entry is recorded at log level error");
       assert.ok(entries.some(entry => entry.kind === "stderr"), "the stderr entry is recorded at log level error");
       assert.equal(lines.some(line => line.includes("standalone ports: spawned agent")), false, "info log is suppressed at error");

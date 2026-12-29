@@ -16,3 +16,4 @@ export function collectErrors(page: Page): { pageErrors: string[]; consoleErrors
   page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
   return { pageErrors, consoleErrors };
 }
+

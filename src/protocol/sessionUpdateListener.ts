@@ -9,7 +9,7 @@ import { sessionUpdateParser } from "./sessionUpdateParser.js";
 import { normalizeV1Update } from "./v1/normalize.js";
 
 /** The handler seam ChatHooks already satisfies (src/chat/chatAggregate.ts onUpdate). */
-export type SessionUpdateSink = { onUpdate(params: SessionUpdateParams): void };
+type SessionUpdateSink = { onUpdate(params: SessionUpdateParams): void };
 
 export function registerSessionUpdateListener<T extends ClientApp>(app: T, sink: SessionUpdateSink): T {
   return app.onNotification(methods.client.session.update, sessionUpdateParser, (ctx) => {

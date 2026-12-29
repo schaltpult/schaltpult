@@ -14,7 +14,8 @@ import { STDERR_CLOSE_GRACE_MS } from "../connection/spawn.js";
 import type { ConsentLaunchTuple } from "../storage/consentIdentity.js";
 import type { InitializeResult } from "../connection/initializeTypes.js";
 import type { AuthMethodView } from "../connection/initializeTypes.js";
-import { retireOwned, type RetirementReason } from "../host/ownedRetirement.js";
+import type { RetirementReason } from "../host/ownedRetirement.js";
+import { createShortLivedAgent, createShortLivedAttempt } from "./shortLivedAgent.js";
 import type { DiscoveryTarget } from "./discoveryIdentity.js";
 import { ANSWER_TIMEOUT_MS, NOT_ANSWERED, NOT_STARTED, START_TIMEOUT_MS, type AgentTimeouts } from "./agentTimeouts.js";
 import { fieldsOf, isObjectLike } from "../util/guards.js";
@@ -184,7 +185,7 @@ function parsePage(raw: unknown): { rows: RemoteSessionInfo[]; nextCursor: strin
   return { rows, nextCursor };
 }
 
-export function createDiscoveryListing(deps: DiscoveryDeps): {
+export type DiscoveryListing = {
   /** The caller-supplied target is the identity of the whole sweep. */
   expand(target: DiscoveryTarget, agentDefinition: AgentDefinition): Promise<DiscoveryOutcome>;
   loadMore(agentName: string, cwd: string): Promise<DiscoveryOutcome>;
@@ -200,7 +201,9 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
   /** The discovery initialize's advertised methods (for the tree auth card). */
   authMethods(agentName: string, cwd: string): AuthMethodView[];
   dispose(): Promise<void>;
-} {
+};
+
+export function createDiscoveryListing(deps: DiscoveryDeps): DiscoveryListing {
   const branches = new Map<string, Branch>();
   const inFlight = new Map<string, Promise<DiscoveryOutcome>>();
   // Every acquired process stays tracked through termination —
@@ -257,12 +260,12 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
     const reason = opts.reason ?? "discovery";
     const process = branch.process;
     branch.process = undefined;
-    retireOwned(reason, {
-      publish: () => {
-        // Map ownership is caller-side (retire()); a branch has no
-      // reentrant completion guard of its own.
-      },
-      revoke() {
+    const connection = branch.connection;
+    createShortLivedAgent({
+      ...(process !== undefined ? { process } : {}),
+      ...(connection !== undefined ? { connection } : {}),
+      reason,
+      onRevoke() {
         branch.closed = true;
         branch.cursor = null;
         if (opts.cancelPending !== false) {
@@ -274,29 +277,15 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
             pending();
           }
         }
-      },
-      abort() {
         branch.abort?.abort();
         branch.abort = undefined;
       },
-      async optionalClose() {
-        // Discovery connections are never session-bearing — there is
-        // no optional close RPC to await.
-      },
-      closeTransport() {
-        try {
-          branch.connection?.close();
-        } catch {
-          /* already closed */
-        }
+      onConnectionClosed: () => {
         branch.connection = undefined;
       },
-      // Shape: a failed kill must never reject the teardown path.
-      kill: () => (process !== undefined ? process.kill() : Promise.resolve()),
-      ...(process !== undefined ? { exited: process.exited } : {}),
       track: trackTermination,
       log: prefixLog(deps.log, "discoveryListing"),
-    });
+    }).retire();
   }
 
   /** Captured-owner removal — an asynchronous cleanup site may
@@ -435,32 +424,16 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
       /** V8: retire one attempt (the discarded v2 probe) without closing the
        * branch. Same owned-retirement policy as teardown; no session exists. */
       const retireAttempt = (process: SpawnedAgent, connection: { close(): void }): Promise<void> =>
-        retireOwned("discovery", {
-          publish: () => {},
-          revoke: () => {},
-          abort: () => {},
-          optionalClose: async () => {},
-          closeTransport() {
-            try { connection.close(); } catch { /* already closed */ }
-          },
-          kill: () => process.kill(),
+        createShortLivedAgent({
+          process,
+          connection,
+          reason: "discovery",
           track: trackTermination,
           log: prefixLog(deps.log, "discoveryListing"),
-        });
+        }).retire();
       const attemptFor = (_version: 1 | 2, negotiated: NegotiatedProtocol): NegotiateAttempt => {
         // The branch can be closed while the v2 probe is being retired; a
         // fallback spawn after teardown would have no owner to kill it.
-        if (branch.closed) throw new Error("listing retired before the agent was spawned");
-        if (late) throw new Error(NOT_STARTED);
-        const process = deps.spawnAgent(agentDefinition, cwd);
-        branch.process = process;
-        // A discovery child is not a black box —
-        // stderr is mirrored to the host log (chat parity, chatAggregate.ts
-        // onStderrLine), and process death is a listing error, not an eternal
-        // "Loading…" leaf. exited REJECTS on launch failure (posix.ts child
-        // "error"); onCrash covers a post-spawn death the transport may not
-        // surface before initialize pends forever.
-        process.onStderrLine((line) => deps.log.debug(`discoveryListing[${agentName}]: ${branch.redact(line)}`));
         let discarded = false;
         let deadError: Error | undefined;
         let dead!: () => void;
@@ -482,7 +455,6 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
           retire(key, branch);
           dead();
         };
-        failAttempt = failListing;
         const deathError = (info: CrashInfo): Error => {
           const redacted = branch.redact(info.stderr).trim();
           const stderr = redacted.length > CRASH_STDERR_MAX_CHARS
@@ -490,7 +462,6 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
             : redacted;
           return new Error(`agent exited unexpectedly${stderr.length > 0 ? `: ${stderr}` : ""} (code ${info.code ?? "?"} signal ${info.signal ?? "none"})`);
         };
-        const hasExitComplete = typeof process.onExitComplete === "function";
         let terminalInfo: CrashInfo | undefined;
         let resolveTerminal!: (info: CrashInfo) => void;
         const terminal = new Promise<CrashInfo>((resolve) => { resolveTerminal = resolve; });
@@ -499,36 +470,40 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
           resolveTerminal(info);
           failListing(deathError(info));
         };
-        // ANY exit while the branch is live is death — `exited` RESOLVES
-        // on a clean exit (code 0), which onCrash deliberately suppresses, so a
-        // child that dies cleanly before/while initialize pends would otherwise
-        // leave the race unsettled (eternal "Loading…" leaf). Real spawns report
-        // the completion (stderr tail + exit code) through onExitComplete.
-        process.exited
-          .then((info) => {
-            if (hasExitComplete) return;
-            const exit = info as Partial<CrashInfo> | undefined;
-            if (exit !== undefined && exit !== null) {
-              failListing(new Error(`agent exited unexpectedly (code ${exit.code ?? "?"} signal ${exit.signal ?? "none"})`));
-            } else {
-              failListing(new Error("agent process exited before listing completed"));
-            }
-          })
-          .catch((error: unknown) => {
-            failListing(error instanceof Error ? error : new Error(String(error)));
-          });
-        if (hasExitComplete) {
-          process.onExitComplete!(noteTerminal);
-        } else {
-          process.onCrash(noteTerminal);
-          process.onCleanExit?.(noteTerminal);
-        }
-        const connection = deps.connect(process.child, agentName, negotiated);
-        branch.connection = connection;
-        return {
-          // The initialize seam writes the capability cache (contradiction
-          // rewrite) and refreshes the tree — identical to a chat initialize.
-          initialize: async () => {
+        let hasExitComplete = false;
+        let spawned!: SpawnedAgent;
+        const attempt = createShortLivedAttempt({
+          agentName,
+          guard() {
+            if (branch.closed) throw new Error("listing retired before the agent was spawned");
+            if (late) throw new Error(NOT_STARTED);
+          },
+          spawn: () => deps.spawnAgent(agentDefinition, cwd),
+          redact: branch.redact,
+          stderr: (line) => deps.log.debug(`discoveryListing[${agentName}]: ${line}`),
+          onProcess: (process) => {
+            spawned = process;
+            branch.process = process;
+          },
+          exit: {
+            onExitRejected: "fail",
+            crashCallbacks: true,
+            terminal: noteTerminal,
+            exitWithoutComplete: (info) => {
+              const exit = info as Partial<CrashInfo> | undefined;
+              if (exit !== undefined && exit !== null) {
+                failListing(new Error(`agent exited unexpectedly (code ${exit.code ?? "?"} signal ${exit.signal ?? "none"})`));
+              } else {
+                failListing(new Error("agent process exited before listing completed"));
+              }
+            },
+            exitError: (error) => failListing(error instanceof Error ? error : new Error(String(error))),
+          },
+          connect: (child, name, negotiatedVersion) => deps.connect(child, name, negotiatedVersion),
+          onConnection: (connection) => {
+            branch.connection = connection;
+          },
+          initialize: async (connection) => {
             try {
               const result = await Promise.race([
                 deps.initialize(agentName, connection.peer, negotiated),
@@ -545,7 +520,7 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
               // wait briefly and prefer the death error it carries.
               const exitedSoon = await new Promise<boolean>((resolve) => {
                 const timer = setTimeout(() => resolve(false), STDERR_CLOSE_GRACE_MS);
-                process.exited.then(
+                spawned.exited.then(
                   () => { clearTimeout(timer); resolve(true); },
                   () => { clearTimeout(timer); resolve(false); },
                 );
@@ -555,13 +530,17 @@ export function createDiscoveryListing(deps: DiscoveryDeps): {
               throw deathError(terminalInfo ?? await terminal);
             }
           },
-          discard: async () => {
+          discard: async ({ process, connection }) => {
             discarded = true;
             if (branch.process === process) branch.process = undefined;
             if (branch.connection === connection) branch.connection = undefined;
             await retireAttempt(process, connection);
           },
-        };
+          negotiated,
+        });
+        hasExitComplete = attempt.hasExitComplete;
+        failAttempt = failListing;
+        return attempt;
       };
       const negotiated = await negotiateProtocol({
         protocol: agentDefinition.protocol,

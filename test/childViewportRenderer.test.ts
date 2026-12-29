@@ -7,9 +7,9 @@
 // against test/support/fakeDom.ts. No private Element stub here.
 
 import assert from "node:assert/strict";
-import path from "node:path";
-import { Element, loadWebviewModule } from "./support/fakeDom.js";
+import { disposeChatMounts, mountChatViewHarness } from "./support/chatMountHarness.js";
 import { showChildFrame } from "./support/childViewFrame.js";
+import type { Element } from "./support/fakeDom.js";
 
 const CHAT = "root-1";
 const CHILD = "c1";
@@ -22,59 +22,31 @@ const items = (count: number, prefix = "r"): Record<string, unknown>[] =>
   Array.from({ length: count }, (_, index) => ({ type: "notice", id: `${prefix}${index}`, text: `row ${index}` }));
 
 function mount(options: { viewportReports: boolean; divOffsetWidth?: number }) {
-  const doc = { activeElement: null as Element | null };
-  const timers = new Map<number, () => void>();
-  let nextTimer = 0;
-  const makeElement = (tag: string): Element => {
-    const el = new Element(tag);
-    el.ownerDocument = doc;
-    if (options.divOffsetWidth !== undefined && tag === "div") {
-      Object.assign(el, { offsetWidth: options.divOffsetWidth });
-    }
-    return el;
-  };
-  const context = {
-    // Real-DOM parity for `x instanceof HTMLElement` in the compiled focus path.
-    HTMLElement: Element,
-    document: {
-      createElement: makeElement,
-      createElementNS: (_ns: string, tag: string) => makeElement(tag),
-      createTextNode: (text: string) => { const el = new Element("#text"); el.textContent = text; el.ownerDocument = doc; return el; },
-      get activeElement() { return doc.activeElement; },
-      body: { classList: { contains: () => false } },
-      addEventListener() {},
-      removeEventListener() {},
-    },
-    window: { matchMedia: () => ({ matches: false }) },
-    setTimeout: (fn: () => void) => { const id = ++nextTimer; timers.set(id, fn); return id; },
-    clearTimeout: (id: number) => { timers.delete(id); },
-  };
-  const file = path.resolve(__dirname, "..", "src", "webview", "chatMount.js");
-  const { mountChatView } = loadWebviewModule(context, file) as {
-    mountChatView: (input: {
-      root: Element;
-      bridge: { post(message: Record<string, unknown>): void; subscribe(listener: (message: unknown) => void): () => void; ready(): void };
-      capabilities?: unknown;
-    }) => { update(message: unknown): void; dispose(): void };
-  };
-  const frames: Frames = [];
-  let listener: ((message: unknown) => void) | undefined;
-  const root = new Element("div");
-  const handle = mountChatView({
-    root,
-    bridge: {
-      post: message => frames.push(message),
-      subscribe: next => { listener = next; return () => { listener = undefined; }; },
-      ready: () => undefined,
-    },
+  const harness = mountChatViewHarness({
+    manualTimers: true,
     capabilities: { viewportReports: options.viewportReports },
+    configure: (env) => {
+      if (options.divOffsetWidth === undefined) return;
+      const create = env.document.createElement;
+      env.document.createElement = (tag: string) => {
+        const el = create(tag);
+        if (tag === "div") Object.assign(el, { offsetWidth: options.divOffsetWidth });
+        return el;
+      };
+    },
   });
-  const receive = (message: unknown): void => listener?.(message);
-  const runIdle = (): void => {
-    for (const [id, fn] of [...timers]) { timers.delete(id); fn(); }
+  return {
+    root: harness.root,
+    doc: harness.document,
+    frames: harness.sent,
+    receive: harness.receive,
+    handle: harness.view,
+    runIdle: harness.runIdle,
+    pending: harness.pendingTimers,
   };
-  return { root, doc, frames, receive, handle, runIdle, pending: () => timers.size };
 }
+
+afterEach(disposeChatMounts);
 
 const childReports = (frames: Frames): Record<string, unknown>[] =>
   frames.filter(frame => frame.command === "child/viewport");
@@ -306,6 +278,115 @@ describe("child viewport reporter (56-13, SUB-15) — browser capability only", 
       timeline.scrollTop = 0; // the user reading elsewhere
       harness.receive({ t: "op", chatId: CHAT, childId: CHILD, rev: 2, op: { kind: "append", item: { type: "notice", id: "r20", text: "new" } } });
       assert.equal(timeline.scrollTop, 0, "a later op never re-applies the viewport");
+    } finally { harness.handle.dispose(); }
+  });
+});
+
+describe("interaction forms follow the displayed scope (finding 1)", () => {
+  const permission = {
+    kind: "permission",
+    interactionId: "i-root",
+    title: "Run",
+    toolKind: "execute",
+    rawInput: "",
+    locations: [],
+    options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }],
+  };
+  const form = (interactionId: string, childId?: string): Record<string, unknown> => ({
+    kind: "elicitation",
+    interactionId,
+    mode: "form",
+    ...(childId !== undefined ? { childId } : {}),
+    message: "Form",
+    fields: [{ name: "note", type: "string", title: "Note" }],
+    required: [],
+  });
+  const interactions = (
+    chatId: string,
+    cards: Record<string, unknown>[],
+    extra: Record<string, unknown> = {},
+  ): Record<string, unknown> => ({
+    t: "interactions",
+    chatId,
+    interactions: cards,
+    settled: [],
+    settledElicitations: [],
+    autoApprove: false,
+    generation: 1,
+    ...extra,
+  });
+
+  it("answers a root permission card as root after returning from a child view", () => {
+    const harness = mount({ viewportReports: false });
+    try {
+      harness.receive(tableView(CHAT));
+      harness.receive({ t: "snapshot", chatId: CHAT, rev: 1, items: [] });
+      harness.receive(childView());
+      harness.receive(interactions(CHAT, [], { childId: CHILD }));
+      harness.receive(tableView(CHAT));
+      harness.receive(interactions(CHAT, [permission], { autoApprove: true }));
+
+      const card = harness.root.querySelector(".permission-card")!;
+      assert.ok(card, "the root permission card mounted");
+      assert.ok(card.querySelector(".auto-approve"), "the root card keeps its auto-approve toggle");
+      assert.equal(card.find(e => e.textContent === "Requested by this subagent"), undefined, "no child owner label");
+      card.querySelectorAll(".opt").find(button => button.textContent === "Allow once")!.click();
+
+      const answer = harness.frames.filter(frame => frame.command === "chat/permission-answer").at(-1);
+      assert.equal(answer?.chatId, CHAT);
+      assert.equal(answer?.interactionId, "i-root");
+      assert.equal("childId" in (answer ?? {}), false, "the root answer names no child");
+    } finally { harness.handle.dispose(); }
+  });
+
+  it("starts a fresh form and answer scope for another child", () => {
+    const harness = mount({ viewportReports: false });
+    try {
+      harness.receive(childView());
+      harness.receive({ t: "snapshot", chatId: CHAT, childId: CHILD, rev: 1, items: [] });
+      harness.receive(interactions(CHAT, [form("i1", CHILD)], { childId: CHILD }));
+      const inputWith = (): Element => {
+        const found = harness.root.find(e => e.tag === "input" && e.dataset.fieldName === "note");
+        assert.ok(found, "form input mounted");
+        return found!;
+      };
+      const first = inputWith();
+      first.value = "from-first";
+      first.dispatch("input");
+      assert.equal(harness.frames.filter(frame => frame.command === "chat/partial-form").at(-1)?.childId, CHILD);
+
+      harness.receive(showChildFrame(CHAT, "c2"));
+      harness.receive({ t: "snapshot", chatId: CHAT, childId: "c2", rev: 1, items: [] });
+      harness.receive(interactions(CHAT, [form("i1", "c2")], { childId: "c2" }));
+      const second = inputWith();
+      assert.equal(second.value, "", "the second child's form starts fresh");
+      second.value = "from-second";
+      second.dispatch("input");
+      const partial = harness.frames.filter(frame => frame.command === "chat/partial-form").at(-1);
+      assert.equal(partial?.childId, "c2", "the second child's partial values name it");
+      assert.equal((partial?.values as Record<string, unknown> | undefined)?.note, "from-second");
+    } finally { harness.handle.dispose(); }
+  });
+
+  it("keeps typed values across a same-chat root re-render", () => {
+    const harness = mount({ viewportReports: false });
+    try {
+      harness.receive(tableView(CHAT));
+      harness.receive({ t: "snapshot", chatId: CHAT, rev: 1, items: [] });
+      harness.receive(interactions(CHAT, [form("i1")]));
+      const input = harness.root.find(e => e.tag === "input" && e.dataset.fieldName === "note")!;
+      assert.ok(input, "form input mounted");
+      input.value = "kept";
+      input.dispatch("input");
+      const values = harness.frames.filter(frame => frame.command === "chat/partial-form").at(-1)?.values as Record<string, unknown>;
+
+      harness.receive(tableView(CHAT));
+      harness.receive(interactions(CHAT, [form("i1")], { partialForms: { i1: values } }));
+      const again = harness.root.find(e => e.tag === "input" && e.dataset.fieldName === "note")!;
+      assert.ok(again, "form input remounted");
+      assert.equal(again.value, "kept", "the typed value survives the root re-render");
+      const partial = harness.frames.filter(frame => frame.command === "chat/partial-form").at(-1);
+      assert.equal("childId" in (partial ?? {}), false, "the root form still names no child");
     } finally { harness.handle.dispose(); }
   });
 });

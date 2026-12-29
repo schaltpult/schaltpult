@@ -1,45 +1,22 @@
 // 45-03 (LOG-04/T-45-07): dedicated sanitization oracle for the standalone
-// report. Structural allow-list walk copied from the debugReport suite —
-// substring bans are only a secondary check, never the whole gate.
+// report. Structural allow-list walk via the shared oracle — substring bans
+// are only a secondary check, never the whole gate.
 
 import assert from "node:assert/strict";
 import { buildStandaloneReport, type StandaloneReportInputs } from "../src/server/standaloneReport.js";
+import { assertStructuralAllowList, type SanitizationOracle } from "./support/sanitizationOracle.js";
 
 /** Nested key allow-list: every key reachable in a serialized report. */
-const ALLOWED_KEYS: Record<string, string[]> = {
-  "": ["server", "project"],
-  server: ["platform", "arch", "pathDirs", "clientVersion"],
-  project: ["projectId", "layers", "launchShapes", "agentInfo"],
-  "project.layers": ["global", "project"],
-  "project.launchShapes": ["name", "command", "argCount", "hasEnv", "hasDisplayName"],
-  "project.agentInfo": ["agentName", "name", "version", "protocolVersion", "fellBackFromV2"],
+const ORACLE: SanitizationOracle = {
+  allowedKeys: {
+    "": ["server", "project"],
+    server: ["platform", "arch", "pathDirs", "clientVersion"],
+    project: ["projectId", "layers", "launchShapes", "agentInfo"],
+    "project.layers": ["global", "project"],
+    "project.launchShapes": ["name", "command", "argCount", "hasEnv", "hasDisplayName"],
+    "project.agentInfo": ["agentName", "name", "version", "protocolVersion", "fellBackFromV2"],
+  },
 };
-
-function collectFindings(value: unknown, path: string, findings: string[]): void {
-  if (Array.isArray(value)) {
-    for (const item of value) collectFindings(item, path, findings);
-    return;
-  }
-  if (typeof value === "object" && value !== null) {
-    const allowed = ALLOWED_KEYS[path] ?? [];
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      if (!allowed.includes(key)) {
-        findings.push(`unexpected key "${key}" under "${path}"`);
-      }
-      collectFindings(child, path === "" ? key : `${path}.${key}`, findings);
-    }
-    return;
-  }
-  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
-    findings.push(`non-primitive leaf at "${path}": ${typeof value}`);
-  }
-}
-
-function assertStructuralAllowList(report: unknown, serialized: string): void {
-  const findings: string[] = [];
-  collectFindings(report, "", findings);
-  assert.deepStrictEqual(findings, [], `structural violations in: ${serialized}`);
-}
 
 const adversarialEntries = [
   {
@@ -72,7 +49,7 @@ describe("buildStandaloneReport sanitization (LOG-04)", () => {
   it("structural allow-list: every key ∈ expected set, every leaf is primitive", () => {
     const report = buildStandaloneReport(baseInput());
     const serialized = JSON.stringify(report);
-    assertStructuralAllowList(report, serialized);
+    assertStructuralAllowList(report, serialized, ORACLE);
     assert.equal(report.server.platform, "linux");
     assert.equal(report.server.arch, "x64");
     assert.equal(report.server.clientVersion, "1.2.3");
@@ -109,7 +86,7 @@ describe("buildStandaloneReport sanitization (LOG-04)", () => {
     const report = buildStandaloneReport({ server: baseInput().server });
     assert.deepStrictEqual(Object.keys(report), ["server"]);
     assert.ok(!("project" in report));
-    assertStructuralAllowList(report, JSON.stringify(report));
+    assertStructuralAllowList(report, JSON.stringify(report), ORACLE);
   });
 
   it("malformed inputs degrade to omission, never throw", () => {
@@ -143,7 +120,7 @@ describe("buildStandaloneReport sanitization (LOG-04)", () => {
       { name: "bad-args", command: "c", argCount: 0, hasEnv: false, hasDisplayName: false },
     ]);
     assert.deepStrictEqual(report.project?.agentInfo, [{ agentName: "demo-agent", name: "demo-agent", version: "1" }]);
-    assertStructuralAllowList(report, JSON.stringify(report));
+    assertStructuralAllowList(report, JSON.stringify(report), ORACLE);
   });
 
   it("standalone launch shape table: malformed catalog entries drop, valid projections survive", () => {

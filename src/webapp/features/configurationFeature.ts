@@ -3,8 +3,6 @@
 // mutable state.
 
 import type { ServerFrame } from "../../wire/standaloneFrames.js";
-import type { ClientCommand } from "../../wire/clientCommands.js";
-import type { ClientHttp } from "../../client/ports.js";
 import type { AgentProtocol } from "../../domain/agentProtocol.js";
 import type { AdvertisedSessionOption } from "../../domain/acpProjection.js";
 import {
@@ -12,36 +10,21 @@ import {
   type ManagementFormValues,
 } from "../../discovery/agentConfig.js";
 import {
-  AGENT_MANAGEMENT_COPY as COPY, formProblem, readEnvironment, revisionsOf, saveCommand, savePreview, type AgentScope, type ConfigurationEntry, type ConfigurationFacts,
+  AGENT_MANAGEMENT_COPY as COPY, readEnvironment, revisionsOf, savePreview, type AgentScope, type ConfigurationEntry, type ConfigurationFacts,
 } from "../../presentation/agentManagement.js";
+import {
+  adoptionOf, createAgentDefinitionsCore, factsChangeOf,
+  type AgentDefinitionsCore, type AgentDraftStore,
+} from "../../client/agentDefinitions.js";
 import { createArgumentListEditor } from "../../webview/argumentList.js";
 import { buildConfigurationDom } from "./configurationDom.js";
-import { createConfigurationFrameHandlers, parseAdvertisedOptions, type ConfigurationPendingState } from "./configurationFrames.js";
+import { createConfigurationFrameHandlers, parseAdvertisedOptions } from "./configurationFrames.js";
 import { createConfigurationRaw } from "./configurationRaw.js";
 import { frameTable, type ShellFrames } from "../../client/frameHandler.js";
 import { GLOBAL_FACTS_KEY } from "../globalFacts.js";
-import type { ShellController } from "../shell.js";
 import { renderStatusChip } from "../statusChip.js";
-import {
-  createConfigurationView,
-  markEdited,
-  type ConfigurationDraft,
-  type ConfigurationViewState,
-} from "./configurationView.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
-/** Reassigned shell state is read through functions so the call site sees the
- * live value. `showRefusal` and `refreshLauncher` are main's until 8F7/8F5;
- * the drawer is opened through main's `openShellDrawer`. */
-export type ConfigurationFeatureCtx = {
-  readonly http: ClientHttp;
-  readonly shell: ShellController;
-  readonly drawerHome: HTMLElement;
-  readonly session: Pick<ViewSessionState, "selection">;
-  postToHost(message: ClientCommand): void;
-  showRefusal(reason: string): void;
-  refreshLauncher(): void;
-  openDrawer(key: "agent-management"): void;
-};
+import { createConfigurationView, markEdited, type ConfigurationDraft, type ConfigurationViewState } from "./configurationView.js";
+import type { ConfigurationFeatureCtx, ConfigurationPendingState, ConfigurationPort } from "./configurationPort.js";
 
 export type ConfigurationFeature = {
   mount(): void;
@@ -72,17 +55,71 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
   // textContent/createElement — never innerHTML of untrusted strings.
   // ---------------------------------------------------------------------------
 
-  const configurationFacts = new Map<string, ConfigurationFacts>();
   // The management projection is the ONLY env-bearing source for the editor.
   // Broadcasts are env-redacted and must never overwrite it.
   const managementEntries = new Map<string, Map<string, ConfigurationEntry>>();
-  const state: ConfigurationViewState = { configurationDraft: undefined, saving: undefined, pendingRemovalPlan: undefined };
+  const state: ConfigurationViewState = { configurationDraft: undefined };
   const pendingState: ConfigurationPendingState = { editorOpen: undefined, useCurrent: false };
   let pendingStatus = false;
+  let core: AgentDefinitionsCore<ConfigurationDraft>;
+
+  const dom = buildConfigurationDom();
+  const argsEditor = createArgumentListEditor();
+  // The single port every part of the drawer reads; view and raw outputs are
+  // merged in once those factories return.
+  const port = {
+    ctx,
+    state,
+    pending: pendingState,
+    dom,
+    argsEditor,
+    useCurrentConfigurationValue,
+    submitConfiguration,
+    setConfigurationStatus,
+    hideConfigurationConflict,
+    hideConfigurationNotice,
+    updateConfigurationPreview,
+    hideRemovalPlan,
+    refreshConfiguration,
+    currentConfigurationFacts,
+    advertisedOptionsFor,
+    preselectedScope,
+    syncConfigurationListVisibility,
+    openConfigurationEditor,
+    requestRemoval,
+    requestOverrideRemoval,
+    readEnvRows,
+    rememberManagementEntries,
+    closeConfigurationForm,
+    syncConfigurationChangedNotice,
+    continueFromSaved,
+  } as ConfigurationPort;
+  const view = createConfigurationView(port);
+  Object.assign(port, view);
+  const raw = createConfigurationRaw(port);
+  Object.assign(port, raw);
+  const {
+    applyFormValues,
+    renderEnvRows,
+    appendEnvRow,
+    renderHiddenOptions,
+    readHiddenOptions,
+    showConfigurationChangedNotice,
+    renderConfigurationList,
+  } = view;
+  const {
+    reopenRawView,
+    hideRawView,
+    openRawView,
+    refreshRawView,
+    applyRawJson,
+    clearRawView,
+    pendingRawEdits,
+  } = raw;
 
   function currentConfigurationFacts(): ConfigurationFacts | undefined {
     const selection = ctx.session.selection;
-    return configurationFacts.get(selection.kind === "present" ? selection.projectId : GLOBAL_FACTS_KEY);
+    return core.factsOf(selection.kind === "present" ? selection.projectId : GLOBAL_FACTS_KEY);
   }
 
   function rememberManagementEntries(projectId: string, entries: ConfigurationEntry[]): void {
@@ -116,106 +153,48 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     return ctx.session.selection.kind === "present" ? "project" : "global";
   }
 
-  const {
-    configurationShell,
-    configurationStatus,
-    configurationNotice,
-    configurationStoreNotice,
-    configurationScope,
-    configurationAdd,
-    configurationList,
-    configurationEmpty,
-    configurationRemoval,
-    configurationForm,
-    configurationFormTitle,
-    configurationName,
-    configurationDisplayName,
-    configurationCommand,
-    configurationProtocol,
-    configurationArgsHost,
-    configurationEnv,
-    configurationEnvAdd,
-    configurationHiddenOptions,
-    configurationHiddenExtra,
-    configurationPreview,
-    configurationRawToggle,
-    configurationRaw,
-    configurationRawApply,
-    configurationRawRefusal,
-    configurationConflict,
-    configurationCancel,
-  } = buildConfigurationDom();
-  const argsEditor = createArgumentListEditor();
 
-  const {
-    applyFormValues,
-    renderEnvRows,
-    appendEnvRow,
-    renderHiddenOptions,
-    readHiddenOptions,
-    showConfigurationChangedNotice,
-    renderConfigurationConflict,
-    renderRejectedRemoval,
-    renderRemovalPlan,
-    renderRemovalPartial,
-    renderConfigurationList,
-  } = createConfigurationView({
-    ctx,
-    state,
-    configurationEnv,
-    configurationHiddenOptions,
-    configurationHiddenOptionsExtra: configurationHiddenExtra,
-    configurationNotice,
-    configurationConflict,
-    configurationName,
-    configurationDisplayName,
-    configurationCommand,
-    configurationProtocol,
-    configurationScope,
-    configurationRemoval,
-    configurationList,
-    configurationEmpty,
-    configurationStoreNotice,
-    argsEditor,
-    useCurrentConfigurationValue,
-    submitConfiguration,
-    setConfigurationStatus,
-    hideConfigurationConflict,
-    hideConfigurationNotice,
-    updateConfigurationPreview,
-    hideRemovalPlan,
-    refreshConfiguration,
-    currentConfigurationFacts,
-    advertisedOptionsFor,
-    preselectedScope,
-    syncConfigurationListVisibility,
-    openConfigurationEditor,
-    refreshRawView: (definition, agentName) => refreshRawView(definition, agentName),
-  });
+  const draftStore: AgentDraftStore<ConfigurationDraft> = {
+    all: () => state.configurationDraft === undefined ? [] : [state.configurationDraft],
+    get: key => {
+      const draft = state.configurationDraft;
+      return draft !== undefined && (draft.editingName ?? "") === key ? draft : undefined;
+    },
+    set: (key, draft) => { if ((draft.editingName ?? "") === key) state.configurationDraft = draft; },
+    delete: key => {
+      if (state.configurationDraft !== undefined && (state.configurationDraft.editingName ?? "") === key) state.configurationDraft = undefined;
+    },
+  };
 
-  const { reopenRawView, hideRawView, openRawView, refreshRawView, applyRawJson, clearRawView, pendingRawEdits } = createConfigurationRaw({
-    state,
-    configurationRaw,
-    configurationRawApply,
-    configurationRawToggle,
-    configurationRawRefusal,
-    configurationName,
-    configurationDisplayName,
-    configurationCommand,
-    configurationProtocol,
-    argsEditor,
-    readEnvRows,
-    readHiddenOptions,
-    renderEnvRows,
-    renderHiddenOptions,
-    setConfigurationStatus,
-    updateConfigurationPreview,
+  core = createAgentDefinitionsCore<ConfigurationDraft>({
+    drafts: draftStore,
+    post: message => ctx.postToHost(message),
+    live: () => true,
+    entryOf: name => currentConfigurationFacts()?.entries.find(entry => entry.name === name),
+    nameOf: id => id,
+    valuesOf: () => formValues(),
+    envProblemOf: () => readEnvRows().error,
+    applyValues: (draft, values, scope) => {
+      dom.configurationName.value = draft.editingName ?? values.name;
+      dom.configurationName.readOnly = draft.editingName !== null;
+      applyFormValues(values, draft.editingName ?? values.name);
+      dom.configurationScope.value = scope === "project" ? "project" : "global";
+    },
+    createDraft: (editingName, scope, revisions) => ({
+      editingName, dirty: false, edits: 0, revisions, scope, saving: false, argsEditor, envRows: [],
+    }),
+    nameOfDraft: () => dom.configurationName.value,
+    otherClient: "another tab",
+    offlineNotice: "",
+    adoptClean: false,
+    guardPlanByName: false,
   });
+  port.core = core;
 
   function scopeForAgent(agentKey: string): "global" | "project" | undefined {
     const selection = ctx.session.selection;
     if (selection.kind !== "present") return undefined;
-    return configurationFacts.get(selection.projectId)?.entries.find(entry => entry.name === agentKey)?.scope;
+    return core.factsOf(selection.projectId)?.entries.find(entry => entry.name === agentKey)?.scope;
   }
   function advertisedOptionsFor(agentName: string | undefined): readonly AdvertisedSessionOption[] {
     if (agentName === undefined || agentName.length === 0) return [];
@@ -223,50 +202,65 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
   }
   function setConfigurationStatus(text: string, result: string): void {
     pendingStatus = result === "pending";
-    renderStatusChip(configurationStatus, text, result);
+    renderStatusChip(dom.configurationStatus, text, result);
+  }
+
+  function requestRemoval(name: string): void {
+    core.askRemoval(name, "global");
+    setConfigurationStatus(COPY.preparing, "pending");
+  }
+
+  function requestOverrideRemoval(entry: ConfigurationEntry): void {
+    const revision = entry.layers.project?.revision;
+    if (revision === undefined) return;
+    core.beginOverride(entry.name, revision, entry.layers.global === undefined ? "none" : "global");
+    setConfigurationStatus("Removing override…", "pending");
   }
 
   function hideConfigurationNotice(): void {
-    configurationNotice.replaceChildren();
-    configurationNotice.hidden = true;
+    dom.configurationNotice.replaceChildren();
+    dom.configurationNotice.hidden = true;
   }
 
   function hideConfigurationConflict(): void {
-    configurationConflict.replaceChildren();
-    configurationConflict.hidden = true;
+    dom.configurationConflict.replaceChildren();
+    dom.configurationConflict.hidden = true;
   }
 
   function readEnvRows(): { env: Record<string, string>; error?: string } {
     return readEnvironment((state.configurationDraft?.envRows ?? []).map(row => ({ key: row.key.value, value: row.value.value })));
   }
 
-  const chosenFormScope = (): AgentScope => configurationScope.value === "project" ? "project" : "global";
+  const chosenFormScope = (): AgentScope => dom.configurationScope.value === "project" ? "project" : "global";
 
   function updateConfigurationPreview(): void {
     if (state.configurationDraft === undefined) return;
-    const existing = currentConfigurationFacts()?.entries.find(entry => entry.name === configurationName.value);
-    configurationPreview.textContent = savePreview(formValues(), chosenFormScope(), existing);
+    const existing = currentConfigurationFacts()?.entries.find(entry => entry.name === dom.configurationName.value);
+    dom.configurationPreview.textContent = savePreview(formValues(), chosenFormScope(), existing);
   }
 
   function applyEntryToForm(entry: ConfigurationEntry): string | undefined {
     // Set the name before projection: the raw fallback still needs it.
-    configurationName.value = entry.name;
-    configurationName.readOnly = true;
+    dom.configurationName.value = entry.name;
+    dom.configurationName.readOnly = true;
     const projection = agentDefinitionToManagementForm(entry.agentDefinition);
     if (!projection.ok) return projection.error;
     applyFormValues(projection.values, entry.name);
-    configurationScope.value = entry.scope === "project" ? "project" : "global";
+    dom.configurationScope.value = entry.scope === "project" ? "project" : "global";
     return undefined;
   }
 
   /** A draft replaces the list; only save or cancel brings the full set back. */
   function syncConfigurationListVisibility(): void {
     const editing = state.configurationDraft !== undefined;
-    configurationList.hidden = editing;
-    configurationEmpty.hidden = editing || (currentConfigurationFacts()?.entries.length ?? 0) !== 0;
+    dom.configurationList.hidden = editing;
+    dom.configurationEmpty.hidden = editing || (currentConfigurationFacts()?.entries.length ?? 0) !== 0;
   }
 
   function openConfigurationEditor(entry?: ConfigurationEntry, raw = false): void {
+    // A new draft drops any read this draft would otherwise be overwritten by.
+    pendingState.editorOpen = undefined;
+    pendingState.useCurrent = false;
     const selection = ctx.session.selection;
     // The welcome surface authors the project-less global layer.
     const projectId = selection.kind === "present" ? selection.projectId : GLOBAL_FACTS_KEY;
@@ -275,6 +269,8 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
       dirty: false,
       edits: 0,
       revisions: revisionsOf(entry),
+      scope: entry?.scope ?? preselectedScope(),
+      saving: false,
       argsEditor,
       envRows: [],
     };
@@ -282,7 +278,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     syncConfigurationListVisibility();
     hideConfigurationNotice();
     hideConfigurationConflict();
-    configurationForm.hidden = true;
+    dom.configurationForm.hidden = true;
     if (entry === undefined) {
       showConfigurationEditor(undefined, raw);
       return;
@@ -301,9 +297,9 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
 
   /** Empty structured fields — never a previous entry's values. */
   function clearStructuredFields(): void {
-    configurationDisplayName.value = "";
-    configurationCommand.value = "";
-    configurationProtocol.value = "v1";
+    dom.configurationDisplayName.value = "";
+    dom.configurationCommand.value = "";
+    dom.configurationProtocol.value = "v1";
     argsEditor.update([]);
     renderEnvRows({});
     renderHiddenOptions(undefined, []);
@@ -311,17 +307,17 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
 
 
   function showConfigurationEditor(entry: ConfigurationEntry | undefined, raw: boolean): void {
-    configurationForm.hidden = false;
+    dom.configurationForm.hidden = false;
     // A new draft never inherits the previous draft's raw text.
     clearRawView();
     hideRawView();
-    configurationRawRefusal.hidden = true;
-    configurationFormTitle.textContent = entry === undefined ? "Add agent" : `Edit ${entry.name}`;
-    configurationName.readOnly = entry !== undefined;
+    dom.configurationRawRefusal.hidden = true;
+    dom.configurationFormTitle.textContent = entry === undefined ? "Add agent" : `Edit ${entry.name}`;
+    dom.configurationName.readOnly = entry !== undefined;
     if (entry === undefined) {
-      configurationName.value = "";
+      dom.configurationName.value = "";
       clearStructuredFields();
-      configurationScope.value = preselectedScope();
+      dom.configurationScope.value = preselectedScope();
     } else {
       const failure = applyEntryToForm(entry);
       if (failure !== undefined) {
@@ -329,8 +325,8 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
         // offer the raw view (validated on apply before anything is written).
         // Its fields stay empty, so a structured save is refused — never lossy.
         clearStructuredFields();
-        configurationRawRefusal.hidden = false;
-        configurationRawRefusal.textContent = `The structured form cannot represent this agent definition (${failure}). Use raw JSON.`;
+        dom.configurationRawRefusal.hidden = false;
+        dom.configurationRawRefusal.textContent = `The structured form cannot represent this agent definition (${failure}). Use raw JSON.`;
         openRawView(entry);
       } else if (raw) {
         openRawView(entry);
@@ -342,12 +338,12 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
 
   function formValues(): ManagementFormValues {
     return {
-      name: configurationName.value,
-      displayName: configurationDisplayName.value,
-      command: configurationCommand.value,
+      name: dom.configurationName.value,
+      displayName: dom.configurationDisplayName.value,
+      command: dom.configurationCommand.value,
       args: state.configurationDraft?.argsEditor.read() ?? [],
       env: readEnvRows().env,
-      protocol: configurationProtocol.value as AgentProtocol,
+      protocol: dom.configurationProtocol.value as AgentProtocol,
       hiddenOptions: readHiddenOptions(),
     };
   }
@@ -355,8 +351,8 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
   function submitConfiguration(explicitRevision?: string | null): void {
     const draft = state.configurationDraft;
     // The first save moves the revision a second one would name.
-    if (draft === undefined || state.saving !== undefined) return;
-    if (ctx.session.selection.kind !== "present" && configurationScope.value !== "global") {
+    if (draft === undefined || core.saving() !== undefined) return;
+    if (ctx.session.selection.kind !== "present" && dom.configurationScope.value !== "global") {
       setConfigurationStatus("Select a project before saving agent definitions.", "refused");
       return;
     }
@@ -369,21 +365,18 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
       setConfigurationStatus(COPY.rawRefused, "refused");
       return;
     }
-    const values = formValues();
-    const error = formProblem(values, readEnvRows().error);
-    if (error !== undefined) {
-      setConfigurationStatus(`Refused: ${error}`, "refused");
+    const result = core.saveDraft(draft, { revision: explicitRevision, scope: chosenFormScope() });
+    if (!result.ok) {
+      if (result.kind === "refused") setConfigurationStatus(`Refused: ${result.problem}`, "refused");
       return;
     }
-    const scope = chosenFormScope();
-    ctx.postToHost(saveCommand(values, scope, explicitRevision !== undefined ? explicitRevision : draft.revisions[scope]));
-    state.saving = { draft, edits: draft.edits };
     setConfigurationStatus(COPY.saving, "pending");
   }
 
   function useCurrentConfigurationValue(): void {
-    if (state.configurationDraft === undefined) return;
-    if (state.configurationDraft.editingName === null) {
+    const draft = state.configurationDraft;
+    if (draft === undefined) return;
+    if (draft.editingName === null) {
       // A new agent has no stored value to go back to; what was typed stays.
       hideConfigurationNotice();
       hideConfigurationConflict();
@@ -392,7 +385,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     const selection = ctx.session.selection;
     const projectId = selection.kind === "present" ? selection.projectId : GLOBAL_FACTS_KEY;
     const facts = currentConfigurationFacts();
-    const effective = facts?.entries.find(candidate => candidate.name === state.configurationDraft!.editingName);
+    const effective = facts?.entries.find(candidate => candidate.name === draft.editingName);
     if (effective === undefined) {
       closeConfigurationForm();
       setConfigurationStatus(COPY.gone, "refused");
@@ -407,14 +400,18 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
       requestManagement();
       return;
     }
-    const failure = applyEntryToForm(entry);
-    if (failure !== undefined) {
-      setConfigurationStatus(`Refused: ${failure}`, "refused");
+    dom.configurationName.value = entry.name;
+    dom.configurationName.readOnly = true;
+    const outcome = adoptionOf(draft, entry);
+    if (outcome.kind !== "adopted") {
+      setConfigurationStatus(outcome.kind === "refused" ? outcome.problem : COPY.gone, "refused");
       return;
     }
-    state.configurationDraft.revisions = revisionsOf(entry);
-    state.configurationDraft.dirty = false;
-    state.configurationDraft.edits += 1;
+    applyFormValues(outcome.values, entry.name);
+    dom.configurationScope.value = outcome.scope === "project" ? "project" : "global";
+    draft.revisions = outcome.revisions;
+    draft.dirty = false;
+    draft.edits += 1;
     refreshRawView(entry.agentDefinition, entry.name);
     hideConfigurationNotice();
     hideConfigurationConflict();
@@ -425,31 +422,20 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
   /** Says so when the stored entry of an edited draft is not the one the draft started from. */
   function syncConfigurationChangedNotice(): void {
     const draft = state.configurationDraft;
-    if (draft === undefined || draft.editingName === null || state.saving?.draft === draft) return;
-    const now = revisionsOf(currentConfigurationFacts()?.entries.find(entry => entry.name === draft.editingName));
-    if (now.global === draft.revisions.global && now.project === draft.revisions.project) hideConfigurationNotice();
+    if (draft === undefined || draft.editingName === null || core.saving()?.draft === draft) return;
+    const entry = currentConfigurationFacts()?.entries.find(candidate => candidate.name === draft.editingName);
+    if (factsChangeOf(draft, entry, false) === "same") hideConfigurationNotice();
     else if (draft.dirty) showConfigurationChangedNotice();
-  }
-
-  /** Ends the save the server answered; true when its draft is still the open one. */
-  function settleSave(): { current: boolean; edited: boolean } {
-    const saving = state.saving;
-    state.saving = undefined;
-    return {
-      current: saving !== undefined && saving.draft === state.configurationDraft,
-      edited: saving !== undefined && saving.draft.edits !== saving.edits,
-    };
   }
 
   /** The draft goes on from what was just saved, with the edits made meanwhile. */
   function continueFromSaved(name: string, scope: AgentScope, revision: string): void {
     const draft = state.configurationDraft;
     if (draft === undefined) return;
-    draft.editingName = name;
-    draft.revisions = { ...draft.revisions, [scope]: revision };
-    configurationName.value = name;
-    configurationName.readOnly = true;
-    configurationFormTitle.textContent = `Edit ${name}`;
+    core.applySavedContinuation(draft, name, scope, revision);
+    dom.configurationName.value = name;
+    dom.configurationName.readOnly = true;
+    dom.configurationFormTitle.textContent = `Edit ${name}`;
     hideConfigurationNotice();
     hideConfigurationConflict();
     updateConfigurationPreview();
@@ -461,18 +447,18 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     syncConfigurationListVisibility();
     pendingState.editorOpen = undefined;
     pendingState.useCurrent = false;
-    configurationForm.hidden = true;
+    dom.configurationForm.hidden = true;
     hideRawView();
-    configurationRawRefusal.hidden = true;
+    dom.configurationRawRefusal.hidden = true;
     hideConfigurationNotice();
     hideConfigurationConflict();
-    if (configurationScope.value !== preselectedScope()) configurationScope.value = preselectedScope();
+    if (dom.configurationScope.value !== preselectedScope()) dom.configurationScope.value = preselectedScope();
   }
 
   function hideRemovalPlan(): void {
-    state.pendingRemovalPlan = undefined;
-    configurationRemoval.replaceChildren();
-    configurationRemoval.hidden = true;
+    core.dismissRemoval();
+    dom.configurationRemoval.replaceChildren();
+    dom.configurationRemoval.hidden = true;
   }
 
   async function refreshConfiguration(): Promise<void> {
@@ -494,12 +480,12 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
         store?: { state?: unknown };
         diagnostics?: unknown;
       };
-      const existing = configurationFacts.get(projectId);
+      const existing = core.factsOf(projectId);
       const entries = Array.isArray(body.entries) ? body.entries : [];
       const diagnostics = Array.isArray(body.diagnostics) ? body.diagnostics.filter((line): line is string => typeof line === "string") : [];
       const advertisedOptions = parseAdvertisedOptions(body.advertisedOptions);
       rememberManagementEntries(projectId, entries);
-      configurationFacts.set(projectId, {
+      core.setFacts(projectId, {
         revision: existing?.revision ?? "",
         entries,
         storeState: body.store?.state === "error" ? "error" : "ready",
@@ -519,96 +505,77 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
   }
 
   function applyConfigurationPreselect(): void {
-    if (state.configurationDraft === undefined) configurationScope.value = preselectedScope();
+    if (state.configurationDraft === undefined) dom.configurationScope.value = preselectedScope();
   }
 
-  const configurationFrameHandlers = createConfigurationFrameHandlers({
-    ctx,
-    configurationFacts,
-    state,
-    pending: pendingState,
-    rememberManagementEntries,
-    renderConfigurationList,
-    openConfigurationEditor,
-    useCurrentConfigurationValue,
-    closeConfigurationForm,
-    setConfigurationStatus,
-    syncConfigurationChangedNotice,
-    settleSave,
-    continueFromSaved,
-    updateConfigurationPreview,
-    renderRejectedRemoval,
-    renderConfigurationConflict,
-    renderRemovalPlan,
-    hideRemovalPlan,
-    renderRemovalPartial,
-    refreshConfiguration,
-    currentConfigurationFacts,
-  });
+  const configurationFrameHandlers = createConfigurationFrameHandlers(port);
 
   function openAgentManagement(): void {
     if (shell.drawerKey() === "agent-management") {
-      configurationScope.focus();
+      dom.configurationScope.focus();
       return;
     }
     ctx.openDrawer("agent-management");
-    configurationScope.focus();
+    dom.configurationScope.focus();
   }
 
   function mount(): void {
-    ctx.drawerHome.append(configurationShell);
-    shell.registerDrawer("agent-management", "Agent management", configurationShell);
-    argsEditor.mount(configurationArgsHost as unknown as { appendChild(child: unknown): unknown });
+    ctx.drawerHome.append(dom.configurationShell);
+    shell.registerDrawer("agent-management", "Agent management", dom.configurationShell, {
+      onOpen: openInDrawer,
+    });
+    argsEditor.mount(dom.configurationArgsHost as unknown as { appendChild(child: unknown): unknown });
 
-    configurationScope.addEventListener("change", () => {
+    dom.configurationScope.addEventListener("change", () => {
       if (state.configurationDraft !== undefined) {
+        state.configurationDraft.scope = dom.configurationScope.value === "project" ? "project" : "global";
         markEdited(state.configurationDraft);
         updateConfigurationPreview();
       } else {
-        chosenScope = { projectId: selectedFactsKey(), scope: configurationScope.value === "project" ? "project" : "global" };
+        chosenScope = { projectId: selectedFactsKey(), scope: dom.configurationScope.value === "project" ? "project" : "global" };
       }
     });
 
-    configurationAdd.addEventListener("click", () => openConfigurationEditor());
+    dom.configurationAdd.addEventListener("click", () => openConfigurationEditor());
 
-    configurationForm.addEventListener("input", () => {
+    dom.configurationForm.addEventListener("input", () => {
       markEdited(state.configurationDraft);
       updateConfigurationPreview();
     });
-    configurationArgsHost.addEventListener("click", () => {
+    dom.configurationArgsHost.addEventListener("click", () => {
       markEdited(state.configurationDraft);
       updateConfigurationPreview();
     });
-    configurationArgsHost.addEventListener("input", () => {
+    dom.configurationArgsHost.addEventListener("input", () => {
       markEdited(state.configurationDraft);
       updateConfigurationPreview();
     });
-    configurationEnvAdd.addEventListener("click", () => {
+    dom.configurationEnvAdd.addEventListener("click", () => {
       if (state.configurationDraft === undefined) return;
       appendEnvRow("", "");
       markEdited(state.configurationDraft);
     });
-    configurationHiddenOptions.addEventListener("change", () => {
+    dom.configurationHiddenOptions.addEventListener("change", () => {
       markEdited(state.configurationDraft);
       updateConfigurationPreview();
     });
-    configurationHiddenExtra.addEventListener("input", () => {
+    dom.configurationHiddenExtra.addEventListener("input", () => {
       markEdited(state.configurationDraft);
       updateConfigurationPreview();
     });
-    configurationRawToggle.addEventListener("click", () => {
-      if (!configurationRaw.hidden) {
+    dom.configurationRawToggle.addEventListener("click", () => {
+      if (!dom.configurationRaw.hidden) {
         hideRawView();
         return;
       }
       reopenRawView();
     });
-    configurationRawApply.addEventListener("click", applyRawJson);
-    configurationForm.addEventListener("submit", event => {
+    dom.configurationRawApply.addEventListener("click", applyRawJson);
+    dom.configurationForm.addEventListener("submit", event => {
       event.preventDefault();
       submitConfiguration();
     });
-    configurationCancel.addEventListener("click", () => {
+    dom.configurationCancel.addEventListener("click", () => {
       closeConfigurationForm();
       setConfigurationStatus("", "");
     });
@@ -627,17 +594,19 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
   }
 
   function setAuthorized(authorized: boolean): void {
-    configurationShell.hidden = !authorized;
+    dom.configurationShell.hidden = !authorized;
   }
 
   function onDisconnected(): void {
     const pendingEditor = pendingState.editorOpen !== undefined;
-    const hadPlan = state.pendingRemovalPlan !== undefined;
+    const hadPlan = core.removalPlan() !== undefined;
+    const hadRemoval = core.removal() !== undefined;
     pendingState.editorOpen = undefined;
     pendingState.useCurrent = false;
-    state.saving = undefined;
+    core.disconnected();
     if (pendingEditor) closeConfigurationForm();
     if (hadPlan) hideRemovalPlan();
+    else if (hadRemoval) core.dismissRemoval();
     if (pendingEditor || pendingStatus || hadPlan) setConfigurationStatus(COPY.lost, "refused");
   }
 

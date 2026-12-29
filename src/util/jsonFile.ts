@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 
-export type JsonFile<T> = {
+type JsonFile<T> = {
   /** The document this instance last read or applied. */
   current(): T;
   /** Apply a change to what is on disk; `undefined` removes the file. */

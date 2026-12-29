@@ -15,6 +15,7 @@ import { isAgentProtocol, type AgentProtocol } from "../domain/agentProtocol.js"
 import type { CommandNotice } from "../messages/catalog.js";
 import { errorMessage } from "../util/errorMessage.js";
 import type { Log } from "../util/log.js";
+import { REMOVE_AGENT_LABEL, removalConfirmText } from "../presentation/agentManagement.js";
 
 /** Result of the removal adapter: a refusal, or a plan whose `apply` writes. */
 export type RemovalHandle =
@@ -31,11 +32,11 @@ export type RemovalHandle =
     }
   | { ok: false; refuse: "not-found" };
 
-export type SaveLiteralResult =
+type SaveLiteralResult =
   | { target: "folder" | "workspace" | "user" }
   | { error: string };
 
-export type FormPrefill = { name: string; displayName: string; command: string; protocol?: AgentProtocol };
+type FormPrefill = { name: string; displayName: string; command: string; protocol?: AgentProtocol };
 
 /** Write adapters (repository side): exact-argv save and removal planning. */
 export type AgentManagementRepository = {
@@ -339,11 +340,7 @@ export function createAgentManagementController(
       return { status: "confirm-card" };
     }
     // Non-modal notification; dismissal = cancel.
-    const message =
-      liveChats > 0
-        ? `Removing ${agentName} stops its ${liveChats} running chat${liveChats === 1 ? "" : "s"}.`
-        : `Remove agent ${agentName}?`;
-    if (await env.confirm(message, "Remove agent")) {
+    if (await env.confirm(removalConfirmText(agentName, liveChats), REMOVE_AGENT_LABEL)) {
       return performRemoval(agentName, plan);
     }
     return { status: "cancelled" };

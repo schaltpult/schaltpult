@@ -15,12 +15,6 @@ import type {
 import { createUploadIngress } from "../src/server/uploadIngress.js";
 import { noopLog } from "../src/util/log.js";
 
-const PNG = Buffer.from(
-  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489" +
-  "0000000d4944415478da63fcffff3f0000050002ff9c0f3f0000000049454e44ae426082",
-  "hex",
-);
-
 type AcceptResult = { ok: true; id: string } | { ok: false; rejection: string };
 type ReadingEntry = DraftDisplayFacts & { id: string; via: ReadingVia };
 type StoreState = {
@@ -45,7 +39,9 @@ function fakeStore(work: (owner: DraftOwner, state: StoreState) => void, initial
     reading: [],
     next: () => ({ ok: true, id: `up-fake-${++acceptSeq}` }),
   };
-  const store = {
+  const store: ByteOwnership = {
+    acceptClientFile() { throw new Error("uploadIngress fake: acceptClientFile is not configured"); },
+    acceptPastedImage() { throw new Error("uploadIngress fake: acceptPastedImage is not configured"); },
     beginReading(_owner: DraftOwner, input: DraftDisplayFacts & { via: ReadingVia }) {
       const id = `up-read-${++readSeq}`;
       state.reading.push({ id, name: input.name, size: input.size, kind: input.kind, via: input.via });
@@ -73,6 +69,22 @@ function fakeStore(work: (owner: DraftOwner, state: StoreState) => void, initial
       return state.drafts.some(draft => draft.id === id) ? "own" as const : "unusable" as const;
     },
     draftsOf() { return [...state.drafts]; },
+    describeDrafts() { return []; },
+    cloneDraft() { return undefined; },
+    onChange() { return () => {}; },
+    resolveDraft() { return { ok: false, reason: "unavailable" }; },
+    transfer() { return false; },
+    transferOwner() { return []; },
+    holdsAll() { return false; },
+    recoverToDraft() { return undefined; },
+    retainDrafts() { return 0; },
+    rebindRetained() { return 0; },
+    releaseTab() {},
+    retireChat() {},
+    releaseOwner() {},
+    ownerOf() { return undefined; },
+    size() { return state.drafts.length + state.reading.length; },
+    dispose() {},
     entriesOf(): ByteEntryView[] {
       const ready = state.drafts.map(draft => ({
         id: draft.id,
@@ -85,13 +97,17 @@ function fakeStore(work: (owner: DraftOwner, state: StoreState) => void, initial
       const reading = state.reading.map(entry => ({ ...entry, state: "reading" as const }));
       return [...ready, ...reading];
     },
-  } as unknown as ByteOwnership;
+  };
   return { store, state };
 }
 
 type Raised = { code: string; scope: unknown; params: unknown; opts: { key?: string } | undefined };
 
-function harness(store: ByteOwnership, caps: { image?: boolean } | null = { image: true }) {
+function harness(
+  store: ByteOwnership,
+  caps: { image?: boolean } | null = { image: true },
+  options: { tabId?: string } = {},
+) {
   const frames: Array<Record<string, unknown>> = [];
   const raised: Raised[] = [];
   const cleared: string[] = [];
@@ -101,6 +117,7 @@ function harness(store: ByteOwnership, caps: { image?: boolean } | null = { imag
     capabilities: () => caps,
     post: frame => frames.push(frame),
     log: noopLog,
+    ...(options.tabId !== undefined ? { tabId: options.tabId } : {}),
     refusals: () => ({
       raise: (code, scope, params, opts) => {
         raised.push({ code, scope, params, opts: opts as Raised["opts"] });
@@ -200,19 +217,7 @@ describe("upload ingress: bytes and refusals", () => {
 
   it("with a tab, notices are keyed and targeted per tab", async () => {
     const { store } = fakeStore((_owner, state) => { state.next = () => ({ ok: false, rejection: "no" }); });
-    const raised: Raised[] = [];
-    const ingress = createUploadIngress({
-      bytes: () => store,
-      hasChat: () => true,
-      capabilities: () => ({ image: true }),
-      post: () => {},
-      log: noopLog,
-      tabId: "tabA",
-      refusals: () => ({
-        raise: (code, scope, params, opts) => { raised.push({ code, scope, params, opts: opts as Raised["opts"] }); return undefined; },
-        clear: () => true,
-      }),
-    });
+    const { ingress, raised } = harness(store, { image: true }, { tabId: "tabA" });
     await ingress.ingestClientFile("chat-1", "tabA", { bytesBase64: "YQ==" });
     assert.equal(raised[0]!.opts?.key, "attachment-not-added:chat-1:file:0:tab:tabA");
     assert.equal((raised[0]!.opts as { targetTabId?: string }).targetTabId, "tabA");

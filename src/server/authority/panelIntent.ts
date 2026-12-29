@@ -3,9 +3,9 @@
 // authorizer runs its own identity checks first, then the shared intent step,
 // then any view gate, then builds the typed target.
 import type { PanelIntent, PanelIntentOf } from "../../wire/panelIntents.js";
-import type { AuthorityVerdict, CommandTarget } from "./types.js";
+import type { CommandTarget } from "./types.js";
 import { MAX_CHILD_ID_LENGTH } from "../../subagents/restrictedActions.js";
-import { CHAT_ID_SHAPE, RESUME_TOKEN_SHAPE, checkKeys } from "./payloads.js";
+import { ACTION_ID_SHAPE, CHAT_ID_SHAPE, RESUME_TOKEN_SHAPE, checkKeys } from "./payloads.js";
 import {
   answerOwner,
   intentVerdict,
@@ -15,21 +15,60 @@ import {
   requireChatTarget,
   staleOptionalGeneration,
   type Authorizer,
-  type AuthorityCommandName,
   type BoundAuthorityContext,
 } from "./shared.js";
 
-/** The shared tail of the generic chat-target commands: the intent step, then
- * the chat target. */
-function chatTargetVerdict(
-  command: AuthorityCommandName,
+type ChatScopedGate<T> = (
+  chat: { readonly projectId: string; readonly chatId: string },
+) => { readonly ok: true; readonly value: T } | { readonly ok: false; readonly reason: string };
+
+type ChatScopedOptions<T> = {
+  /** Refuse undeclared keys before the chat-target check. */
+  readonly keysOnly?: boolean;
+  /** Skip the optional generation equality (auth commands carry none). */
+  readonly generation?: boolean;
+  /** Extra checks between the generation equality and the shared intent step. */
+  readonly gate?: ChatScopedGate<T>;
+};
+
+type ChatScopedIntent<T> =
+  | {
+      readonly ok: true;
+      readonly projectId: string;
+      readonly chatId: string;
+      readonly intent: PanelIntent;
+      readonly value: T;
+    }
+  | { readonly ok: false; readonly reason: string };
+
+/** The shared chat-target → optional generation → intent sequence. The gate
+ * order here is the security order; an authorizer only adds its own checks
+ * through `gate` or after the call. */
+type ChatCheckCommand = Parameters<typeof checkKeys>[1];
+
+function chatScopedIntent<T = undefined>(
+  command: ChatCheckCommand,
   envelope: Record<string, unknown>,
   ctx: BoundAuthorityContext,
-  chatId: string,
-): AuthorityVerdict {
+  options: ChatScopedOptions<T> = {},
+): ChatScopedIntent<T> {
+  if (options.keysOnly === true) {
+    const keys = checkKeys(envelope, command, "generation");
+    if (keys !== undefined) return { ok: false, reason: keys };
+  }
+  const chat = requireChatTarget(command, envelope, ctx.projectId, ctx.facts);
+  if (!chat.ok) return { ok: false, reason: chat.reason };
+  if (options.generation !== false) {
+    const stale = staleOptionalGeneration(envelope, chat.projectId, chat.chatId, ctx.facts);
+    if (stale !== undefined) return { ok: false, reason: stale };
+  }
+  const gate = options.gate === undefined
+    ? { ok: true as const, value: undefined as T }
+    : options.gate(chat);
+  if (!gate.ok) return { ok: false, reason: gate.reason };
   const checked = panelIntentOf(envelope, ctx.state);
-  if (!checked.ok) return checked;
-  return intentVerdict(command, { kind: "chat", projectId: ctx.projectId, chatId }, checked.intent);
+  if (!checked.ok) return { ok: false, reason: checked.reason };
+  return { ok: true, projectId: chat.projectId, chatId: chat.chatId, intent: checked.intent, value: gate.value };
 }
 
 const welcomeClick = projectBound<"welcome/click">((envelope, ctx) => {
@@ -115,25 +154,31 @@ const chatPanelIntent = projectBound<
   // gates it on this connection's own overlay fact.
   | "chat/cancel-load"
 >((envelope, ctx) => {
-  const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
-  if (!chat.ok) return refuse(chat.reason);
-  const stale = staleOptionalGeneration(envelope, chat.projectId, chat.chatId, ctx.facts);
-  if (stale !== undefined) return refuse(stale);
-  return chatTargetVerdict(ctx.command, envelope, ctx, chat.chatId);
+  const scoped = chatScopedIntent(ctx.command, envelope, ctx, {
+    gate: () => {
+      // A malformed client action id is refused before any acceptance (or mint);
+      // an absent id lets the handler mint one. The value never enters the reason.
+      if (ctx.command === "chat/send") {
+        const actionId = envelope.actionId;
+        if (actionId !== undefined && (typeof actionId !== "string" || !ACTION_ID_SHAPE.test(actionId))) {
+          return { ok: false, reason: "chat/send without a bounded action id" };
+        }
+      }
+      return { ok: true, value: undefined };
+    }
+  });
+  if (!scoped.ok) return refuse(scoped.reason);
+  return intentVerdict(ctx.command, { kind: "chat", projectId: scoped.projectId, chatId: scoped.chatId }, scoped.intent);
 });
 
 /** Counterpart navigation exists only in the root transcript
  * (a child row links to the root through child/select). The shared validator
  * admits the shape in either chat-surface view; the authority owns the view. */
 const directedOpen = projectBound<"directed/open">((envelope, ctx) => {
-  const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
-  if (!chat.ok) return refuse(chat.reason);
-  const stale = staleOptionalGeneration(envelope, chat.projectId, chat.chatId, ctx.facts);
-  if (stale !== undefined) return refuse(stale);
-  const checked = panelIntentOf(envelope, ctx.state);
-  if (!checked.ok) return checked;
+  const scoped = chatScopedIntent(ctx.command, envelope, ctx);
+  if (!scoped.ok) return refuse(scoped.reason);
   if (ctx.state.view !== "show-chat") return refuse("directed/open outside the root chat view");
-  return intentVerdict(ctx.command, { kind: "chat", projectId: ctx.projectId, chatId: chat.chatId }, checked.intent);
+  return intentVerdict(ctx.command, { kind: "chat", projectId: scoped.projectId, chatId: scoped.chatId }, scoped.intent);
 });
 
 /** Local breadcrumb/root selection — the shared validator's announced-child
@@ -157,9 +202,9 @@ const childCancelWork = projectBound<"child/cancel-work">((envelope, ctx) => {
 
 const chatAuthIntent = projectBound<"chat/auth-pick" | "chat/auth-cancel" | "chat/auth-sign-in" | "chat/auth-sign-out">((envelope, ctx) => {
   // The shared intent validator owns the flow-state and method-id gate.
-  const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
-  if (!chat.ok) return refuse(chat.reason);
-  return chatTargetVerdict(ctx.command, envelope, ctx, chat.chatId);
+  const scoped = chatScopedIntent(ctx.command, envelope, ctx, { generation: false });
+  if (!scoped.ok) return refuse(scoped.reason);
+  return intentVerdict(ctx.command, { kind: "chat", projectId: scoped.projectId, chatId: scoped.chatId }, scoped.intent);
 });
 
 const chatRecoveryIntent = projectBound<
@@ -174,27 +219,28 @@ const chatRecoveryIntent = projectBound<
 >((envelope, ctx) => {
   // Identity-only payloads; the shared panel validator owns
   // the crash/recovery/offer/confirmation gates against host state.
-  const keys = checkKeys(envelope, ctx.command, "generation");
-  if (keys !== undefined) return refuse(keys);
-  const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
-  if (!chat.ok) return refuse(chat.reason);
-  const stale = staleOptionalGeneration(envelope, chat.projectId, chat.chatId, ctx.facts);
-  if (stale !== undefined) return refuse(stale);
-  return chatTargetVerdict(ctx.command, envelope, ctx, chat.chatId);
+  const scoped = chatScopedIntent(ctx.command, envelope, ctx, { keysOnly: true });
+  if (!scoped.ok) return refuse(scoped.reason);
+  return intentVerdict(ctx.command, { kind: "chat", projectId: scoped.projectId, chatId: scoped.chatId }, scoped.intent);
 });
 
 const cancelTurn = projectBound<"chat/cancel-turn">((envelope, ctx) => {
-  const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
-  if (!chat.ok) return refuse(chat.reason);
-  const stale = staleOptionalGeneration(envelope, chat.projectId, chat.chatId, ctx.facts);
-  if (stale !== undefined) return refuse(stale);
-  const token = envelope.turnToken;
-  if (typeof token !== "number" || !Number.isInteger(token) || token < 1) return refuse("cancel without a captured turn token");
-  if (ctx.facts.turnTokenOf(chat.projectId, chat.chatId) !== token) return refuse("retired turn token");
-  if (envelope.generation === undefined) return refuse("cancel without a generation");
-  const checked = panelIntentOf(envelope, ctx.state);
-  if (!checked.ok) return checked;
-  return intentVerdict(ctx.command, { kind: "turn", projectId: chat.projectId, chatId: chat.chatId, turnToken: token }, checked.intent);
+  const scoped = chatScopedIntent<number>(ctx.command, envelope, ctx, {
+    gate: chat => {
+      const token = envelope.turnToken;
+      if (typeof token !== "number" || !Number.isInteger(token) || token < 1) return { ok: false, reason: "cancel without a captured turn token" };
+      if (ctx.facts.turnTokenOf(chat.projectId, chat.chatId) !== token) return { ok: false, reason: "retired turn token" };
+      if (envelope.generation === undefined) return { ok: false, reason: "cancel without a generation" };
+      return { ok: true, value: token };
+    },
+  });
+  if (!scoped.ok) return refuse(scoped.reason);
+  return intentVerdict(ctx.command, {
+    kind: "turn",
+    projectId: scoped.projectId,
+    chatId: scoped.chatId,
+    turnToken: scoped.value,
+  }, scoped.intent);
 });
 
 /**
@@ -206,26 +252,26 @@ const cancelTurn = projectBound<"chat/cancel-turn">((envelope, ctx) => {
  * answer can never match a child card (and the reverse), and numeric/string
  * request ids never alias.
  */
-function authorizeAnswer(
+function authorizeAnswer<C extends "chat/permission-answer" | "chat/elicitation-answer">(
   envelope: Record<string, unknown>,
-  ctx: BoundAuthorityContext,
+  ctx: BoundAuthorityContext<C>,
 ): { ok: true; target: Extract<CommandTarget, { kind: "answer" }>; intent: PanelIntent } | { ok: false; reason: string } {
-  const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
-  if (!chat.ok) return chat;
-  const stale = staleOptionalGeneration(envelope, chat.projectId, chat.chatId, ctx.facts);
-  if (stale !== undefined) return { ok: false, reason: stale };
-  const owner = answerOwner(envelope, chat.projectId, chat.chatId, ctx.facts);
-  if (!owner.ok) return owner;
-  const checked = panelIntentOf(envelope, ctx.state);
-  if (!checked.ok) return checked;
+  const scoped = chatScopedIntent<string | number>(ctx.command, envelope, ctx, {
+    gate: chat => {
+      const owner = answerOwner(envelope, chat.projectId, chat.chatId, ctx.facts);
+      if (!owner.ok) return owner;
+      return { ok: true, value: owner.requestId };
+    },
+  });
+  if (!scoped.ok) return { ok: false, reason: scoped.reason };
   return {
     ok: true,
-    intent: checked.intent,
+    intent: scoped.intent,
     target: {
       kind: "answer",
-      projectId: chat.projectId,
-      chatId: chat.chatId,
-      requestId: owner.requestId,
+      projectId: scoped.projectId,
+      chatId: scoped.chatId,
+      requestId: scoped.value,
       // The live generation: the stale gate above matched it, and the owner gate refused its absence.
       generation: envelope.generation as number,
       ...(typeof envelope.childId === "string" ? { childId: envelope.childId } : {}),

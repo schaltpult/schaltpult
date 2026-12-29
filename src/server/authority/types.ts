@@ -12,7 +12,7 @@ import type { PanelIntent, PanelIntentFields } from "../../wire/panelIntents.js"
 
 /** A handover leaves the displaced closure "superseded" — a
  * terminal fence, distinct from a transport that simply closed. */
-export type AuthorityLease = "active" | "disconnected" | "superseded";
+type AuthorityLease = "active" | "disconnected" | "superseded";
 
 /** Live server facts the authority layer checks against — never client claims. */
 export type AuthorityFacts = {
@@ -145,11 +145,12 @@ export type CommandPayloads = {
     | "agents/browse"
   ]: BrowserCommandFields[C];
 } & {
-  [C in "child/viewport" | "chat/partial-form" | "captured/body" | "captured/copy" | "captured/copy-result"]:
+  [C in "child/viewport" | "captured/body" | "captured/copy" | "captured/copy-result"]:
     Omit<BrowserCommandFields[C], "chatId">;
 } & {
   "chat/url-open-result": Pick<BrowserCommandFields["chat/url-open-result"], "outcome" | "reason">;
   // Shared with the native panel, but the server checks them itself.
+  "chat/partial-form": Omit<PanelIntentFields["chat/partial-form"], "chatId">;
   "chat/auto-approve-toggle": Omit<PanelIntentFields["chat/auto-approve-toggle"], "chatId">;
   "chat/dismiss-health": Omit<PanelIntentFields["chat/dismiss-health"], "chatId">;
   "message/dismiss": PanelIntentFields["message/dismiss"];

@@ -9,7 +9,7 @@ import type { ConnectionAccess } from "./connectionAccess.js";
 import type { ConnectionState, OpDelivery, Shown } from "./connectionState.js";
 import type { ProjectRuntime } from "./projectTypes.js";
 
-export type PresentationStartCtx = {
+type PresentationStartCtx = {
   readonly conn: ConnectionState;
   readonly deliveries: Map<string, OpDelivery>;
   readonly childState: ChildPresentationState;

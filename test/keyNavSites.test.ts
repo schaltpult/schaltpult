@@ -7,10 +7,6 @@ import assert from "node:assert/strict";
 import type { AgentsRowView, AgentsSnapshot } from "../src/agentsView/contract.js";
 import { agentsRenderer, Element } from "./support/fakeDom.js";
 
-const NAV_KEYS = ["ArrowDown", "ArrowUp", "Home", "End"] as const;
-const OTHER_KEYS = ["a", "PageDown"]; // characters, not activation keys
-const ALL_KEYS = [...NAV_KEYS, ...OTHER_KEYS];
-
 const agentRow: AgentsRowView = {
   id: "agent:claude", type: "agent", level: 1, label: "Claude",
   expanded: true, agentName: "claude",

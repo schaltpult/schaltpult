@@ -26,6 +26,9 @@ import {
   soakHeavyImageBlock,
 } from "../../mocks/agent.js";
 import { CHILDREN, subagentSchedule } from "./subagentSchedule.js";
+import { installTransportLifetime } from "../../support/fixtureLifetime.js";
+
+installTransportLifetime();
 
 const control = process.env.SOAK_CONTROL_PORT === undefined ? undefined : connect(Number(process.env.SOAK_CONTROL_PORT), "127.0.0.1");
 let permits = 0;

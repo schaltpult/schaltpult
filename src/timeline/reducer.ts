@@ -18,6 +18,7 @@ import {
   type NormalizedUpdate,
   type Patch,
 } from "../protocol/normalized.js";
+import { patchChanged } from "../protocol/normalized.js";
 import { compactionLabel } from "../presentation/compactionText.js";
 import type { PresentationScheduler } from "./presentationScheduler.js";
 import { noopLog, type Log } from "../util/log.js";
@@ -123,32 +124,44 @@ export function createTimelineReducer(
     }
     return undefined;
   }
-  function bindMessageRow(role: NormalizedRole, messageId: string, item: TimelineItem): void {
-    const key = messageKey(role, messageId);
+  function reindexMessageKey(key: string): void {
+    const rows = messageRows.get(key);
+    if (rows === undefined || rows.length === 0) {
+      messageRows.delete(key);
+      messages.delete(key);
+      return;
+    }
+    const last = lastMessageRowOf(rows);
+    if (last !== undefined) messages.set(key, last);
+    else messages.delete(key);
+  }
+  function reindexAllMessages(): void {
+    messages.clear();
+    for (const key of [...messageRows.keys()]) reindexMessageKey(key);
+  }
+  function addMessageRow(key: string, item: TimelineItem): void {
     let rows = messageRows.get(key);
     if (rows === undefined) {
       rows = [];
       messageRows.set(key, rows);
     }
     if (!rows.includes(item)) rows.push(item);
-    if (item.type === "user" || item.type === "agent" || item.type === "thought") messages.set(key, item);
   }
-  function unbindMessageRow(item: TimelineItem): void {
+  function bindMessageRow(role: NormalizedRole, messageId: string, item: TimelineItem): void {
+    const key = messageKey(role, messageId);
+    addMessageRow(key, item);
+    reindexMessageKey(key);
+  }
+  function removeMessageRow(item: TimelineItem): void {
     const ref = messageRefOf(item);
     if (ref === undefined) return;
     const key = messageKey(ref.role, ref.messageId);
     const rows = messageRows.get(key);
     if (rows === undefined) return;
-    const kept = rows.filter((row) => row !== item);
-    if (kept.length === 0) {
-      messageRows.delete(key);
-      messages.delete(key);
-      return;
-    }
-    messageRows.set(key, kept);
-    const last = lastMessageRowOf(kept);
-    if (last !== undefined) messages.set(key, last);
-    else messages.delete(key);
+    const index = rows.indexOf(item);
+    if (index < 0) return;
+    rows.splice(index, 1);
+    reindexMessageKey(key);
   }
   function messageRoleForEntity(type: Parameters<TimelineReducer["rowOfEntity"]>[0]): NormalizedRole | undefined {
     switch (type) {
@@ -203,6 +216,18 @@ export function createTimelineReducer(
   const nextId = (prefix: string) => `${prefix}-${++seq}`;
   const envelope = (op: TimelineOp | SessionMetaOp): Envelope => ({ chatId, rev: ++rev, op });
   const messageKey = (role: NormalizedRole, messageId: string): string => `${role}:${messageId}`;
+  const patchOf = (item: TimelineItem): TimelineOp => ({ kind: "patch", id: item.id, patch: { ...item } });
+  const emitPatch = (item: TimelineItem): Envelope => envelope(patchOf(item));
+  const deferDirty = (key: string, onDirty: () => void): void => {
+    if (scheduler === undefined) return;
+    scheduler.markDirty(key, onDirty);
+    deferredApply = true;
+  };
+  const deferOrPatch = (item: TimelineItem, onDirty: () => void): Envelope | null => {
+    if (scheduler === undefined) return emitPatch(item);
+    deferDirty(item.id, onDirty);
+    return null;
+  };
 
   /** The single user-turn reset seam (echo, echo claim, replayed
    * user chunk, restore). Never called from settleEcho/closeOpenRuns. */
@@ -228,7 +253,7 @@ export function createTimelineReducer(
     // has no presentation to emit.
     if (!items.includes(item)) return;
     if (item.type !== "user") item.html = render(item.text);
-    const env = envelope({ kind: "patch", id: item.id, patch: { ...item } });
+    const env = emitPatch(item);
     collecting?.push(env);
     onPresent?.(env);
   }
@@ -247,7 +272,7 @@ export function createTimelineReducer(
     openThought = null;
     if (thought === null || thought.endedAt !== undefined || !items.includes(thought)) return null;
     thought.endedAt = now();
-    return envelope({ kind: "patch", id: thought.id, patch: { ...thought } });
+    return emitPatch(thought);
   }
   /** Text of this identity now goes to this row. */
   function openRun(identity: Identity, item: AgentItem | UserItem | ThoughtItem): void {
@@ -369,7 +394,7 @@ export function createTimelineReducer(
         bindMessageRow(kind, identity.value, item);
       }
       active = { type: "text", identity, item };
-      return envelope({ kind: "patch", id: item.id, patch: { ...item } });
+      return emitPatch(item);
     }
     if (echoBindsById && kind === "user" && identity.type === "explicit" && echoIdentity === messageKey(kind, identity.value)) {
       // A chunk for the echo after its claim window/run changed (v2 keeps the
@@ -379,12 +404,7 @@ export function createTimelineReducer(
         if (echoChunkSeen) item.text += chunkText;
         else { item.text = chunkText; echoChunkSeen = true; }
         active = { type: "text", identity, item };
-        if (scheduler !== undefined) {
-          scheduler.markDirty(item.id, () => presentItem(item));
-          deferredApply = true;
-          return null;
-        }
-        return envelope({ kind: "patch", id: item.id, patch: { ...item } });
+        return deferOrPatch(item, () => presentItem(item));
       }
     }
     if (chunk.keyed === true && identity.type === "explicit") {
@@ -392,15 +412,10 @@ export function createTimelineReducer(
       const existing = messages.get(key);
       if (existing !== undefined && existing.type === kind) {
         existing.text += chunkText;
-        if (scheduler !== undefined) {
-          scheduler.markDirty(existing.id, () => presentItem(existing));
-          deferredApply = true;
-          return null;
-        }
-        if (existing.type === "agent" || existing.type === "thought") {
+        if (scheduler === undefined && (existing.type === "agent" || existing.type === "thought")) {
           existing.html = render(existing.text);
         }
-        return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
+        return deferOrPatch(existing, () => presentItem(existing));
       }
       // A chunk for an unseen id creates the entity with its defaults and
       // fixes its timeline position here (protocol: never drop it).
@@ -424,13 +439,10 @@ export function createTimelineReducer(
       existing.text += chunkText;
       // Authoritative text mutates now; presentation coalesces before
       // the Markdown computation and patch emission.
-      if (scheduler !== undefined) {
-        scheduler.markDirty(existing.id, () => presentItem(existing));
-        deferredApply = true;
-        return null;
+      if (scheduler === undefined && (existing.type === "agent" || existing.type === "thought")) {
+        existing.html = render(existing.text);
       }
-      if (existing.type === "agent" || existing.type === "thought") existing.html = render(existing.text);
-      return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
+      return deferOrPatch(existing, () => presentItem(existing));
     }
     // A new run starts: flush queued text first, then settle the previous
     // run so its last text patch precedes the finalization patch.
@@ -495,7 +507,7 @@ export function createTimelineReducer(
     item.text = update.content.kind === "set" ? echoTextOf(update.content.value) : "";
     echoChunkSeen = true;
     boundaryKeepingThought();
-    return envelope({ kind: "patch", id: item.id, patch: { ...item } });
+    return emitPatch(item);
   }
 
   /** v2 whole-message upsert (V5): replaces or clears the keyed entity's rows
@@ -637,20 +649,14 @@ export function createTimelineReducer(
       if (update.role === "user") boundaryKeepingThought();
       else boundary();
     };
-    const syncKeyRows = (): void => {
-      const rowsFor = items.filter((item) => {
-        const ref = messageRefOf(item);
-        return ref !== undefined && messageKey(ref.role, ref.messageId) === key;
-      });
-      if (rowsFor.length === 0) {
-        messageRows.delete(key);
-        messages.delete(key);
-        return;
-      }
-      messageRows.set(key, rowsFor);
-      const last = lastMessageRowOf(rowsFor);
-      if (last !== undefined) messages.set(key, last);
-      else messages.delete(key);
+    const pushNewRow = (create: () => TimelineItem, afterPush?: (item: TimelineItem) => void): void => {
+      beforeNewRow();
+      const item = create();
+      accept(item);
+      items.push(item);
+      addMessageRow(key, item);
+      afterPush?.(item);
+      pushOp({ kind: "append", item });
     };
 
     flushPresentation();
@@ -659,14 +665,14 @@ export function createTimelineReducer(
       if (existingText.type === "agent" || existingText.type === "thought") {
         existingText.html = render(existingText.text);
       }
-      pushOp({ kind: "patch", id: existingText.id, patch: { ...existingText } });
+      pushOp(patchOf(existingText));
     }
     if (removedRows.length > 0) {
       for (const row of removedRows) {
         const index = items.indexOf(row);
         if (index >= 0) items.splice(index, 1);
       }
-      syncKeyRows();
+      for (const row of removedRows) removeMessageRow(row);
       for (const row of removedRows) pushOp({ kind: "remove", id: row.id });
     }
     for (const slot of slots) {
@@ -677,37 +683,27 @@ export function createTimelineReducer(
           beginUserTurn();
           turnUserIdentity = update.messageId;
         }
-        beforeNewRow();
-        const item = createMessageItem(update.role, targetText, update.messageId);
-        accept(item);
-        items.push(item);
-        syncKeyRows();
-        if (item.type === "thought") {
-          openRun({ type: "explicit", value: update.messageId }, item);
-        }
-        pushOp({ kind: "append", item });
+        pushNewRow(
+          () => createMessageItem(update.role, targetText, update.messageId),
+          (item) => {
+            if (item.type === "thought") {
+              openRun({ type: "explicit", value: update.messageId }, item);
+            }
+          },
+        );
       } else if (result.kind === "newImage") {
-        beforeNewRow();
-        const item: ImageItem = { type: "image", id: nextId("img"), ...result.accept, ...owner };
-        accept(item);
-        items.push(item);
-        syncKeyRows();
-        pushOp({ kind: "append", item });
+        pushNewRow(() => ({ type: "image", id: nextId("img"), ...result.accept, ...owner }));
       } else {
-        beforeNewRow();
-        const item: PlaceholderItem = {
+        pushNewRow(() => ({
           type: "placeholder",
           id: nextId("ph"),
           ...(result.reason !== undefined ? { reason: result.reason } : {}),
           label: result.label,
           ...owner,
-        };
-        accept(item);
-        items.push(item);
-        syncKeyRows();
-        pushOp({ kind: "append", item });
+        }));
       }
     }
+    reindexMessageKey(key);
     return pending;
   }
 
@@ -719,13 +715,13 @@ export function createTimelineReducer(
     keys: { text: "rawInput" | "rawOutput"; html: "rawInputHtml" | "rawOutputHtml"; truncated: "rawInputTruncated" | "rawOutputTruncated" },
     creating: boolean,
   ): void {
+    if (!patchChanged(patch)) return;
     if (patch.kind === "clear") {
       delete item[keys.text];
       delete item[keys.html];
       delete item[keys.truncated];
       return;
     }
-    if (patch.kind !== "set") return;
     const parsed = parseRawDetail(patch.value);
     if (parsed === undefined) return;
     item[keys.text] = parsed.text;
@@ -805,7 +801,7 @@ export function createTimelineReducer(
       if (item.type !== "tool") continue;
       if (!(item.terminalRefs ?? []).includes(terminalId)) continue;
       syncTerminals(item);
-      out.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
+      out.push(emitPatch(item));
     }
     if (out.length === 0) return null;
     for (const extra of out.slice(0, -1)) onPresent?.(extra);
@@ -896,6 +892,13 @@ export function createTimelineReducer(
       : undefined;
   }
 
+  function newToolItem(toolCallId: string): ToolItem {
+    return {
+      type: "tool", id: nextId("tool"), toolCallId,
+      title: "", kind: "other", status: "running", content: "", html: "",
+    };
+  }
+
   function applyTool(update: NormalizedTool): Envelope | null {
     // Remaining event-model differences, not wire shapes: terminal content,
     // refs and sync, keyed chunks, message upserts and tool
@@ -907,14 +910,11 @@ export function createTimelineReducer(
       // patches an existing id.
       if (update.create && update.upsert !== true) return null;
       applyToolFields(existing, update.fields, false, v2Semantics);
-      return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
+      return emitPatch(existing);
     }
     // v1: only tool_call creates; a stray update never produced a row.
     if (!update.create) return null;
-    const item: ToolItem = {
-      type: "tool", id: nextId("tool"), toolCallId: update.toolCallId,
-      title: "", kind: "other", status: "running", content: "", html: "",
-    };
+    const item = newToolItem(update.toolCallId);
     applyToolFields(item, update.fields, true, v2Semantics);
     // A row created without content still renders its empty snapshot.
     if (update.fields.content.kind !== "set") item.html = render(item.content);
@@ -929,10 +929,7 @@ export function createTimelineReducer(
     const existing = byToolCallId.get(update.toolCallId);
     if (existing === undefined) {
       // The protocol creates an unseen tool call with its defaults first.
-      const item: ToolItem = {
-        type: "tool", id: nextId("tool"), toolCallId: update.toolCallId,
-        title: "", kind: "other", status: "running", content: "", html: "",
-      };
+      const item = newToolItem(update.toolCallId);
       const out: ToolContentAccumulator = { text: "", blocks: [], diffs: [], terminalRefs: [] };
       accumulateToolContent(out, update.append, true);
       item.content = capToolText(out.text);
@@ -959,7 +956,7 @@ export function createTimelineReducer(
     if (out.terminalRefs.length > 0) existing.terminalRefs = out.terminalRefs;
     syncTerminals(existing);
     linkSessions(existing);
-    return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
+    return emitPatch(existing);
   }
 
   /** v2 `terminal_update`: an upsert keyed by `terminalId` with the same
@@ -991,13 +988,12 @@ export function createTimelineReducer(
     terminalEntry(update.terminalId).transcript.appendBase64(update.data);
     if (scheduler === undefined) return refreshTerminalRows(update.terminalId);
     // A chatty command coalesces into one row patch per flush.
-    scheduler.markDirty(`terminal:${update.terminalId}`, () => {
+    deferDirty(`terminal:${update.terminalId}`, () => {
       const env = refreshTerminalRows(update.terminalId);
       if (env === null) return;
       collecting?.push(env);
       onPresent?.(env);
     });
-    deferredApply = true;
     return null;
   }
 
@@ -1029,7 +1025,7 @@ export function createTimelineReducer(
         delete existing.markdownHtml;
         delete existing.markdown;
       }
-      return envelope({ kind: "patch", id: existing.id, patch: { ...existing } });
+      return emitPatch(existing);
     }
     const item: PlanItem = {
       type: "plan",
@@ -1090,7 +1086,7 @@ export function createTimelineReducer(
     }
     if (update.error.kind === "set") item.error = update.error.value;
     else if (update.error.kind === "clear") delete item.error;
-    return existing === undefined ? append(item) : envelope({ kind: "patch", id: item.id, patch: { ...item } });
+    return existing === undefined ? append(item) : emitPatch(item);
   }
 
   function applyCompactionChunk(compactionId: string, block: NormalizedContentBlock): Envelope | null {
@@ -1098,13 +1094,12 @@ export function createTimelineReducer(
     if (existing === undefined) boundary();
     const item = existing ?? createCompaction(compactionId);
     item.text += summaryText([block]);
-    if (existing !== undefined && scheduler !== undefined) {
-      scheduler.markDirty(item.id, () => presentItem(item));
-      deferredApply = true;
-      return null;
+    if (existing !== undefined) {
+      if (scheduler === undefined) item.html = render(item.text);
+      return deferOrPatch(item, () => presentItem(item));
     }
     item.html = render(item.text);
-    return existing === undefined ? append(item) : envelope({ kind: "patch", id: item.id, patch: { ...item } });
+    return append(item);
   }
 
   function cancelCompactions(): Envelope[] {
@@ -1125,7 +1120,7 @@ export function createTimelineReducer(
     if (seen !== undefined) {
       seen.count += 1;
       seen.item.text = `Unsupported update: ${variant} (×${seen.count})`;
-      return envelope({ kind: "patch", id: seen.item.id, patch: { ...seen.item } });
+      return emitPatch(seen.item);
     }
     const item: NoticeItem = {
       type: "notice",
@@ -1201,15 +1196,13 @@ export function createTimelineReducer(
 
   function applyOptions(update: NormalizedOptions): Envelope | null {
     boundaryAnonymous();
-    if (update.configOptions.kind === "set") {
-      flushPresentation();
-      return envelope({ kind: "options", configOptions: update.configOptions.value });
-    }
-    if (update.currentModeId.kind === "set") {
-      flushPresentation();
-      return envelope({ kind: "options", currentModeId: update.currentModeId.value });
-    }
-    return null;
+    const configOptions = update.configOptions.kind === "set"
+      ? { configOptions: update.configOptions.value } : undefined;
+    const currentModeId = update.currentModeId.kind === "set"
+      ? { currentModeId: update.currentModeId.value } : undefined;
+    if (configOptions === undefined && currentModeId === undefined) return null;
+    flushPresentation();
+    return envelope({ kind: "options", ...configOptions, ...currentModeId });
   }
 
   function applySessionInfo(update: NormalizedSessionInfo): Envelope | null {
@@ -1293,9 +1286,10 @@ export function createTimelineReducer(
         if (item.type === "plan" && typeof item.planId === "string") plans.set(item.planId, item);
         if (item.type === "compaction") compactions.set(item.compactionId, item);
         const ref = messageRefOf(item);
-        if (ref !== undefined) bindMessageRow(ref.role, ref.messageId, item);
+        if (ref !== undefined) addMessageRow(messageKey(ref.role, ref.messageId), item);
         recount += imageBytesOf(item);
       }
+      reindexAllMessages();
       if (budget !== undefined) budget.add(recount - priorContribution);
       else imageBudgetUsed = recount;
     },
@@ -1308,7 +1302,7 @@ export function createTimelineReducer(
         if (!isLiveToolStatus(item.status) || backgroundTools.has(item.toolCallId)) continue;
         item.status = "done";
         syncTerminals(item);
-        patches.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
+        patches.push(emitPatch(item));
       }
       // A replay that never reported the end is over all the same.
       patches.push(...cancelCompactions());
@@ -1383,7 +1377,7 @@ export function createTimelineReducer(
       echoChunkSeen = false;
       echoBindsById = false;
       if (target === null) return null;
-      unbindMessageRow(target);
+      removeMessageRow(target);
       // Refund the preview bytes echoUser charged so a failed
       // prompt does not permanently consume live chat image budget.
       for (const entry of target.attachments ?? []) budgetAdd(-(entry.preview?.size ?? 0));
@@ -1413,7 +1407,7 @@ export function createTimelineReducer(
         item.createdAtLabel = previous.createdAtLabel;
       }
       items[index] = item;
-      return envelope({ kind: "patch", id: item.id, patch: { ...item } });
+      return emitPatch(item);
     },
     markToolsCancelRequested(): Envelope[] {
       flushPresentation();
@@ -1422,7 +1416,7 @@ export function createTimelineReducer(
         if (!isLiveToolStatus(item.status) || backgroundTools.has(item.toolCallId)) continue;
         item.status = "cancel-requested";
         syncTerminals(item);
-        patches.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
+        patches.push(emitPatch(item));
       }
       return patches;
     },
@@ -1438,7 +1432,7 @@ export function createTimelineReducer(
         if (item === undefined || isLiveToolStatus(item.status) || !isLiveToolStatus(status)) continue;
         item.status = status;
         syncTerminals(item);
-        patches.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
+        patches.push(emitPatch(item));
       }
       return patches;
     },
@@ -1449,7 +1443,7 @@ export function createTimelineReducer(
         if (item === undefined) { sessionTools.delete(id); continue; }
         if (!linkSessions(item)) continue;
         if (patches.length === 0) flushPresentation();
-        patches.push(envelope({ kind: "patch", id: item.id, patch: { ...item } }));
+        patches.push(emitPatch(item));
       }
       return patches;
     },
@@ -1506,14 +1500,14 @@ export function createTimelineReducer(
         if (rewind === undefined) delete item.rewind;
         else item.rewind = rewind;
       }
-      return { kind: "patch", id: item.id, patch: { ...item } };
+      return patchOf(item);
     },
     setTurnTime(ms) {
       flushPresentation();
       const last = items[items.length - 1];
       if (last === undefined) return null;
       last.turnMs = ms;
-      return { kind: "patch", id: last.id, patch: { ...last } };
+      return patchOf(last);
     },
     markJoined(rowId) {
       const item = items.find((candidate) => candidate.id === rowId);
@@ -1535,20 +1529,7 @@ export function createTimelineReducer(
       };
       forget(plans);
       forget(compactions);
-      for (const [key, rows] of messageRows) {
-        const keptRows = rows.filter((item) => !gone.has(item));
-        if (keptRows.length === 0) {
-          messageRows.delete(key);
-          messages.delete(key);
-          continue;
-        }
-        if (keptRows.length !== rows.length) {
-          messageRows.set(key, keptRows);
-          const last = lastMessageRowOf(keptRows);
-          if (last !== undefined) messages.set(key, last);
-          else messages.delete(key);
-        }
-      }
+      for (const item of removed) removeMessageRow(item);
       const keptTerminals = new Set(kept.flatMap((item) => item.type === "tool" ? item.terminalRefs ?? [] : []));
       let imageBytes = 0;
       for (const item of removed) {

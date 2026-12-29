@@ -9,51 +9,37 @@ import { describe, it } from "mocha";
 import { spawnAgent } from "../src/connection/spawn.js";
 import type { AgentDefinition, SpawnedAgent } from "../src/connection/spawnTypes.js";
 import { isAuthRequired } from "../src/util/errors.js";
-import { createDiscoveryListing, type DiscoveryEvent } from "../src/discovery/discoveryListing.js";
+import type { DiscoveryEvent } from "../src/discovery/discoveryListing.js";
 import { createDiscoveryConnector } from "../src/discovery/discoveryConnection.js";
-import { createLogChannels, type LogChannel } from "../src/util/logging.js";
 import { noopLog } from "../src/util/log.js";
-import type { DiscoveryTarget } from "../src/discovery/discoveryIdentity.js";
 import { TEST_CLIENT_VERSION } from "./support/testInitialize.js";
-
-const CHILD_MOCK = "dist-test/test/child-mock.js";
-
-function memoryChannel(): LogChannel & { lines: string[] } {
-  const lines: string[] = [];
-  return { lines, appendLine: (line) => lines.push(line) };
-}
+import { CHILD_MOCK } from "./support/childMock.js";
+import { fakeLogChannels, type FakeLogChannel } from "./support/fakeLogChannels.js";
+import {
+  discoveryTarget,
+  realDiscoveryListingFixture,
+} from "./support/discoveryListingFixture.js";
 
 type Fixture = {
-  channels: ReturnType<typeof createLogChannels>;
-  traffic: () => LogChannel & { lines: string[] };
+  channels: ReturnType<typeof fakeLogChannels>["channels"];
+  traffic: () => FakeLogChannel;
   made: string[];
   spawned: SpawnedAgent[];
   events: DiscoveryEvent[];
 };
 
 function makeFixture(trafficOn: boolean): Fixture {
-  const made: string[] = [];
-  const byName = new Map<string, LogChannel & { lines: string[] }>();
-  const channels = createLogChannels({
-    createChannel: (name) => {
-      made.push(name);
-      const ch = memoryChannel();
-      byName.set(name, ch);
-      return ch;
-    },
-    logTraffic: trafficOn,
-    logLevel: "info",
-  });
+  const logs = fakeLogChannels({ logTraffic: trafficOn });
   const spawned: SpawnedAgent[] = [];
   const events: DiscoveryEvent[] = [];
   const fixture: Fixture = {
-    channels,
+    channels: logs.channels,
     traffic: () => {
-      const ch = byName.get("Schaltpult Traffic");
+      const ch = logs.byName.get("Schaltpult Traffic");
       assert.ok(ch !== undefined, "Schaltpult Traffic channel was never created");
       return ch;
     },
-    made,
+    made: logs.created,
     spawned,
     events,
   };
@@ -61,9 +47,8 @@ function makeFixture(trafficOn: boolean): Fixture {
 }
 
 function listingFor(fixture: Fixture) {
-  return createDiscoveryListing({
-    isTrusted: () => true,
-    hasConsent: () => true,
+  return realDiscoveryListingFixture({
+    clientName: "discovery-traffic-test",
     spawnAgent: (agentDefinition, cwd) => {
       const spawned = spawnAgent(agentDefinition, cwd, { baseEnv: { ...process.env, MOCK_SCRIPT: "acp" } });
       fixture.spawned.push(spawned);
@@ -80,15 +65,10 @@ function listingFor(fixture: Fixture) {
     isAuthIntent: isAuthRequired,
     log: noopLog,
     onEvent: (_target, event) => fixture.events.push(event),
-  });
+  }).listing;
 }
 
-const target = (agentName: string): DiscoveryTarget => ({
-  agentName,
-  cwd: process.cwd(),
-  generation: 1,
-  launchIdentity: agentName,
-});
+const target = (agentName: string) => discoveryTarget(agentName, { cwd: process.cwd() });
 
 const agentDefinition = (): AgentDefinition => ({ command: process.execPath, args: [CHILD_MOCK] });
 

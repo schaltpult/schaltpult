@@ -34,7 +34,7 @@ export interface TerminalClipboard {
   readImage(): Promise<Buffer | "unsupported" | undefined>;
 }
 
-export interface TerminalClipboardOptions {
+interface TerminalClipboardOptions {
   write(data: string): void;
   /** The most bytes to collect. */
   limit: number;

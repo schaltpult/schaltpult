@@ -4,12 +4,11 @@
 // fresh replayed user chunk and restore().
 
 import assert from "node:assert/strict";
-import { createV1TimelineReducer } from "../support/v1Updates.js";
+import { FIXED_NOW, pinnedReducer } from "../support/v1Updates.js";
 import type { TimelineItem } from "../../src/timeline/types.js";
 import { formatCreatedAt } from "../../src/timeline/createdAt.js";
 import { createRecordingLog, type RecordingLog } from "../support/recordingLog.js";
 
-const FIXED_NOW = 1_760_000_000_000;
 const FIXED_LABEL = formatCreatedAt(FIXED_NOW);
 
 type PlanEntryView = {
@@ -26,7 +25,7 @@ const text = (t: string) => ({ type: "text", text: t });
 const planUpdate = (entries: unknown) => ({ sessionUpdate: "plan", entries });
 const entry = (content: string, status = "pending", priority = "high") => ({ content, status, priority });
 const make = (recorded: RecordingLog = createRecordingLog()) =>
-  createV1TimelineReducer("c", { now: () => FIXED_NOW, log: recorded.log });
+  pinnedReducer({ log: recorded.log });
 const planRows = (items: TimelineItem[]): PlanRow[] =>
   items.filter((item): item is PlanRow => item.type === "plan");
 

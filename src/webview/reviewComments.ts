@@ -3,11 +3,11 @@
 // them back at their lines.
 
 import { notePlace, REVIEW_NOTE_COPY, type NoteDraft, type NotedLine, type ReviewNote, type ReviewNotes } from "../presentation/reviewNotes.js";
-import { h } from "./dom.js";
+import { button, h } from "./dom.js";
 import { isImeComposing } from "./ime.js";
 import { pressed } from "./shortcuts.js";
 
-export type ReviewComments = {
+type ReviewComments = {
   /** The nodes of this file are new. Returns a focus restore to run once the body is in the document. */
   attach(path: string, body: HTMLElement): (() => void) | undefined;
 };
@@ -77,13 +77,6 @@ export function createReviewComments(notes: ReviewNotes, changed: () => void): R
     input.placeholder = REVIEW_NOTE_COPY.placeholder;
     input.setAttribute("aria-label", REVIEW_NOTE_COPY.label);
     input.value = draft.text;
-    const button = (label: string, className: string, run: () => void): HTMLElement => {
-      const made = h("button", className);
-      made.type = "button";
-      made.textContent = label;
-      made.addEventListener("click", run);
-      return made;
-    };
     const diff = rows[0]?.el.parentElement;
     const mine = {
       el,
@@ -111,7 +104,10 @@ export function createReviewComments(notes: ReviewNotes, changed: () => void): R
       else if (pressed("saveComment", event)) { event.preventDefault(); save(); }
     });
     const actions = h("div", "review-comment-actions");
-    actions.append(button(REVIEW_NOTE_COPY.save, "btn-primary", save), button(REVIEW_NOTE_COPY.cancel, "btn-secondary", done));
+    actions.append(
+      button(REVIEW_NOTE_COPY.save, { className: "btn-primary", onClick: save }),
+      button(REVIEW_NOTE_COPY.cancel, { className: "btn-secondary", onClick: done }),
+    );
     el.append(input, actions);
     notes.setDraft(draft);
     form = mine;

@@ -8,8 +8,17 @@ import { isPlainObject as isObject } from "./guards.js";
 import { mapValid } from "./mapValid.js";
 import { pathDirs } from "./pathDirs.js";
 import { launchShapesOf, type LaunchShape } from "./launchShapes.js";
+import {
+  anyDefined,
+  layerBooleans as projectLayerBooleans,
+  negotiatedFacts,
+  negotiationView,
+  str,
+  type ProtocolFacts,
+} from "./reportProjection.js";
+import { getOwnValue, setOwnValue } from "../storage/dictionary.js";
 
-export type DebugReport = {
+type DebugReport = {
   platform: string;
   arch: string;
   searchPath: string[];
@@ -42,8 +51,6 @@ export type DebugReportInputs = {
   protocolInfo?: unknown;
 };
 
-const str = (v: unknown): string => (typeof v === "string" ? v : "");
-
 function workspaceFolders(raw: unknown): { name: string; path: string }[] {
   return mapValid(raw, (entry) => {
     if (!isObject(entry)) return undefined;
@@ -53,42 +60,38 @@ function workspaceFolders(raw: unknown): { name: string; path: string }[] {
 }
 
 function layerBooleans(raw: unknown): { global: boolean; workspace: boolean; workspaceFolder: boolean } {
-  return {
-    global: isObject(raw) && raw.globalValue !== undefined,
-    workspace: isObject(raw) && raw.workspaceValue !== undefined,
-    workspaceFolder: isObject(raw) && raw.workspaceFolderValue !== undefined,
-  };
+  return projectLayerBooleans(raw, [
+    { out: "global", key: "globalValue", present: anyDefined },
+    { out: "workspace", key: "workspaceValue", present: anyDefined },
+    { out: "workspaceFolder", key: "workspaceFolderValue", present: anyDefined },
+  ]);
 }
 
-function protocolInfoOf(raw: unknown): Record<string, { version: 1 | 2; fellBackFromV2: boolean }> {
-  const out: Record<string, { version: 1 | 2; fellBackFromV2: boolean }> = {};
+function protocolInfoOf(raw: unknown): Record<string, ProtocolFacts> {
+  const out: Record<string, ProtocolFacts> = {};
   if (!isObject(raw)) return out;
   for (const [agentName, info] of Object.entries(raw)) {
     if (!isObject(info)) continue;
-    if (info.version !== 1 && info.version !== 2) continue;
-    out[agentName] = { version: info.version, fellBackFromV2: info.fellBackFromV2 === true };
+    const facts = negotiatedFacts(info.version, info.fellBackFromV2);
+    if (facts === undefined) continue;
+    setOwnValue(out, agentName, facts);
   }
   return out;
 }
 
 function agentInfoView(
   raw: unknown,
-  protocolInfo: Record<string, { version: 1 | 2; fellBackFromV2: boolean }>,
+  protocolInfo: Record<string, ProtocolFacts>,
 ): Record<string, DebugReportAgentInfo> {
   const out: Record<string, DebugReportAgentInfo> = {};
   if (!isObject(raw)) return out;
   for (const [agentName, info] of Object.entries(raw)) {
     if (!isObject(info)) continue;
     if (typeof info.name !== "string" || typeof info.version !== "string") continue;
-    const negotiated = protocolInfo[agentName];
-    out[agentName] = negotiated !== undefined
-      ? {
-          name: info.name,
-          version: info.version,
-          protocolVersion: negotiated.version,
-          ...(negotiated.fellBackFromV2 ? { fellBackFromV2: true as const } : {}),
-        }
-      : { name: info.name, version: info.version };
+    const negotiated = getOwnValue(protocolInfo, agentName);
+    setOwnValue(out, agentName, negotiated !== undefined
+      ? { name: info.name, version: info.version, ...negotiationView(negotiated) }
+      : { name: info.name, version: info.version });
   }
   return out;
 }

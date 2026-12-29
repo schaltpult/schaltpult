@@ -15,7 +15,7 @@ import { validateAgentDefinitionEntry } from "../src/server/agentDefinitionStore
 import { createAgentDefinitionFile } from "../src/server/config.js";
 import { protocolOf } from "../src/protocol/peer.js";
 import { noopLog, type Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 describe("agent protocol setting (V4)", () => {
   it("catalog keeps a valid protocol and skips an invalid one with a diagnostic", () => {
@@ -26,7 +26,7 @@ describe("agent protocol setting (V4)", () => {
         auto: { command: "agent", protocol: "auto" },
         broken: { command: "agent", protocol: "v3" },
       },
-    }, collectLog((line) => logs.push(line)));
+    }, sinkLog((line) => logs.push(line)));
     assert.deepEqual(
       entries.map((entry) => [entry.name, entry.agentDefinition.protocol]),
       [["auto", "auto"], ["v2", "v2"]],

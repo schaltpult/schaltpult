@@ -2,9 +2,10 @@
 // reads only what its parameters carry.
 
 import { h } from "../dom.js";
-import { createHtmlBody } from "../htmlBody.js";
 import { fieldsOf } from "../../util/guards.js";
-import type { DecorateCodeBlocks, Item, RowHandle, TimelineEnv } from "../timelineView.js";
+import { markdownBody } from "../markdownBody.js";
+import type { DirectedRowEnv, Item, RowHandle } from "../timelineTypes.js";
+import { rowId } from "../timelineTypes.js";
 
 /** One directed inter-session message —
  * host-built label verbatim via textContent, host-sanitized markdown html
@@ -12,8 +13,8 @@ import type { DecorateCodeBlocks, Item, RowHandle, TimelineEnv } from "../timeli
  * builder adds no string formatting of its own). A linked item's label
  * line is a native button; the click carries row identity ONLY (chatId +
  * messageId) — the host resolves the counterpart at click time. */
-export function buildDirectedRow(item: Item, env: TimelineEnv, decorateCodeBlocks: DecorateCodeBlocks): RowHandle {
-  const id = typeof item.id === "string" ? item.id : "";
+export function buildDirectedRow(item: Item, env: DirectedRowEnv): RowHandle {
+  const id = rowId(item);
   const messageId = typeof item.messageId === "string" ? item.messageId : "";
   const row = h("div", "row directed");
   row.dataset.id = id;
@@ -21,7 +22,7 @@ export function buildDirectedRow(item: Item, env: TimelineEnv, decorateCodeBlock
   let label: HTMLElement = h("div", "directed-label");
   let labelIsButton = false;
   row.append(label, body);
-  const showHtml = createHtmlBody(body, added => decorateCodeBlocks(added, env.copyText));
+  const showHtml = markdownBody(body, env);
   const linkOf = (next: Item): { linkable: boolean; linkTitle: string } => {
     const link = fieldsOf(next.link);
     return {

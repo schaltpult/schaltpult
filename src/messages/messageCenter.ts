@@ -12,7 +12,7 @@ import { TRANSIENT_MS } from "../presentation/messagePlacement.js";
 import type { MessageClearFrame, MessageSetFrame } from "../wire/protocol.js";
 import type { CatalogParams } from "./catalog.js";
 import type { Log } from "../util/log.js";
-import { composeMessage, scopeKey } from "./compose.js";
+import { composeMessage, defaultKey, scopeKey } from "./compose.js";
 import { DISMISSAL_TTL_MS } from "./dismissals.js";
 import type { DismissalStore } from "./dismissals.js";
 import type { MessageAction, MessageAnchor, MessageCode, MessageScope, Severity, UserMessage } from "./model.js";
@@ -55,7 +55,7 @@ export type RaiseOptions = {
 };
 
 /** What a surface shows: the project (VS Code: the workspace) and the tab asking. */
-export type MessageView = {
+type MessageView = {
   projectId?: string;
   /** Other chats' messages are included: they are listed and counted, never hidden. */
   chatId?: string;
@@ -66,7 +66,7 @@ type RaiseRest<C extends MessageCode> = [CatalogParams[C]] extends [undefined]
   ? [params?: undefined, opts?: RaiseOptions]
   : [params: CatalogParams[C], opts?: RaiseOptions];
 
-export type MessageCenterPorts = {
+type MessageCenterPorts = {
   /** Debug trace: code, severity and scope of what is raised; never its text. */
   log?: Log;
   now(): number;
@@ -193,7 +193,7 @@ export function createMessageCenter(ports: MessageCenterPorts): MessageCenter {
   function raise<C extends MessageCode>(code: C, scope: MessageScope, ...rest: RaiseRest<C>): UserMessage | undefined {
     const params = rest[0] as CatalogParams[C];
     const opts = rest[1];
-    const key = opts?.key ?? `${code}:${scopeKey(scope)}`;
+    const key = opts?.key ?? defaultKey(code, scope);
     const episode = opts?.episode;
     if (ports.dismissals.has(key, episode ?? 0)) return undefined;
 

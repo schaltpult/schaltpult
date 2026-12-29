@@ -4,6 +4,7 @@
 // bodies are moved verbatim from commandAuthority.ts.
 import { validatePanelIntent, type PanelHostState, type PanelIntent } from "../../wire/intentValidator.js";
 import { MAX_CHILD_ID_LENGTH } from "../../subagents/restrictedActions.js";
+import { idleGroupParentKeyOf } from "../../agentOverview/childRows.js";
 import type { AuthorityFacts, AuthorityVerdict, AuthorizedCommand, CommandPayloads, CommandTarget } from "./types.js";
 import type { AuthorityCommand, COMMAND_TABLE } from "../../protocol/commandTable.js";
 import type { BrowserCommand } from "../../wire/browserCommands.js";
@@ -26,7 +27,7 @@ type ContextBase<C extends AuthorityCommandName> = {
  * project checks passed. `projectId` is the claimed project, or null for a
  * command the table lets run without one.
  */
-export type AuthorityContext<C extends AuthorityCommandName = AuthorityCommandName> =
+type AuthorityContext<C extends AuthorityCommandName = AuthorityCommandName> =
   ContextBase<C> & ({ readonly projectId: string } | { readonly projectId: null });
 
 /** The context of a command the prologue only lets through with a project. */
@@ -135,7 +136,7 @@ export function childAnswerOwner(
     return { ok: false, reason: "answer without a bounded child owner" };
   }
   const ids = facts.childIdsByChat?.(projectId)[chatId] ?? [];
-  if (!ids.includes(raw) || raw.startsWith("ig:")) {
+  if (!ids.includes(raw) || idleGroupParentKeyOf(raw) !== undefined) {
     return { ok: false, reason: "answer for a child card with an unannounced owner" };
   }
   return { ok: true, childId: raw };

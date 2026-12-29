@@ -8,20 +8,18 @@
 
 import { createAttentionController, type AttentionController } from "../host/attentionController.js";
 import { revalidateOpen } from "../subagents/attention.js";
-import { pendingRequestKindsOf, projectCard } from "../agentOverview/projection.js";
-import { provisionalBinding } from "../connection/sessionBinding.js";
+import { pendingRequestKindsOf } from "../agentOverview/projection.js";
+import { descendantAttentionFromRows } from "../agentOverview/childRows.js";
 import { flattenSubagentRows } from "../agentOverview/treeProjection.js";
+import { rootAttentionInputOf } from "../agentOverview/rootsProjection.js";
 import type { OverviewCoordinator } from "../agentOverview/coordinator.js";
-import type { PanelDeps } from "./panelTypes.js";
+import type { PanelDeps, PanelHost } from "./panelTypes.js";
+import { ownerInScope } from "../wire/interactionTypes.js";
 
-export type PanelAttentionPort = {
+type PanelAttentionPort = Pick<PanelHost, "displayedTarget"> & {
   readonly deps: Pick<PanelDeps, "registry" | "showAttentionNotification" | "chatRecreatable" | "log">;
   readonly coordinator: OverviewCoordinator;
   panelVisibleNow(): boolean;
-  displayedTarget():
-    | { chatId: string; childId: string; kind: "child" }
-    | { chatId: string; kind: "root" }
-    | undefined;
   displayTitle(chatId: string, agentName: string): string;
 };
 
@@ -53,7 +51,7 @@ export function createPanelAttention(port: PanelAttentionPort): {
       const target = displayedTarget();
       const targetCards = !displayed || target === undefined
         ? []
-        : pending.filter((c) => c.child?.childId === (target.kind === "child" ? target.childId : undefined));
+        : pending.filter((c) => ownerInScope(c, target.kind === "child" ? target.childId : undefined));
       // The chat draws every permission card, but one question at a time
       // (webview/interactionForms.ts).
       const activeQuestion = targetCards.find((c) => c.kind === "elicitation");
@@ -84,25 +82,21 @@ export function createPanelAttention(port: PanelAttentionPort): {
       const pending = chat.pendingInteractions?.() ?? [];
       // Root-scoped requests only — child-owned cards ride the descendants tree.
       const rootPending = pendingRequestKindsOf(undefined, () => pending);
-      const outcome = revalidateOpen({
+      const outcome = revalidateOpen(rootAttentionInputOf({
         chatId,
+        lifecycle: state!.lifecycle,
+        turn: state!.turn,
+        binding: state!.binding,
+        pendingRequests: rootPending,
+        unread: false,
+        descendants: descendantAttentionFromRows(rows),
+      }, {
         generation: identity.generation,
-        ownPrimary: projectCard({
-          lifecycle: state!.lifecycle,
-          turn: state!.turn,
-          binding: state!.binding ?? provisionalBinding(),
-          creatingSession: false,
-          stopping: false,
-          pendingRequests: rootPending,
-        }).primary,
+        // The panel attention channel has no creating/stopping view here.
+        creatingSession: false,
+        stopping: false,
         ownPendingRequests: rootPending.length,
-        ownUnread: false,
-        descendants: rows.map((r) => ({
-          childId: r.childId,
-          pendingRequests: r.needsInput ? 1 : 0,
-          unread: r.unread,
-        })),
-      }, identity.generation);
+      }), identity.generation);
       if (outcome.status === "inert") return false;
       const owner = outcome.owner;
       return owner.childId !== undefined

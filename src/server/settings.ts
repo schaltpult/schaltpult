@@ -116,7 +116,7 @@ function inactivitySecondsOf(setting: InactivitySetting): number {
 
 export type SettingsScope = "default" | "global" | "project";
 
-export type SettingsLayer<T> = {
+type SettingsLayer<T> = {
   /** Normalized value of this layer's own entry (never merged upward). */
   value: T;
   /** The stored value exactly as read; invalid values are preserved verbatim. */
@@ -126,7 +126,7 @@ export type SettingsLayer<T> = {
   diagnostic?: string;
 };
 
-export type ResolvedSetting<T> = {
+type ResolvedSetting<T> = {
   key: SettingsKey;
   /** Effective value after layer precedence. */
   value: T;
@@ -150,9 +150,9 @@ export type EffectiveSettings = {
   inactivity: InactivitySetting;
 };
 
-export type SettingsLayerInput = Readonly<Record<string, unknown>>;
+type SettingsLayerInput = Readonly<Record<string, unknown>>;
 
-export type ResolveSettingsInput = {
+type ResolveSettingsInput = {
   global: SettingsLayerInput;
   project: SettingsLayerInput;
 };

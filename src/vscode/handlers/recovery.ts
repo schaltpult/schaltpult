@@ -15,32 +15,25 @@ import {
 } from "../../application/chatCommands.js";
 import { RECOVERY_COMMANDS } from "./families.js";
 import type { FamilyHandlers } from "./types.js";
-import type { PanelDeps, RecoveryState } from "../panelTypes.js";
-import type { CatalogEntry } from "../../discovery/catalog.js";
+import type { PanelHost, RecoveryState } from "../panelTypes.js";
+import { entryFor, type CatalogEntry } from "../../discovery/catalog.js";
 import type { ChatDisplayStore } from "../../wire/panelState.js";
-import type { PanelViewName } from "../../wire/intentValidator.js";
-import type { HostMessage } from "../../wire/protocol.js";
 import type { ConversationRecovery } from "../../host/conversationRecovery.js";
-import type { ActivationOrigin } from "../../agentOverview/coordinator.js";
+import { panelLogLine } from "../panelLog.js";
 
 
-export type RecoveryHandlerCtx = {
-  readonly deps: PanelDeps;
+export type RecoveryHandlerCtx = Pick<PanelHost, "deps" | "post" | "focusChat" | "ui" | "focusedChatId"> & {
   readonly display: ChatDisplayStore;
   readonly recoveryCtl: ConversationRecovery;
   /** The one restart-arming path (shared with the overview card): launch pre-check, then arm. */
   armRestart(chatId: string, source: "recovery/restart-request" | "overview/restart-request"): boolean;
   readonly recovery: RecoveryState;
-  post(frame: HostMessage): void;
   postRecovery(chatId: string): void;
   postRestart(chatId: string): void;
   setLoadOverlayState(chatId: string, up: boolean, label?: string): void;
-  focusChat(chatId: string, origin?: ActivationOrigin): void;
   /** Settle a completed activation unless the user moved to another chat. */
   completeActivation(chatId: string): void;
   beginChat(entry: CatalogEntry, cwdDir?: string): Promise<void>;
-  ui(): { view: PanelViewName; chatId: string };
-  focusedChatId(): string;
 };
 
 export function createRecoveryHandlers(ctx: RecoveryHandlerCtx): FamilyHandlers<typeof RECOVERY_COMMANDS> {
@@ -78,14 +71,14 @@ export function createRecoveryHandlers(ctx: RecoveryHandlerCtx): FamilyHandlers<
         const entry = ctx.deps.registry.get(intent.chatId);
         const confirmed = confirmReplacement(armed, intent.chatId, entry?.chat);
         if (!confirmed.valid) {
-          ctx.deps.log.warn(`panel: new-session confirm for ${intent.chatId} refused (${confirmed.reason})`);
+          ctx.deps.log.warn(panelLogLine.newSessionConfirmRefused(intent.chatId, confirmed.reason));
           // The same chat-scoped notice frame the browser server sends (the shared webview renders
           // the timeline row and the bar entry).
           ctx.post(newSessionStaleNotice(intent.chatId));
           if (entry !== undefined) ctx.postRecovery(intent.chatId);
           return;
         }
-        const cat = entry && ctx.deps.catalog().find((e) => e.name === entry.agentName);
+        const cat = entry && entryFor(ctx.deps.catalog(), entry.agentName);
         if (!entry || !cat) {
           if (entry !== undefined) {
             const notice = replacementOutcomeNotice({ kind: "unknown-agent" }, entry.agentName);

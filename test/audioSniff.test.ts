@@ -3,11 +3,8 @@
 
 import assert from "node:assert/strict";
 import { sniffAudioMime } from "../src/attachments/sniff.js";
+import { PNG_1X1 } from "./support/png.js";
 
-const PNG_1X1 = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-  "base64",
-);
 const TEXT = Buffer.from("this is not audio, it is a sentence\n", "utf8");
 
 const wav = (): Buffer => Buffer.concat([Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt "), Buffer.alloc(32)]);

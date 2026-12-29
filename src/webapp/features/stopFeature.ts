@@ -2,34 +2,28 @@
 // The moved bodies are the pre-split text; only module-scope reads became
 // `ctx.*`. No module-scope mutable state.
 
-import type { ClientCommand } from "../../wire/clientCommands.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
 import { framesOf, type ShellFrames } from "../../client/frameHandler.js";
-import type { ShellController } from "../shell.js";
 import { STOP_BYTES_UNAVAILABLE_SENTENCE } from "../uploadCopy.js";
 import type { ServerFrameOf, StopFrame } from "../../wire/standaloneFrames.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
+import type { ShellSessionPort, HostPort } from "../featurePorts.js";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value; the two receipt helpers stay in main until 8F6 and are passed
  * through. `stoppedChatId`/`recoveredRecordId` are shared with failed work and
  * the socket, which reads through `stoppedChatId()` and resets through
  * `resetForChat()`. */
-export type StopFeatureCtx = {
-  readonly shell: ShellController;
-  readonly session: Pick<ViewSessionState, "currentChatId" | "currentChildId">;
+type StopFeatureCtx = ShellSessionPort & HostPort & {
   applyShellSelection(): void;
   forgetDisplayedChild(): void;
   setDisplay(state: ChatDisplay): void;
   clearStoredChat(): void;
   clearLoadingConversation(): void;
-  postToHost(message: ClientCommand): void;
   /** The failed-work view's announcer; stop is created first, so main passes a
    * forwarder and the call lands after both features exist. */
   announce(text: string): void;
   endReceiptOwner(chatId: string | undefined): void;
   /** Drop the ended chat's page-side tool records. */
   forgetChat(chatId: string): void;
-  installed(): void;
   retireChatView(): void;
   resumeEndedTitle(): string | undefined;
 };
@@ -261,7 +255,6 @@ export function createStopFeature(ctx: StopFeatureCtx): StopFeature {
     if (!shell.regions.resumeEnded.hidden && endedTitle !== undefined) shell.setSelection(undefined, endedTitle);
     ctx.endReceiptOwner(chatId);
     ctx.forgetChat(chatId);
-    ctx.installed();
   }
 
   function handleStopMessage(message: StoppingFrame): void {

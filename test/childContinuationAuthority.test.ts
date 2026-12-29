@@ -5,6 +5,8 @@
 // verdict-out: no filesystem, no network, no server.
 
 import assert from "node:assert/strict";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { CHILD_TARGET_REFUSED_REASON, validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
 import type { PanelHostState } from "../src/wire/intentValidator.js";
@@ -15,8 +17,7 @@ const GHOST = "k-ghost";
 const BYTES = "eA==";
 
 function facts(overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
-  return {
-    lease: () => "active",
+  return authorityFacts({
     tabId: () => tabId,
     boundProjectId: () => "p1",
     projectExists: projectId => projectId === "p1",
@@ -31,30 +32,11 @@ function facts(overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
     timelineRevisionOf: () => 5,
     surfacedChatId: () => "c1",
     ...overrides,
-  };
+  });
 }
 
 function rootState(overrides: Partial<PanelHostState> = {}): PanelHostState {
-  return {
-    view: "show-chat",
-    chatId: "c1",
-    live: true,
-    crashed: false,
-    openChatIds: ["c1"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
-    pendingInteractions: [],
-    toolItems: [],
-    sessionOptions: null,
-    recovery: undefined,
-    pendingNewSessionChatId: undefined,
-    restartOfferedChatId: undefined,
-    pendingRestartChatId: undefined,
-    childIdsByChat: { c1: [CHILD] },
-    ...overrides,
-  };
+  return panelHostState({ childIdsByChat: { c1: [CHILD] }, ...overrides });
 }
 
 function childState(overrides: Partial<PanelHostState> = {}): PanelHostState {

@@ -24,7 +24,7 @@ import type { TabContext } from "./tabContext.js";
 export type ChatOpMessage = Extract<HostMessage, { t: "op" }>;
 export type OpDelivery = ReturnType<typeof createSnapshotDelivery<ChatOpMessage>>;
 
-export type ConnectionLease = "active" | "disconnected" | "superseded";
+type ConnectionLease = "active" | "disconnected" | "superseded";
 
 /** What this connection presents. `behind` is the chat that was shown before a
  * consent card or a start covered it; "" when there was none. */

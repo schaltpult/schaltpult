@@ -11,6 +11,7 @@ export function applyDisclosureOpen(
   body: HTMLElement,
 ): void {
   container.classList.remove("open");
+  container.dataset.open = String(open);
   if (open) container.classList.add("open");
   toggle.setAttribute("aria-expanded", String(open));
   glyph.setOpen(open);

@@ -3,7 +3,11 @@
 import type { RootFacts } from "../../src/agentOverview/rootsProjection.js";
 import { provisionalBinding } from "../../src/connection/sessionBinding.js";
 
-export function root(chatId: string, overrides: Partial<RootFacts> = {}): RootFacts {
+export function root(chatId: string, overrides?: Partial<RootFacts>): RootFacts;
+export function root(overrides?: Partial<RootFacts>): RootFacts;
+export function root(arg: string | Partial<RootFacts> = {}, overrides: Partial<RootFacts> = {}): RootFacts {
+  const chatId = typeof arg === "string" ? arg : arg.chatId ?? "chat-1";
+  const fields = typeof arg === "string" ? overrides : arg;
   return {
     chatId,
     agentName: "demo-agent",
@@ -21,6 +25,6 @@ export function root(chatId: string, overrides: Partial<RootFacts> = {}): RootFa
     queued: 0,
     scheduled: 0,
     background: 0,
-    ...overrides,
+    ...fields,
   };
 }

@@ -6,45 +6,35 @@
 // the observable DOM change it causes; no sleep sits in a measured region, no
 // route is intercepted, nothing is stubbed.
 //
-// Budgets are literal: load-more click to appended rows and focusing an
-// already-open session each have a p95 of at most 500 ms (the comparison is
-// less than or equal); expand-to-first-page starts a child process and is held
-// to a 5000 ms ceiling. The milestone G-CLOSEOUT soak is NOT RUN here.
+// Budgets are the literal shared constants in test/support/workloadStats:
+// load-more click to appended rows and focusing an already-open session each
+// have a p95 of at most 500 ms (the comparison is less than or equal);
+// expand-to-first-page starts a child process and is held to a 5000 ms ceiling.
+// The milestone G-CLOSEOUT soak is NOT RUN here.
 import { expect, type BrowserContext, type Page } from "@playwright/test";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { realpath, rm } from "node:fs/promises";
 import { openChat } from "./support/openChat";
+import { isRetired, openHistoryProject, startHistoryServer } from "./support/historyFixture";
+import { agentRow, loadMoreRow, sessionRows } from "./support/agentsRegion";
+import { commandsSince, sentFrames, type WireFrame } from "./support/frames";
+import { collectErrors } from "./support/pageErrors";
+import { test, tempDir } from "./support/serverHarness";
 import {
-  agentRow,
-  collectErrors,
-  commandsSince,
-  isRetired,
-  loadMoreRow,
-  openHistoryProject,
-  sentFrames,
-  sessionRows,
-  startHistoryServer,
-  type WireFrame,
-} from "./support/historyServer";
-import { test } from "./support/serverHarness";
-import { percentile } from "../../support/workloadStats";
+  EXPAND_CEILING_MS,
+  FOCUS_P95_BUDGET_MS,
+  LOAD_MORE_P95_BUDGET_MS,
+  percentile,
+  summarize,
+} from "../../support/workloadStats";
+import { EXTREME } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: EXTREME });
 
 const SESSIONS = 120;
 const PAGE_SIZE = 20;
 const REPLAY_ITEMS = 200;
 const SAMPLES_PER_PAGE = 10;
-const LOAD_MORE_P95_BUDGET_MS = 500;
-const FOCUS_P95_BUDGET_MS = 500;
-const EXPAND_CEILING_MS = 5000;
-
-const summarize = (samples: readonly number[]) => ({
-  n: samples.length,
-  p50Ms: Math.round(percentile(samples, 0.5)),
-  p95Ms: Math.round(percentile(samples, 0.95)),
-  maxMs: Math.round(Math.max(...samples)),
-});
-
 type Until =
   | { kind: "rows"; atLeast: number }
   | { kind: "selected"; chatId: string };
@@ -56,14 +46,14 @@ type Until =
  */
 function measureClick(page: Page, click: { selector: string; labelStart?: string }, until: Until): Promise<number> {
   return page.evaluate(({ click, until }) => new Promise<number>((resolve, reject) => {
-    const rowCount = (): number => document.querySelectorAll("#agents-region .agents-row.agents-session").length;
+    const rowCount = (): number => document.querySelectorAll("#agents-region [data-role='agents-row'][data-kind='session']").length;
     const reached = (): boolean => until.kind === "rows"
       ? rowCount() >= until.atLeast
-      : (document.querySelector("#running-region .card.selected") as HTMLElement | null)?.dataset.chatId === until.chatId;
+      : (document.querySelector("#running-region [data-role='running-card'].selected") as HTMLElement | null)?.dataset.chatId === until.chatId;
     const candidates = [...document.querySelectorAll<HTMLElement>(click.selector)];
     const target = click.labelStart === undefined
       ? candidates[0]
-      : candidates.find(candidate => ((candidate.querySelector(".row-label") ?? candidate).textContent ?? "").trim().startsWith(click.labelStart!));
+      : candidates.find(candidate => ((candidate.querySelector("[data-role='row-label']") ?? candidate).textContent ?? "").trim().startsWith(click.labelStart!));
     if (target === undefined) {
       reject(new Error(`no element for ${click.selector} ${click.labelStart ?? ""}`));
       return;
@@ -87,15 +77,15 @@ function measureClick(page: Page, click: { selector: string; labelStart?: string
  */
 const LOCAL_VIEWPORT_COMMANDS = new Set(["chat/anchor"]);
 
-const AGENT_ROW = "#agents-region .agents-row.agents-agent";
-const LOAD_MORE_ROW = "#agents-region .agents-row.agents-hint";
-const SESSION_ROW = "#agents-region .agents-row.agents-session";
+const AGENT_ROW = "#agents-region [data-role='agents-row'][data-kind='agent']";
+const LOAD_MORE_ROW = "#agents-region [data-role='agents-row']:is([data-kind='hint'],[data-kind='load-more'])";
+const SESSION_ROW = "#agents-region [data-role='agents-row'][data-kind='session']";
 
 type Tab = {
   name: string;
   page: Page;
   frames: WireFrame[];
-  errors: { page: string[]; console: string[] };
+  errors: { pageErrors: string[]; consoleErrors: string[] };
   /** Wire commands sent while a measured step ran. */
   measuredCommands: string[];
   rows: number;
@@ -110,11 +100,10 @@ type Tab = {
 const rowCount = (tab: Tab): Promise<number> => sessionRows(tab.page).count();
 
 test("phase-sized history workload stays fast, request-free to browse and resource-clean in a real browser", async ({ browser, page, context }, testInfo) => {
-  test.setTimeout(420_000);
   const ctx = await startHistoryServer({
     env: { HISTORY_SESSIONS: String(SESSIONS), HISTORY_PAGE: String(PAGE_SIZE), HISTORY_REPLAY_ITEMS: String(REPLAY_ITEMS) },
   });
-  const project2 = await realpath(await mkdtemp(join(tmpdir(), "acp-history-project2-")));
+  const project2 = await realpath(await tempDir("acp-history-project2-"));
   const extraContexts: BrowserContext[] = [];
   const origin = new URL(ctx.server.url).origin;
   try {
@@ -193,11 +182,11 @@ test("phase-sized history workload stays fast, request-free to browse and resour
     for (const tab of tabs) {
       for (const sessionId of tab.sessions) {
         const label = `History ${sessionId.slice("hist-session-".length)}`;
-        const row = tab.page.locator(SESSION_ROW).filter({ has: tab.page.locator(".row-label", { hasText: new RegExp(`^${label}$`) }) });
+        const row = tab.page.locator(SESSION_ROW).filter({ has: tab.page.locator("[data-role='row-label']", { hasText: new RegExp(`^${label}$`) }) });
         await row.click();
         await expect(tab.page.locator("[data-role='load-overlay']")).toBeHidden({ timeout: 60_000 });
-        await expect(tab.page.locator(SESSION_ROW).locator(".row-label", { hasText: `${label} (open in Chat)` })).toHaveCount(1);
-        const selected = await tab.page.locator("#running-region .card.selected").getAttribute("data-chat-id");
+        await expect(tab.page.locator(SESSION_ROW).locator("[data-role='row-label']", { hasText: `${label} (open in Chat)` })).toHaveCount(1);
+        const selected = await tab.page.locator("#running-region [data-role='running-card'].selected").getAttribute("data-chat-id");
         expect(selected, `${tab.name} presents the chat opened for ${sessionId}`).not.toBeNull();
         tab.chats.set(sessionId, selected!);
       }
@@ -287,8 +276,8 @@ test("phase-sized history workload stays fast, request-free to browse and resour
     expect(percentile(loadMoreAll, 0.95)).toBeLessThanOrEqual(LOAD_MORE_P95_BUDGET_MS);
     expect(percentile(focusAll, 0.95)).toBeLessThanOrEqual(FOCUS_P95_BUDGET_MS);
     for (const tab of tabs) {
-      expect(tab.errors.page, `${tab.name} page errors`).toEqual([]);
-      expect(tab.errors.console, `${tab.name} console errors`).toEqual([]);
+      expect(tab.errors.pageErrors, `${tab.name} page errors`).toEqual([]);
+      expect(tab.errors.consoleErrors, `${tab.name} console errors`).toEqual([]);
     }
 
     // Release: every page closes; the only agent processes left are the live

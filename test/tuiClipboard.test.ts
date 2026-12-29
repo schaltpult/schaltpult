@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { StdinBuffer } from "@earendil-works/pi-tui";
 import { createTerminalClipboard, type TerminalClipboard } from "../src/tui/terminalClipboard.js";
 import { waitFor } from "./support/waitFor.js";
+import { delay } from "./support/ticks.js";
+import { readDesktopImage } from "../src/tui/desktopClipboard.js";
 
 const b64 = (data: string | Buffer): string => Buffer.from(data).toString("base64");
 const PNG = b64("image/png");
@@ -34,7 +36,6 @@ function answer(id: string, data: Buffer, end = "\x1b\\"): string {
 }
 
 const picture = (size: number): Buffer => Buffer.from(Array.from({ length: size }, (_, at) => (at * 31) % 251));
-const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 describe("terminal client: clipboard over OSC 5522", () => {
   it("asks once for support, then for a PNG, and collects the chunks", async () => {
@@ -64,7 +65,8 @@ describe("terminal client: clipboard over OSC 5522", () => {
       const start = text.indexOf("\x1b]", 5);
       const at = cut > 0 ? start + cut : text.indexOf("\x1b]", start + 5) + cut;
       r.send(text.slice(0, at));
-      await pause(120);
+      // Give the partial packet time to reach the reader before the rest arrives.
+      await delay(120);
       r.send(text.slice(at));
       assert.deepEqual(await image, data, `cut at ${cut}`);
       assert.deepEqual(r.passed.filter(piece => piece !== "\x1b"), [], `cut at ${cut}`);
@@ -121,5 +123,16 @@ describe("terminal client: clipboard over OSC 5522", () => {
     for (let at = 0; at < text.length; at += 65_536) r.send(text.slice(at, at + 65_536));
     assert.ok(data.equals(await image as Buffer));
     assert.deepEqual(r.passed, []);
+  });
+});
+
+describe("terminal client: desktop clipboard image", () => {
+  it("tells a too large clipboard image, a silent program and no image apart", async () => {
+    const node = (code: string, timeoutMs?: number) => readDesktopImage({ command: process.execPath, args: ["-e", code] }, 1000, timeoutMs);
+    assert.equal((await node("process.stdout.write('x'.repeat(1000))"))?.length, 1000);
+    assert.ok((await node("process.stdout.write('x'.repeat(200000))"))!.length > 1000);
+    assert.equal(await node("process.exit(1)"), undefined);
+    await assert.rejects(node("setTimeout(() => {}, 20000)", 200), /gave no answer/);
+    await assert.rejects(readDesktopImage({ command: "schaltpult-no-such-program", args: [] }, 1000), /is not installed/);
   });
 });

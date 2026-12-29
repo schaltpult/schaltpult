@@ -4,6 +4,8 @@
 // no spawn, no mutation. Typed request ids stay distinct (no coercion).
 
 import assert from "node:assert/strict";
+import { allowingProjects, authorityFacts, countCalls } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
 import type { PanelHostState } from "../src/wire/intentValidator.js";
@@ -14,21 +16,24 @@ const tabId = randomBytes(8).toString("hex");
 type Facts = AuthorityFacts & { calls: Record<string, number> };
 
 function makeFacts(overrides: Partial<AuthorityFacts> = {}): Facts {
-  const calls: Record<string, number> = { projectExists: 0, chatExists: 0, generationOf: 0, turnTokenOf: 0, requestOwnerOf: 0, authRetryable: 0, authFlowState: 0, restartOfferedChatIds: 0 };
+  const counter = countCalls([
+    "projectExists", "chatExists", "generationOf", "turnTokenOf",
+    "requestOwnerOf", "authRetryable", "authFlowState", "restartOfferedChatIds",
+  ] as const);
   const facts: Facts = {
-    calls,
-    lease: () => "active",
-    tabId: () => tabId,
-    boundProjectId: () => undefined,
-    projectExists(projectId: string) { calls.projectExists++; return projectId === "p1"; },
-    chatExists(projectId: string, chatId: string) { calls.chatExists++; return projectId === "p1" && chatId === "c1"; },
-    generationOf(projectId: string, chatId: string) { calls.generationOf++; return projectId === "p1" && chatId === "c1" ? 3 : undefined; },
-    turnTokenOf(projectId: string, chatId: string) { calls.turnTokenOf++; return projectId === "p1" && chatId === "c1" ? 7 : undefined; },
-    requestOwnerOf(projectId: string, chatId: string, requestId: string | number) { calls.requestOwnerOf++; return projectId === "p1" && chatId === "c1" && (requestId === "req-1" || requestId === "req-2") ? "live" : "unknown"; },
-    authRetryable(projectId: string, chatId: string) { calls.authRetryable++; return projectId === "p1" && chatId === "c1"; },
-    authFlowState(projectId: string, chatId: string) { calls.authFlowState++; return projectId === "p1" && chatId === "c1" ? "waiting-pick" : undefined; },
-    restartOfferedChatIds(projectId: string) { calls.restartOfferedChatIds++; return projectId === "p1" ? ["c1"] : []; },
-    ...overrides,
+    calls: counter.calls,
+    ...authorityFacts({
+      tabId: () => tabId,
+      projectExists(projectId: string) { counter.hit("projectExists"); return projectId === "p1"; },
+      chatExists(projectId: string, chatId: string) { counter.hit("chatExists"); return projectId === "p1" && chatId === "c1"; },
+      generationOf(projectId: string, chatId: string) { counter.hit("generationOf"); return projectId === "p1" && chatId === "c1" ? 3 : undefined; },
+      turnTokenOf(projectId: string, chatId: string) { counter.hit("turnTokenOf"); return projectId === "p1" && chatId === "c1" ? 7 : undefined; },
+      requestOwnerOf(projectId: string, chatId: string, requestId: string | number) { counter.hit("requestOwnerOf"); return projectId === "p1" && chatId === "c1" && (requestId === "req-1" || requestId === "req-2") ? "live" : "unknown"; },
+      authRetryable(projectId: string, chatId: string) { counter.hit("authRetryable"); return projectId === "p1" && chatId === "c1"; },
+      authFlowState(projectId: string, chatId: string) { counter.hit("authFlowState"); return projectId === "p1" && chatId === "c1" ? "waiting-pick" : undefined; },
+      restartOfferedChatIds(projectId: string) { counter.hit("restartOfferedChatIds"); return projectId === "p1" ? ["c1"] : []; },
+      ...overrides,
+    }),
   };
   return facts;
 }
@@ -50,21 +55,12 @@ function effects(): { spawn: number; rpc: number; mutate: number } {
 }
 
 function chatState(): PanelHostState {
-  return {
-    view: "show-chat",
-    chatId: "c1",
-    live: true,
-    crashed: false,
-    openChatIds: ["c1"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
+  return panelHostState({
     pendingInteractions: [
       { kind: "permission", interactionId: "i1", options: ["allow"] },
       { kind: "elicitation", interactionId: "i2", options: [], mode: "form" },
     ],
-  };
+  });
 }
 
 describe("command authority: positive typed targets", () => {
@@ -226,6 +222,36 @@ describe("command authority: refusals keep every effect counter at zero", () => 
     refused(validateCommandAuthority([1], makeFacts(), chatState()), "array", fx);
     refused(validateCommandAuthority("chat/draft", makeFacts(), chatState()), "string", fx);
     refused(validateCommandAuthority({}, makeFacts(), chatState()), "no command", fx);
+  });
+
+  it("refuses a malformed chat/send action id before acceptance and allows an absent one", () => {
+    const fx = effects();
+    for (const actionId of ["bad id!", "", "x".repeat(129), 42]) {
+      const verdict = validateCommandAuthority(
+        { command: "chat/send", projectId: "p1", tabId, chatId: "c1", text: "x", actionId },
+        makeFacts(),
+        chatState(),
+      );
+      assert.equal(verdict.ok, false, `accepted action id ${String(actionId)}`);
+      if (!verdict.ok) {
+        assert.equal(verdict.reason, "chat/send without a bounded action id");
+        if (typeof actionId === "string" && actionId.length > 0) {
+          assert.equal(verdict.reason.includes(actionId), false, "the malformed value is never echoed");
+        }
+      }
+      assert.deepEqual(fx, { spawn: 0, rpc: 0, mutate: 0 });
+    }
+    for (const actionId of [undefined, "counter-exhausted", "act-1"]) {
+      const verdict = validateCommandAuthority(
+        {
+          command: "chat/send", projectId: "p1", tabId, chatId: "c1", text: "x",
+          ...(actionId === undefined ? {} : { actionId }),
+        },
+        makeFacts(),
+        chatState(),
+      );
+      assert.equal(verdict.ok, true, `accepts action id ${String(actionId)}`);
+    }
   });
 
   it("refuses an intent the shared validator rejects (child intents unsupported here)", () => {

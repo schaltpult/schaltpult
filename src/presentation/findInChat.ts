@@ -63,7 +63,7 @@ export function rowHolds(item: object, pattern: RegExp): boolean {
   }
 }
 
-export type FindPlace = {
+type FindPlace = {
   /** Rows with the text, and which of them this is, from 1. */
   readonly row: number;
   readonly rows: number;

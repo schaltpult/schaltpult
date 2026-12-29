@@ -73,7 +73,7 @@ export async function readLocalServer(stateDir: string): Promise<LocalServerReco
   return { origin, key, ...(typeof pid === "number" && Number.isInteger(pid) && pid > 1 ? { pid } : {}) };
 }
 
-export type LocalResponse = { status: number; ok: boolean; json(): Promise<unknown> };
+type LocalResponse = { status: number; ok: boolean; json(): Promise<unknown> };
 type Post = (path: string, request: { method: "POST"; json: unknown; timeoutMs: number }) => Promise<LocalResponse>;
 
 /** `absent`: nothing there, or not our server. `silent`: something holds the

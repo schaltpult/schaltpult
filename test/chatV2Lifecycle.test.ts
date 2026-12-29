@@ -9,8 +9,7 @@
 
 import assert from "node:assert/strict";
 import { deliverV1 } from "./support/v1Updates.js";
-import { spawn, type ChildProcess } from "node:child_process";
-import { join } from "node:path";
+import type { ChildProcess } from "node:child_process";
 import {
   client as v2Client,
   type ClientApp as V2ClientApp,
@@ -22,41 +21,23 @@ import {
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatAggregate, ChatConnection, ChatHooks, OutEnvelope } from "../src/chat/chatTypes.js";
 import { createV2Peer } from "../src/protocol/v2/peer.js";
-import { connectV2Agent } from "../src/protocol/v2/connect.js";
 import { registerV2ClientHandlers } from "../src/protocol/v2/handlers.js";
 import { v2ClientProfile } from "../src/protocol/v2/initialize.js";
 import { protocolOf } from "../src/protocol/peer.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
-import type { AgentDefinition, CrashInfo, SpawnedAgent } from "../src/connection/spawnTypes.js";
+import type { AgentDefinition } from "../src/connection/spawnTypes.js";
+import { spawnAgent } from "../src/connection/spawn.js";
 import { isAuthRequired } from "../src/util/errors.js";
 import type { InitializeResult } from "../src/connection/initializeTypes.js";
 import { createMockAgent } from "./mocks/agent.js";
 import { testV1Connection } from "./support/testInitialize.js";
-import { createV2Agent, type V2Agent } from "./support/v2Agent.js";
+import { createV2Agent, V2_AGENT_SCRIPT, type V2Agent } from "./support/v2Agent.js";
 import type { TimelineItem } from "../src/timeline/types.js";
 import { noopLog } from "../src/util/log.js";
 import { createRecordingLog, type RecordingLog } from "./support/recordingLog.js";
 import { until, untilTime } from "./support/ticks.js";
-
-
-function fakeSpawned(): SpawnedAgent & {
-  emitStderr(line: string): void;
-  emitCrash(info: CrashInfo): void;
-} {
-  const stderr: Array<(line: string) => void> = [];
-  const crash: Array<(info: CrashInfo) => void> = [];
-  return {
-    child: {} as ChildProcess,
-    mechanism: "posix",
-    exited: new Promise<never>(() => {}),
-    async kill() {},
-    forceKill() {},
-    onStderrLine(cb) { stderr.push(cb); },
-    onCrash(cb) { crash.push(cb); },
-    emitStderr(line) { for (const cb of stderr) cb(line); },
-    emitCrash(info) { for (const cb of crash) cb(info); },
-  };
-}
+import { fakeSpawned } from "./support/fakeSpawned.js";
+import { createRealConnection } from "./support/realAgentConnection.js";
 
 type Fixture = {
   chat: ChatAggregate;
@@ -372,47 +353,29 @@ describe("v2 chat lifecycle (V4)", () => {
   });
 
   it("drives a turn over a real child process and the NDJSON transport", async () => {
-    const child = spawn(process.execPath, ["--no-warnings", join(process.cwd(), "test/support/v2Agent.ts")], {
-      env: { ...process.env, ACP_V2_AGENT_CHILD: "1" },
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
-      child.once("exit", (code, signal) => resolve({ code, signal })));
+    const definition: AgentDefinition = {
+      command: process.execPath,
+      args: ["--no-warnings", V2_AGENT_SCRIPT],
+      env: { ACP_V2_AGENT_CHILD: "1" },
+      protocol: "v2",
+    };
     let chat: ReturnType<typeof createChatAggregate> | undefined;
     try {
-      const spawned: SpawnedAgent = {
-        child,
-        mechanism: "posix",
-        exited,
-        async kill() {
-          child.kill("SIGTERM");
-          await exited;
-        },
-        forceKill() {
-          child.kill("SIGKILL");
-        },
-        onStderrLine(callback) {
-          child.stderr?.on("data", (chunk: Buffer) => callback(String(chunk)));
-        },
-        onCrash(callback) {
-          void exited.then((info) => {
-            if (info.code !== null && info.code !== 0) callback({ ...info, stderr: "" });
-          });
-        },
-      };
       const envelopes: OutEnvelope[] = [];
       chat = createChatAggregate({
         agentDefinition: { command: "child", protocol: "v2" },
         cwd: "/ws",
         chatId: "chat-v2-child",
         deps: {
-          spawnAgent: () => spawned,
-          createConnection: (connectionChild, hooks) => connectV2Agent({
+          // The fixture's cwd is a protocol-only "/ws"; the child process needs a real directory.
+          spawnAgent: () => spawnAgent(definition, process.cwd()),
+          createConnection: (connectionChild, hooks, identity, connectionDefinition) => createRealConnection({
             child: connectionChild,
             hooks,
-            clientName: "test",
+            identity,
+            definition: connectionDefinition,
+            label: "test",
             clientVersion: "1",
-            profile: v2ClientProfile("test", "1"),
             log: noopLog,
             logLine: () => {},
           }),
@@ -433,8 +396,6 @@ describe("v2 chat lifecycle (V4)", () => {
       assert.deepEqual(texts, ["Answer to: hello child"]);
     } finally {
       await chat?.dispose().catch(() => {});
-      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
-      await exited;
     }
   });
 

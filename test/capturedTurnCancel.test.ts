@@ -7,7 +7,6 @@
 import { cancelCapturedTurn } from "./support/capturedCancel.js";
 import { deliverV1 } from "./support/v1Updates.js";
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
 import { client, methods, type PromptResponse } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatAggregate, ChatHooks, ChatAggregateDeps } from "../src/chat/chatTypes.js";
@@ -15,12 +14,13 @@ import { mapPeerCapabilities } from "../src/connection/connection.js";
 import { createMockAgent, type MockAgent } from "./mocks/agent.js";
 import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
-import { settle, tick } from "./support/ticks.js";
+import { settle, settleTicks, until } from "./support/ticks.js";
 import { deferred } from "./support/deferred.js";
 import { noopLog } from "../src/util/log.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
 
 /** Let the microtask queue (prompt dedupe, queue drain) run to quiescence. */
-const drain = async () => { await tick(); await tick(); await tick(); };
+const drain = async () => { await settleTicks(3); };
 
 type Fixture = {
   chat: ChatAggregate;
@@ -45,7 +45,7 @@ function fixture(overrides: { resumeAdvertised?: boolean } = {}): Fixture & { se
     ...(overrides.resumeAdvertised ? { resumeSession: async () => ({}) } : {}),
   });
   const chat = createChatAggregate({ chatId: "race", agentDefinition: { command: "mock" }, cwd: "/ws", deps: {
-    spawnAgent: () => ({ child: {} as ChildProcess, mechanism: "posix" as const, exited: new Promise(() => {}), onStderrLine() {}, onCrash() {}, async kill() {}, forceKill() {} }),
+    spawnAgent: () => fakeSpawned(),
     createConnection: (_child, h: ChatHooks) => {
       const conn = client({ name: "race" })
         .onNotification(methods.client.session.update, ctx => deliverV1(h, ctx.params))
@@ -253,7 +253,7 @@ describe("captured turn cancellation race (40-13-02)", () => {
     const answers: string[] = [];
     const mock = createMockAgent({ prompt: () => new Promise<PromptResponse>(() => {}) });
     const chat = createChatAggregate({ chatId: "perm", agentDefinition: { command: "mock" }, cwd: "/ws", deps: {
-      spawnAgent: () => ({ child: {} as ChildProcess, mechanism: "posix" as const, exited: new Promise(() => {}), onStderrLine() {}, onCrash() {}, async kill() {}, forceKill() {} }),
+      spawnAgent: () => fakeSpawned(),
       createConnection: (_child, h: ChatHooks) => {
         hooks = h;
         const conn = client({ name: "perm" })
@@ -275,7 +275,7 @@ describe("captured turn cancellation race (40-13-02)", () => {
     await chat.start();
 
     // The agent holds a root permission card while the turn runs.
-    void chat.prompt("held"); await tick(); await tick(); await settle();
+    void chat.prompt("held"); await until(() => chat.state().turn.phase === "running", "prompt turn running");
     void mock.requestPermission({ sessionId: "perm", toolCall: { toolCallId: "p" }, options: [] }).catch(() => {});
     await permissionEntered.promise;
     assert.deepEqual(chat.state().turn, { phase: "waiting", pending: 1 });

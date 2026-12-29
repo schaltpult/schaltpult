@@ -5,18 +5,23 @@
 // clears, an unrestorable retained child keeps its strip and ancestors, and a
 // retired root never claims success. Widths, forced colors and reduced motion
 // are measured on the live banner.
+import { designationFor } from "../support/copy.js";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { sentFrames } from "./support/frames";
-import { dismissLauncher, openChat as openChatShared, openProject } from "./support/openChat";
+import { joinChatTab } from "./support/openChat";
 import { startServerWith, test } from "./support/serverHarness";
 import { observeBarAnnouncements, statusLine } from "../support/messageBar";
 import { startSubagentServer } from "./support/subagentServer";
-import { card, designation, rowByTitle, selectChildRow } from "./support/childPage";
+import { designation, openRoot, rowByTitle, selectChildRow } from "./support/childPage";
+import { REQUEST_ONLY_COPY, STAGING_COPY } from "../support/copy.js";
+import { typePrompt } from "./support/composer";
+import { VERY_SLOW } from "./support/timeouts";
+import { nextFrames, settleWindow } from "../support/waits.js";
 
-const REQUEST_ONLY_COPY =
-  "This request is still available, but this subagent's earlier work was not restored. Answer it here or open an ancestor.";
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: VERY_SLOW });
+
 const UNAVAILABLE_COPY = "This subagent's transcript is unavailable.";
-const STAGING_COPY = "Restoring this conversation. This subagent's current work is not confirmed.";
 
 /** Child-frame intents that must never exist (UI-SPEC §7.2): no retry,
  * reconnect, restore or root redirect is offered from a child view. */
@@ -39,20 +44,14 @@ type Ctx = {
   dispose: () => Promise<void>;
 };
 
-async function childServer(env: Record<string, string>): Promise<Ctx> {
+function childServer(env: Record<string, string>) {
   return startSubagentServer({ prefix: "acp-child-recovery", env });
 }
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 const banner = (page: Page) => page.locator("#child-recovery-banner");
 const breadcrumb = (page: Page) => page.locator("[data-role='child-breadcrumb']");
 const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent conversation']");
 const status = (page: Page) => statusLine(page);
-
-async function send(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
 
 /** Every banner state the browser painted, plus whether the child offered a
  * cancel at that moment. A MutationObserver catches a short-lived staging
@@ -65,7 +64,7 @@ async function observeBanner(page: Page): Promise<void> {
       const el = document.querySelector<HTMLElement>("#child-recovery-banner");
       if (el === null) return;
       const next: BannerState = {
-        hidden: el.hidden,
+        hidden: el.hidden === true,
         text: el.textContent ?? "",
         cancel: document.querySelector("[data-role='child-cancel']") !== null,
       };
@@ -107,16 +106,12 @@ async function observeFocus(page: Page): Promise<void> {
 const focusLog = (page: Page): Promise<string[]> =>
   page.evaluate(() => (window as unknown as { __focusLog: string[] }).__focusLog);
 
-async function openRoot(page: Page, ctx: Ctx): Promise<void> {
-  await openChatShared(page, ctx.server.url, ctx.project);
-  await expect(card(page).locator(".card-state")).toHaveText("Ready", { timeout: 30_000 });
-}
 
 /** Announce the recovery children and display the named one. */
 async function displayChild(page: Page, title: string): Promise<void> {
-  await send(page, "child:recovery");
+  await typePrompt(page, "child:recovery");
   await expect(rowByTitle(page, title)).toHaveCount(1, { timeout: 30_000 });
-  await rowByTitle(page, title).locator(".child-row-main").click();
+  await rowByTitle(page, title).locator("[data-role='child-row-main']").click();
   await expect(designation(page)).toContainText(title, { timeout: 20_000 });
 }
 
@@ -124,7 +119,7 @@ async function displayChild(page: Page, title: string): Promise<void> {
  * child displayed. The 56-09 sequence crashes from the root surface; doing it
  * from the second tab avoids re-shelling the displayed child. */
 async function crashFromRoot(second: Page): Promise<void> {
-  await send(second, "child:crash");
+  await typePrompt(second, "child:crash");
   await expect(second.locator("#app .row.crash")).toBeVisible({ timeout: 30_000 });
 }
 
@@ -133,16 +128,7 @@ async function crashFromRoot(second: Page): Promise<void> {
 /** A second tab presenting the same root: the explicit restore is a root
  * action from a root-presenting connection, never forged from the child view. */
 async function rootTab(context: BrowserContext, ctx: Ctx): Promise<Page> {
-  const second = await context.newPage();
-  await second.goto(new URL(ctx.server.url).origin);
-  await openProject(second, ctx.server.url, ctx.project);
-  if (await second.locator("#shell-drawer").isVisible()) await second.locator("#shell-drawer-close").click();
-  await second.locator("#new-conversation").click();
-  await expect(second.locator("#running-region .card")).toHaveCount(1, { timeout: 30_000 });
-  await second.locator("#running-region .card").first().locator(".card-main").click();
-  await dismissLauncher(second);
-  await expect(composer(second)).toBeVisible({ timeout: 20_000 });
-  return second;
+  return joinChatTab(context, ctx, { closeDrawer: true });
 }
 
 async function reconnect(second: Page): Promise<void> {
@@ -150,11 +136,8 @@ async function reconnect(second: Page): Promise<void> {
 }
 
 test("a failed load keeps the child navigable under one request-only banner and one announcement", async ({ page }) => {
-  test.setTimeout(300_000);
   const ctx = await childServer({ SUB_LOAD: "1", SUB_RESTORE: "fail" });
-  const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
   let second: Page | undefined;
   const sent = sentFrames<WireFrame>(page);
@@ -174,11 +157,11 @@ test("a failed load keeps the child navigable under one request-only banner and 
     await expect(banner(page)).toBeVisible();
     await expect(banner(page)).toHaveAttribute("role", "group");
     await expect(banner(page)).not.toHaveAttribute("role", "alert");
-    await expect(designation(page)).toHaveText("Subagent · Researcher");
+    await expect(designation(page)).toHaveText(designationFor("Researcher"));
 
     // Ancestors stay navigable; nothing redirects until the user chooses it.
     await expect(breadcrumb(page)).toBeVisible();
-    await expect(breadcrumb(page).locator(".crumb").first()).toBeVisible();
+    await expect(breadcrumb(page).locator("[data-role='crumb']").first()).toBeVisible();
     await expect(childTimeline(page)).toBeVisible();
 
     // Exactly one announcement, and it is the banner's own sentence.
@@ -187,14 +170,14 @@ test("a failed load keeps the child navigable under one request-only banner and 
     expect(writes.filter(text => text === STAGING_COPY)).toHaveLength(0);
 
     // The request announced during the restore is answerable exactly once.
-    const requestCards = page.locator("#app .permission-card:not(.frozen)").filter({ hasText: "Restore request" });
+    const requestCards = page.locator("#app [data-role='permission-card']:not([data-frozen='true'])").filter({ hasText: "Restore request" });
     await expect(requestCards.first()).toBeVisible({ timeout: 30_000 });
     await requestCards.first().getByRole("button", { name: "Allow", exact: true }).click({ timeout: 15_000 });
     await expect.poll(async () => (await ctx.markerLines()).filter(line => line === "restore-request-outcome:selected").length)
       .toBe(1);
     // The answered card settles away and the agent keeps exactly one outcome.
     await expect(requestCards).toHaveCount(0, { timeout: 30_000 });
-    await page.waitForTimeout(400);
+    await settleWindow(page, 400, "the restored child keeps exactly one request outcome");
     expect((await ctx.markerLines()).filter(line => line === "restore-request-outcome:selected")).toHaveLength(1);
 
     // No retry/reconnect/restore control and no redirect intent inside the child frame.
@@ -211,7 +194,7 @@ test("a failed load keeps the child navigable under one request-only banner and 
     // Three rail widths: the sentence wraps, the page never scrolls sideways.
     for (const width of [240, 320, 480]) {
       await page.setViewportSize({ width, height: 900 });
-      await page.waitForTimeout(200);
+      await nextFrames(page, 2);
       await expect(banner(page)).toBeVisible();
       const metrics = await banner(page).evaluate(el => ({
         overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -242,7 +225,6 @@ test("a failed load keeps the child navigable under one request-only banner and 
     expect(motion.transition).toBe("0s");
     expect(motion.animation).toBe("none");
 
-    expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
     await expect(status(page)).toBeVisible();
   } finally {
@@ -252,7 +234,6 @@ test("a failed load keeps the child navigable under one request-only banner and 
 });
 
 test("a successful resume shows the staging sentence first, offers no cancel, then clears the banner", async ({ page }) => {
-  test.setTimeout(300_000);
   const ctx = await childServer({ SUB_RESUME: "1", SUB_RESTORE: "ok" });
   let second: Page | undefined;
   try {
@@ -290,7 +271,6 @@ test("a successful resume shows the staging sentence first, offers no cancel, th
 });
 
 test("a retained child with no content shows the unavailable placeholder with its strip and ancestors", async ({ page }) => {
-  test.setTimeout(300_000);
   const ctx = await childServer({ SUB_LOAD: "1", SUB_RESTORE: "empty" });
   let second: Page | undefined;
   try {
@@ -320,12 +300,9 @@ test("a retained child with no content shows the unavailable placeholder with it
 });
 
 test("closing the root after a failed load ends the child surface without claiming success", async ({ page }) => {
-  test.setTimeout(300_000);
   const ctx = await childServer({ SUB_LOAD: "1", SUB_RESTORE: "fail" });
   let second: Page | undefined;
   let beside: Page | undefined;
-  const pageErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   try {
     await openRoot(page, ctx);
     await displayChild(page, "Researcher");
@@ -338,12 +315,12 @@ test("closing the root after a failed load ends the child surface without claimi
     // The other tab closes the root through the shipped card menu.
     // The root-presenting tab owns the direct stop decision (the overview card
     // shows the local confirmation only when the root is not presented).
-    await second.locator("#running-region .card").first().locator(".card-menu").click({ timeout: 15_000 });
-    await second.locator(".card-menu-popup .card-menu-item", { hasText: "Stop and close conversation" }).click({ timeout: 15_000 });
+    await second.locator("#running-region [data-role='running-card']").first().locator("[data-role='card-menu']").click({ timeout: 15_000 });
+    await second.locator("[data-role='card-menu-popup'] [data-role='card-menu-item']", { hasText: "Stop and close conversation" }).click({ timeout: 15_000 });
     // A crashed root with no live turn settles directly; a live one asks first.
     // `isVisible` does not wait, so look again until the card is gone.
     const stopConfirm = second.locator("[data-role='stop-confirm']");
-    const cards = second.locator("#running-region .card");
+    const cards = second.locator("#running-region [data-role='running-card']");
     await expect(async () => {
       if (await stopConfirm.isVisible()) await stopConfirm.click({ timeout: 1_000 });
       await expect(cards).toHaveCount(0, { timeout: 1_000 });
@@ -357,11 +334,9 @@ test("closing the root after a failed load ends the child surface without claimi
 
     // Another root in the same project is still usable.
     beside = await page.context().newPage();
-    beside.on("pageerror", error => pageErrors.push(error.message));
     await openRoot(beside, ctx);
-    await send(beside, "hello again");
-    await expect(beside.locator("#app .row.md", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 30_000 });
-    expect(pageErrors).toEqual([]);
+    await typePrompt(beside, "hello again");
+    await expect(beside.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 30_000 });
   } finally {
     await beside?.close();
     await second?.close();

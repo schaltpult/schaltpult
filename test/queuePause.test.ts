@@ -3,115 +3,26 @@
 // queued (resume) drains one per settlement; Discard/empty ends the pause.
 
 import assert from "node:assert/strict";
-import { deliverV1 } from "./support/v1Updates.js";
-import { createChatAggregate } from "../src/chat/chatAggregate.js";
-import type {
-  ChatAggregate,
-  ChatAggregateDeps,
-  ChatConnection,
-  ChatHooks,
-  OutEnvelope,
-} from "../src/chat/chatTypes.js";
-import type { AcpPeer, NewSessionResult, PromptParams, PromptResult } from "../src/protocol/peer.js";
+import type { ChatAggregate } from "../src/chat/chatTypes.js";
 import type { ProtocolVersion } from "../src/domain/agentProtocol.js";
-import type { PeerCapabilities } from "../src/connection/initializeTypes.js";
-import type { InitializeResult } from "../src/connection/initializeTypes.js";
-import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import type { QueuedPromptProjection } from "../src/chat/promptQueue.js";
-import { fakeSpawned } from "./support/fakeSpawned.js";
-import { deferred, type Deferred } from "./support/deferred.js";
+import type { RecordedPrompt } from "./support/fakePeer.js";
+import { aggregateFixture } from "./support/aggregateFixture.js";
 import { settle, until } from "./support/ticks.js";
-import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
-
-const CAPABILITIES: PeerCapabilities = {
-  loadSession: true,
-  prompt: true,
-  mcp: true,
-  session: true,
-  sessionList: true,
-  sessionResume: true,
-  sessionClose: true,
-  auth: false,
-  providers: false,
-  nes: false,
-  promptImage: true,
-  promptAudio: true,
-  promptEmbeddedContext: true,
-  sessionDelete: false,
-  sessionTitle: false,
-  sessionFork: false,
-  sessionOptions: false, authStatus: false, authLogout: false, quota: false,
-  additionalDirectories: true,
-  mcpStdio: true,
-  mcpHttp: true,
-  heldPromptCancel: false,
-};
-
-type PromptCall = PromptParams & { deferred: Deferred<PromptResult> };
 
 type Fixture = {
   chat: ChatAggregate;
-  prompts: PromptCall[];
+  prompts: RecordedPrompt[];
   queued: QueuedPromptProjection[];
   update(params: unknown): void;
 };
 
 function makeFixture(version: ProtocolVersion): Fixture {
-  const prompts: PromptCall[] = [];
-  const queued: QueuedPromptProjection[] = [];
-  let hooks!: ChatHooks;
-  const peer: AcpPeer = {
-    protocolVersion: version,
-    signal: new AbortController().signal,
-    closed: new Promise<void>(() => {}),
-    initialize: async (): Promise<InitializeResult> => ({
-      protocolVersion: version,
-      agentInfo: { name: "fake", version: "1" },
-      capabilities: CAPABILITIES,
-      authMethods: [],
-    }),
-    newSession: async (): Promise<NewSessionResult> => ({ sessionId: "s1" }),
-    openSession: async () => ({}),
-    listSessions: async () => ({ sessions: [] }),
-    closeSession: async () => {},
-    forkSession: async () => "s1-fork",
-    rewindSession: async () => {},
-    setTitle: async (_sessionId, title) => title,
-    prompt: (params) => {
-      const pending = deferred<PromptResult>();
-      prompts.push({ ...params, deferred: pending });
-      return pending.promise;
-    },
-    cancel: async () => {},
-    setConfigOption: async () => ({}),
-    sessionOptions: async () => ({}),
-    authenticate: async () => {},
-    authStatus: async () => ({ state: "unknown" }),
-    quotaStatus: async () => ({ pools: [] }),
-    logout: async () => {},
-    close: () => {},
-  };
-  const definition: AgentDefinition = { command: "fake", protocol: version === 2 ? "v2" : "v1" };
-  const deps: ChatAggregateDeps = {
-    spawnAgent: () => fakeSpawned(),
-    createConnection: (_child, chatHooks): ChatConnection => {
-      hooks = chatHooks;
-      return { peer, close: () => {} };
-    },
-    initialize: (connectionPeer) => connectionPeer.initialize(),
-    isAuthIntent: () => false,
-    isAuthRequired: () => false,
-    log: collectLog(() => {}),
-    emit: (_envelope: OutEnvelope) => {},
-    onStateChange: () => {},
-    onQueuedChange: (projection) => queued.push(projection),
-  };
-  const chat = createChatAggregate({ agentDefinition: definition, cwd: "/ws", chatId: `chat-pause-v${version}`, deps });
-  return { chat, prompts, queued, update: (params) => deliverV1(hooks, params) };
+  const f = aggregateFixture({ version, chatId: `chat-pause-v${version}` });
+  return { chat: f.chat, prompts: f.prompts, queued: f.queuedChanges, update: f.update };
 }
 
-const promptText = (call: PromptCall): string =>
+const promptText = (call: RecordedPrompt): string =>
   call.prompt
     .filter((block) => block.type === "text")
     .map((block) => (block as { text?: string }).text ?? "")

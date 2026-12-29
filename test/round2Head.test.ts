@@ -15,6 +15,7 @@ type ShellLike = {
     viewMenu: Element;
     viewMenuBody: Element;
     viewMenuToggle: Element;
+    headerMore: Element;
   };
   setProject(label: { name: string; path: string } | undefined): void;
   setSelection(
@@ -137,6 +138,35 @@ describe("End control (R2-3 D8)", () => {
     shell.setSelection({ t: "conversation", chatId: "c" }, "Conversation 1", { childId: "child-1" });
     shell.setSelection(undefined);
     assert.equal(stop.hidden, true, "no selection hides End");
+  });
+});
+
+describe("header More action menu (finding 39)", () => {
+  it("focus to the opener keeps the menu open for its closing click; Tab closes without returning focus", () => {
+    const { ctx, shell } = create();
+    const more = shell.regions.headerMore;
+    const menu = (): Element | undefined => ctx.root.find(el => el.classList.contains("header-more-menu"));
+    more.focus();
+    more.click();
+    const popup = menu();
+    assert.ok(popup, "menu opens");
+    const item = popup!.find(el => el.classList.contains("header-more-item"))!;
+    assert.strictEqual(ctx.document.activeElement, item, "first item is focused");
+    // A pointer press on the opener moves focus to it before the click.
+    more.focus();
+    item.dispatchBubbling("focusout", { relatedTarget: more });
+    assert.ok(menu(), "focus moving to the opener keeps the menu open");
+    more.click();
+    assert.equal(menu(), undefined, "the opener's click then closes the menu");
+
+    more.click();
+    const popup2 = menu();
+    assert.ok(popup2, "menu reopens");
+    const item2 = popup2!.find(el => el.classList.contains("header-more-item"))!;
+    item2.focus();
+    item2.dispatchBubbling("keydown", { key: "Tab" });
+    assert.equal(menu(), undefined, "Tab closes the menu");
+    assert.notStrictEqual(ctx.document.activeElement, more, "Tab does not pull focus back to the opener");
   });
 });
 

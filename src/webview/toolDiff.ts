@@ -87,27 +87,33 @@ function changeNode(change: StructuredChange): HTMLElement {
   return row;
 }
 
-/** The v2 diff viewer: unified hunks from the patch, with the same
- *  side-by-side toggle as `mountInlineDiff`, its two panes built from the
- *  hunks (there is no full old/new file text for a patch). */
-function mountHunkInlineDiff(files: readonly StructuredFile[], result: LineDiffResult): InlineDiff {
-  const path = files[0]?.path ?? "";
+interface ViewerOptions {
+  ariaLabel: string;
+  result: LineDiffResult;
+  oldText: string | null;
+  newText: string;
+  /** Whether the old side exists at all; differs from `oldText !== null` for
+   *  hunk-built panes. */
+  oldVisible: boolean;
+}
+
+/** The shared inline viewer shell: unified pre, two panes, the toggle state machine. */
+function buildDiffViewer(options: ViewerOptions): InlineDiff {
   const root = h("div", "diff-viewer");
   root.dataset.role = "diff-viewer";
   root.dataset.state = "ready";
   root.setAttribute("role", "group");
-  root.setAttribute("aria-label", `Diff for ${basename(path)}`);
+  root.setAttribute("aria-label", options.ariaLabel);
   const unified = mountUnified();
   unified.dataset.role = "diff-unified";
-  appendUnified(unified, result);
+  appendUnified(unified, options.result);
   const older = mountDiffSide("old", "Previous content");
-  older.body.textContent = hunkSideText(files, "old");
+  older.body.textContent = options.oldText ?? "";
   const fresh = mountDiffSide("new", "New content");
-  fresh.body.textContent = hunkSideText(files, "new");
+  fresh.body.textContent = options.newText;
   root.append(unified, older.side, fresh.side);
   const toggle = h("button", "diff-view-mode");
   toggle.type = "button";
-  const oldVisible = hasOldSide(files);
   let mode: "unified" | "split" = "unified";
   const sync = (): void => {
     const unifiedView = mode === "unified";
@@ -115,7 +121,7 @@ function mountHunkInlineDiff(files: readonly StructuredFile[], result: LineDiffR
     toggle.textContent = unifiedView ? "Side by side" : "Unified";
     toggle.setAttribute("aria-label", unifiedView ? "Show side by side" : "Show unified");
     unified.hidden = !unifiedView;
-    older.side.hidden = unifiedView || !oldVisible;
+    older.side.hidden = unifiedView || !options.oldVisible;
     fresh.side.hidden = unifiedView;
   };
   toggle.addEventListener("click", () => {
@@ -126,10 +132,38 @@ function mountHunkInlineDiff(files: readonly StructuredFile[], result: LineDiffR
   return { root, toggle };
 }
 
+/** The v2 diff viewer: unified hunks from the patch, with the same
+ *  side-by-side toggle as `mountInlineDiff`, its two panes built from the
+ *  hunks (there is no full old/new file text for a patch). */
+function mountHunkInlineDiff(files: readonly StructuredFile[], result: LineDiffResult): InlineDiff {
+  const path = files[0]?.path ?? "";
+  return buildDiffViewer({
+    ariaLabel: `Diff for ${basename(path)}`,
+    result,
+    oldText: hunkSideText(files, "old"),
+    newText: hunkSideText(files, "new"),
+    oldVisible: hasOldSide(files),
+  });
+}
+
 function diffNote(text: string): HTMLElement {
   const note = h("div", "diff-note");
   note.textContent = text;
   return note;
+}
+
+/** The host's escaped raw preview (plus an optional note and review control). */
+function appendRawPreview(
+  wrap: HTMLElement,
+  html: string,
+  note?: string,
+  review?: () => HTMLElement,
+): void {
+  const preview = h("div", "raw-detail diff-preview");
+  preview.innerHTML = html;
+  wrap.append(preview);
+  if (note !== undefined) wrap.append(diffNote(note));
+  if (review !== undefined) wrap.append(review());
 }
 
 /** A truncated side cannot be laid out as a diff; the note is the
@@ -155,37 +189,13 @@ interface InlineDiff {
 /** The inline diff is the review surface. The toggle names the
  * view it switches *to*. */
 function mountInlineDiff(path: string, oldText: string | null, newText: string, result: LineDiffResult): InlineDiff {
-  const root = h("div", "diff-viewer");
-  root.dataset.role = "diff-viewer";
-  root.dataset.state = "ready";
-  root.setAttribute("role", "group");
-  root.setAttribute("aria-label", `Captured diff for ${basename(path)}`);
-  const unified = mountUnified();
-  unified.dataset.role = "diff-unified";
-  appendUnified(unified, result);
-  const older = mountDiffSide("old", "Previous content");
-  older.body.textContent = oldText ?? "";
-  const fresh = mountDiffSide("new", "New content");
-  fresh.body.textContent = newText;
-  root.append(unified, older.side, fresh.side);
-  const toggle = h("button", "diff-view-mode");
-  toggle.type = "button";
-  let mode: "unified" | "split" = "unified";
-  const sync = (): void => {
-    const unifiedView = mode === "unified";
-    root.dataset.view = mode;
-    toggle.textContent = unifiedView ? "Side by side" : "Unified";
-    toggle.setAttribute("aria-label", unifiedView ? "Show side by side" : "Show unified");
-    unified.hidden = !unifiedView;
-    older.side.hidden = unifiedView || oldText === null;
-    fresh.side.hidden = unifiedView;
-  };
-  toggle.addEventListener("click", () => {
-    mode = mode === "unified" ? "split" : "unified";
-    sync();
+  return buildDiffViewer({
+    ariaLabel: `Captured diff for ${basename(path)}`,
+    result,
+    oldText,
+    newText,
+    oldVisible: oldText !== null,
   });
-  sync();
-  return { root, toggle };
 }
 
 export function mountDiffRow(item: ToolRowItem, index: number, env: ToolRowEnv): HTMLElement {
@@ -239,9 +249,7 @@ function updateDiffRow(wrap: HTMLElement, item: ToolRowItem, index: number, env:
     wrap.append(changeRows);
     if (d.patchInvalid === true && typeof d.patchHtml === "string") {
       // Malformed/custom/truncated patch: the raw text is host-escaped.
-      const raw = h("div", "raw-detail diff-preview");
-      raw.innerHTML = d.patchHtml;
-      wrap.append(raw);
+      appendRawPreview(wrap, d.patchHtml);
       return;
     }
     const files = structuredFiles(d);
@@ -266,17 +274,21 @@ function updateDiffRow(wrap: HTMLElement, item: ToolRowItem, index: number, env:
   wrap.append(head);
   const result = truncated ? undefined : blockDiff(d);
   if (result === undefined) {
-    const preview = h("div", "raw-detail diff-preview");
-    preview.innerHTML = String(d.previewHtml ?? "");
-    wrap.append(preview, diffNote(DIFF_UNAVAILABLE));
-    if (env.hostDiffReview === true) wrap.append(unavailableReviewButton());
+    appendRawPreview(
+      wrap,
+      String(d.previewHtml ?? ""),
+      DIFF_UNAVAILABLE,
+      env.hostDiffReview === true ? unavailableReviewButton : undefined,
+    );
     return;
   }
   if ("tooLarge" in result) {
-    const preview = h("div", "raw-detail diff-preview");
-    preview.innerHTML = String(d.previewHtml ?? "");
-    wrap.append(preview, diffNote(DIFF_TOO_LARGE));
-    if (env.hostDiffReview === true) wrap.append(reviewButton(env, toolCallId, index));
+    appendRawPreview(
+      wrap,
+      String(d.previewHtml ?? ""),
+      DIFF_TOO_LARGE,
+      env.hostDiffReview === true ? () => reviewButton(env, toolCallId, index) : undefined,
+    );
     return;
   }
   const viewer = mountInlineDiff(

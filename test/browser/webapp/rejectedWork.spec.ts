@@ -3,12 +3,18 @@
 // tab-private rejected-work slot and its Restore specs were retired when 51 made
 // the shared Failed to send rows the single record (failedWork.spec.ts owns
 // Recover). Real server + real stdio agent; no DOM stubs.
+import { RECEIPT_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
 import { openChat as openChatShared } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { statusLine } from "../support/messageBar";
+import { typePrompt, composerButton } from "./support/composer";
+import { LONG } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: LONG });
 
 const SMOKE_AGENT = join(process.cwd(), "test/browser/webapp/support/receiptSmokeAgent.ts");
 
@@ -19,21 +25,15 @@ const rejectedServer = (env: Record<string, string> = {}) => agentServer({
   cleanup: false,
   marker: { fileName: "smoke-marker.log", envName: "SMOKE_MARKER" },
   gate: { fileName: "release", envName: "SMOKE_RELEASE", hold: true },
-  agents: [{ key: "smoke", displayName: "Receipt Agent", args: [SMOKE_AGENT], env }],
+  agents: [{ key: "smoke", displayName: RECEIPT_AGENT_NAME, args: [SMOKE_AGENT], env }],
 });
 
 type Ctx = Awaited<ReturnType<typeof rejectedServer>>;
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 const resumeEnded = (page: Page) => page.locator("#resume-ended");
 
 /** The conversation's title as the shell presents it — the label's source. */
 const presentedTitle = (page: Page) => page.locator("#chat-region-title").textContent();
-
-async function sendText(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
 
 
 /** Open the same project in a second tab and present its live root. */
@@ -51,11 +51,7 @@ async function joinExisting(page: Page, ctx: Ctx): Promise<void> {
 }
 
 test("a root that ended while away is named once and never replaced by a successor", async ({ page, context }) => {
-  test.setTimeout(180_000);
   const ctx = await rejectedServer();
-  const errors: string[] = [];
-  context.on("page", tab => tab.on("pageerror", error => errors.push(error.message)));
-  page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => {
     const sink = window as unknown as { __statusWrites: string[] };
     sink.__statusWrites = [];
@@ -63,7 +59,7 @@ test("a root that ended while away is named once and never replaced by a success
     new MutationObserver(() => {
       const bar = document.querySelector("[data-role='message-bar']");
       if (bar === null) return;
-      const text = bar.querySelector(".mbar-line .mbar-text:not(.mbar-quiet)")?.textContent ?? "";
+      const text = bar.querySelector("[data-role='mbar-line'] [data-role='mbar-text']:not([data-role='mbar-quiet'])")?.textContent ?? "";
       if (text === last) return;
       last = text;
       sink.__statusWrites.push(text);
@@ -79,7 +75,7 @@ test("a root that ended while away is named once and never replaced by a success
   });
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
     const title = await presentedTitle(page);
 
     // The tab goes away; the root retires underneath it.
@@ -88,7 +84,6 @@ test("a root that ended while away is named once and never replaced by a success
     await expect(page.locator("#app")).toHaveAttribute("data-connection", "reconnecting", { timeout: 5_000 });
     await expect.poll(() => held !== undefined, { timeout: 10_000 }).toBe(true);
     const other = await context.newPage();
-    other.on("pageerror", error => errors.push(error.message));
     await joinExisting(other, ctx);
     await other.locator("#stop-chat").click();
     // The initiating tab owns the stopped surface; other tabs get the notice.
@@ -106,7 +101,7 @@ test("a root that ended while away is named once and never replaced by a success
       .filter(text => text === "The selected conversation ended while this tab was away.").length)).toBe(1);
     // No successor, no mount, no stop control: the ended root is never replaced.
     await expect(page.locator("#chat-region")).toHaveAttribute("data-display", "stopped");
-    await expect(page.locator("#chat-region-title")).toHaveText(title);
+    await expect(page.locator("#chat-region-title")).toHaveText(title!);
     await expect(page.locator("#stop-chat")).toBeHidden();
     await expect(page.locator("#app [data-role='timeline']")).toHaveCount(0);
     await expect(page.locator("#new-conversation")).toBeEnabled();
@@ -126,19 +121,15 @@ test("a root that ended while away is named once and never replaced by a success
     }
     await expect.poll(() => resumeEnded(page).evaluate(el => getComputedStyle(el).overflowWrap)).toBe("anywhere");
     await other.close();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("the failed-work surface fits every narrow width and honours motion and forced colors", async ({ page }) => {
-  test.setTimeout(180_000);
   const ctx = await rejectedServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    await sendText(page, "refuse motion");
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
+    await typePrompt(page, "refuse motion");
     await ctx.release();
     const row = page.locator("#failed-work .failed-work-row");
     await expect(row).toHaveCount(1, { timeout: 30_000 });
@@ -195,16 +186,11 @@ test("the failed-work surface fits every narrow width and honours motion and for
     expect(colors.section).toBe(colors.canvasText);
     expect(colors.row).toBe(colors.canvasText);
     expect(colors.recover).toBe(colors.buttonBorder);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("the resumed-ended surface appears only while the selected root is not live", async ({ page, context }) => {
-  test.setTimeout(180_000);
   const ctx = await rejectedServer();
-  const errors: string[] = [];
-  context.on("page", tab => tab.on("pageerror", error => errors.push(error.message)));
-  page.on("pageerror", error => errors.push(error.message));
   const streams: WebSocketRoute[] = [];
   const upstreams: (WebSocketRoute | undefined)[] = [];
   let held: WebSocketRoute | undefined;
@@ -215,7 +201,7 @@ test("the resumed-ended surface appears only while the selected root is not live
   });
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
     const title = await presentedTitle(page);
     await expect(resumeEnded(page)).toBeHidden();
 
@@ -223,7 +209,6 @@ test("the resumed-ended surface appears only while the selected root is not live
     await upstreams[0]?.close();
     await expect.poll(() => held !== undefined, { timeout: 10_000 }).toBe(true);
     const other = await context.newPage();
-    other.on("pageerror", error => errors.push(error.message));
     await joinExisting(other, ctx);
     await other.locator("#stop-chat").click();
     // The initiating tab owns the stopped surface; other tabs get the notice.
@@ -241,6 +226,5 @@ test("the resumed-ended surface appears only while the selected root is not live
     await expect(resumeEnded(page)).toBeHidden();
     await expect(page.locator("#chat-region")).toHaveAttribute("data-display", "live");
     await other.close();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

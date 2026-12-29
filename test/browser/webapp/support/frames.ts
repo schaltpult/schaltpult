@@ -2,9 +2,8 @@ import type { Page } from "@playwright/test";
 
 export type WireFrame = { command?: string; t?: string; [key: string]: unknown };
 
-/** Every JSON frame this page sends. Install BEFORE the navigation. */
-export function sentFrames<T extends Record<string, unknown> = WireFrame>(page: Page): T[] {
-  const frames: T[] = [];
+/** Every JSON frame this page sends, appended to `frames`. Install BEFORE the navigation. */
+export function collectSentFrames<T extends Record<string, unknown> = WireFrame>(page: Page, frames: T[] = []): T[] {
   page.on("websocket", ws => {
     ws.on("framesent", event => {
       const payload = (event as unknown as { payload: string }).payload;
@@ -12,6 +11,11 @@ export function sentFrames<T extends Record<string, unknown> = WireFrame>(page: 
     });
   });
   return frames;
+}
+
+/** Every JSON frame this page sends. Install BEFORE the navigation. */
+export function sentFrames<T extends Record<string, unknown> = WireFrame>(page: Page): T[] {
+  return collectSentFrames<T>(page);
 }
 
 /** Every JSON frame this page receives. Install BEFORE the navigation.
@@ -52,4 +56,15 @@ export async function forgeProjectClaim(page: Page, command: string, projectId: 
       server.send(outgoing);
     });
   });
+}
+
+/** Wire commands sent since an index (JSON envelopes only). */
+export function commandsSince(frames: WireFrame[], from: number): string[] {
+  return frames.slice(from)
+    .map(frame => frame.command)
+    .filter((command): command is string => typeof command === "string");
+}
+
+export function chatOrAuthFrames(commands: readonly string[]): string[] {
+  return commands.filter(command => command.startsWith("chat/") || command.startsWith("consent/") || command.startsWith("auth/"));
 }

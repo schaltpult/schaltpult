@@ -15,7 +15,7 @@ const CONNECTION_INERT_ATTRIBUTE = "data-connection-inert";
  * §7.3 list; the row's text and the slot itself stay ungated. */
 export const REJECTED_RESTORE_CONTROL_SELECTOR = ".rejected-work-restore";
 
-export type ConnectionGatingOptions = {
+type ConnectionGatingOptions = {
   root: HTMLElement;
   /** Every control that emits a host command, read at apply time. */
   controls: () => readonly HTMLElement[];
@@ -23,7 +23,7 @@ export type ConnectionGatingOptions = {
   composerInput: () => HTMLElement | null;
 };
 
-export type ConnectionGating = {
+type ConnectionGating = {
   apply(state: ConnectionState): void;
   dispose(): void;
 };

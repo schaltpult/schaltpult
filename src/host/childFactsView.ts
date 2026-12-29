@@ -21,7 +21,7 @@ type ChildFactsNode = {
   cancelPending(): boolean;
 };
 
-export type ChildFactsInput = {
+type ChildFactsInput = {
   /** The owning root chat id (breadcrumb linking target). */
   rootChatId: string;
   /** The owning root's display title (breadcrumb rung 1). */
@@ -32,7 +32,7 @@ export type ChildFactsInput = {
   bindingState: SessionBinding["state"];
 };
 
-export type ChildFactsResult = {
+type ChildFactsResult = {
   facts: ChildFactsView;
   /** Historical with no retained content: the dedicated empty state replaces
    * the timeline. */

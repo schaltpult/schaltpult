@@ -5,14 +5,10 @@
 // through the shared `childCancelEffect` (a channel export, hence ctx). No
 // module-scope mutable state.
 
-import type { ServerFrame } from "../../wire/standaloneFrames.js";
-import type { ChatApplication } from "../../application/chatApplication.js";
-import type { ConnectionAccess } from "../connectionAccess.js";
 import { childCancelSendFailedNotice, resolveDirectedCounterpart } from "../../application/chatCommands.js";
 import type { CancelActivation } from "../../subagents/cancellation.js";
 import type { AuthorizedOf } from "../authority/types.js";
-import type { ProjectRuntimes } from "../projects.js";
-import type { ProjectRuntime } from "../projectTypes.js";
+import type { ViewChannelDeps, ViewPort } from "../channelDeps.js";
 
 
 export const SUBAGENT_CONTROL_COMMANDS = [
@@ -21,28 +17,15 @@ export const SUBAGENT_CONTROL_COMMANDS = [
   "child/cancel-work",
 ] as const;
 
-export type SubagentControlCommand = (typeof SUBAGENT_CONTROL_COMMANDS)[number];
+type SubagentControlCommand = (typeof SUBAGENT_CONTROL_COMMANDS)[number];
 type SubagentControlAuthorized = AuthorizedOf<SubagentControlCommand>;
 
 /** The connection facts this family reads. Reassigned closure variables are
  * functions, so the call site reads the live value. */
 export type SubagentControlHandlersCtx = {
-  readonly deps: {
-    readonly projects: ProjectRuntimes;
-  };
-  readonly send: (message: ServerFrame) => void;
-  presentChild(
-    runtime: ProjectRuntime,
-    application: ChatApplication,
-    chatId: string,
-    childId: string,
-    recovery?: "auto" | "defer",
-    restored?: boolean,
-  ): void;
-  presentLiveChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void;
-  postChildStaleNotice(chatId: string, childId: string | undefined): void;
+  readonly deps: Pick<ViewChannelDeps, "projects">;
   childCancelEffect(activation: CancelActivation): "none" | "stale-action" | "send-failed";
-} & Pick<ConnectionAccess, "authorizedRuntime">;
+} & Pick<ViewPort, "send" | "presentChild" | "presentLiveChat" | "postChildStaleNotice" | "authorizedRuntime">;
 
 export type SubagentControlHandlers = {
   handle(authorized: SubagentControlAuthorized): void;

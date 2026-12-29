@@ -2,21 +2,11 @@
 // it has a first message to correlate; the shared validator bounds it.
 
 import assert from "node:assert/strict";
+import { panelHostState } from "./support/panelHostState.js";
 import { validatePanelIntent, type PanelHostState } from "../src/wire/intentValidator.js";
 
 function state(): PanelHostState {
-  return {
-    view: "welcome",
-    chatId: "",
-    live: false,
-    crashed: false,
-    openChatIds: [],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
-    pendingInteractions: [],
-  };
+  return panelHostState({ view: "welcome", chatId: "", live: false, openChatIds: [] });
 }
 
 describe("welcome/click startId bounds", () => {

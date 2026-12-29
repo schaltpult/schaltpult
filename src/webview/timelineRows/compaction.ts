@@ -4,15 +4,16 @@
 import { applyDisclosureOpen } from "../disclosure.js";
 import { createDisclosureGlyph } from "../disclosureGlyph.js";
 import { h } from "../dom.js";
-import { createHtmlBody } from "../htmlBody.js";
 import { allocateDomId } from "../domId.js";
 import { icon } from "../icons.js";
-import type { DecorateCodeBlocks, Item, RowHandle, TimelineEnv } from "../timelineView.js";
-import type { DisclosureKey } from "../viewPreferences.js";
+import { markdownBody } from "../markdownBody.js";
+import { disclosureKey } from "../viewPreferences.js";
+import type { CompactionRowEnv, Item, RowHandle } from "../timelineTypes.js";
+import { rowId } from "../timelineTypes.js";
 
-export function buildCompactionRow(item: Item, env: TimelineEnv, decorateCodeBlocks: DecorateCodeBlocks): RowHandle {
-  const id = typeof item.id === "string" ? item.id : "";
-  const key = (): DisclosureKey => ({ chatId: env.chatId(), scope: env.scope(), itemId: id, kind: "compaction" });
+export function buildCompactionRow(item: Item, env: CompactionRowEnv): RowHandle {
+  const id = rowId(item);
+  const key = () => disclosureKey(env, id, "compaction");
   const row = h("div", "row compaction");
   row.dataset.id = id;
   // Without a summary there is nothing to open, so the line is no button.
@@ -30,7 +31,7 @@ export function buildCompactionRow(item: Item, env: TimelineEnv, decorateCodeBlo
   toggle.setAttribute("aria-controls", body.id);
   row.append(plain, toggle, error, body);
 
-  const showHtml = createHtmlBody(body, added => decorateCodeBlocks(added, env.copyText));
+  const showHtml = markdownBody(body, env);
   let folds = false;
   const applyOpen = (): void => applyDisclosureOpen(folds && env.prefs.isOpen(key()), row, toggle, glyph, body);
   toggle.addEventListener("click", () => {

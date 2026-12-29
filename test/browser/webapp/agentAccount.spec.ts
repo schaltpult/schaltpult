@@ -7,10 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
 import { openChat } from "./support/openChat";
-import { test } from "./support/serverHarness";
+import { registerTempDir, test } from "./support/serverHarness";
+import { typePrompt } from "./support/composer";
+import { SHORT } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SHORT });
 
 test("a signed-out agent offers sign-in at once; the View menu shows the account and signs out after a question", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await agentServer({
     configPrefix: "acp-account-config-",
     projectPrefix: "acp-account-project-",
@@ -21,8 +25,6 @@ test("a signed-out agent offers sign-in at once; the View menu shows the account
       env: { ACP_V2_AGENT_CHILD: "1", V2_AGENT_AUTH: "1", V2_AGENT_AUTH_STATUS: "1" },
     }],
   });
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await openChat(page, ctx.server.url, ctx.project, "v2");
     const card = page.locator("[data-role='auth-card']");
@@ -49,15 +51,14 @@ test("a signed-out agent offers sign-in at once; the View menu shows the account
     await viewMenu.click();
     await expect(account).toContainText("Not signed in");
     await expect(card).toHaveCount(0);
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("an agent that lists no method says to sign in with its own tool; Reconnect picks the sign-in up", async ({ page }) => {
-  test.setTimeout(60_000);
   const dir = mkdtempSync(join(tmpdir(), "acp-account-login-"));
+  registerTempDir(dir);
   const login = join(dir, "login");
   const ctx = await agentServer({
     configPrefix: "acp-account-config-",
@@ -93,10 +94,8 @@ test("an agent that lists no method says to sign in with its own tool; Reconnect
     await viewMenu.click();
     await expect(account).toContainText("Demo Plan (me@example.com)");
     await page.keyboard.press("Escape");
-    const composer = page.locator("textarea[data-role='composer-input']");
-    await composer.fill("hello there");
-    await composer.press("Enter");
-    await expect(page.locator("#app .row.user", { hasText: "hello there" })).toHaveCount(1);
+    await typePrompt(page, "hello there");
+    await expect(page.locator("#app [data-role='row-user']", { hasText: "hello there" })).toHaveCount(1);
   } finally {
     await ctx.dispose();
     rmSync(dir, { recursive: true, force: true });

@@ -6,7 +6,7 @@ import type { ClientHttp, ClientTimers } from "./ports.js";
 
 const INTERVAL_MS = 5_000;
 
-export type ProjectBranch = {
+type ProjectBranch = {
   /** Undefined: not known, or the project is not in a git repository. */
   text(): string | undefined;
   /** Ask now, for the project that is open now. */

@@ -8,11 +8,10 @@ import {
   RequestError,
   type InitializeResponse,
 } from "@agentclientprotocol/sdk/unstable";
-import type { ChildProcess } from "node:child_process";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatAggregate, OutEnvelope } from "../src/chat/chatTypes.js";
 import { isAuthRequired } from "../src/util/errors.js";
-import type { AgentDefinition, SpawnedAgent } from "../src/connection/spawnTypes.js";
+import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE, type MockAgent, type MockAgentOverrides } from "./mocks/agent.js";
 import {
   planRestoration,
@@ -21,24 +20,12 @@ import {
   type SessionBinding,
 } from "../src/connection/sessionBinding.js";
 import { connectMockAgent } from "./support/agentFixtures.js";
-import { settle } from "./support/serverWaits.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
+import { settleTicks } from "./support/ticks.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { noopLog } from "../src/util/log.js";
 
 const agentDefinition: AgentDefinition = { command: "mock", args: [] };
-
-function fakeSpawned(): SpawnedAgent & { forceKill(): void } {
-  return {
-    child: {} as ChildProcess,
-    mechanism: "posix" as const,
-    exited: new Promise<never>(() => {}),
-    kill: async () => {},
-    // Required force signature ahead of the public contract (28-05).
-    forceKill: () => {},
-    onStderrLine: () => {},
-    onCrash: () => {},
-  };
-}
 
 type Fixture = {
   chat: ChatAggregate;
@@ -47,6 +34,11 @@ type Fixture = {
   gone: string[];
   mock: MockAgent;
 };
+
+const openChats: ChatAggregate[] = [];
+afterEach(async () => {
+  while (openChats.length > 0) await openChats.pop()!.dispose();
+});
 
 function makeFixture(overrides: MockAgentOverrides = {}): Fixture {
   const envelopes: OutEnvelope[] = [];
@@ -66,6 +58,7 @@ function makeFixture(overrides: MockAgentOverrides = {}): Fixture {
     onStateChange: () => {},
   };
   const chat = createChatAggregate({ agentDefinition, cwd: "/ws", chatId: `chat-${Math.random().toString(36).slice(2)}`, deps });
+  openChats.push(chat);
   return { chat, envelopes, rpcErrors, gone, mock };
 }
 
@@ -129,7 +122,6 @@ describe("reconnect restoration (B03/T03, RPC-proven)", () => {
     assert.strictEqual(f.mock.received.sessionNew.length, sessionNewsBefore, "no unintended session/new");
     assert.deepStrictEqual(f.mock.received.prompt.map((p) => p.sessionId), ["s1", "s1"]);
     assert.ok(!notices(f).some((n) => /Earlier messages unavailable/.test(n)), "retained-transcript reconnect shows no earlier-messages notice");
-    await f.chat.dispose();
   });
 
   it("B03/T03: load-only advertisement stages a replacement replay — merged, not duplicated — and the next prompt uses s1", async () => {
@@ -141,7 +133,6 @@ describe("reconnect restoration (B03/T03, RPC-proven)", () => {
     await f.chat.prompt("second turn");
     assert.strictEqual(f.chat.state().sessionId, "s1");
     assert.strictEqual(f.mock.received.sessionNew.length, 1, "no unintended session/new");
-    await f.chat.dispose();
   });
 
   it("B03: neither advertisement → visible fallback notice AND the next prompt is blocked with explicit recovery, never a silent new session", async () => {
@@ -155,7 +146,6 @@ describe("reconnect restoration (B03/T03, RPC-proven)", () => {
     );
     await assert.rejects(() => f.chat.prompt("second turn"), /restore|reconnect|new chat/i);
     assert.strictEqual(f.mock.received.sessionNew.length, 1, "B03 fall-through to session/new is impossible");
-    await f.chat.dispose();
   });
 
   it("B03: session-gone restoration prunes metadata (onSessionGone) and blocks sending as an explicit recovery fact", async () => {
@@ -171,7 +161,6 @@ describe("reconnect restoration (B03/T03, RPC-proven)", () => {
     assert.deepStrictEqual(f.gone, ["s1"], "gone prunes the history entry through the existing callback");
     await assert.rejects(() => f.chat.prompt("second turn"), /no longer exists|restore/i);
     assert.strictEqual(f.mock.received.sessionNew.length, 1);
-    await f.chat.dispose();
   });
 
   it("B03/CON-06: auth-required restoration routes to auth (onRpcError), keeps the restore intent, and never creates a session", async () => {
@@ -189,7 +178,6 @@ describe("reconnect restoration (B03/T03, RPC-proven)", () => {
     // block names the sign-in recovery instead of the generic restore line.
     await assert.rejects(() => f.chat.prompt("second turn"), /sign in|restore|retry/i);
     assert.strictEqual(f.mock.received.sessionNew.length, 1, "no session/new while authentication is pending");
-    await f.chat.dispose();
   });
 
   it("B03: an expired login during restoration offers sign-in and prunes nothing", async () => {
@@ -206,7 +194,6 @@ describe("reconnect restoration (B03/T03, RPC-proven)", () => {
     assert.deepStrictEqual(f.gone, [], "the history entry and the unsent text stay");
     assert.equal(f.rpcErrors.length, 1, "the auth error was routed");
     assert.strictEqual(f.chat.state().sessionId, "s1", "the session stays bound for the retry");
-    await f.chat.dispose();
   });
 
   it("B03: close during restoration aborts and neutralizes the late response — no throw, no new session", async () => {
@@ -220,12 +207,11 @@ describe("reconnect restoration (B03/T03, RPC-proven)", () => {
     await f.chat.start();
     await f.chat.prompt("first turn");
     const reconnecting = f.chat.reconnect();
-    await settle(2);
+    await settleTicks(2);
     await f.chat.close("shutdown");
     await reconnecting; // must settle, never reject
-    await settle(2);
+    await settleTicks(2);
     assert.strictEqual(f.mock.received.sessionNew.length, 1);
-    await f.chat.dispose();
   });
 
   it("T03: a failed historical open also blocks the silent session/new fall-through (A01 acceptance)", async () => {
@@ -238,6 +224,5 @@ describe("reconnect restoration (B03/T03, RPC-proven)", () => {
     await assert.rejects(() => f.chat.loadExisting("sess-9"), /boom/);
     await assert.rejects(() => f.chat.prompt("hello"), /restore|reconnect|new chat|load/i, "failed reopen cannot create a new session");
     assert.strictEqual(f.mock.received.sessionNew.length, 0, "zero session/new after a failed reopen");
-    await f.chat.dispose();
   });
 });

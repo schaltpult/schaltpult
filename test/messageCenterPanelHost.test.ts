@@ -6,27 +6,17 @@
 // bundle on the shared fake DOM.
 import assert from "node:assert/strict";
 import { renderer } from "./support/fakeDom.js";
-import { barLine, messageBar } from "./support/messageBarDom.js";
+import { barLine, messageBar, showChat } from "./support/messageBarDom.js";
 import { loadHostPanel } from "./support/panelHostHarness.js";
 import { MESSAGE_DISMISSALS_STORAGE_KEY } from "../src/messages/workspaceDismissals.js";
+import { memoryState } from "./support/memoryState.js";
+import { isMessageFrame } from "./support/messageCenterFixture.js";
 
 type Host = ReturnType<typeof loadHostPanel>;
-
-function workspaceState() {
-  const values = new Map<string, unknown>();
-  return {
-    values,
-    get: (key: string) => values.get(key),
-    update: (key: string, value: unknown) => { values.set(key, structuredClone(value)); },
-  };
-}
 
 const STALLED = { secondsSinceProgress: 450, thresholdSeconds: 300 };
 const SENTENCE = "No agent activity for 450s (inactivity warning after 300s). The agent may still be working — this is not proof of a problem.";
 const CHAT = { kind: "chat", chatId: "c" } as const;
-
-const isMessageFrame = (m: Record<string, unknown>): boolean =>
-  m.t === "message/set" || m.t === "message/clear" || m.t === "messages";
 
 /** Host posts of the message family go to the renderer; its message intents go back to the host. */
 function wire(h: Host, r: ReturnType<typeof renderer>): { pump(): Promise<void> } {
@@ -49,11 +39,11 @@ function wire(h: Host, r: ReturnType<typeof renderer>): { pump(): Promise<void> 
 
 describe("MessageCenter on the VS Code panel host (3A)", () => {
   it("shows a raised message in the renderer bar, saves its dismissal and keeps it away after a host restart", async () => {
-    const ws = workspaceState();
+    const ws = memoryState({ clone: true });
     const first = loadHostPanel(undefined, undefined, { workspaceState: ws });
     try {
       const r = renderer(false);
-      r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "demo-agent", usage: null });
+      showChat(r, { chatId: "c", usage: null });
       const link = wire(first, r);
       await link.pump();
       assert.ok(first.posts.some((m) => m.t === "messages" && Array.isArray(m.list) && m.list.length === 0), "the view is presented with an empty snapshot");
@@ -74,7 +64,7 @@ describe("MessageCenter on the VS Code panel host (3A)", () => {
       assert.equal(barLine(r.root), undefined);
 
       await first.panel.flushMessageDismissals();
-      const saved = ws.values.get(MESSAGE_DISMISSALS_STORAGE_KEY) as { version: number; dismissals: { key: string; episode: number }[] };
+      const saved = ws.get(MESSAGE_DISMISSALS_STORAGE_KEY) as { version: number; dismissals: { key: string; episode: number }[] };
       assert.equal(saved.version, 1);
       assert.deepEqual(saved.dismissals.map((d) => [d.key, d.episode]), [[key, 1]]);
     } finally {

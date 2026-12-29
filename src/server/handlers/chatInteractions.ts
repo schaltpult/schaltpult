@@ -4,18 +4,14 @@
 // their only callers; every other helper is reached through ctx. No
 // module-scope mutable state.
 
-import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import { answerElicitation, answerPermission, resolveUrlCard, saveAnsweredRule, setChatAutoApprove, signOutChat } from "../../application/chatCommands.js";
-import type { PermissionRules } from "../../chat/permissionRules.js";
 import type { AuthorizedOf } from "../authority/types.js";
-import type { ProjectEvents, ProjectTabOriginEvent } from "../projectEvents.js";
-import type { ProjectRuntimes } from "../projects.js";
+import type { ProjectTabOriginEvent } from "../projectEvents.js";
 import { liveChat } from "../liveChat.js";
-import type { StandaloneAuthDescription } from "../standaloneAuth.js";
-import type { ConnectionState } from "../connectionState.js";
-import type { ConnectionAccess } from "../connectionAccess.js";
+import type { StandaloneAuthFlow } from "../standaloneAuth.js";
+import type { ViewChannelDeps, ViewPort } from "../channelDeps.js";
+import { ownerInScope } from "../../wire/interactionTypes.js";
 
-import type { Log } from "../../util/log.js";
 export const CHAT_INTERACTIONS_COMMANDS = [
   "chat/permission-answer",
   "chat/elicitation-answer",
@@ -31,25 +27,19 @@ export const CHAT_INTERACTIONS_COMMANDS = [
   "chat/auth-sign-out",
 ] as const;
 
-export type ChatInteractionsCommand = (typeof CHAT_INTERACTIONS_COMMANDS)[number];
+type ChatInteractionsCommand = (typeof CHAT_INTERACTIONS_COMMANDS)[number];
 type ChatInteractionsAuthorized = AuthorizedOf<ChatInteractionsCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
 export type ChatInteractionsHandlersCtx = {
-  readonly deps: {
-    readonly projects: ProjectRuntimes;
-    readonly permissionRules?: PermissionRules;
-  };
-  readonly projectEvents: ProjectEvents;
-  readonly tabId: string;
-  readonly send: (message: ServerFrame) => void;
-  readonly log: Log;
-  postChildStaleNotice(chatId: string, childId: string | undefined): void;
-  postInteractions(chatId: string, childId?: string): void;
-  postAuthCard(chatId: string, description: StandaloneAuthDescription | undefined): void;
-  readonly state: Pick<ConnectionState, "viewContext">;
-} & Pick<ConnectionAccess, "runSafely" | "authorizedRuntime">;
+  readonly deps: Pick<ViewChannelDeps, "projects" | "permissionRules">;
+  readonly state: Pick<ViewPort["state"], "viewContext">;
+} & Pick<
+  ViewPort,
+  | "projectEvents" | "tabId" | "send" | "log" | "postChildStaleNotice"
+  | "postInteractions" | "postAuthCard" | "runSafely" | "authorizedRuntime"
+>;
 
 export type ChatInteractionsHandlers = {
   handle(authorized: ChatInteractionsAuthorized): void;
@@ -73,6 +63,24 @@ export function createChatInteractionsHandlers(ctx: ChatInteractionsHandlersCtx)
       originTabId: ctx.tabId,
       ...(form !== undefined ? { form } : {}),
     });
+  }
+
+  /** The shared tail of the live sign-in flow commands: resolve the project's
+   * flow, warn when there is none, run the action under `runSafely` and
+   * re-post the card. */
+  function runAuthAction(
+    command: ChatInteractionsCommand,
+    target: { readonly projectId: string; readonly chatId: string },
+    action: (auth: StandaloneAuthFlow, chatId: string) => void,
+  ): void {
+    const runtime = ctx.authorizedRuntime(target.projectId);
+    const auth = runtime.auth();
+    if (auth === undefined) { ctx.log.warn(`channel: ${command} for a chat with no live sign-in flow`); return; }
+    const chatId = target.chatId;
+    ctx.runSafely(command, (async () => {
+      action(auth, chatId);
+      ctx.postAuthCard(chatId, auth.describe(chatId));
+    })());
   }
 
   function handle(authorized: ChatInteractionsAuthorized): void {
@@ -194,7 +202,7 @@ export function createChatInteractionsHandlers(ctx: ChatInteractionsHandlersCtx)
         const { interactionId, values, childId } = authorized.payload;
         const card = chat.pendingInteractions().find(
           c => c.interactionId === interactionId && c.kind === "elicitation"
-            && (c.child?.childId ?? undefined) === childId && c.mode === "form",
+            && ownerInScope(c, childId) && c.mode === "form",
         );
         if (card === undefined) {
           ctx.log.warn(`channel: partial-form ignored — interaction ${interactionId} is not a pending form`);
@@ -235,57 +243,37 @@ export function createChatInteractionsHandlers(ctx: ChatInteractionsHandlersCtx)
       case "chat/auth-pick": {
         // The flow re-checks ownership, state and the agent
         // method allowlist; a raced/losing pick is an inert logged no-op.
-        const runtime = ctx.authorizedRuntime(authorized.target.projectId);
-        const auth = runtime.auth();
-        const chatId = authorized.target.chatId;
-        if (auth === undefined) { ctx.log.warn("channel: chat/auth-pick for a chat with no live sign-in flow"); return; }
-        const methodId = authorized.intent.methodId;
-        ctx.runSafely("chat/auth-pick", (async () => {
-          if (!auth.pick(chatId, methodId)) ctx.log.warn("channel: auth pick ignored — not a selectable agent method on this flow");
-          ctx.postAuthCard(chatId, auth.describe(chatId));
-        })());
+        runAuthAction(authorized.command, authorized.target, (auth, chatId) => {
+          if (!auth.pick(chatId, authorized.intent.methodId)) {
+            ctx.log.warn("channel: auth pick ignored — not a selectable agent method on this flow");
+          }
+        });
         return;
       }
       case "chat/auth-cancel": {
         // Aborts only the attempt; the flow, chat and transcript survive.
-        const runtime = ctx.authorizedRuntime(authorized.target.projectId);
-        const auth = runtime.auth();
-        const chatId = authorized.target.chatId;
-        if (auth === undefined) { ctx.log.warn("channel: chat/auth-cancel for a chat with no live sign-in flow"); return; }
-        ctx.runSafely("chat/auth-cancel", (async () => {
+        runAuthAction(authorized.command, authorized.target, (auth, chatId) => {
           auth.cancel(chatId);
-          ctx.postAuthCard(chatId, auth.describe(chatId));
-        })());
+        });
         return;
       }
       case "chat/auth-retry": {
         // One explicit read-only establishment attempt; the
         // authority already refused anything without a retained establishment.
-        const runtime = ctx.authorizedRuntime(authorized.target.projectId);
-        const auth = runtime.auth();
-        const chatId = authorized.target.chatId;
-        if (auth === undefined) { ctx.log.warn("channel: chat/auth-retry for a chat with no live sign-in flow"); return; }
-        ctx.runSafely("chat/auth-retry", (async () => {
+        runAuthAction(authorized.command, authorized.target, (auth, chatId) => {
           const outcome = auth.retry(chatId);
           if (outcome !== "retried") ctx.log.warn(`channel: chat/auth-retry refused (${outcome})`);
-          ctx.postAuthCard(chatId, auth.describe(chatId));
-        })());
+        });
         return;
       }
       case "chat/auth-dismiss":
       case "chat/auth-open": {
         // Presentation-only — the flow record and its retained facts
         // stay; every tab re-renders the same chat-local status.
-        const runtime = ctx.authorizedRuntime(authorized.target.projectId);
-        const auth = runtime.auth();
-        const chatId = authorized.target.chatId;
-        if (auth === undefined) { ctx.log.warn(`channel: ${authorized.command} for a chat with no live sign-in flow`); return; }
-        const dismiss = authorized.command === "chat/auth-dismiss";
-        ctx.runSafely(authorized.command, (async () => {
-          if (dismiss) auth.dismiss(chatId);
+        runAuthAction(authorized.command, authorized.target, (auth, chatId) => {
+          if (authorized.command === "chat/auth-dismiss") auth.dismiss(chatId);
           else auth.open(chatId);
-          ctx.postAuthCard(chatId, auth.describe(chatId));
-        })());
+        });
         return;
       }
     }

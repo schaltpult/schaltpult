@@ -84,7 +84,7 @@ export type AuthFlowPhase =
 export type AuthFlowFailure = "method-failed" | "establishment-failed";
 
 /** The per-host choices of the engine, named once at construction. */
-export type AuthFlowPolicy = {
+type AuthFlowPolicy = {
   /** Present: terminal-type methods relaunch the agent in a terminal and reconnect on exit 0. */
   terminal?: TerminalSeam;
   /** True: terminal-type methods are manual guidance only, never selectable, and an agent
@@ -97,6 +97,13 @@ export type AuthFlowPolicy = {
    */
   onFailure: "close-unless-retained" | "keep-card";
   /**
+   * "fail-unless-retained": cancelling a running flow applies the failure
+   * outcome; a waiting-pick or offered flow just retires.
+   * "reset-attempt": cancelling aborts only the current attempt and re-projects
+   * the same retryable flow; an offered flow retires.
+   */
+  cancel: "fail-unless-retained" | "reset-attempt";
+  /**
    * The single automatic establishment retry after an agent sign-in, guarded
    * once here. True: issued once per flow, only for a retained establishment,
    * and while spent a repeated auth-required error waits for an explicit pick,
@@ -106,7 +113,7 @@ export type AuthFlowPolicy = {
   autoRetryAfterSignIn: boolean;
 };
 
-export type AuthAttempt = { cancelled: boolean };
+type AuthAttempt = { cancelled: boolean };
 
 export type AuthFlow = {
   handle: AuthFlowHandle;
@@ -120,11 +127,9 @@ export type AuthFlow = {
    * card, and closing the card never touches the chat. */
   offered: boolean;
   attempt?: AuthAttempt;
-  /** The one automatic retry of this flow has been issued. */
-  autoRetryIssued: boolean;
 };
 
-export type AuthFlowDeps = {
+type AuthFlowDeps = {
   isAuthIntent(error: unknown): boolean;
   log: Log;
   /** Log line prefix naming the host adapter. */
@@ -133,7 +138,7 @@ export type AuthFlowDeps = {
   publish(chatId: string, flow: AuthFlow | undefined): void;
 };
 
-export type AuthFlowCore = {
+type AuthFlowCore = {
   /** Aggregate RPC-error hook: begins (or, on keep-card, refreshes) a flow. */
   notifyRpcError(handle: AuthFlowHandle, error: unknown): void;
   /** Show the card without a failed request, or reopen the one that exists. */
@@ -142,28 +147,31 @@ export type AuthFlowCore = {
   withdrawOffer(chatId: string): void;
   /** Runs one selectable method. False = not selectable on this flow now. */
   select(chatId: string, methodId: string): boolean;
+  /** Cancel transition under the policy's `cancel` mode. */
+  cancel(chatId: string): void;
   /** Synchronous authority revocation; never closes the chat or settles auth. */
   retire(chatId: string): void;
-  /** Retire and apply the policy's failure outcome (cancel of a running flow). */
-  fail(flow: AuthFlow): void;
-  flowOf(chatId: string): AuthFlow | undefined;
+  /** The flow's current facts; absent when no flow exists for this chat. */
+  describe(chatId: string): AuthFlow | undefined;
   /** Methods the card can run: all of them, or agent-type only under manual guidance. */
   selectable(flow: AuthFlow): AuthMethodView[];
-  publish(flow: AuthFlow): void;
-  retireFlow(flow: AuthFlow, after?: () => void): void;
-  beginAttempt(flow: AuthFlow): AuthAttempt;
-  invalidateAttempt(flow: AuthFlow): void;
-  /** True while the attempt is still the flow's live, uncancelled one. */
-  settles(flow: AuthFlow, attempt: AuthAttempt): boolean;
   retainedOf(flow: AuthFlow): boolean;
-  /** An explicit pick, cancel or retry re-arms the automatic retry gate. */
-  releaseAutoRetry(chatId: string): void;
+  /** Browser overlay: hide the card without discarding the flow's facts. */
+  dismiss(chatId: string): void;
+  /** Browser overlay: show a dismissed card again. */
+  open(chatId: string): void;
+  /** Explicit retry of the retained establishment; never a prompt replay. */
+  retry(chatId: string): AuthFlowRetryOutcome;
   dispose(): void;
 };
 
+export type AuthFlowRetryOutcome = "retried" | "no-flow" | "in-flight" | "no-retained-establishment";
+
 export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): AuthFlowCore {
   const flows = new Map<string, AuthFlow>();
-  // Per chat: set when the single post-success auto retry is issued (sticky gate).
+  // Per chat sticky gate: set when the single post-success auto retry is issued;
+  // guards both the auto-start and a second automatic retry until an explicit
+  // pick, cancel, retry or retire re-arms it.
   const autoRetrySpent = new Set<string>();
   // Synchronous completion scopes only; reentrant retirement revokes follow-up actions.
   const completing = new Map<string, { revoked: boolean }>();
@@ -257,9 +265,8 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
    * already removed ownership; the guard makes it inert. */
   function setupFailed(flow: AuthFlow, error: unknown): void {
     // VS Code logs every setup throw; the browser only one that still owns its flow.
-    if (!keepCard) log.error(`auth setup failed: ${String(error)}`);
+    if (!keepCard || owns(flow)) log.error(`auth setup failed: ${String(error)}`);
     if (!owns(flow)) return;
-    if (keepCard) log.error(`auth setup failed: ${String(error)}`);
     invalidateAttempt(flow);
     const terminal = flow.terminal;
     flow.terminal = undefined;
@@ -286,7 +293,6 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
       failure: "establishment-failed",
       dismissed: false,
       offered: false,
-      autoRetryIssued: false,
     };
     flows.set(chatId, current);
     publish(current);
@@ -294,10 +300,10 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
 
   /** The single automatic establishment retry after an agent sign-in: the one guard. */
   function autoRetryAfterSignIn(flow: AuthFlow): void {
-    if (!policy.autoRetryAfterSignIn || flow.autoRetryIssued) return;
+    const chatId = flow.handle.chatId;
+    if (!policy.autoRetryAfterSignIn || autoRetrySpent.has(chatId)) return;
     if (!retainedOf(flow)) return; // session/new-gated first send: nothing to retry
-    autoRetrySpent.add(flow.handle.chatId);
-    flow.autoRetryIssued = true;
+    autoRetrySpent.add(chatId);
     try {
       flow.handle.retryEstablishment?.(true).catch((error) => autoRetryFailed(flow, error));
     } catch (error) {
@@ -453,7 +459,7 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
       log.warn("authentication required, agent advertised no authMethods");
       return;
     }
-    const flow: AuthFlow = { handle, state: "waiting-pick", methods, dismissed: false, offered, autoRetryIssued: false };
+    const flow: AuthFlow = { handle, state: "waiting-pick", methods, dismissed: false, offered };
     flows.set(chatId, flow);
     // Ownership is published before any notification; a throwing
     // notification settles the owned flow instead of stranding it.
@@ -560,18 +566,105 @@ export function createAuthFlowCore(deps: AuthFlowDeps, policy: AuthFlowPolicy): 
       return true;
     },
 
-    retire,
-    fail,
-    flowOf: (chatId) => flows.get(chatId),
-    selectable,
-    publish,
-    retireFlow,
-    beginAttempt,
-    invalidateAttempt,
-    settles,
-    retainedOf,
-    releaseAutoRetry: (chatId) => {
+    cancel(chatId) {
+      const flow = flows.get(chatId);
+      if (flow === undefined) return;
       autoRetrySpent.delete(chatId);
+      if (policy.cancel === "fail-unless-retained") {
+        const running = attemptRunning(flow);
+        if (flow.state === "waiting-pick" || (flow.offered && !running)) {
+          retire(chatId);
+          return;
+        }
+        // Cancellation of a running flow = auth failure; after a setup failure
+        // no terminal is running, so the same explicit outcome applies without
+        // a disposal race.
+        fail(flow);
+        return;
+      }
+      if (flow.offered && flow.state !== "agent-running") {
+        retire(chatId); // nothing waits for this card
+        return;
+      }
+      switch (flow.state) {
+        case "agent-running":
+          invalidateAttempt(flow);
+          flow.state = selectable(flow).length > 0 ? "waiting-pick" : "manual-waiting";
+          publish(flow);
+          return;
+        case "auth-failed":
+          if (flow.failure === "method-failed" && selectable(flow).length > 0) {
+            flow.state = "waiting-pick";
+            flow.failure = undefined;
+          }
+          publish(flow);
+          return;
+        default:
+          // waiting-pick / setup-failed / manual-waiting: re-project the same
+          // retryable projection; the flow and the chat survive.
+          publish(flow);
+      }
+    },
+
+    retire,
+    describe: (chatId) => flows.get(chatId),
+    selectable,
+    retainedOf,
+
+    dismiss(chatId) {
+      const flow = flows.get(chatId);
+      if (flow === undefined || flow.dismissed) return;
+      if (flow.offered && flow.state !== "agent-running") {
+        retire(chatId);
+        return;
+      }
+      flow.dismissed = true;
+      publish(flow);
+    },
+
+    open(chatId) {
+      const flow = flows.get(chatId);
+      if (flow === undefined || !flow.dismissed) return;
+      flow.dismissed = false;
+      publish(flow);
+    },
+
+    retry(chatId) {
+      const flow = flows.get(chatId);
+      if (flow === undefined) return "no-flow";
+      if (flow.state === "agent-running") return "in-flight";
+      if (!retainedOf(flow)) return "no-retained-establishment";
+      const attempt = beginAttempt(flow);
+      autoRetrySpent.delete(chatId);
+      flow.failure = undefined;
+      flow.state = "agent-running";
+      publish(flow);
+      const failed = (error: unknown, level: "debug" | "error" = "debug"): void => {
+        if (!settles(flow, attempt)) return;
+        log[level](`establishment retry failed: ${String(error)}`);
+        invalidateAttempt(flow);
+        flow.state = "auth-failed";
+        flow.failure = "establishment-failed";
+        publish(flow);
+      };
+      try {
+        const retrying = flow.handle.retryEstablishment?.(false);
+        if (retrying === undefined) {
+          failed(new Error("the handle cannot retry the establishment"), "error");
+        } else {
+          retrying.then(
+            () => {
+              if (!settles(flow, attempt)) return;
+              invalidateAttempt(flow);
+              retireFlow(flow);
+            },
+            failed,
+          );
+        }
+      } catch (error) {
+        failed(error);
+      }
+      return "retried";
     },
 
     dispose() {

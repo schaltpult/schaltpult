@@ -8,7 +8,7 @@ import type { AgentsSnapshot } from "../agentsView/contract.js";
 import { messageText } from "../messages/catalog.js";
 import { retiredTabStoppedKeys, tabNoticeChatId } from "../messages/tabMessages.js";
 import { decodeFrame } from "./frameDecoder.js";
-import type { ShellFrames } from "./frameHandler.js";
+import type { ShellFrameHandler, ShellFrames } from "./frameHandler.js";
 import type { RevisionHandoff } from "./revisionHandoff.js";
 import type { HostMessageFeed } from "./hostMessages.js";
 import type { ShellNavigation } from "./navigation.js";
@@ -16,7 +16,12 @@ import type { Emitter } from "../util/emitter.js";
 import { fieldsOf } from "../util/guards.js";
 import type { ViewSessionState } from "./viewSessionState.js";
 import type { ServerFrame } from "../wire/standaloneFrames.js";
-import type { ClientSocket, MessageSurface, SurfaceState } from "./ports.js";
+import type { AttentionPort, ClientSocket, LauncherPort, MessageSurface, SearchPort, SurfaceState } from "./ports.js";
+import type { ReadAcks } from "./readAcks.js";
+import type { ReceiptsFeature } from "./receipts.js";
+import type { TabLifecycleFeature } from "./tabLifecycle.js";
+import type { ViewPresentationFeature } from "./viewPresentation.js";
+import { errorMessage } from "../util/errorMessage.js";
 
 /** The connection fields the frame pipeline reads and writes; the record
  * itself is owned by `createApp`. */
@@ -26,49 +31,32 @@ type FrameRouterConnection = {
 };
 
 export type FrameRouterCtx = {
-  readonly tabLifecycle: { handleSessionStatus(ws: ClientSocket, data: object): boolean };
+  readonly tabLifecycle: Pick<TabLifecycleFeature, "handleSessionStatus">;
   readonly SHELL_FRAME_HANDLERS: ShellFrames;
   readonly agentsListeners: Pick<Emitter<[AgentsSnapshot]>, "emit">;
   readonly connection: FrameRouterConnection;
   applyShellSelection(): void;
-  readonly receipts: { renderRejected(): void };
+  readonly receipts: Pick<ReceiptsFeature, "renderRejected">;
   readonly overviewListeners: Pick<Emitter<[OverviewSnapshot]>, "emit">;
-  readonly search: { renderResults(): void; focusAfterRootReveal(): void };
+  readonly search?: SearchPort;
   readonly hostMessages: Pick<HostMessageFeed, "apply">;
   readonly shell: { readonly messages: Pick<MessageSurface, "entries" | "clear"> };
-  readonly attention: {
-    /** Runs before the renderer sees the frame; the result runs after it. */
-    noteFrame(message: Record<string, unknown>): () => void;
-    takeFocusAfterOtherAnswer(chatId: string): boolean;
-    /** The removed card left focus nowhere; false when the user moved it. */
-    focusIsStranded(): boolean;
-    focusLosingAnswerTarget(): void;
-  };
-  readonly ack: {
-    beginPresentation(): void;
-    ackedRevision(chatId: string, childId: string | undefined): number;
-    noteRenderedFrame(message: Record<string, unknown>): void;
-  };
+  readonly attention: AttentionPort;
+  readonly ack: Pick<ReadAcks, "beginPresentation" | "ackedRevision" | "noteRenderedFrame">;
   readonly navigation: Pick<ShellNavigation, "requestedChatId" | "release">;
   readonly session: Pick<ViewSessionState, "awaitingNextInput" | "restoring" | "currentChatId" | "currentChildId">;
-  announceOverview(text: string): void;
+  announceOverview?(text: string): void;
   show(state: SurfaceState): void;
   /** A notice refused a restore or launch while no chat is mounted. */
   showRefusedNotice(text: string): void;
-  clearStoredChat(): void;
-  readonly launcher: {
-    isStarting(): boolean;
-    hasPendingStart(): boolean;
-    setStarting(starting: boolean): void;
-    /** False when the form is gone: the notice is shown like any other. */
-    reopenAfterFailure(reason: string): boolean;
-  };
+  clearStoredChat?(): void;
+  readonly launcher: LauncherPort;
   /** The mounted chat renderer, if any; only its presence is read. */
   chatView(): unknown;
-  readonly viewPresentation: { present(record: Record<string, unknown>): "continue" | "stop" };
+  readonly viewPresentation: Pick<ViewPresentationFeature, "present">;
   readonly revisionHandoff: Pick<RevisionHandoff, "accept">;
   postToHost(message: ClientCommand): void;
-  readonly chatHead: {
+  readonly chatHead?: {
     noteFrame(message: Record<string, unknown>): void;
     syncControls(message: Record<string, unknown>): void;
     bindTranscriptEdge(): void;
@@ -95,21 +83,19 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
   const {
     tabLifecycle, SHELL_FRAME_HANDLERS, agentsListeners, connection, applyShellSelection, receipts,
     overviewListeners, search, hostMessages, shell, attention, ack, navigation, session,
-    announceOverview, show, clearStoredChat, launcher, viewPresentation, revisionHandoff,
+    announceOverview, show, launcher, viewPresentation, revisionHandoff,
     postToHost, chatHead, bridgeListeners, noteConnectionInstalled,
   } = ctx;
 
-  function lifecycleFirstStage(state: DecodedState): StageOutcome {
+  /** One shell-registry stage: frames the registry files under `stage` stop here. */
+  const shellStageOf = (stage: ShellFrameHandler["stage"], after?: (state: DecodedState) => void): FrameStage => state => {
     const frame = state.frame;
-    // The tab lifecycle frames come before every other branch, and
-    // before the host message feed and the shell handlers' own stages.
-    const lifecycleHandler = SHELL_FRAME_HANDLERS.get(frame.t);
-    if (lifecycleHandler?.stage === "first") {
-      lifecycleHandler.handle(frame);
-      return "stop";
-    }
-    return "continue";
-  }
+    const handler = SHELL_FRAME_HANDLERS.get(frame.t);
+    if (handler?.stage !== stage) return "continue";
+    handler.handle(frame);
+    after?.(state);
+    return "stop";
+  };
 
   function agentsStage(state: DecodedState): StageOutcome {
     const frame = state.frame;
@@ -135,7 +121,7 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
         overviewListeners.emit(snapshot);
         // Search is a projection of THIS snapshot; a background patch
         // updates results in place and never moves the typed query.
-        search.renderResults();
+        search?.renderResults();
       }
       return "stop";
     }
@@ -163,7 +149,7 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
           // interaction — it must not open the read-ack gate.
           // Defensive: no browser race reaches this branch today.
           ack.beginPresentation();
-          attention.focusLosingAnswerTarget();
+          attention.focusLosingAnswerTarget?.();
         }
       }
       return "stop";
@@ -176,19 +162,6 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
     const record = state.record;
     if (frame.t === "interactions") {
       state.interactionsFocus = attention.noteFrame(record);
-    }
-    return "continue";
-  }
-
-  function earlyShellStage(state: DecodedState): StageOutcome {
-    const frame = state.frame;
-    // Diagnostics are shell-owned and never enter the chat renderer.
-    // These shell-owned
-    // frames end here and never reach the shared chat renderer.
-    const shellHandler = SHELL_FRAME_HANDLERS.get(frame.t);
-    if (shellHandler?.stage === "early") {
-      shellHandler.handle(frame);
-      return "stop";
     }
     return "continue";
   }
@@ -215,7 +188,7 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
     // announced by the shared overview status, never treated as a refusal.
     if (frame.t === "notice" && session.awaitingNextInput) {
       session.awaitingNextInput = false;
-      announceOverview(frame.text.length > 0 ? frame.text : messageText("overview.none-need-input"));
+      announceOverview?.(frame.text.length > 0 ? frame.text : messageText("overview.none-need-input"));
       return "stop";
     }
     return "continue";
@@ -248,7 +221,7 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
     if (frame.t === "notice" && !ctx.chatView()) {
       const wasRestoring = session.restoring;
       session.restoring = false;
-      if (wasRestoring) clearStoredChat();
+      if (wasRestoring) ctx.clearStoredChat?.();
       show("authorized");
       ctx.showRefusedNotice(frame.text.length > 0 ? frame.text : messageText("restore.previous-unavailable"));
       return "stop";
@@ -258,7 +231,12 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
 
   function viewPresentationStage(state: DecodedState): StageOutcome {
     const record = state.record;
-    if (viewPresentation.present(record) === "stop") return "stop";
+    if (viewPresentation.present(record) === "stop") {
+      // The welcome surface without a mounted chat is a complete base, though
+      // the stage stops before the install suffix.
+      if (record.view === "welcome" && !ctx.chatView()) noteConnectionInstalled(record);
+      return "stop";
+    }
     return "continue";
   }
 
@@ -289,28 +267,16 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
     return "continue";
   }
 
-  function lateShellStage(state: DecodedState): StageOutcome {
-    const frame = state.frame;
-    // Files frames are shell-owned — the last link of the
-    // chain terminates them before the shared chat renderer.
-    const lateHandler = SHELL_FRAME_HANDLERS.get(frame.t);
-    if (lateHandler?.stage === "late") {
-      lateHandler.handle(frame);
-      return "stop";
-    }
-    return "continue";
-  }
-
   function forwardStage(state: DecodedState): StageOutcome {
     const frame = state.frame;
     const record = state.record;
     // The first streamed AGENT row means the turn is visibly
     // underway; the host clears its own `Sending…` entry for the same fact (4C).
-    chatHead.noteFrame(record);
+    chatHead?.noteFrame(record);
     bridgeListeners.emit(frame);
-    chatHead.syncControls(record);
+    chatHead?.syncControls(record);
     if (record.view === "show-chat" || record.view === "show-child") {
-      chatHead.bindTranscriptEdge();
+      chatHead?.bindTranscriptEdge();
     }
     return "continue";
   }
@@ -346,35 +312,40 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
       && record.chatId === connection.pendingStripFocusChatId
     ) {
       connection.pendingStripFocusChatId = undefined;
-      search.focusAfterRootReveal();
+      search?.focusAfterRootReveal();
     }
     return "continue";
   }
 
+  type NamedFrameStage = { readonly name: string; readonly run: FrameStage };
+
   /** The stage order is the frame semantics. */
-  const STAGES: readonly FrameStage[] = [
-    lifecycleFirstStage,
-    agentsStage,
-    overviewStage,
-    hostMessagesStage,
-    interactionsNoteStage,
-    earlyShellStage,
-    noticeResetStage,
-    noticeAwaitingNextInputStage,
-    noticeLauncherStartingStage,
-    noticeNoChatViewStage,
-    viewPresentationStage,
-    unseenStage,
-    revisionHandoffStage,
-    lateShellStage,
-    forwardStage,
-    installedStage,
-    ackStage,
-    interactionsFocusApplyStage,
-    stripFocusStage,
+  const STAGES: readonly NamedFrameStage[] = [
+    { name: "lifecycle-first", run: shellStageOf("first") },
+    { name: "agents", run: agentsStage },
+    { name: "overview", run: overviewStage },
+    { name: "host-messages", run: hostMessagesStage },
+    { name: "interactions-note", run: interactionsNoteStage },
+    // An early frame that is itself a base (a stopped surface, a welcome) runs
+    // the one install step; every other early tag is ignored by the hook.
+    { name: "early-shell", run: shellStageOf("early", state => noteConnectionInstalled(state.record)) },
+    { name: "notice-reset", run: noticeResetStage },
+    { name: "notice-awaiting-next-input", run: noticeAwaitingNextInputStage },
+    { name: "notice-launcher-starting", run: noticeLauncherStartingStage },
+    { name: "notice-no-chat-view", run: noticeNoChatViewStage },
+    { name: "view-presentation", run: viewPresentationStage },
+    { name: "unseen", run: unseenStage },
+    { name: "revision-handoff", run: revisionHandoffStage },
+    { name: "late-shell", run: shellStageOf("late") },
+    { name: "forward", run: forwardStage },
+    { name: "installed", run: installedStage },
+    { name: "ack", run: ackStage },
+    { name: "interactions-focus-apply", run: interactionsFocusApplyStage },
+    { name: "strip-focus", run: stripFocusStage },
   ];
 
   function route(ws: ClientSocket, raw: string): void {
+    let stageName: string | undefined;
     try {
       const data: unknown = JSON.parse(raw);
       if (!data || typeof data !== "object") { ws.close(); return; }
@@ -388,10 +359,12 @@ export function createFrameRouter(ctx: FrameRouterCtx): FrameRouter {
       const record: Record<string, unknown> = frame;
       const state: DecodedState = { ws, frame, record };
       for (const stage of STAGES) {
-        if (stage(state) === "stop") return;
+        stageName = stage.name;
+        if (stage.run(state) === "stop") return;
       }
     } catch (error) {
-      console.error(`frameRouter: frame handler failed: ${error instanceof Error ? error.message : String(error)}`);
+      const where = stageName === undefined ? "frame handler" : `${stageName} stage`;
+      console.error(`frameRouter: ${where} failed: ${errorMessage(error)}`);
       ws.close();
     }
   }

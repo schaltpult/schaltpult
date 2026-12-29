@@ -8,18 +8,35 @@ import {
   type ClientConnection,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
 import {
-  listSessionsParams,
   type AcpPeer,
   type NewSessionResult,
   type PromptResult,
 } from "../peer.js";
+import {
+  notifySessionCancel,
+  requestAuthStatus,
+  requestAuthenticate,
+  requestCloseSession,
+  requestDeleteSession,
+  requestForkSession,
+  requestListSessions,
+  requestLogout,
+  requestNewSession,
+  requestQuotaStatus,
+  requestSessionOptions,
+  requestSetConfigOption,
+  requestSetTitle,
+} from "../sessionRequests.js";
 import {
   initializeConnectionV2,
   type V2ClientProfile,
   type V2InitializeDeps,
 } from "./initialize.js";
 
-export type V2PeerDeps = V2InitializeDeps & { clientVersion: string };
+type V2PeerDeps = V2InitializeDeps & { clientVersion: string };
+
+const V2_REQUESTS = { mcpServers: false, optionTypeTag: true } as const;
+const V2_AUTH = { login: methods.agent.auth.login, logout: methods.agent.auth.logout } as const;
 
 export function createV2Peer(
   conn: ClientConnection,
@@ -43,32 +60,14 @@ export function createV2Peer(
     },
     newSession: async (params): Promise<NewSessionResult> => {
       // No `mcpServers` field at all.
-      const response = await conn.agent.request(
-        methods.agent.session.new,
-        {
-          cwd: params.cwd,
-          ...(params.configOptions !== undefined
-            ? {
-                configOptions: params.configOptions.map(({ configId, value }) => typeof value === "boolean"
-                  ? { configId, type: "boolean" as const, value }
-                  : { configId, type: "id" as const, value }),
-              }
-            : {}),
-        },
-        { cancellationSignal: params.signal },
-      );
+      const response = await requestNewSession(conn.agent, methods.agent, params, V2_REQUESTS);
       return {
         sessionId: response.sessionId,
         ...(response.configOptions !== undefined ? { configOptions: response.configOptions } : {}),
         ...(response.availableCommands !== undefined ? { availableCommands: response.availableCommands } : {}),
       };
     },
-    sessionOptions: (params) =>
-      conn.agent.request(
-        methods.agent.session.options,
-        { cwd: params.cwd },
-        { cancellationSignal: params.signal },
-      ),
+    sessionOptions: (params) => requestSessionOptions(conn.agent, methods.agent, params),
     openSession: (params) =>
       conn.agent.request(
         methods.agent.session.resume,
@@ -79,38 +78,13 @@ export function createV2Peer(
         },
         { cancellationSignal: params.signal },
       ),
-    listSessions: (params, signal) =>
-      conn.agent.request(
-        methods.agent.session.list,
-        listSessionsParams(params),
-        { cancellationSignal: signal },
-      ),
-    closeSession: async (sessionId) => {
-      await conn.agent.request(methods.agent.session.close, { sessionId });
-    },
-    forkSession: async (params) => {
-      const response = await conn.agent.request(
-        methods.agent.session.fork,
-        {
-          sessionId: params.sessionId,
-          cwd: params.cwd,
-          ...(params.cursorId !== undefined ? { cursorId: params.cursorId } : {}),
-        },
-        { cancellationSignal: params.signal },
-      );
-      return response.sessionId;
-    },
+    listSessions: (params, signal) => requestListSessions(conn.agent, methods.agent, params, signal),
+    closeSession: (sessionId) => requestCloseSession(conn.agent, methods.agent, sessionId),
+    forkSession: (params) => requestForkSession(conn.agent, methods.agent, params, V2_REQUESTS),
     rewindSession: async ({ sessionId, cursorId, signal }) => {
       await conn.agent.request(methods.agent.session.rewind, { sessionId, cursorId }, { cancellationSignal: signal });
     },
-    setTitle: async (sessionId, title, signal) => {
-      const response = await conn.agent.request(
-        methods.agent.session.setTitle,
-        { sessionId, title },
-        { cancellationSignal: signal },
-      );
-      return response.title;
-    },
+    setTitle: (sessionId, title, signal) => requestSetTitle(conn.agent, methods.agent, sessionId, title, signal),
     prompt: async (params): Promise<PromptResult> => {
       const response = await conn.agent.request(
         methods.agent.session.prompt,
@@ -123,22 +97,12 @@ export function createV2Peer(
       );
       return { accepted: { messageId: response.messageId }, completion: "state" };
     },
-    cancel: (sessionId) => conn.agent.notify(methods.agent.session.cancel, { sessionId }),
-    setConfigOption: (params) => conn.agent.request(
-      methods.agent.session.setConfigOption,
-      params.valueType === "boolean"
-        ? { sessionId: params.sessionId, configId: params.configId, type: "boolean", value: params.value }
-        : { sessionId: params.sessionId, configId: params.configId, type: "id", value: params.value },
-      { cancellationSignal: params.signal },
-    ),
-    authenticate: async (methodId, signal) => {
-      await conn.agent.request(methods.agent.auth.login, { methodId }, { cancellationSignal: signal });
-    },
-    authStatus: (signal) => conn.agent.request(methods.agent.auth.status, {}, { cancellationSignal: signal }),
-    quotaStatus: (signal) => conn.agent.request(methods.agent.quota.status, {}, { cancellationSignal: signal }),
-    logout: async (signal) => {
-      await conn.agent.request(methods.agent.auth.logout, {}, { cancellationSignal: signal });
-    },
+    cancel: (sessionId) => notifySessionCancel(conn.agent, methods.agent, sessionId),
+    setConfigOption: (params) => requestSetConfigOption(conn.agent, methods.agent, params, V2_REQUESTS),
+    authenticate: (methodId, signal) => requestAuthenticate(conn.agent, V2_AUTH, methodId, signal),
+    authStatus: (signal) => requestAuthStatus(conn.agent, methods.agent, signal),
+    quotaStatus: (signal) => requestQuotaStatus(conn.agent, methods.agent, signal),
+    logout: (signal) => requestLogout(conn.agent, V2_AUTH, signal),
     cancelItem: async (params) => {
       if ("terminalId" in params && params.terminalId !== undefined) {
         await conn.agent.request(methods.agent.terminal.cancel, {
@@ -161,7 +125,7 @@ export function createV2Peer(
     enumerable: false,
     value: async (sessionId: string, signal?: AbortSignal) => {
       if (!sessionDelete) throw new Error("session/delete is not advertised by this agent");
-      await conn.agent.request(methods.agent.session.delete, { sessionId }, { cancellationSignal: signal });
+      await requestDeleteSession(conn.agent, methods.agent, sessionId, signal);
     },
   });
   return peer;

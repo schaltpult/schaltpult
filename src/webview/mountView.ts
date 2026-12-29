@@ -5,7 +5,7 @@
 
 import type { ViewBridge } from "./viewBridge.js";
 
-export type MountedView<V> = { readonly view: V; dispose(): void };
+type MountedView<V> = { readonly view: V; dispose(): void };
 
 export function mountView<Intent, Snapshot, V extends { root: HTMLElement; update(snapshot: Snapshot): void; dispose(): void }>(args: {
   root: HTMLElement;

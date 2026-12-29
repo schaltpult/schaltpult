@@ -4,19 +4,11 @@
 // through it too, so a later command sees the live value. No
 // module-scope mutable state.
 
-import type { ServerFrame } from "../../wire/standaloneFrames.js";
-import type { ChatApplication } from "../../application/chatApplication.js";
-import type { RetainedDraft } from "../../application/stoppedWork.js";
 import { hostStatusSink, raiseTabStatus, tabStatusKey } from "../../messages/deliveryMessages.js";
-import type { ProjectRuntimes } from "../projects.js";
-import type { ProjectRuntime, StopOutcome } from "../projectTypes.js";
 import { runStopTransaction } from "../stopTransaction.js";
 import type { TargetedOf } from "../authority/types.js";
-import type { ConnectionState } from "../connectionState.js";
-import type { ConnectionAccess } from "../connectionAccess.js";
+import type { ViewChannelDeps, ViewPort } from "../channelDeps.js";
 
-
-import type { Log } from "../../util/log.js";
 export const CHAT_STOP_COMMANDS = [
   "chat/stop",
   "chat/close-stop",
@@ -24,26 +16,20 @@ export const CHAT_STOP_COMMANDS = [
   "chat/resync",
 ] as const;
 
-export type ChatStopCommand = (typeof CHAT_STOP_COMMANDS)[number];
+type ChatStopCommand = (typeof CHAT_STOP_COMMANDS)[number];
 
 type ChatStopAuthorized = TargetedOf<ChatStopCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
 export type ChatStopHandlersCtx = {
-  readonly deps: {
-    readonly projects: ProjectRuntimes;
-  };
-  readonly send: (message: ServerFrame) => void;
-  readonly log: Log;
-  publishRoots(): void;
-  readonly state: Pick<ConnectionState, "stopFlow" | "rootsPresentation" | "context">;
-  draftOfChat(chatId: string): RetainedDraft;
-  applyStopOutcome(chatId: string, outcome: StopOutcome): void;
-  presentResumedChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void;
-  /** This connection's tab identity (4C: per-tab status keys). */
-  readonly tabId: string;
-} & Pick<ConnectionAccess, "runSafely" | "authorizedRuntime" | "centerOf">;
+  readonly deps: Pick<ViewChannelDeps, "projects">;
+  readonly state: Pick<ViewPort["state"], "stopFlow" | "rootsPresentation" | "context">;
+} & Pick<
+  ViewPort,
+  | "send" | "log" | "publishRoots" | "draftOfChat" | "applyStopOutcome"
+  | "presentResumedChat" | "tabId" | "runSafely" | "authorizedRuntime" | "centerOf"
+>;
 
 export type ChatStopHandlers = {
   handle(authorized: ChatStopAuthorized): void;

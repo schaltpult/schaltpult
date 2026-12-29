@@ -3,10 +3,10 @@
 // host sniff at acceptance and again at the wire, and the per-kind/combined
 // caps stay the shipped values.
 import assert from "node:assert/strict";
-import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
 import { MAX_CLIENT_FILE_BYTES } from "../src/attachments/limits.js";
 import { preflightUpload, type PreflightVerdict } from "../src/attachments/uploadPreflight.js";
 import { PROMPT_SESSION_ID_RESERVE_BYTES, promptFrameBytes } from "../src/attachments/promptBudget.js";
+import { ALL_CAPABILITIES as ALL, audioDraft, fileDraft, imageDraft } from "./support/uploadFixtures.js";
 
 const MIB = 1024 * 1024;
 const PNG_HEADER = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -22,36 +22,6 @@ const IMAGE_8A = png(8 * MIB);
 const IMAGE_8B = png(8 * MIB);
 const IMAGE_4 = png(4 * MIB);
 const IMAGE_1 = png(1);
-
-const imageDraft = (id: string, bytes: Uint8Array): AttachmentDraft => ({
-  id,
-  name: `${id}.png`,
-  size: bytes.byteLength,
-  kind: "image",
-  bytes,
-});
-
-const fileDraft = (id: string, bytes: Uint8Array, mimeType?: string): AttachmentDraft => ({
-  id,
-  name: `${id}.bin`,
-  size: bytes.byteLength,
-  kind: "file",
-  bytes,
-  ...(mimeType !== undefined ? { mimeType } : {}),
-});
-
-const audioDraft = (id: string, bytes: Uint8Array, mimeType?: string): AttachmentDraft => ({
-  id,
-  name: `${id}.mp3`,
-  size: bytes.byteLength,
-  kind: "audio",
-  bytes,
-  ...(mimeType !== undefined ? { mimeType } : {}),
-});
-
-const ALL = { embeddedContext: true, promptImage: true, promptAudio: true };
-
-const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
 
 /** A frame-less ID3v2 tag: the tag itself is valid MP3 evidence. */
 const MP3 = new Uint8Array([0x49, 0x44, 0x33, 0, 0, 0, 0, 0, 0, 0]);

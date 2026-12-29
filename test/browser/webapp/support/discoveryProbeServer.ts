@@ -11,8 +11,7 @@
 import { writeFileSync } from "node:fs";
 import { readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startStandalone } from "../../../../dist-test/src/server/server.js";
-import { resolveStandaloneClientVersion } from "../../../../dist-test/src/server/standalonePorts.js";
+import { installGracefulStop, startProbeServer } from "./probeServer.ts";
 
 const PROBE_DIR = process.env.ACP_PROBE_DIR;
 if (!PROBE_DIR) throw new Error("ACP_PROBE_DIR is required");
@@ -51,7 +50,7 @@ async function readAction(): Promise<Action | undefined> {
   }
 }
 
-async function runAction(server: Awaited<ReturnType<typeof startStandalone>>, action: Action): Promise<Record<string, unknown> | undefined> {
+async function runAction(server: Awaited<ReturnType<typeof startProbeServer>>, action: Action): Promise<Record<string, unknown> | undefined> {
   const runtime = server.server.projects.all().find(candidate => candidate.canonicalDir === action.dir);
   if (runtime === undefined) return { ok: false, error: "unknown project" };
   const entry = runtime.catalog().find(candidate => candidate.name === action.agentName);
@@ -64,7 +63,7 @@ async function runAction(server: Awaited<ReturnType<typeof startStandalone>>, ac
   }
   // WR-05: the consent flush is an await before the spawn. A tick that was in
   // flight when shutdown began must not acquire an agent after the sweep.
-  if (stopping) return undefined;
+  if (graceful.isStopping()) return undefined;
   if (action.closeDiscovery === true) await runtime.discovery.shutdown();
   // No short-circuit for an unknown name: the registry records its own
   // sanitized `unknown-agent` setup entry, which the hostile-name case asserts.
@@ -72,18 +71,11 @@ async function runAction(server: Awaited<ReturnType<typeof startStandalone>>, ac
   return { ok: true, operationId: result.operationId, status: result.outcome.status };
 }
 
-const runtime = await startStandalone({
-  port: 0,
-  config: process.env.SCHALTPULT_CONFIG ? { kind: "path", path: process.env.SCHALTPULT_CONFIG } : { kind: "default" },
-  clientVersion: await resolveStandaloneClientVersion(),
-  // dist-test serves its own CommonJS build; the browser needs the built bundle.
-  webappMainPath: join(process.cwd(), "dist/webapp/main.js"),
-});
+const runtime = await startProbeServer();
 // 49.1: the harness now sends SIGTERM (and closes its IPC channel) instead of
 // SIGKILL, so the seam must retire its agents itself. The referenced poll keeps
 // the process alive, so it is cleared before the first await: a tick during the
 // coordinator's sweep could otherwise acquire an agent after the sweep.
-let stopping = false;
 let polling = false;
 // Test-only deterministic in-flight window: publish that a tick consumed an
 // action, then suspend before the spawn so a spec can start shutdown while the
@@ -95,9 +87,21 @@ const holdTickForTest = async (): Promise<void> => {
   writeFileSync(join(PROBE_DIR, "tick-read"), "");
   await new Promise<void>(resolve => setTimeout(resolve, tickHoldMs));
 };
-const poll = setInterval(() => {
+let poll: NodeJS.Timeout | undefined;
+// Test-only observation window: widens the interval between "poll is dead" and
+// "shutdown begins" so the spec can prove no post-shutdown acquisition happens.
+const holdRaw = Number(process.env.ACP_PROBE_SHUTDOWN_HOLD_MS ?? "0");
+const shutdownHoldMs = Number.isInteger(holdRaw) && holdRaw > 0 ? holdRaw : 0;
+const graceful = installGracefulStop(runtime, {
+  beforeShutdown: async () => {
+    if (poll !== undefined) clearInterval(poll);
+    writeFileSync(join(PROBE_DIR, "shutdown-start"), "");
+    if (shutdownHoldMs > 0) await new Promise<void>(resolve => setTimeout(resolve, shutdownHoldMs));
+  },
+});
+poll = setInterval(() => {
   // 49.1-06 (WR-02): once shutdown starts, no tick may acquire a new agent.
-  if (stopping) return;
+  if (graceful.isStopping()) return;
   if (polling) return;
   polling = true;
   void (async () => {
@@ -106,9 +110,9 @@ const poll = setInterval(() => {
       if (action === undefined) return;
       // WR-05: re-check after the read await and after the test hold; either
       // can span the moment the coordinator begins its sweep.
-      if (stopping) return;
+      if (graceful.isStopping()) return;
       await holdTickForTest();
-      if (stopping) return;
+      if (graceful.isStopping()) return;
       let result: Record<string, unknown> | undefined;
       try {
         result = await runAction(runtime, action);
@@ -122,37 +126,4 @@ const poll = setInterval(() => {
     }
   })();
 }, 50);
-
-// Test-only observation window: widens the interval between "poll is dead" and
-// "shutdown begins" so the spec can prove no post-shutdown acquisition happens.
-const holdRaw = Number(process.env.ACP_PROBE_SHUTDOWN_HOLD_MS ?? "0");
-const shutdownHoldMs = Number.isInteger(holdRaw) && holdRaw > 0 ? holdRaw : 0;
-const stop = async (): Promise<void> => {
-  if (stopping) return;
-  stopping = true;
-  clearInterval(poll);
-  writeFileSync(join(PROBE_DIR, "shutdown-start"), "");
-  if (shutdownHoldMs > 0) await new Promise<void>(resolve => setTimeout(resolve, shutdownHoldMs));
-  try {
-    const result = await runtime.server.shutdown();
-    console.error(`shutdown: ${JSON.stringify(result)}`);
-    process.exitCode = result.confirmed ? 0 : 1;
-  } catch (error) {
-    console.error(`shutdown: coordinator failed: ${String(error)}`);
-    process.exitCode = 1;
-  } finally {
-    try {
-      await runtime.dispose();
-    } catch (error) {
-      console.error(`shutdown: listener close failed: ${String(error)}`);
-      process.exitCode = 1;
-    }
-  }
-};
-process.on("SIGINT", () => { void stop(); });
-process.on("SIGTERM", () => { void stop(); });
-if (process.send !== undefined) {
-  process.channel?.unref();
-  process.on("disconnect", () => { void stop(); });
-}
 console.log(runtime.url);

@@ -7,19 +7,16 @@ import { authAccountView, parseAuthStatus } from "../connection/authStatus.js";
 import type { AuthMethodView } from "../connection/initializeTypes.js";
 import type { AuthAccountView } from "../wire/protocol.js";
 import { errorMessage } from "../util/errorMessage.js";
-import type { ChatAggregateDeps, GenerationOwner } from "./chatTypes.js";
+import type { ChatAggregateDeps, ChatRuntime, GenerationOwner } from "./chatTypes.js";
 
-export type AgentAccountCtx = {
-  chatId: string;
+type AgentAccountCtx = Pick<ChatRuntime, "chatId" | "current" | "owns"> & {
   deps: Pick<ChatAggregateDeps, "log" | "signInWithoutMethods" | "onSignInOffer" | "onSignInOfferWithdrawn">;
-  current(): GenerationOwner | undefined;
-  owns(owner: GenerationOwner): boolean;
   authMethods(): readonly AuthMethodView[];
   publishState(): void;
   redact(text: string): string;
 };
 
-export type AgentAccount = {
+type AgentAccount = {
   /** The connection is initialized: ask for its status when it reports one. */
   connected(owner: GenerationOwner): void;
   /** `auth/status_update`. */

@@ -85,6 +85,9 @@ function observedUpdate(update: NormalizedUpdate): ObservedUpdate {
 
 const TOOL_ENDED = new Set(["completed", "failed", "cancelled"]);
 
+/** How many ended tool keys one generation remembers for late patches. */
+const MAX_ENDED_TOOL_KEYS = 1024;
+
 /** The per-turn trace. `start()` on leaving idle, `end()` on every path that returns the
  * turn to idle (settle, crash, close, reconnect); `end()` is a no-op unless a turn is being
  * tracked, so no path can log a turn twice. `observe()` sees every root and child update:
@@ -101,8 +104,16 @@ export function createTurnLog(deps: ChatDebugDeps): TurnLog {
   /** Unfinished tool calls. They may outlive their turn (v2 background work), not their generation. */
   const tools = new Map<string, { startedAt: number; kind: string }>();
   let generation: number | undefined;
-  /** Tool calls already ended: later patches of them are not a new call. */
-  const ended = new Set<string>();
+  /** Tool calls already ended: later patches of them are not a new call.
+   * Insertion-ordered LRU bounded to one generation's recent tail. */
+  const ended = new Map<string, true>();
+  function rememberEnded(key: string): void {
+    ended.delete(key);
+    ended.set(key, true);
+    if (ended.size <= MAX_ENDED_TOOL_KEYS) return;
+    const oldest = ended.keys().next().value;
+    if (oldest !== undefined) ended.delete(oldest);
+  }
   return {
     start() {
       if (turn !== undefined) return;
@@ -125,7 +136,11 @@ export function createTurnLog(deps: ChatDebugDeps): TurnLog {
       let known = tools.get(key);
       if (known === undefined) {
         // Outside a turn an unknown call is replayed history, not new work.
-        if (turn === undefined || ended.has(key)) return;
+        if (turn === undefined) return;
+        if (ended.has(key)) {
+          rememberEnded(key);
+          return;
+        }
         known = { startedAt: chatNow(deps), kind: tool.kind ?? "other" };
         tools.set(key, known);
         turn.toolCalls += 1;
@@ -135,7 +150,7 @@ export function createTurnLog(deps: ChatDebugDeps): TurnLog {
       }
       if (tool.status === undefined || !TOOL_ENDED.has(tool.status)) return;
       tools.delete(key);
-      ended.add(key);
+      rememberEnded(key);
       chatDebug(deps, ident, `tool call ended (toolCallId=${tool.id}, kind=${known.kind}, status=${tool.status}) after ${chatNow(deps) - known.startedAt}ms`);
     },
     end(ident, outcome, via) {

@@ -39,6 +39,7 @@ function fixture(opts: { capable?: boolean } = {}) {
       authMethods: () => [],
     },
     reconcile: (input) => { reconciled.push(input.sessions.map(session => session.sessionId)); },
+    hasLocalEntry: () => false,
     openSessionIds: () => open,
     refreshTree: () => {
       refreshes += 1;
@@ -184,6 +185,7 @@ describe("history discovery coordinator: catalog removal", () => {
         authMethods: () => [],
       },
       reconcile: () => {},
+      hasLocalEntry: () => false,
       openSessionIds: () => [],
       refreshTree: () => {},
       log: noopLog,
@@ -246,5 +248,125 @@ describe("history discovery coordinator: deleted and open sessions", () => {
     f.coord.onCatalogChanged();
     assert.equal(f.coord.snapshotListings().mock, undefined, "the other account's sessions are gone");
     assert.doesNotMatch(f.targets[0]!.launchIdentity, /secret/);
+  });
+});
+
+describe("history discovery coordinator: prototype-named agents", () => {
+  it("snapshotListings keeps a __proto__-named agent as an own entry", () => {
+    const targets: DiscoveryTarget[] = [];
+    const coord = createHistoryDiscoveryCoordinator({
+      readSetting: () => "/ws",
+      workspaceFolderPaths: () => ["/ws"],
+      catalog: () => [{ name: "__proto__", agentDefinition: definition("agent") }],
+      sessionListCapable: () => true,
+      listing: {
+        expand: (target) => {
+          targets.push(target);
+          return Promise.resolve({ status: "ok", rows: [], nextCursor: null });
+        },
+        loadMore: async () => ({ status: "cancelled" as const }),
+        closeBranch: () => {},
+        retryAfterAuth: async () => ({ status: "cancelled" as const }),
+        authenticate: async () => {},
+        authMethods: () => [],
+      },
+      reconcile: () => {},
+      hasLocalEntry: () => false,
+      openSessionIds: () => [],
+      refreshTree: () => {},
+      log: noopLog,
+    });
+    coord.expandAgent("__proto__");
+    assert.equal(targets.length, 1);
+    const snapshot = coord.snapshotListings();
+    assert.equal(Object.hasOwn(snapshot, "__proto__"), true, "own key, not a prototype mutation");
+    assert.equal(Object.getPrototypeOf(snapshot), Object.prototype);
+    assert.equal(snapshot["__proto__"]?.cwd, "/ws");
+    assert.deepEqual(Object.keys(snapshot), ["__proto__"]);
+  });
+});
+
+describe("history discovery coordinator: folder transitions (B06/A03)", () => {
+  type Entry = { name: string; agentDefinition: AgentDefinition };
+  function folderFixture(initial: { setting?: string; catalog?: Entry[] }) {
+    let setting = initial.setting;
+    let catalog = initial.catalog ?? [{ name: "mock", agentDefinition: definition("agent") }];
+    const targets: DiscoveryTarget[] = [];
+    const closed: Array<{ agentName: string; cwd: string }> = [];
+    let refreshes = 0;
+    const coord = createHistoryDiscoveryCoordinator({
+      readSetting: () => setting,
+      workspaceFolderPaths: () => [],
+      catalog: () => catalog,
+      sessionListCapable: () => true,
+      listing: {
+        expand: (target) => {
+          targets.push(target);
+          return Promise.resolve({ status: "ok", rows: [], nextCursor: null });
+        },
+        loadMore: async () => ({ status: "cancelled" as const }),
+        closeBranch: (agentName, cwd) => { closed.push({ agentName, cwd }); },
+        retryAfterAuth: async () => ({ status: "cancelled" as const }),
+        authenticate: async () => {},
+        authMethods: () => [],
+      },
+      reconcile: () => {},
+      hasLocalEntry: () => false,
+      openSessionIds: () => [],
+      refreshTree: () => { refreshes += 1; },
+      log: noopLog,
+    });
+    return {
+      coord,
+      targets,
+      closed,
+      refreshCount: () => refreshes,
+      setSetting(next: string | undefined) { setting = next; },
+      setCatalog(next: Entry[]) { catalog = next; },
+    };
+  }
+
+  it("spawns nothing at creation and the very first setting change transitions from the creation folder", () => {
+    const f = folderFixture({ setting: "/A" });
+    assert.equal(f.targets.length, 0, "creation spawns nothing");
+    assert.equal(f.refreshCount(), 0, "creation does not publish");
+    assert.equal(f.coord.historyCwd(), "/A");
+
+    f.setSetting("/B");
+    assert.equal(f.coord.historyCwd(), "/B", "a read sees the current folder");
+    f.coord.onSettingChanged();
+    assert.deepEqual(f.closed, [{ agentName: "mock", cwd: "/A" }], "old folder branch closed");
+    assert.equal(f.targets.length, 1);
+    assert.equal(f.targets[0]!.cwd, "/B");
+    assert.equal(f.targets[0]!.generation, 1, "generation bumped");
+  });
+
+  it("a settings edit changing agents and folder together closes the old branch and re-lists at the new generation", () => {
+    const f = folderFixture({ setting: "/A", catalog: [{ name: "a", agentDefinition: definition("agent") }] });
+    f.coord.expandAgent("a");
+    assert.equal(f.targets.length, 1);
+    assert.equal(f.targets[0]!.cwd, "/A");
+    assert.equal(f.targets[0]!.generation, 0);
+    assert.deepEqual(f.targets.map((t) => [t.cwd, t.generation]), [["/A", 0]]);
+
+    // One settings edit: agents and folder change before either callback runs;
+    // the extension runs onCatalogChanged() before onSettingChanged().
+    f.setSetting("/B");
+    f.setCatalog([
+      { name: "a", agentDefinition: definition("agent") },
+      { name: "b", agentDefinition: definition("agent") },
+    ]);
+    f.coord.onCatalogChanged();
+    f.coord.onSettingChanged();
+
+    assert.ok(f.closed.some((call) => call.cwd === "/A"), "old folder branch closed");
+    const last = f.targets[f.targets.length - 1]!;
+    assert.equal(last.cwd, "/B");
+    assert.equal(last.generation, 1, "generation bumped for the moved folder");
+    assert.deepEqual(
+      f.targets.filter((t) => t.generation === 1).map((t) => t.agentName).sort(),
+      ["a", "b"],
+      "both catalog agents listed in the new folder at the new generation",
+    );
   });
 });

@@ -9,7 +9,7 @@ import { chatAsks, type ChatEvent, type WatchedChat } from "../presentation/chat
 
 const chats = (count: number): string => `${count} ${count === 1 ? "chat" : "chats"}`;
 
-export type StatusCard = { readonly asks: boolean; readonly signIn: boolean; readonly working: boolean };
+type StatusCard = { readonly asks: boolean; readonly signIn: boolean; readonly working: boolean };
 
 /** The chat on the screen, or the subagent. */
 export type StatusView = {
@@ -41,10 +41,10 @@ export function statusCards(model: AgentGroupsModel, view?: StatusView): StatusC
 }
 
 /** The turns that ended since the user was last here. */
-export type EndedTurns = { readonly finished: number; readonly failed: number };
+type EndedTurns = { readonly finished: number; readonly failed: number };
 const NONE_ENDED: EndedTurns = { finished: 0, failed: 0 };
 
-export type FinishedTurns = {
+type FinishedTurns = {
   note(events: readonly ChatEvent[], chats: readonly WatchedChat[]): void;
   /** The user pressed a key or came back to the window. */
   seen(): void;

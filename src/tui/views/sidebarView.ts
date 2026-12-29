@@ -14,7 +14,7 @@ const BAR_WIDTH = 20;
 
 export type SidebarAction = SidebarTarget | { readonly kind: "stop"; readonly rowId: string } | { readonly kind: "queue"; readonly run: QueueButton["run"] };
 
-export type SidebarViewOptions = {
+type SidebarViewOptions = {
   theme: Theme;
   content(): ChatSidebar | undefined;
   height(): number;
@@ -148,7 +148,9 @@ export class SidebarView implements Component, Focusable {
   /** The heading on the left, a fact at the right edge. */
   private heading(text: string, fact: string, width: number): string {
     const { theme } = this.options;
-    return `${theme.bold(text)}${" ".repeat(Math.max(1, width - visibleWidth(text) - visibleWidth(fact)))}${theme.dim(fact)}`;
+    const label = cleanLine(text);
+    const detail = cleanLine(fact);
+    return `${theme.bold(label)}${" ".repeat(Math.max(1, width - visibleWidth(label) - visibleWidth(detail)))}${theme.dim(detail)}`;
   }
 
   private context({ context }: ChatSidebar, width: number): Line[] {

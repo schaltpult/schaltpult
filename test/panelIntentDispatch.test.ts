@@ -10,17 +10,11 @@ import { DEFAULT_INACTIVITY_WARNING_SECONDS } from "../src/host/turnWatchdog.js"
 import type { ToolItem } from "../src/timeline/types.js";
 import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
 import { manualPorts } from "./support/manualTimer.js";
-import {
-  flushTwice,
-  loadHostPanel,
-  startChat,
-  waitFor,
-  type HostHarness,
-} from "./support/panelHostHarness.js";
+import { flushTwice, lastPost, loadHostPanel, startChat, type HostHarness, waitUntil, waitForValue } from "./support/panelHostHarness.js";
 
 type Post = Record<string, unknown> & { t?: string };
 const lastOf = (h: HostHarness, t: string): Post | undefined =>
-  [...h.posts].reverse().find((p) => p.t === t) as Post | undefined;
+  lastPost(h, (p) => p.t === t) as Post | undefined;
 
 describe("panel intent dispatch characterisation (8G2)", () => {
   it("welcome/add-agent opens the add form; agent-form/back returns to welcome", async () => {
@@ -111,19 +105,18 @@ describe("panel intent dispatch characterisation (8G2)", () => {
         label: "History",
         via: "load",
       });
-      const up = (await waitFor(() =>
-        h.posts.find((p) => p.t === "load/overlay" && p.up === true),
-      )) as Post;
+      const up = (await waitForValue(() =>
+        h.posts.find((p) => p.t === "load/overlay" && p.up === true))) as Post;
       const chatId = up.chatId as string;
       // The overlay precedes the spawn/initialize handshake; the load's
       // abortable operation exists only once the RPC is in flight.
-      await waitFor(() => {
+      await waitUntil(() => {
         try {
-          return h.toolsFor(chatId).mock.received.load.length > 0 ? true : undefined;
+          return h.toolsFor(chatId).mock.received.load.length > 0;
         } catch {
           return undefined;
         }
-      }, 3000);
+      }, "the load RPC", 3000);
 
       await h.receive({ command: "chat/cancel-load", chatId });
       assert.equal(aborted, true, "the load operation's abort signal fired");
@@ -152,29 +145,17 @@ describe("panel intent dispatch characterisation (8G2)", () => {
       html: "",
       canCancel: true,
     };
-    let targetId = "";
-    let fakeChat: import("../src/chat/chatTypes.js").ChatAggregate | undefined;
-    const h = loadHostPanel(undefined, (real) => ({
-      ...real,
-      get(chatId) {
-        const entry = real.get(chatId);
-        if (entry === undefined || chatId !== targetId || fakeChat === undefined) return entry;
-        return { ...entry, chat: fakeChat };
-      },
-    }));
+    const h = loadHostPanel();
     const cancelled: string[] = [];
     try {
       const chatId = await startChat(h);
-      const entry = h.registry.get(chatId)!;
-      fakeChat = {
-        ...entry.chat,
+      h.overrideChat(chatId, {
         snapshot: () => ({ rev: 1, items: [toolItem] }),
         cancelItem: async (id) => {
           cancelled.push(id);
           return { ok: true };
         },
-      };
-      targetId = chatId;
+      });
 
       await h.receive({ command: "tool/cancel-item", chatId, toolRowId: rowId });
       assert.deepEqual(cancelled, [rowId]);
@@ -183,8 +164,6 @@ describe("panel intent dispatch characterisation (8G2)", () => {
       await h.receive({ command: "tool/cancel-item", chatId, toolRowId: "not-a-row" });
       assert.deepEqual(cancelled, [rowId]);
     } finally {
-      targetId = "";
-      fakeChat = undefined;
       for (const chat of h.registry.all()) await h.registry.close(chat.chatId);
       h.dispose();
     }
@@ -199,9 +178,8 @@ describe("panel intent dispatch characterisation (8G2)", () => {
     const chatId = await startChat(h);
     try {
       await h.receive({ command: "chat/send", chatId, text: "turn one" });
-      await waitFor(() =>
-        h.registry.get(chatId)!.chat.state().binding.state === "failed-open" ? true : undefined,
-      );
+      await waitUntil(() =>
+        h.registry.get(chatId)!.chat.state().binding.state === "failed-open");
       await h.receive({ command: "recovery/new-session", chatId });
       const armed = lastOf(h, "recovery")!;
       assert.equal(armed.confirmNewSession, true);

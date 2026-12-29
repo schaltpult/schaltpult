@@ -3,10 +3,11 @@
 // Errors never include file contents, the hash or a password.
 
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
-import { mkdir, open, readFile, rename, unlink, type FileHandle } from "node:fs/promises";
+import { open, readFile, type FileHandle } from "node:fs/promises";
 import { isIPv6 } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { defaultConfigPath } from "./config.js";
+import { writeAtomicFile } from "../storage/atomicDocumentFile.js";
 import { isPlainObject } from "../util/guards.js";
 
 export type AuthCredential = { username: string; passwordHash: string; allowedHosts?: string[] };
@@ -224,25 +225,10 @@ function serializeAuthFile(credential: AuthCredential): string {
 }
 
 export async function writeAuthFile(path: string, credential: AuthCredential): Promise<void> {
-  const dir = dirname(path);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const temp = join(dir, `.${basename(path)}.${randomBytes(8).toString("hex")}.tmp`);
-  const handle = await open(temp, "wx", 0o600);
-  try {
-    await handle.writeFile(serializeAuthFile(credential), "utf8");
-    await handle.chmod(0o600);
-    await handle.sync();
-  } catch (error) {
-    await handle.close();
-    await unlink(temp).catch(() => { /* best-effort temp cleanup; original error rethrown */ });
-    throw error;
-  }
-  await handle.close();
-  try {
-    await rename(temp, path);
-  } catch (error) {
-    await unlink(temp).catch(() => { /* best-effort temp cleanup; original error rethrown */ });
-    throw error;
-  }
+  await writeAtomicFile(dirname(path), basename(path), serializeAuthFile(credential), {
+    mode: 0o600,
+    enforceMode: true,
+    latch: false,
+  });
 }
 

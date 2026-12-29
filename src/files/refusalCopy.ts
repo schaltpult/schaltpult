@@ -3,7 +3,7 @@
 // definition). Pure: no DOM, no node, no vscode.
 
 import { basename } from "../util/format.js";
-import type { FilesRefusal } from "./contract.js";
+import { isWirePath, type FilesRefusal } from "./contract.js";
 
 export type FilesRefusalCopy = {
   heading?: string;
@@ -52,10 +52,3 @@ export function refusalSentence(reason: FilesRefusal, request: FilesRefusalReque
   return copy.heading === undefined ? copy.body : `${copy.heading}. ${copy.body}`;
 }
 
-/** The wire shape only (mirrors `isProjectRelativePath`): no absolute, drive, backslash or dot segment. */
-function isWirePath(path: string): boolean {
-  if (path === "" || path.length > 1024) return false;
-  if (path.includes("\u0000") || path.includes("\\")) return false;
-  if (path.startsWith("/") || /^[A-Za-z]:/.test(path) || path.endsWith("/")) return false;
-  return path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
-}

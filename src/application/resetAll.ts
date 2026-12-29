@@ -6,6 +6,7 @@
 // Pure module: no vscode, no node imports.
 
 import type { Log, LogLine } from "../util/log.js";
+import { errorMessage } from "../util/errorMessage.js";
 
 export {
   RESET_PHRASE,
@@ -16,8 +17,8 @@ export {
 
 // ---------------------------------------------------------------- sequencer
 
-export type ResetFailure = { surface: string; item: string; reason: string };
-export type ResetSkip = { surface: string; item: string; reason: string };
+type ResetFailure = { surface: string; item: string; reason: string };
+type ResetSkip = { surface: string; item: string; reason: string };
 
 /** Collects failures and skips; a skip is never a failure. */
 export type ResetCollector = {
@@ -55,10 +56,6 @@ export type ResetPorts = {
   log?: Log;
 };
 
-function reasonOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 /**
  * Runs confirm-passed steps 1..8. The caller has already validated the phrase.
  * From the first step on the reset is committed: no step failure prevents the
@@ -70,7 +67,7 @@ export async function runReset(ports: ResetPorts): Promise<ResetOutcome> {
   const notes: string[] = [];
   const collector: ResetCollector = {
     fail: (surface, item, error) => {
-      failures.push({ surface, item, reason: reasonOf(error) });
+      failures.push({ surface, item, reason: errorMessage(error) });
     },
     skip: (surface, item, reason) => {
       skips.push({ surface, item, reason });

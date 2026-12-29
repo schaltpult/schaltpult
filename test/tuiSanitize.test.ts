@@ -34,10 +34,18 @@ describe("terminal text cleaning", () => {
   });
 
   it("stays linear on input made to be slow", () => {
-    const started = performance.now();
-    cleanText("\x1b]".repeat(200_000));
-    cleanText("\x1b[".repeat(200_000));
-    assert.ok(performance.now() - started < 3000);
+    // Measure a scaling ratio rather than an absolute budget: 4x the input
+    // may cost ~4x the time; 12x still catches super-linear blowup on any
+    // machine speed. The floor absorbs timer resolution on fast hosts.
+    const time = (n: number): number => {
+      const started = performance.now();
+      cleanText("\x1b]".repeat(n));
+      cleanText("\x1b[".repeat(n));
+      return performance.now() - started;
+    };
+    const small = Math.max(time(25_000), 0.5);
+    const large = time(100_000);
+    assert.ok(large < 12 * small, `4x input took ${large}ms vs ${small}ms`);
   });
 
   it("keeps one line for one-line places", () => {

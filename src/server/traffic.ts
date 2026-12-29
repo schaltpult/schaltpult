@@ -19,7 +19,7 @@ import { createWireTrace } from "../util/wireTrace.js";
 
 export type { TrafficClass, TrafficLine };
 
-export type TrafficSnapshot = {
+type TrafficSnapshot = {
   projectId: string;
   enabled: boolean;
   lines: TrafficLine[];

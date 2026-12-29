@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { loadHostPanel, startChatted, activateChat, waitFor, flushTwice } from "./support/panelHostHarness.js";
+import { loadHostPanel, startChatted, activateChat, flushTwice, waitForValue } from "./support/panelHostHarness.js";
 import { renderer } from "./support/fakeDom.js";
 
 describe("native partial form replay", () => {
@@ -10,7 +10,7 @@ describe("native partial form replay", () => {
       const chatId = await startChatted(a);
       await activateChat(b, chatId);
       const answer = a.toolsFor(chatId).mock.elicitationCreate({ mode: "form", sessionId: "s1", message: "Question", requestedSchema: { type: "object", properties: { note: { type: "string" } } } } as never);
-      const card = await waitFor(() => a.registry.get(chatId)!.chat.pendingInteractions().find(i => i.kind === "elicitation"));
+      const card = await waitForValue(() => a.registry.get(chatId)!.chat.pendingInteractions().find(i => i.kind === "elicitation"));
       const attach = (h: typeof a) => {
         const dom = renderer(false);
         h.onPost(message => dom.receive(message));

@@ -13,8 +13,7 @@ import type { ProjectMessageCenters } from "./messageCenters.js";
 import type { ProjectTabOriginEvent } from "./projectEvents.js";
 import type { AgentsSession } from "./agentsSession.js";
 import type { FactsSubscriptionState } from "./factsSubscription.js";
-import { teardownFactsSubscriptions } from "./factsSubscription.js";
-import { releaseConnectionState } from "./connectionRelease.js";
+import { releaseForUnbind } from "./factsSubscription.js";
 import type { ChildPresentationState } from "./childPresentation.js";
 import type { TabContext, TabOwner } from "./tabContext.js";
 import type { ConnectionState } from "./connectionState.js";
@@ -28,7 +27,7 @@ import type { HostMessage } from "../wire/protocol.js";
 
 /** The connection's byte-store subscription handle for its bound context. */
 import type { Log } from "../util/log.js";
-export type TabBindingState = {
+type TabBindingState = {
   bytesSubscription: (() => void) | undefined;
 };
 
@@ -36,7 +35,7 @@ export function createTabBindingState(): TabBindingState {
   return { bytesSubscription: undefined };
 }
 
-export type TabBindingCtx = {
+type TabBindingCtx = {
   /** The facts this connection shares with its handler modules (N-2). */
   readonly conn: ConnectionState;
   readonly deps: {
@@ -118,11 +117,6 @@ export function createTabBinding(ctx: TabBindingCtx, state: TabBindingState) {
     publishRoots();
   }
 
-  /** One explicit open of a listed session. The
-   * authority chain already matched the exact (agentName, cwd, sessionId) to a
-   * current row; the reopen method comes only from the persisted capability
-   * record. The opening tab presents the chat at registration, mirrors the
-   * load overlay, and every outcome ends visibly. */
   /**
    * Resolve this connection's tab context on its first bind.
    * `decideResume` is the only authority — a presented token resumes exactly
@@ -193,16 +187,16 @@ export function createTabBinding(ctx: TabBindingCtx, state: TabBindingState) {
    * holds no conversation. Nothing presented is lost; the chat binding rule
    * (one connection, one project, immovable while it holds a chat) is intact. */
   function unbindProject(): void {
-    factsState.projectSubscription?.();
-    factsState.projectSubscription = undefined;
     // The old project's host-owned messages leave the bar with the binding.
     if (conn.boundProjectId !== undefined && deps.messages !== undefined) post({ t: "messages", list: [] });
     // A connection that follows a new selection releases
     // every discovery operation it held; the new bind starts collapsed.
     // This connection's overlay claims die with its binding; the opens
     // themselves belong to the runtime.
-    void releaseConnectionState({ agentsSession, loadOverlays, seenOpenInFlight });
-    teardownFactsSubscriptions(factsState, authSubscriptions, releaseBytesSubscription, { titleFirst: true, skipProject: true });
+    releaseForUnbind({
+      factsState, authSubscriptions, releaseBytesSubscription,
+      connectionState: { agentsSession, loadOverlays, seenOpenInFlight },
+    });
     conn.rootsPresentation = undefined;
     // A connection that follows a new selection releases
     // its old context's lease; the next bind resolves one for the new project.

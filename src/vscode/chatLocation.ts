@@ -27,7 +27,7 @@ export const CHAT_PANEL_VIEW_TYPE = "schaltpult.chat.panel";
 const CHAT_RESTORE_GRACE_MS = 4000;
 
 /** Storage seam over `context.workspaceState`. */
-export type LocationMemento = {
+type LocationMemento = {
   get(key: string): unknown;
   update(key: string, value: unknown): Thenable<void> | void;
 };
@@ -50,6 +50,10 @@ export type ChatLocationDeps = {
   detach(surface: ChatSurface): void;
   log: Log;
   graceMs?: number;
+  /** Schedules the restore-grace fallback; production uses setTimeout with unref. */
+  schedule?(run: () => void, ms: number): unknown;
+  /** Cancels a handle from `schedule`; production uses clearTimeout. */
+  cancel?(handle: unknown): void;
 };
 
 export type ChatLocationController = {
@@ -92,7 +96,7 @@ export function createChatLocation(deps: ChatLocationDeps): ChatLocationControll
   let tabListener: { dispose(): void } | undefined;
   let latched = false;
   let shuttingDown = false;
-  let graceTimer: ReturnType<typeof setTimeout> | undefined;
+  let graceTimer: unknown;
 
   function setKey(on: boolean): Promise<void> {
     const failed = (error: unknown): void => log.warn(`chat location: setContext failed: ${String(error)}`);
@@ -116,7 +120,9 @@ export function createChatLocation(deps: ChatLocationDeps): ChatLocationControll
   }
 
   function clearGrace(): void {
-    if (graceTimer !== undefined) clearTimeout(graceTimer);
+    if (graceTimer === undefined) return;
+    if (deps.cancel !== undefined) deps.cancel(graceTimer);
+    else clearTimeout(graceTimer as ReturnType<typeof setTimeout>);
     graceTimer = undefined;
   }
 
@@ -205,13 +211,17 @@ export function createChatLocation(deps: ChatLocationDeps): ChatLocationControll
       // does, keep the sidebar hidden only for a grace period: a tab that never
       // arrives must not leave the chat unreachable.
       void setKey(true);
-      graceTimer = setTimeout(() => {
+      const schedule = deps.schedule ?? ((run: () => void, ms: number) => {
+        const timer = setTimeout(run, ms);
+        timer.unref?.();
+        return timer;
+      });
+      graceTimer = schedule(() => {
         graceTimer = undefined;
         if (tab !== undefined) return;
         log.info("chat location: no editor tab was restored, showing the sidebar view");
         void setKey(false);
       }, deps.graceMs ?? CHAT_RESTORE_GRACE_MS);
-      graceTimer.unref?.();
     },
     openInEditor,
     setDefaultLocation(next) {

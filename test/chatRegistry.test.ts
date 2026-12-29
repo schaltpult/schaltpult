@@ -20,6 +20,7 @@ import { createMockAgent } from "./mocks/agent.js";
 import { connectMockAgent, mockSpawnedAgent } from "./support/agentFixtures.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { noopLog } from "../src/util/log.js";
+import { settle } from "./support/ticks.js";
 
 const stubDeps: ChatAggregateDeps = {
   spawnAgent: (() => {
@@ -35,10 +36,6 @@ const stubDeps: ChatAggregateDeps = {
   emit: () => {},
   onStateChange: () => {},
 };
-
-function settle() {
-  return new Promise((r) => setImmediate(r));
-}
 
 const chunk = (text: string): SessionUpdate =>
   ({ sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text } }) as SessionUpdate;
@@ -60,7 +57,7 @@ function chatFixture(chatId: string, sessionId: string) {
     spawnAgent: () => mockSpawnedAgent(),
     createConnection: (child: ChildProcess, hooks: ChatHooks): ChatConnection => {
       deliver = (params) => deliverV1(hooks, params);
-      return connectMockAgent(mock, "registry-test", "raw")(child, hooks);
+      return connectMockAgent(mock, "registry-test", { legacyRequestHandler: "raw" })(child, hooks);
     },
     initialize: (peer: AcpPeer) => peer.initialize(),
     isAuthIntent: isAuthRequired,

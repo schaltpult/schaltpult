@@ -32,7 +32,7 @@ import type {
   SubmitPromptOutcome,
 } from "./submissionTypes.js";
 
-export type SubmissionFlow = {
+type SubmissionFlow = {
   submitPrompt: SubmitPrompt;
   acceptSubmission: AcceptSubmission;
   acceptance(): SubmissionAcceptance;
@@ -67,11 +67,11 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
     record: SubmissionAcceptanceRecord,
     outcome: "sent" | "failed" | "uncertain",
     reason: string | undefined,
-    failureKind: string | undefined,
+    failureKind: FailureKind | undefined,
     via: "queued" | "direct",
     options: { receipt?: boolean } = {},
   ): SubmissionAcceptanceRecord {
-    const settled = acceptance.settle(record, outcome, reason, failureKind as FailureKind | undefined);
+    const settled = acceptance.settle(record, outcome, reason, failureKind);
     if (options.receipt === true || via === "queued") deps.onQueuedReceipt?.(settled);
     if (outcome === "sent") {
       deps.onSubmissionSent?.(chatId, record.actionId);
@@ -206,8 +206,10 @@ export function createSubmissionFlow(deps: SubmissionFlowDeps): SubmissionFlow {
       text: request.text,
       draftRevision: request.draftRevision,
       ...(request.attachments !== undefined ? { attachments: request.attachments } : {}),
+      ...(request.attachmentIds !== undefined ? { attachmentIds: request.attachmentIds } : {}),
       idempotencyKey,
       mode: storedMode,
+      requestedMode,
     });
     if (verdict.status === "refused") return { status: "refused", chatId: request.chatId, reason: verdict.reason };
     if (verdict.status === "replayed-tombstone") return { status: "replayed-acked", chatId: request.chatId };

@@ -11,7 +11,8 @@ import type { ProjectRuntime } from "./projectTypes.js";
 import { unreachableChildFacts } from "../presentation/unreachableChild.js";
 import { createSnapshotDelivery, showChildFrame, type createChatViewPresenter } from "../presentation/chatViewPresenter.js";
 import type { ChildFactsView, ChildRecoveryKind, HostMessage } from "../wire/protocol.js";
-import { flattenSubagentRows } from "../agentOverview/treeProjection.js";
+import { childRowOf } from "../agentOverview/treeProjection.js";
+import { childNodeOf } from "../subagents/childNode.js";
 import { buildChildFacts } from "../host/childFactsView.js";
 import { composeChildRecovery } from "../host/childRecoveryCopy.js";
 import { childCancelConfirmation } from "../host/childCancelCopy.js";
@@ -62,7 +63,7 @@ export function createChildPresentationState(): ChildPresentationState {
   };
 }
 
-export type ChildPresentationCtx = {
+type ChildPresentationCtx = {
   /** The facts this connection shares with its handler modules (N-2). */
   readonly conn: ConnectionState;
   readonly deliveries: Map<string, OpDelivery>;
@@ -140,17 +141,7 @@ export function createChildPresentation(ctx: ChildPresentationCtx, state: ChildP
       ? state.lastPostedChildFacts.facts
       : undefined;
     const entry = ctx.pendingRuntime()?.application()?.registry.get(chatId);
-    const fallback: ChildFactsView = {
-      designation: "Subagent",
-      breadcrumb: [{ label: ctx.conn.rootsPresentation?.titleOf(chatId) ?? entry?.agentName ?? chatId, chatId }],
-      pinnedNotice: "",
-      cancelPermitted: false,
-      cancelPending: false,
-      historical: true,
-      usage: null,
-      usageHistorical: false,
-      dirs: {},
-    };
+    const fallback = unreachableChildFacts(ctx.conn.rootsPresentation?.titleOf(chatId) ?? entry?.agentName ?? chatId, chatId);
     const facts: ChildFactsView = {
       ...(previous ?? fallback),
       historical: true,
@@ -212,8 +203,8 @@ export function createChildPresentation(ctx: ChildPresentationCtx, state: ChildP
     const entry = application.registry.get(chatId);
     if (entry === undefined) return undefined;
     const tree = entry.chat.subagentTree();
-    const row = tree === undefined ? undefined : flattenSubagentRows(tree).find(r => r.childId === childId);
-    const node = entry.chat.childNodes().find(n => n.childId === childId);
+    const row = childRowOf(tree, childId);
+    const node = childNodeOf(entry.chat, childId);
     if (row === undefined || node === undefined) return undefined;
     return withRecoveryFacts(buildChildFacts({
       rootChatId: chatId,
@@ -268,8 +259,8 @@ export function createChildPresentation(ctx: ChildPresentationCtx, state: ChildP
     const entry = application.registry.get(chatId);
     if (entry === undefined) return;
     const tree = entry.chat.subagentTree();
-    const row = tree === undefined ? undefined : flattenSubagentRows(tree).find(r => r.childId === childId);
-    const node = entry.chat.childNodes().find(n => n.childId === childId);
+    const row = childRowOf(tree, childId);
+    const node = childNodeOf(entry.chat, childId);
     if (row === undefined || node === undefined) {
       // A retired/unannounced selection answers with a
       // navigable unreachable view, never a silent no-op or a root redirect.
@@ -302,18 +293,18 @@ export function createChildPresentation(ctx: ChildPresentationCtx, state: ChildP
     const delivery = createSnapshotDelivery<ChatOpMessage>(op => ctx.post(op), op => op.rev);
     state.childDelivery = delivery;
     delivery.begin();
-    ctx.presenter.postSnapshot(
+    ctx.presenter.postSnapshot({
       delivery,
-      m => ctx.post(m),
-      () => {},
+      post: m => ctx.post(m),
+      install: () => {},
       chatId,
-      { rev: snap.rev, items: decorateChildSnapshotItems(snap.items, node, entry.cwd) },
+      snapshot: { rev: snap.rev, items: decorateChildSnapshotItems(snap.items, node, entry.cwd) },
       // This connection's own first-unseen marker, never the
       // node's native slot (which the browser host never writes).
-      ctx.conn.rootsPresentation?.childFirstUnseen(chatId, childId)?.itemId ?? null,
+      firstUnseenItemId: ctx.conn.rootsPresentation?.childFirstUnseen(chatId, childId)?.itemId ?? null,
       childId,
-      ctx.viewportExtras(chatId, childId),
-    );
+      viewport: ctx.viewportExtras(chatId, childId),
+    });
     // The displayed child's one card set, with this tab's
     // retained partial forms under the child key.
     postInteractions(chatId, childId);
@@ -356,7 +347,7 @@ export function createChildPresentation(ctx: ChildPresentationCtx, state: ChildP
       // One silent re-presentation from host facts (fresh snapshot, no focus
       // move, no root view, no replayed prompt).
       presentChild(runtime, application, chatId, childId, "defer");
-      const node = application.registry.get(chatId)?.chat.childNodes().find(n => n.childId === childId);
+      const node = childNodeOf(application.registry.get(chatId)?.chat, childId);
       if (bindingState === "failed-open") {
         const pinned = node?.requestOnly() !== undefined;
         postChildRecovery(chatId, childId, pinned ? "request-only" : "failed", {

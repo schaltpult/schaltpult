@@ -54,7 +54,7 @@ export type ForkSessionParams = { sessionId: string; cwd: string; cursorId?: str
 
 export type RewindSessionParams = { sessionId: string; cursorId: string; signal?: AbortSignal };
 
-export type ListSessionsParams = { cwd: string; cursor?: string };
+type ListSessionsParams = { cwd: string; cursor?: string };
 
 /** v1 and v2 send the same `session/list` params: cwd plus the cursor only when present. */
 export function listSessionsParams(params: ListSessionsParams): { cwd: string; cursor?: string } {
@@ -97,7 +97,7 @@ export type SetConfigOptionParams = {
 
 /** v2 item cancel: exactly one target. The peer never checks the advertised
  *  marker itself — the aggregate re-reads it from the reducer before sending. */
-export type CancelItemParams = { sessionId: string } & (
+type CancelItemParams = { sessionId: string } & (
   | { toolCallId: string; terminalId?: never }
   | { terminalId: string; toolCallId?: never }
 );

@@ -20,7 +20,7 @@ import { contextText } from "../../presentation/usageText.js";
 import { messageText } from "../../messages/catalog.js";
 import { otherProjects, type AgentGroupsModel } from "../../agentOverview/agentGroups.js";
 import type { SwitchTarget } from "../../client/switchTarget.js";
-import { headerRow, indented, otherHitRow, otherRows, stateMark, targetOf } from "./groupRows.js";
+import { chatLabel, headerRow, indented, otherHitRow, otherRows, spaced, stateMark, targetOf } from "./groupRows.js";
 import { cardFolderLabel } from "../../agentOverview/projection.js";
 import { searchOtherProjects, searchOverview } from "../../agentOverview/search.js";
 import type { DisplayModeKind, VisibilityMode } from "../../wire/visibilityMode.js";
@@ -37,6 +37,8 @@ import { TranscriptView, type TranscriptAnchor } from "./transcriptView.js";
 
 const LIST_WIDTH = 32;
 const MIN_LIST_WIDTH = 18;
+/** A list narrower than this names the agent below the title, not before it. */
+const AGENT_NAME_COLUMNS = 40;
 const SIDEBAR_WIDTH = 34;
 const MIN_SIDEBAR_WIDTH = 22;
 /** What a dragged border leaves for the chat. */
@@ -60,9 +62,9 @@ const CONNECTION_WORDS = {
 
 
 /** Undefined: the size this screen chooses. */
-export type PaneSizes = { readonly columnWidth?: number | undefined; readonly agentsHeight?: number | undefined; readonly sidebarWidth?: number | undefined };
+type PaneSizes = { readonly columnWidth?: number | undefined; readonly agentsHeight?: number | undefined; readonly sidebarWidth?: number | undefined };
 
-export type ChatScreenOptions = {
+type ChatScreenOptions = {
   theme: Theme;
   keys: Keymap;
   client: TuiClient;
@@ -90,6 +92,8 @@ export type ChatScreenOptions = {
   onChatMenu(id: string, target: ChatRowTarget, at?: ScreenPlace): void;
   rows(): number;
   scrollbars(): boolean;
+  /** The user wants few empty lines. */
+  dense(): boolean;
   displayMode(kind: DisplayModeKind): VisibilityMode;
   onCopy(text: string): void;
   /** Go to a subagent of the open chat; undefined: to its root conversation. */
@@ -134,6 +138,8 @@ export type ChatScreen = {
   goTo(id: string): boolean;
   /** Another display mode was chosen. */
   modesChanged(): void;
+  /** Dense was switched: the text the user reads stays where it is. */
+  densityChanged(): void;
   /** Chats and subagents whose name, agent or directory has this text; all
    * of them without a text. */
   find(query: string): readonly ListRow[];
@@ -151,7 +157,7 @@ export const PROJECT_LINE_HEIGHT = 1;
 
 export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   const { theme, client, timers, keys } = options;
-  const transcript = new TranscriptView(client.feed.transcript, { theme, mode: options.displayMode, copy: options.onCopy, openSession: options.onOpenSession }, {
+  const transcript = new TranscriptView(client.feed.transcript, { theme, mode: options.displayMode, dense: options.dense, copy: options.onCopy, openSession: options.onOpenSession }, {
     query: () => options.search.findQuery(),
     lines: () => [scroll.scrollTop, options.search.findFrom ?? scroll.scrollTop],
     shown: () => ({ from: scroll.scrollTop, to: scroll.scrollTop + scroll.viewportHeight }),
@@ -162,7 +168,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   });
   const scroll: ReturningScroll = new ReturningScroll(transcript, { follow: "end", primary: true, scrollbar: "auto", scrollbarTrackStyle: () => " ", scrollbarThumbStyle: theme.accent });
   const list = new ListView({
-    theme, title: () => `Chats (${keys.name("find")}: find)`, empty: "No chats in this project", scrollbars: options.scrollbars,
+    theme, title: () => `Chats (${keys.name("find")}: find)`, empty: "No chats in this project", scrollbars: options.scrollbars, dense: options.dense,
     height: () => options.listHeight() - (agentsVisible() ? agentsHeight() + 1 : 0), onOpen: open,
     onToggle: id => {
       const row = targetOf(id);
@@ -184,20 +190,28 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   const sidebarDocked = (): boolean => sidebarContent !== undefined && options.sidebarFits() && (options.sidebarWanted() ?? sidebarIsBusy(sidebarContent));
   const sidebarWidth = (): number => clamp(options.sizes().sidebarWidth ?? SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, options.columns() - MIN_LIST_WIDTH - 2 * DIVIDER_WIDTH - MIN_CHAT_WIDTH);
   const agents = new ListView({
-    theme, title: "Agents (type to filter)", filter: "tree", empty: "No agents", height: agentsHeight, scrollbars: options.scrollbars, onOpen: options.onAgentRow, onMenu: options.onAgentMenu,
+    theme, title: "Agents (type to filter)", filter: "tree", empty: "No agents", height: agentsHeight, scrollbars: options.scrollbars, dense: options.dense, onOpen: options.onAgentRow, onMenu: options.onAgentMenu,
   });
   let shownChat: string | undefined;
   /** Where the user was reading, per chat; absent: at the newest text. */
   const places = new Map<string, TranscriptAnchor>();
   let expiry: unknown;
 
+  /** Before the title; a narrow column keeps that room for the title. */
+  const namesAgents = (): boolean => !options.listDocked() || columnWidth() >= AGENT_NAME_COLUMNS;
+  const startsBlock = (id: string): boolean => {
+    const target = rowTarget(id);
+    return target.kind === "group" || (target.kind === "own" ? target.childId : target.target.childId) === undefined;
+  };
+
   /** `find`: outside its group a row always names its folder. */
   function row(card: CardSummary, find = false): ListRow {
     const folder = cardFolderLabel(card, find ? undefined : client.project.canonicalDir);
-    const facts = [card.pinned === true ? "Pinned" : "", cleanLine(card.agentDisplayName), cleanLine(folder ?? "")];
+    const before = find || namesAgents();
+    const facts = [card.pinned === true ? "Pinned" : "", before ? "" : cleanLine(card.agentDisplayName), cleanLine(folder ?? "")];
     return {
       id: card.chatId,
-      label: `${card.unread ? "* " : ""}${cleanLine(card.title)}`,
+      label: `${card.unread ? "* " : ""}${chatLabel(before ? card.agentDisplayName : "", card.title, theme)}`,
       detail: facts.filter(fact => fact !== "").join(", "),
       mark: stateMark(card.primary, theme),
     };
@@ -220,11 +234,11 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   /** The open project alone needs no header. */
   function listRows(): ListRow[] {
     const model = options.groups();
-    if (!model.showHeaders) return ownRows();
-    return model.groups.flatMap(group => [
+    if (!model.showHeaders) return spaced(ownRows(), startsBlock);
+    return spaced(model.groups.flatMap(group => [
       headerRow(group, model, theme),
-      ...(group.collapsed ? [] : indented(group.open ? ownRows() : otherRows(group, theme))),
-    ]);
+      ...(group.collapsed ? [] : indented(group.open ? ownRows() : otherRows(group, theme, false, namesAgents()))),
+    ]), startsBlock);
   }
 
   function find(query: string): readonly ListRow[] {
@@ -305,7 +319,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     const { total, shown, more } = queueSummary(beside ? { count: 0, items: items.filter(queuedOnItsWay) } : queuedPrompts, QUEUE_LINES);
     const line = (text: string): QueueLine => ({ text, actions: [] });
     const lines = [
-      ...(limit === undefined ? [] : [line(theme.warning(`${usageLimitText(limit, Date.now())} (${keys.name("menu")}: continue later)`))]),
+      ...(limit === undefined ? [] : [line(theme.warning(`${cleanLine(usageLimitText(limit, Date.now()))} (${keys.name("menu")}: continue later)`))]),
       ...(total === "" ? [] : [{ text: theme.dim(total), actions: queueActions(queuedPrompts) }]),
       ...shown.map(item => {
         const state = queuedStateText(item, Date.now());
@@ -472,6 +486,11 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     chatMenu: chatId => options.onChatMenu(chatId, rowTarget(chatId)),
     sidebarContent: () => sidebarContent,
     modesChanged: () => transcript.modesChanged(),
+    densityChanged() {
+      const place = hasTranscript() && !scroll.isFollowingEnd && !scroll.returning ? transcript.anchorAt(scroll.scrollTop) : undefined;
+      transcript.invalidate();
+      if (place !== undefined) scroll.returnTo({ ready: () => true, line: () => transcript.lineOf(place), done: () => { timers.schedule(0, options.requestRender); } });
+    },
     toggleDetails: () => transcript.toggleDetails(),
     jump(step) {
       if (!hasTranscript()) return false;

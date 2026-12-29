@@ -1,22 +1,13 @@
 import type { BackgroundItemView } from "../wire/protocol.js";
 import { flattenSubagentRows } from "../agentOverview/treeProjection.js";
-import { backgroundToolIds, projectBackgroundWork } from "./backgroundWork.js";
-import { RequestError } from "@agentclientprotocol/sdk/unstable";
-import {
-  type NormalizedForegroundState,
-  type NormalizedNotice,
-  type NormalizedUpdate,
-  type SessionUpdateParams,
-} from "../protocol/normalized.js";
+import { projectBackgroundWork } from "./backgroundWork.js";
 import type { ProtocolVersion } from "../domain/agentProtocol.js";
 import { createTimelineReducer } from "../timeline/reducer.js";
-import { resolveUsage } from "../timeline/usage.js";
 import type { SessionMetaOp, TimelineBudget, TimelineItem, TimelineOp, UsageInfo } from "../timeline/types.js";
 import { createPresentationScheduler, eventLoopPresentationPorts } from "../timeline/presentationScheduler.js";
 import { turnEvent } from "./turnState.js";
 import { lifecycleEvent } from "../connection/lifecycle.js";
 import type { RetirementReason } from "../host/ownedRetirement.js";
-import type { ProgressSignal } from "../host/turnWatchdog.js";
 import { createSubagentTree } from "../subagents/subagentTree.js";
 import { createSessionOptionsState } from "./sessionOptionsCache.js";
 import { agentProtocolFingerprint } from "../protocol/negotiate.js";
@@ -25,119 +16,26 @@ import { createSessionTitleSync } from "./sessionTitle.js";
 import { createAgentAccount } from "./agentAccount.js";
 import { createAgentQuota } from "./agentQuota.js";
 import { createForkRewind } from "./forkRewind.js";
-import { USAGE_LIMIT_COPY } from "../presentation/usageLimit.js";
 import { errorMessage } from "../util/errorMessage.js";
 import { createChatHealth } from "./chatHealth.js";
 import { createChatInteractions } from "./chatInteractions.js";
 import { createChatLifecycle } from "./chatLifecycle.js";
-import type { ChildNode } from "../subagents/childNode.js";
-import { type ChildRecord } from "../subagents/associations.js";
-import { isPlainObject } from "../util/guards.js";
-import { CATALOG, messageText } from "../messages/catalog.js";
-import {
-  agentFailureRecord,
-  chatScope,
-  noticeKey,
-  noticeSeverity,
-  recordKey,
-  recordText,
-  severityOf,
-  stopReasonRecord,
-  toneOf,
-  type RecordSpec,
-} from "./agentMessages.js";
+import { messageText } from "../messages/catalog.js";
+import { stopReasonRecord } from "./agentMessages.js";
+import { SEND_GATE_RULES, sendBlockReason } from "./sendGate.js";
+import { boundOwner, connectedOwner } from "./ownerFacts.js";
+import { chatStateProjection } from "./chatState.js";
 
-import type { ChatHooks, ChatAggregateArgs, ChatAggregate, ChatAggregateDeps, GenerationOwner, PendingV2Echo } from "./chatTypes.js";
+import type { ChatHooks, ChatAggregateArgs, ChatAggregate, ChatAggregateDeps, GenerationOwner } from "./chatTypes.js";
 import { createReplayLog } from "../timeline/replayLog.js";
 import { chatDebug, chatLog, chatNow, createTurnLog } from "./chatDebug.js";
 import { diagnosticLogLevel, type ChatDiagnosticKind } from "../subagents/diagnostic.js";
-import { isAuthIntent as defaultIsAuthIntent, isAuthRequired as defaultIsAuthRequired, quotaExceededOf } from "../util/errors.js";
+import { isAuthIntent as defaultIsAuthIntent, isAuthRequired as defaultIsAuthRequired } from "../util/errors.js";
+import { createChatRecords } from "./chatRecords.js";
+import { announcementValue, createChatUpdates, type ChatUpdates } from "./chatUpdates.js";
 
-
-/** V9: the early-update buffer is bounded by distinct message ids. */
-const MAX_BUFFERED_ECHO_IDS = 32;
 /** Shorter turns get no time: nobody waited. */
 const MIN_TURN_MS = 1000;
-
-/** The user-message id an update reports, if it is a user message upsert or chunk. */
-function userMessageIdOf(update: NormalizedUpdate): string | undefined {
-  return (update.kind === "message" || update.kind === "messageChunk") && update.role === "user" ? update.messageId : undefined;
-}
-
-type DirectedUpdate = Extract<NormalizedUpdate, { kind: "sessionMessage" | "sessionMessageChunk" }>;
-
-/** Is this ACCEPTED wire frame meaningful owning-turn progress?
- * Agent message/thought chunks, tool calls/updates, tool output, plan entries and usage
- * changes count; duplicate no-op status/usage is suppressed by the watchdog's
- * (key,value) memory. Titles, options/commands, user chunks, stderr, traffic
- * and typing never reach here as progress. */
-function classifyProgress(update: NormalizedUpdate): ProgressSignal | undefined {
-  switch (update.kind) {
-    case "messageChunk":
-      // The user's own message is not progress.
-      if (update.role === "user") return undefined;
-      return { kind: "message", key: `${update.role}:${update.messageId ?? ""}`, value: JSON.stringify(update.append) };
-    case "message":
-      if (update.role === "user") return undefined;
-      return { kind: "message", key: `${update.role}:${update.messageId ?? ""}`, value: JSON.stringify(update.content) };
-    case "tool":
-      return {
-        kind: "tool",
-        key: update.toolCallId,
-        value: canonicalValue([update.fields.status, update.fields.content, update.fields.rawOutput]),
-      };
-    // Streamed output is always new work, even when a chunk repeats.
-    case "toolContentChunk":
-      return { kind: "output", key: update.toolCallId };
-    case "terminalChunk":
-      return { kind: "output", key: update.terminalId };
-    case "plan":
-      return { kind: "plan", key: update.plan.planId ?? "plan", value: canonicalValue([update.plan.entries, update.plan.markdown]) };
-    case "compaction":
-      return {
-        kind: "message",
-        key: `compaction:${update.compactionId}`,
-        value: canonicalValue([update.status, update.summary, update.error]),
-      };
-    case "compactionChunk":
-      return { kind: "output", key: `compaction:${update.compactionId}` };
-    case "usage":
-      return { kind: "usage", key: "usage", value: canonicalValue({ used: update.used, size: update.size, cost: update.cost }) };
-    default:
-      return undefined;
-  }
-}
-
-/** Child activity feeds the SAME root-turn budget, but keeps its
- * own duplicate-suppression memory — the host childId prefixes the dedup key. */
-function scoped(childId: string, signal: ProgressSignal): ProgressSignal {
-  return { ...signal, key: `${childId}:${signal.key}` };
-}
-
-/** Sorted-key JSON so wire-delivered object key order cannot change a
- * signature. Arrays keep their order; `undefined` members are
- * omitted exactly as `JSON.stringify` would. */
-function canonicalValue(value: unknown): string {
-  return JSON.stringify(value, (_key, entry: unknown) => {
-    if (!isPlainObject(entry)) return entry;
-    const sorted: Record<string, unknown> = {};
-    for (const key of Object.keys(entry).sort()) sorted[key] = entry[key];
-    return sorted;
-  });
-}
-
-/** A stable signature of the ACCEPTED association record. Only
- * bounded record fields participate; `restored` and the raw wire `_meta` are
- * excluded so a restore commit can never masquerade as work. */
-function announcementValue(record: ChildRecord): string {
-  return canonicalValue({
-    title: record.title ?? null,
-    description: record.description ?? null,
-    capabilities: record.capabilities ?? null,
-    state: record.stateView ?? null,
-    dirs: record.dirs,
-  });
-}
 
 export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputDeps }: ChatAggregateArgs): ChatAggregate {
   // Fill the defaults on the caller's deps object: callers mutate it after
@@ -165,34 +63,6 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     onPresent: (env) => emitOp(env.op),
     sessionTarget: (sessionId) => subagents.sessionTarget(sessionId),
   });
-  // Fork and rewind: the cursors the agent offers and the two requests.
-  const forkRewind = createForkRewind({
-    chatId,
-    cwd,
-    deps,
-    reducer,
-    owns: (owner) => owns(owner),
-    current: () => lc.current(),
-    lifecycle: () => lc.lifecycle(),
-    turn: () => lc.turn(),
-    binding: () => lc.binding(),
-    restoreInFlight: () => lc.restoreInFlight(),
-    protocolVersionOf: (owner) => protocolVersionOf(owner),
-    emitOp: (op) => emitOp(op),
-    redactAgentText,
-    publishState: () => lc.publishState(),
-    stopTurn: (owner) => { applyTurn(owner, { type: "stopRequested" }); },
-    pauseQueue: (owner) => promptDelivery.pauseQueueOnStop(owner),
-    drainQueue: (owner) => promptDelivery.scheduleQueueDrain(owner),
-    unplaced: () => emitRecord({ code: "session.rewound-unplaced", params: undefined }),
-    historyCut: (owner, removed, previous) => {
-      // Settled cards of the removed history go with it; an open one still needs its answer.
-      interactions.reanchor(owner, removed, previous, "drop");
-      clearRecordMessages();
-    },
-    afterRewind: () => syncBackground(),
-  });
-  const { rewinding, forkOffered, syncForkActions } = forkRewind;
   /** This chat created its session, and no prompt has gone out in it yet. */
   let createdUnsent = false;
   let latestUsage: UsageInfo | undefined;
@@ -210,127 +80,16 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
   let timedTurn: { readonly startedAt: number; readonly lastRow: string | undefined; hasPrompt: boolean } | undefined;
   /** Debug only: the single "turn ended" line writer, shared with the lifecycle. */
   const turnLog = createTurnLog(deps);
-  // N-6: the watchdog, its readable health, the stall dismissal and the sticky
-  // crash/recovery bar messages live in src/chat/chatHealth.ts.
-  const health = createChatHealth({
-    chatId,
-    cwd,
-    deps,
-    liveTurnIdentity: () => lc.liveTurnIdentity(),
-    isDisposed: () => lc.isDisposed(),
-    binding: () => lc.binding(),
-    agentDefinition: () => lc.agentDefinition(),
-  });
-  const watchdog = health.watchdog;
-  // Child presentation identity is chat-lifetime state (survives owner
-  // swaps — retained identity is a later concern); only the live routing
-  // table is generation-owned. No module-scope state anywhere in this family.
-  // Association tree state (child identity/lifetime/diagnostics) —
-  // chat-lifetime; the live session table inside it is generation-scoped.
-  // 8D1: the child tree, its timers and the root directed store live in
-  // src/subagents/subagentTree.ts. Every non-tree fact is a ctx accessor so
-  // the aggregate stays the owner of turn/delivery/lifecycle state.
-  const subagents = createSubagentTree({
-    chatId,
-    cwd,
-    deps,
-    sharedBudget,
-    watchdog,
-    isDisposed: () => lc.isDisposed(),
-    childrenChanged: () => {
-      syncBackground();
-      for (const { op } of reducer.refreshSessionLinks()) emitOp(op);
-      for (const node of subagents.childNodes()) node.refreshSessionLinks();
-    },
-    current: () => lc.current(),
-    isOwned: (owner) => owns(owner),
-    turnToken: () => turnToken,
-    protocolVersionOf: (owner) => protocolVersionOf(owner),
-    restoreInFlight: () => lc.restoreInFlight(),
-    isReplaying: (sessionId) => replayingSessions.has(sessionId),
-    noteReplaying: (sessionId) => { replayingSessions.add(sessionId); },
-    isReplayCompleted: (sessionId) => replayCompletedSessions.has(sessionId),
-    clearReplayWindows: () => { replayingSessions.clear(); replayCompletedSessions.clear(); },
-    announcementValue,
-    diagnostic: (owner, kind, text) => diagnostic(owner, kind, text),
-    cancelCard: (owner, card) => { interactions.cancelCard(owner, card); },
-    reducer,
-    emitOp: (op) => emitOp(op),
-  });
-  const owns = (owner: GenerationOwner): boolean => lc.owns(owner);
-  const nextRowId = (prefix: string) => `${prefix}-${++seq}`;
-  const protocolVersionOf = (owner: GenerationOwner): ProtocolVersion | undefined =>
-    owner.connection?.peer.protocolVersion;
-  // Host-owned pending interaction cards — register/dismiss/resolve
-  // all ride the owning generation, so retirement clears them naturally.
-  // CORE-7: the interaction cluster lives in src/chat/chatInteractions.ts.
-  const interactions = createChatInteractions({
-    chatId,
-    cwd,
-    agentDefinition: () => lc.agentDefinition(),
-    deps,
-    reducer,
-    subagents,
-    watchdog,
-    owns,
-    current: () => lc.current(),
-    nextSeq: () => ++seq,
-    turn: () => lc.turn(),
-    turnToken: () => turnToken,
-    applyTurn: (owner, event) => applyTurn(owner, event),
-  });
-  // 8D3: the session-option and slash-command caches live in
-  // src/chat/sessionOptionsCache.ts. Reads are accessors so the setup/restore paths
-  // and promptDelivery always see the live view.
-  const sessionOptionsCache = createSessionOptionsState({
-    chatId,
-    cwd,
-    deps,
-    owns,
-    protocolVersionOf,
-    current: () => lc.current(),
-    spawnedFingerprint: () => agentProtocolFingerprint(lc.agentDefinition()),
-  });
-  // 8D2: the prompt queue and delivery lifecycle live in
-  // src/chat/promptDelivery.ts. Every non-delivery fact is a ctx accessor so the
-  // aggregate stays the owner of turn/lifecycle/connection state.
-  const promptDelivery = createPromptDelivery({
-    chatId,
-    cwd,
-    deps,
-    owns,
-    reducer,
-    rewinding,
-    isDisposed: () => lc.isDisposed(),
-    current: () => lc.current(),
-    lifecycle: () => lc.lifecycle(),
-    turn: () => lc.turn(),
-    binding: () => lc.binding(),
-    setBinding: (next) => lc.setBinding(next),
-    setCreatingSession: (next) => lc.setCreatingSession(next),
-    protocolVersionOf,
-    firstPromptPending: () => api.firstPromptPending(),
-    markSessionCreated: () => { createdUnsent = true; },
-    markPromptSent: () => { createdUnsent = false; },
-    nextQueueId: () => `queued-${++seq}`,
-    sessionOptionsCache,
-    drainPending,
-    observeActivity,
-    applyTurn,
-    emitOp,
-    emitHostRow,
-    nextRowId,
-    emitRecord: (record) => emitRecord(record),
-    limitName: (limit) => quota.nameOf(limit),
-    promptFailureSpec,
-    reanchor: (owner, removed, previous, settled) => interactions.reanchor(owner, removed, previous, settled),
-    settleV2Insertion,
-    applyUpdate,
-    routeAuthError,
-    routePromptAuthError,
-    notifyStateChange: () => lc.publishState(),
-    noteV2Insertion,
-  });
+  /** The background rows as last published, to publish again only on a visible change. */
+  let publishedBackground = "[]";
+  // V7: replay boundaries are per session (SDK header: "a parent's
+  // replay_complete says nothing about its children"). A session in this set
+  // is still delivering replayed history; its child state and capabilities
+  // are historical until its own replay_complete. The completed set stops a
+  // later parent-stream announcement from reopening a closed window.
+  const replayingSessions = new Set<string>();
+  const replayCompletedSessions = new Set<string>();
+  const rootReplay = createReplayLog();
 
   function emitOp(op: TimelineOp | SessionMetaOp): void {
     // Meta ops are intercepted in applyUpdate before emitOp; this guard keeps
@@ -347,8 +106,6 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     // A new prompt can take the position after its neighbour.
     if (op.kind === "append" && op.item.type === "user") syncForkActions();
   }
-  /** The background rows as last published, to publish again only on a visible change. */
-  let publishedBackground = "[]";
   function backgroundItems(): BackgroundItemView[] {
     const list = lc.background();
     if (list.length === 0) return [];
@@ -372,79 +129,12 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     const op = reducer.hostAppend(item);
     if (op) emitOp(op);
   }
+  function nextRowId(prefix: string): string {
+    return `${prefix}-${++seq}`;
+  }
   /** The agent's name in headlines ("Claude Code reported an error."). */
   function agentLabel(): string {
     return lc.agentDefinition().displayName ?? deps.agentName ?? "The agent";
-  }
-  /**
-   * A record (messages refactor 4A): a notice row in the transcript (the root's, or a
-   * subagent's own) and, for an error or warning, the bar entry that points at it
-   * ("Jump to"). The agent's text is the row's detail and the message's detail, redacted
-   * once here. A code that is not a record (a sticky condition) is another family's.
-   */
-  function emitRecord(record: RecordSpec, child?: ChildNode): void {
-    const text = recordText(record.code, record.params);
-    const tone = toneOf(severityOf(record.code));
-    const detail = record.detail === undefined || record.detail === "" ? undefined : redactAgentText(record.detail);
-    const port = deps.messages;
-    const raises = port !== undefined && tone !== undefined && CATALOG[record.code].lifetime === "record";
-    const row = {
-      type: "notice" as const,
-      text,
-      ...(tone !== undefined ? { tone } : {}),
-      ...(detail !== undefined ? { subLine: detail } : {}),
-      ...(raises ? { raised: true as const } : {}),
-    };
-    let rowId: string;
-    if (child !== undefined) {
-      rowId = child.appendHostRow(row);
-    } else {
-      rowId = nextRowId("notice");
-      emitHostRow({ ...row, id: rowId });
-    }
-    if (!raises) return;
-    const scope = chatScope(chatId, child?.childId);
-    const diagnosticRef = detail === undefined ? undefined : port.diagnose?.(record.code, detail, chatId);
-    const key = recordKey(record.code, scope, turnToken, detail ?? text);
-    raisedRecordKeys.add(key);
-    port.raise(record.code, scope, record.params, {
-      key,
-      anchor: { kind: "timeline", rowId },
-      ...(detail !== undefined ? { detail } : {}),
-      ...(diagnosticRef !== undefined ? { diagnosticRef } : {}),
-    });
-  }
-  /** The record for a failed prompt: an error the agent answered with is classified; any
-   * other failure (ours, or a lost transport) keeps its own sentence. */
-  function promptFailureSpec(error: unknown, localDetail: string, protocol: ProtocolVersion | undefined): RecordSpec {
-    if (error instanceof RequestError) {
-      return agentFailureRecord(error, { channel: "response", operation: "prompt", agentName: agentLabel(), protocol });
-    }
-    return { code: "prompt.failed", params: { detail: localDetail } };
-  }
-  /** The record messages of the current turn: a record is current until the next turn starts
-   * or the chat closes, then the host withdraws it (the timeline row stays). */
-  const raisedRecordKeys = new Set<string>();
-  function clearRecordMessages(): void {
-    for (const key of raisedRecordKeys) deps.messages?.clear(key);
-    raisedRecordKeys.clear();
-  }
-  /** A live `notice` update from the agent: an event for the bar only (no timeline row). It
-   * is attributed, redacted, merged by its title, and never asks the user to act. */
-  function raiseAgentNotice(notice: NormalizedNotice, childId?: string): void {
-    const port = deps.messages;
-    if (port === undefined) return;
-    const title = redactAgentText(notice.title.trim());
-    if (title === "") return;
-    const description = notice.description !== undefined && notice.description.trim() !== ""
-      ? redactAgentText(notice.description.trim())
-      : undefined;
-    const scope = chatScope(chatId, childId);
-    port.raise("agent.notice", scope, { agent: agentLabel(), title }, {
-      key: noticeKey(scope, title),
-      severity: noticeSeverity(notice.severity),
-      ...(description !== undefined ? { detail: description } : {}),
-    });
   }
   /** A live prompt, accepted update or turn end. A load/resume replay is
    * history, never activity. */
@@ -578,323 +268,239 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       void sent.catch(reportFailure);
     } catch (error) { reportFailure(error); }
   }
-  /** v2 idle+error is a failed outcome; the details live on the state update,
-   * not on the prompt response (which already acknowledged insertion). */
-  function applyForegroundState(owner: GenerationOwner, update: NormalizedForegroundState): void {
-    // An agent report means this turn is not merely the client's
-    // optimistic `promptSent`; a pre-insertion rejection must not settle it.
-    owner.foregroundSeen = true;
-    // The list is a snapshot: omitted/null means "not reported". The count
-    // clears so the indicator disappears rather than claiming a quiet session.
-    const background = update.background ?? [];
-    const backgroundChanged = lc.noteBackground(background);
-    for (const patch of reducer.setBackgroundTools(backgroundToolIds(background))) emitOp(patch.op);
-    // A repeated state_update is idempotent for the turn but still carries the
-    // current background snapshot, so a changed list must publish even
-    // when the transition itself is a no-op.
-    const publishRepeatedBackground = (): void => {
-      if (!backgroundChanged || !owns(owner)) return;
-      lc.publishState();
-    };
-    if (update.state !== "idle") observeActivity();
-    if (update.state === "idle" && update.stopReason === "error" && lc.turn().phase !== "idle") {
-      // Inserted, then failed: the turn ran, so the headline says the agent reported an
-      // error and no resend is offered; the agent's own text is the attributed detail.
-      const failure = agentFailureRecord(update.error, {
-        channel: "stop-reason",
-        operation: "prompt",
-        agentName: agentLabel(),
-        protocol: protocolVersionOf(owner),
-      });
-      applyTurn(owner, { type: "foregroundState", state: "idle", stopReason: "error" });
-      if (!owns(owner)) return;
-      emitRecord(failure);
-      const reached = quotaExceededOf(update.error);
-      if (reached !== undefined) promptDelivery.noteUsageLimit(reached, { text: USAGE_LIMIT_COPY.continueText });
-      return;
-    }
-    const accepted = applyTurn(owner, {
-      type: "foregroundState",
-      state: update.state,
-      ...(update.stopReason !== undefined ? { stopReason: update.stopReason } : {}),
-      ...(update.error !== undefined ? { error: update.error } : {}),
-    });
-    if (!accepted) publishRepeatedBackground();
-  }
-  /** V9 (D6a): bounded per-id buffering of early user-message updates. */
-  function bufferV2Echo(echo: PendingV2Echo, messageId: string, update: NormalizedUpdate): void {
-    if (!echo.bufferedIds.includes(messageId)) {
-      echo.bufferedIds.push(messageId);
-      if (echo.bufferedIds.length > MAX_BUFFERED_ECHO_IDS) {
-        const dropped = echo.bufferedIds.shift()!;
-        echo.buffered = echo.buffered.filter((entry) => entry.messageId !== dropped);
-        deps.log.warn(`chatAggregate: dropped buffered user_message updates for ${dropped} (bound ${MAX_BUFFERED_ECHO_IDS})`);
-      }
-    }
-    echo.buffered.push({ messageId, update });
-  }
-  /** Insertion observed on v2 while the turn is idle: mark the turn active
-   * (the same promptSent transition an idle send takes) until the next idle
-   * state_update, so no queued item drains in between. */
-  function noteV2Insertion(owner: GenerationOwner): void {
-    if (!owns(owner)) return;
-    if (lc.turn().phase !== "idle") return;
-    applyTurn(owner, { type: "promptSent" });
-  }
-  /** V9 (D6a): insertion observed — the submitted text becomes the user bubble
-   * and any early update for that id is replayed onto it. */
-  function settleV2Insertion(owner: GenerationOwner, echo: PendingV2Echo, messageId: string | undefined): void {
-    if (!owns(owner)) return;
-    emitOp(reducer.echoUser(echo.text, echo.attachments, { bindByMessageId: true }));
-    owner.pendingEcho = undefined;
-    if (messageId !== undefined) reducer.bindEcho(messageId);
-    else reducer.settleEcho();
-    for (const buffered of echo.buffered) applyUpdate(owner, buffered.update);
-    syncForkActions(); // the prompt row has its message id now
-  }
-  function applyUpdate(owner: GenerationOwner, update: NormalizedUpdate): boolean {
-    if (!owns(owner) || lc.lifecycle().phase === "crashed") return false;
-    // V9 (D6a): a v2 user-message update may arrive before the response
-    // names the inserted id. Buffer it; the response then decides which
-    // entry is the submitted message's echo and replays it onto that row.
-    if (owner.pendingEcho !== undefined) {
-      const bufferedId = userMessageIdOf(update);
-      if (bufferedId !== undefined) {
-        bufferV2Echo(owner.pendingEcho, bufferedId, update);
-        if (owner.pendingEcho.held === true) noteV2Insertion(owner);
-        return true;
-      }
-    }
-    switch (update.kind) {
-      case "cursor":
-        // A position in the history, never a row of its own.
-        forkRewind.applyCursor(update.cursor);
-        return false;
-      case "rewound":
-        forkRewind.applyRewound(owner, update.cursorId);
-        return false;
-      // Foreground state and replay boundaries are protocol signals, not
-      // timeline rows; they are applied before (and independent of) the
-      // reducer's envelope.
-      case "foregroundState":
-        applyForegroundState(owner, update);
-        return true;
-      case "replayComplete":
-        // V7: replay boundaries are per session (SDK header: "a parent's
-        // replay_complete says nothing about its children"); close only the
-        // root's window. Children close theirs in applyChildUpdate.
-        if (owner.sessionId !== undefined && replayingSessions.delete(owner.sessionId)) {
-          replayCompletedSessions.add(owner.sessionId);
-        }
-        if (lc.endRestoreInFlight()) {
-          // On v2 the current-state snapshot follows replay_complete; from
-          // here on it is live state, not replayed history.
-          deps.log.debug(`[chat=${chatId}] chatAggregate: replay_complete ended the restore window`);
-        }
-        return true;
-    }
-    const envelope = reducer.apply(update);
-    if (envelope === null && !reducer.lastApplyDeferred()) return false;
-    // Accepted progress observation — before any presentation
-    // coalescing, guarded by the owning generation and turn token.
-    reportProgress(owner, undefined, classifyProgress(update));
-    if (envelope !== null) {
-      // Meta/usage envelopes are per-chat aggregate fields — they
-      // consume the reducer's rev space but never emit a timeline op.
-      if (envelope.op.kind === "usage") {
-        // The op carries patches; the aggregate owns the previous values.
-        const usage = resolveUsage(latestUsage, envelope.op);
-        latestUsage = usage;
-        deps.onSessionInfo?.({ usage });
-        return true;
-      }
-      if (envelope.op.kind === "meta") {
-        if (envelope.op.title !== undefined) sessionTitle = envelope.op.title;
-        if (envelope.op.updatedAt !== undefined) sessionUpdatedAt = envelope.op.updatedAt;
-        deps.onSessionInfo?.({
-          ...(envelope.op.title !== undefined ? { title: envelope.op.title } : {}),
-          ...(envelope.op.updatedAt !== undefined ? { updatedAt: envelope.op.updatedAt } : {}),
-        });
-        return true;
-      }
-      // Options/commands meta — aggregate fields, never timeline rows.
-      if (envelope.op.kind === "commands") {
-        sessionOptionsCache.applyCommandsOp(envelope.op);
-        return true;
-      }
-      if (envelope.op.kind === "options") {
-        sessionOptionsCache.applyOptionsOp(envelope.op);
-        return true;
-      }
-    }
-    // An accepted timeline update is observed activity; a load/resume
-    // replay reaches this same seam but is history, not activity.
-    observeActivity();
-    if (envelope !== null) emitOp(envelope.op);
-    // Output never changes what the background list shows.
-    if (update.kind !== "terminalChunk") syncBackground();
-    return true;
-  }
-  function handleUpdate(owner: GenerationOwner, params: SessionUpdateParams): void {
-    if (!owns(owner) || lc.lifecycle().phase === "crashed") return;
-    if (owner.sessionId === undefined) { owner.pendingUpdates.push(params); return; }
-    routeUpdate(owner, params);
-  }
-  function drainPending(owner: GenerationOwner): void {
-    const buffered = owner.pendingUpdates; owner.pendingUpdates = [];
-    for (const p of buffered) {
-      if (!owns(owner)) return;
-      routeUpdate(owner, p);
-    }
-  }
-  /** Work in any session of this chat feeds the one root-turn budget. `node`
-   * undefined = the root session. */
-  function reportProgress(owner: GenerationOwner, node: ChildNode | undefined, signal: ProgressSignal | undefined): void {
-    if (signal === undefined) return;
-    watchdog?.progress(
-      { generation: owner.identity.generation, turnToken },
-      node === undefined ? signal : scoped(node.childId, signal),
-    );
-  }
-  /** Finds the session an update belongs to: the root, or an announced child.
-   * A subagent_update is an association event on the enclosing session, not
-   * content of it. Root spawn/auth/prompt/queue ownership is untouched —
-   * children are restricted session nodes. */
-  function routeUpdate(owner: GenerationOwner, { sessionId, update }: SessionUpdateParams): void {
-    if (update.kind === "subagent") {
-      subagents.handleSubagentAnnouncement(owner, sessionId, update.ops);
-      return;
-    }
-    const directed = update.kind === "sessionMessage" || update.kind === "sessionMessageChunk";
-    let node: ChildNode | undefined;
-    if (sessionId !== owner.sessionId) {
-      const target = owner.router.resolve(sessionId);
-      if (target.kind !== "child") {
-        // Unannounced traffic is a structured diagnostic — never attached to
-        // the root timeline and never silently misrouted.
-        const text = `${directed ? "directed message" : "session/update"} for a session that is neither the root nor an announced child`;
-        diagnostic(owner, directed ? "unannounced-directed-message" : "unannounced-session-update", text);
-        subagents.bumpDiagnostic("unannounced-traffic", text);
-        return;
-      }
-      node = target.node;
-    }
-    if (directed) {
-      applyDirectedMessage(owner, sessionId, node, update);
-      return;
-    }
-    turnLog.observe(owner.identity, sessionId, node !== undefined, update);
-    if (update.kind === "notice") {
-      // A live event, not history: replayed notices are not raised again. Never a row.
-      if (!lc.restoreInFlight() && !replayingSessions.has(sessionId)) raiseAgentNotice(update.notice, node?.childId);
-      return;
-    }
-    if (node === undefined) {
-      if (applyUpdate(owner, update)) rootReplay.track(messageIdOf(update), () => { applyUpdate(owner, update); });
-    } else applyChildUpdate(owner, node, update);
-  }
-  function applyChildUpdate(owner: GenerationOwner, node: ChildNode, update: NormalizedUpdate): void {
-    // V7: a child's work state comes from its own v2 `state_update`; the
-    // replay boundary is per session, so the parent's says nothing here.
-    if (update.kind === "foregroundState") {
-      const before = node.lastWorkState();
-      if (!subagents.applyChildForegroundState(owner, node, update)) return;
-      // A child's failed turn is a record in that child's transcript and a bar entry
-      // labelled with the subagent; it never fails the parent (proposal 4a rule 6).
-      const repeated = before?.kind === "idle" && before.stopReason === "error";
-      if (update.state === "idle" && update.stopReason === "error" && !repeated) {
-        emitRecord(agentFailureRecord(update.error, {
-          channel: "stop-reason",
-          operation: "prompt",
-          agentName: agentLabel(),
-          protocol: protocolVersionOf(owner),
-        }), node);
-      }
-      subagents.scheduleChildChange(node.childId);
-      return;
-    }
-    if (update.kind === "replayComplete") {
-      if (replayingSessions.delete(node.childSessionId)) {
-        replayCompletedSessions.add(node.childSessionId);
-        deps.log.debug(`[chat=${chatId}] chatAggregate: child replay_complete ended its restore window`);
-      }
-      return;
-    }
-    if (node.apply(update)) {
-      // Only an ACCEPTED, classified child frame counts as progress: duplicates,
-      // rejected frames, diagnostics and unannounced sessions reset nothing.
-      reportProgress(owner, node, classifyProgress(update));
-      subagents.trackChildFrame(node, messageIdOf(update), (n) => { n.apply(update); });
-    }
-    subagents.scheduleChildChange(node.childId);
-  }
-  /** A directed message belongs to its enclosing session's transcript: the
-   * root store or the child node's own. */
-  function applyDirectedMessage(
-    owner: GenerationOwner,
-    enclosing: string,
-    node: ChildNode | undefined,
-    update: DirectedUpdate,
-  ): void {
-    const { messageId } = update.ops;
-    const applyRoot = (): boolean =>
-      update.kind === "sessionMessageChunk"
-        ? subagents.rootDirected.applyChunk(update.ops, enclosing)
-        : subagents.rootDirected.applyUpsert(update.ops, enclosing);
-    const applyChild = (n: ChildNode): boolean =>
-      update.kind === "sessionMessageChunk" ? n.applySessionMessageChunk(update.ops) : n.applySessionMessage(update.ops);
-    // Buffered for the staging window's live/replay distinction, like session/update frames.
-    if (node === undefined) rootReplay.track(messageId, applyRoot);
-    else subagents.trackChildFrame(node, messageId, applyChild);
-    // An identical upsert changes no field and is no progress. The `dm:`
-    // namespace keeps the wire id apart from the transcript's agent chunk ids.
-    if (node === undefined ? applyRoot() : applyChild(node)) {
-      reportProgress(owner, node, { kind: "message", key: `dm:${messageId}` });
-    }
-    if (node !== undefined) subagents.scheduleChildChange(node.childId);
-  }
-  /** V7: replay boundaries are per session (SDK header: "a parent's
-   * replay_complete says nothing about its children"). A session in this set
-   * is still delivering replayed history; its child state and capabilities
-   * are historical until its own replay_complete. The completed set stops a
-   * later parent-stream announcement from reopening a closed window. */
-  const replayingSessions = new Set<string>();
-  const replayCompletedSessions = new Set<string>();
-  const rootReplay = createReplayLog();
-  const messageIdOf = (update: NormalizedUpdate): string | undefined => {
-    switch (update.kind) {
-      case "message":
-      case "messageChunk":
-        return update.messageId;
-      case "sessionMessage":
-      case "sessionMessageChunk":
-        return update.ops.messageId;
-      default:
-        return undefined;
-    }
-  };
-  // N-6: the connection lifecycle (generation owner, lifecycle/turn/binding state
-  // and its publication, establishment, restoration, retirement, teardown) lives
-  // in src/chat/chatLifecycle.ts. Everything else it needs from the aggregate is
-  // a ctx entry; the aggregate reads the lifecycle state through its accessors.
+
+  // 4A: the record and bar-message cluster lives in src/chat/chatRecords.ts.
+  const records = createChatRecords({
+    chatId,
+    deps,
+    agentLabel,
+    redactAgentText,
+    nextRowId,
+    emitHostRow,
+    turnToken: () => turnToken,
+  });
+  const { emitRecord, raiseAgentNotice, promptFailureSpec, clearRecordMessages } = records;
+
+  const owns = (owner: GenerationOwner): boolean => lc.owns(owner);
+  const protocolVersionOf = (owner: GenerationOwner): ProtocolVersion | undefined =>
+    owner.connection?.peer.protocolVersion;
+
+  // Fork and rewind: the cursors the agent offers and the two requests.
+  const forkRewind = createForkRewind({
+    chatId,
+    cwd,
+    deps,
+    reducer,
+    owns: (owner) => owns(owner),
+    isDisposed: () => lc.isDisposed(),
+    current: () => lc.current(),
+    lifecycle: () => lc.lifecycle(),
+    turn: () => lc.turn(),
+    binding: () => lc.binding(),
+    restoreInFlight: () => lc.restoreInFlight(),
+    protocolVersionOf: (owner) => protocolVersionOf(owner),
+    emitOp: (op) => emitOp(op),
+    redactAgentText,
+    publishState: () => lc.publishState(),
+    stopTurn: (owner) => { applyTurn(owner, { type: "stopRequested" }); },
+    pauseQueue: (owner) => promptDelivery.pauseQueueOnStop(owner),
+    drainQueue: (owner) => promptDelivery.scheduleQueueDrain(owner),
+    unplaced: () => emitRecord({ code: "session.rewound-unplaced", params: undefined }),
+    historyCut: (owner, removed, previous) => {
+      // Settled cards of the removed history go with it; an open one still needs its answer.
+      interactions.reanchor(owner, removed, previous, "drop");
+      clearRecordMessages();
+    },
+    afterRewind: () => syncBackground(),
+  });
+  const { rewinding, forkOffered, syncForkActions } = forkRewind;
+  // N-6: the watchdog, its readable health, the stall dismissal and the sticky
+  // crash/recovery bar messages live in src/chat/chatHealth.ts.
+  const health = createChatHealth({
+    chatId,
+    cwd,
+    deps,
+    liveTurnIdentity: () => lc.liveTurnIdentity(),
+    isDisposed: () => lc.isDisposed(),
+    binding: () => lc.binding(),
+    agentDefinition: () => lc.agentDefinition(),
+  });
+  const watchdog = health.watchdog;
+  // 8D1: the child tree, its timers and the root directed store live in
+  // src/subagents/subagentTree.ts. Every non-tree fact is a ctx accessor so
+  // the aggregate stays the owner of turn/delivery/lifecycle state.
+  const subagents = createSubagentTree({
+    chatId,
+    cwd,
+    deps,
+    sharedBudget,
+    watchdog,
+    isDisposed: () => lc.isDisposed(),
+    childrenChanged: () => {
+      syncBackground();
+      for (const { op } of reducer.refreshSessionLinks()) emitOp(op);
+      for (const node of subagents.childNodes()) node.refreshSessionLinks();
+    },
+    current: () => lc.current(),
+    isOwned: (owner) => owns(owner),
+    turnToken: () => turnToken,
+    protocolVersionOf: (owner) => protocolVersionOf(owner),
+    restoreInFlight: () => lc.restoreInFlight(),
+    isReplaying: (sessionId) => replayingSessions.has(sessionId),
+    noteReplaying: (sessionId) => { replayingSessions.add(sessionId); },
+    isReplayCompleted: (sessionId) => replayCompletedSessions.has(sessionId),
+    clearReplayWindows: () => { replayingSessions.clear(); replayCompletedSessions.clear(); },
+    announcementValue,
+    diagnostic: (owner, kind, text) => diagnostic(owner, kind, text),
+    cancelCard: (owner, card) => { interactions.cancelCard(owner, card); },
+    reducer,
+    emitOp: (op) => emitOp(op),
+  });
+  // CORE-7: the interaction cluster lives in src/chat/chatInteractions.ts.
+  const interactions = createChatInteractions({
+    chatId,
+    cwd,
+    agentDefinition: () => lc.agentDefinition(),
+    deps,
+    reducer,
+    subagents,
+    watchdog,
+    owns,
+    current: () => lc.current(),
+    nextSeq: () => ++seq,
+    turn: () => lc.turn(),
+    turnToken: () => turnToken,
+    applyTurn: (owner, event) => applyTurn(owner, event),
+  });
+  // 8D3: the session-option and slash-command caches live in
+  // src/chat/sessionOptionsCache.ts. Reads are accessors so the setup/restore paths
+  // and promptDelivery always see the live view.
+  const sessionOptionsCache = createSessionOptionsState({
+    chatId,
+    cwd,
+    deps,
+    owns,
+    isDisposed: () => lc.isDisposed(),
+    protocolVersionOf,
+    current: () => lc.current(),
+    spawnedFingerprint: () => agentProtocolFingerprint(lc.agentDefinition()),
+  });
+  // The update-ingress cluster lives in src/chat/chatUpdates.ts; promptDelivery
+  // is constructed before it, so the ingress functions reach it late-bound.
+  let updates!: ChatUpdates;
+  // 8D2: the prompt queue and delivery lifecycle live in
+  // src/chat/promptDelivery.ts. Every non-delivery fact is a ctx accessor so the
+  // aggregate stays the owner of turn/lifecycle/connection state.
+  const promptDelivery = createPromptDelivery({
+    chatId,
+    cwd,
+    deps,
+    owns,
+    reducer,
+    rewinding,
+    isDisposed: () => lc.isDisposed(),
+    current: () => lc.current(),
+    lifecycle: () => lc.lifecycle(),
+    turn: () => lc.turn(),
+    binding: () => lc.binding(),
+    setBinding: (next) => lc.setBinding(next),
+    setCreatingSession: (next) => lc.setCreatingSession(next),
+    protocolVersionOf,
+    firstPromptPending: () => api.firstPromptPending(),
+    markSessionCreated: () => { createdUnsent = true; },
+    markPromptSent: () => { createdUnsent = false; },
+    nextQueueId: () => `queued-${++seq}`,
+    sessionOptionsCache,
+    drainPending: (owner) => updates.drainPending(owner),
+    observeActivity,
+    applyTurn,
+    emitOp,
+    emitHostRow,
+    nextRowId,
+    emitRecord: (record) => emitRecord(record),
+    limitName: (limit) => quota.nameOf(limit),
+    promptFailureSpec,
+    reanchor: (owner, removed, previous, settled) => interactions.reanchor(owner, removed, previous, settled),
+    settleV2Insertion: (owner, echo, messageId) => updates.settleV2Insertion(owner, echo, messageId),
+    applyUpdate: (owner, update) => updates.applyUpdate(owner, update),
+    routeAuthError,
+    routePromptAuthError,
+    notifyStateChange: () => lc.publishState(),
+    noteV2Insertion: (owner) => updates.noteV2Insertion(owner),
+  });
+  updates = createChatUpdates({
+    chatId,
+    deps,
+    reducer,
+    subagents,
+    forkRewind: { applyCursor: forkRewind.applyCursor, applyRewound: forkRewind.applyRewound },
+    sessionOptionsCache,
+    promptDelivery,
+    watchdog,
+    turnLog,
+    replayingSessions,
+    replayCompletedSessions,
+    rootReplay,
+    owns: (owner) => owns(owner),
+    turnToken: () => turnToken,
+    protocolVersionOf: (owner) => protocolVersionOf(owner),
+    phase: () => lc.turn().phase,
+    emitOp: (op) => emitOp(op),
+    emitHostRow: (item) => emitHostRow(item),
+    nextRowId: (prefix) => nextRowId(prefix),
+    observeActivity,
+    applyTurn: (owner, event, outcome) => applyTurn(owner, event, outcome),
+    sendCancel,
+    syncForkActions,
+    syncBackground,
+    emitRecord: (record, child) => emitRecord(record, child),
+    raiseAgentNotice,
+    agentLabel,
+    diagnostic: (owner, kind, text) => diagnostic(owner, kind, text),
+    lifecycle: () => lc.lifecycle(),
+    restoreInFlight: () => lc.restoreInFlight(),
+    endRestoreInFlight: () => lc.endRestoreInFlight(),
+    noteBackground: (list) => lc.noteBackground(list),
+    publishState: () => lc.publishState(),
+    latestUsage: () => latestUsage,
+    setLatestUsage: (usage) => { latestUsage = usage; },
+    setSessionTitle: (title) => { sessionTitle = title; },
+    setSessionUpdatedAt: (updatedAt) => { sessionUpdatedAt = updatedAt; },
+  });
+
   function busyForSend(): boolean {
     // A chat still connecting (first start or reconnect) queues: the drain
     // holds until ready and establish() arms it, so nothing is refused.
-    return lc.lifecycle().phase === "connecting"
-      || lc.turn().phase !== "idle"
-      || rewinding()
-      || lc.current()?.operation !== undefined
-      || promptDelivery.waitingCount() > 0;
+    const owner = lc.current();
+    const gate = sendBlockReason({
+      owner,
+      owns: owner !== undefined && owns(owner),
+      state: lc.lifecycle().phase,
+      binding: lc.binding(),
+      turn: lc.turn().phase,
+      operation: owner?.operation,
+      rewinding: rewinding(),
+      disposed: lc.isDisposed(),
+    }, SEND_GATE_RULES.busy);
+    return gate !== undefined || promptDelivery.waitingCount() > 0;
   }
   /** Live connection AND negotiated protocol v2 AND busy for send. */
   function liveSendNowOffered(): boolean {
     const owner = lc.current();
-    if (owner?.connection === undefined || lc.isDisposed() || lc.lifecycle().phase !== "ready") return false;
+    if (!connectedOwner({ owns: lc.owns, isDisposed: lc.isDisposed }, owner)) return false;
+    if (lc.lifecycle().phase !== "ready") return false;
     return owner.connection.peer.protocolVersion === 2 && busyForSend();
   }
   function liveSendNowDefault(): boolean {
     return deps.sendNowDefault?.() === true;
   }
+  // Late-bound access to the modules created after the lifecycle (they read the
+  // lifecycle's own accessors, so they cannot exist before it).
+  const late = () => ({ titleSync, account, quota });
+  // N-6: the connection lifecycle (generation owner, lifecycle/turn/binding state
+  // and its publication, establishment, restoration, retirement, teardown) lives
+  // in src/chat/chatLifecycle.ts. Everything else it needs from the aggregate is
+  // a ctx entry; the aggregate reads the lifecycle state through its accessors.
   const lc = createChatLifecycle({
     chatId,
     cwd,
@@ -919,7 +525,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     diagnostic,
     turnLog,
     applyTurn,
-    drainPending,
+    drainPending: (owner) => updates.drainPending(owner),
     hooksFor,
     clearRecordMessages,
     sendCancel,
@@ -933,29 +539,36 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     onSessionEstablished: () => {
       forkRewind.cursors.commitReplay();
       syncForkActions(true);
+      const { titleSync, quota } = late();
       titleSync.flush();
       quota.refresh(lc.current());
       quota.warnIfClose();
     },
     syncForkActions,
     forkOffered,
-    account: () => account.view(),
-    quota: () => quota.view(),
-    onConnected: (owner) => { account.connected(owner); quota.refresh(owner); },
+    account: () => late().account.view(),
+    quota: () => late().quota.view(),
+    onConnected: (owner) => {
+      const { account, quota } = late();
+      account.connected(owner);
+      quota.refresh(owner);
+    },
     backgroundItems: () => {
       const items = backgroundItems();
       publishedBackground = JSON.stringify(items);
       return items;
     },
-    onDispose: () => titleSync.dispose(),
+    onDispose: () => late().titleSync.dispose(),
     sendNowOffered: liveSendNowOffered,
     sendNowDefault: liveSendNowDefault,
   });
   const titleSync = createSessionTitleSync({
     deps,
     owns,
+    isDisposed: () => lc.isDisposed(),
+    lifecycle: () => lc.lifecycle(),
+    binding: () => lc.binding(),
     current: () => lc.current(),
-    established: () => lc.binding().state === "established",
     adopt: (stored) => {
       sessionTitle = stored;
       deps.onSessionInfo?.({ title: stored });
@@ -996,15 +609,13 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
         subagents.bumpDiagnostic("unannounced-request", "session-scoped request for a session that is neither the root nor an announced child");
         return { state: "unknown-session" };
       },
-      onUpdate: (params) => handleUpdate(owner, params),
+      onUpdate: (params) => updates.handleUpdate(owner, params),
       openRequest: (id, options, scope) => interactions.openRequest(owner, id, options, scope),
       completeElicitation: (id) => interactions.completeElicitationOn(owner, id),
       authStatusUpdated: (status) => account.updated(owner, status),
       quotaStatusUpdated: (status) => quota.updated(owner, status),
     };
   }
-
-
   const account = createAgentAccount({
     chatId,
     deps,
@@ -1056,7 +667,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     turnIdentity: () => lc.liveTurnIdentity(),
     async cancelItem(toolRowId) {
       const owner = lc.current();
-      if (owner === undefined || !owns(owner) || owner.sessionId === undefined || owner.connection === undefined) {
+      if (!boundOwner({ owns, isDisposed: lc.isDisposed }, owner)) {
         return { ok: false, reason: "this chat has no live session" };
       }
       const sendCancelItem = owner.connection.peer.cancelItem;
@@ -1162,16 +773,18 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       const accountView = account.view();
       const limits = quota.view();
       return {
-        lifecycle: lc.lifecycle(),
-        turn: lc.turn(),
-        binding: lc.binding(),
-        turnIdentity: lc.liveTurnIdentity(),
-        background: backgroundItems(),
-        sendNowOffered: liveSendNowOffered(),
-        sendNowDefault: liveSendNowDefault(),
-        ...(offered !== undefined ? { forkOffered: offered } : {}),
-        ...(accountView !== undefined ? { account: accountView } : {}),
-        ...(limits !== undefined ? { quota: limits } : {}),
+        ...chatStateProjection({
+          lifecycle: lc.lifecycle(),
+          turn: lc.turn(),
+          binding: lc.binding(),
+          turnIdentity: lc.liveTurnIdentity(),
+          background: backgroundItems(),
+          sendNowOffered: liveSendNowOffered(),
+          sendNowDefault: liveSendNowDefault(),
+          forkOffered: offered,
+          account: accountView,
+          quota: limits,
+        }),
         ...(sessionId !== undefined ? { sessionId } : {}),
         ...(activity !== undefined ? { lastActivityAt: activity } : {}),
       };

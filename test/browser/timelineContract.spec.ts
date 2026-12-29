@@ -1,8 +1,11 @@
 // 25-03: the timeline contract in a real browser — plan entry rendering and
 // in-place plan/thought patches, thought disclosure + live timer, focus
 // identity, timestamp tooltips and 240/320/480 geometry. Chromium, workers 1.
-import { test, expect, type Page } from "@playwright/test";
-import { openRenderer, type Renderer } from "./support/rendererHarness.js";
+import { expect, test } from "./support/fixtures.js";
+import { type Renderer } from "./support/rendererHarness.js";
+import { expectNoPageErrors } from "./support/rendererAssertions.js";
+import { isMarked, mark } from "./support/domIdentity.js";
+import { nextFrames } from "./support/waits.js";
 
 const CREATED_AT = 1_760_000_000_000;
 const CREATED_AT_LABEL = "2025-10-09 10:13:20";
@@ -17,9 +20,6 @@ const PLAN_ITEM = {
   ],
 };
 
-function assertNoErrors(r: Renderer): void {
-  expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
-}
 
 async function pushAppend(r: Renderer, item: Record<string, unknown>, rev = 1): Promise<void> {
   await r.receive({ t: "op", chatId: "c1", rev, op: { kind: "append", item } });
@@ -29,106 +29,82 @@ async function pushPatch(r: Renderer, id: string, item: Record<string, unknown>,
   await r.receive({ t: "op", chatId: "c1", rev, op: { kind: "patch", id, patch: item } });
 }
 
-/** Marks a live element with an expando so a later query can prove identity. */
-async function mark(page: Page, selector: string): Promise<void> {
-  await page.evaluate((sel) => {
-    const el = document.querySelector(sel);
-    if (el) (el as unknown as Record<string, unknown>).__p25mark = true;
-  }, selector);
-}
 
-async function isMarked(page: Page, selector: string): Promise<boolean> {
-  return page.evaluate((sel) =>
-    (document.querySelector(sel) as unknown as { __p25mark?: boolean } | null)?.__p25mark === true, selector);
-}
 
-test("a streamed answer keeps a selection in the text above its end", async ({ browser }) => {
-  const ctx = await browser.newContext();
-  const r = await openRenderer(ctx);
-  try {
-    await r.showChat();
-    const code = "<pre><code class=\"language-ts\">const a = 1;</code></pre>";
-    await pushAppend(r, { type: "agent", id: "a1", html: `<p>First words.</p>\n${code}\n<p>Gro</p>`, forkAction: "branch" });
-    await r.page.evaluate(() => {
-      const text = document.querySelector('[data-id="a1"] p')!.firstChild!;
-      getSelection()!.setBaseAndExtent(text, 0, text, 5);
-    });
-    await pushPatch(r, "a1", { type: "agent", id: "a1", html: `<p>First words.</p>\n${code}\n<p>Growing</p>\n<p>More</p>`, forkAction: "branch" });
-    const row = r.page.locator('[data-id="a1"]');
-    await expect(row.locator("p")).toHaveText(["First words.", "Growing", "More"]);
-    await expect(row.locator("pre")).toHaveCount(1);
-    expect(await r.page.evaluate(() => getSelection()!.toString())).toBe("First");
-    expect(await row.evaluate((el) => el.lastElementChild!.className), "the actions stay last").toBe("row-actions");
-    await pushPatch(r, "a1", { type: "agent", id: "a1", html: "<p>Replaced</p>" }, 3);
-    await expect(row).toHaveText("Replaced");
-    assertNoErrors(r);
-  } finally { await ctx.close(); }
+test("a streamed answer keeps a selection in the text above its end", async ({ renderer: r }) => {
+  await r.showChat();
+  const code = "<pre><code class=\"language-ts\">const a = 1;</code></pre>";
+  await pushAppend(r, { type: "agent", id: "a1", html: `<p>First words.</p>\n${code}\n<p>Gro</p>`, forkAction: "branch" });
+  await r.page.evaluate(() => {
+    const text = document.querySelector('[data-id="a1"] p')!.firstChild!;
+    getSelection()!.setBaseAndExtent(text, 0, text, 5);
+  });
+  await pushPatch(r, "a1", { type: "agent", id: "a1", html: `<p>First words.</p>\n${code}\n<p>Growing</p>\n<p>More</p>`, forkAction: "branch" });
+  const row = r.page.locator('[data-id="a1"]');
+  await expect(row.locator("p")).toHaveText(["First words.", "Growing", "More"]);
+  await expect(row.locator("pre")).toHaveCount(1);
+  expect(await r.page.evaluate(() => getSelection()!.toString())).toBe("First");
+  expect(await row.evaluate((el) => el.lastElementChild!.className), "the actions stay last").toBe("row-actions");
+  await pushPatch(r, "a1", { type: "agent", id: "a1", html: "<p>Replaced</p>" }, 3);
+  await expect(row).toHaveText("Replaced");
+  expectNoPageErrors(r);
 });
 
 test.describe("plan row (FIX-01)", () => {
-  test("renders one row with one entry line per host entry, status glyph + label, priority tooltip only", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await r.showChat();
-      await pushAppend(r, PLAN_ITEM);
-      const row = r.page.locator('[data-id="plan-1"]');
-      await expect(row).toHaveCount(1);
-      await expect(row).toHaveClass(/row/);
-      await expect(row).toHaveClass(/plan/);
-      const list = row.locator("ul.plan-entries");
-      await expect(list).toHaveAttribute("aria-label", "Plan");
-      const entries = list.locator("li.plan-entry");
-      await expect(entries).toHaveCount(3);
-      await expect(entries.nth(0)).toHaveClass(/plan-entry--completed/);
-      await expect(entries.nth(1)).toHaveClass(/plan-entry--in_progress/);
-      await expect(entries.nth(2)).toHaveClass(/plan-entry--pending/);
-      await expect(entries.nth(0).locator(".plan-status")).toHaveAttribute("role", "img");
-      await expect(entries.nth(0).locator(".plan-status")).toHaveAttribute("aria-label", "completed");
-      await expect(entries.nth(1).locator(".plan-status")).toHaveAttribute("aria-label", "in progress");
-      await expect(entries.nth(2).locator(".plan-status")).toHaveAttribute("aria-label", "pending");
-      await expect(entries.nth(0).locator('[aria-hidden="true"]:not(svg)')).toHaveText("✓");
-      await expect(entries.nth(1).locator('[aria-hidden="true"]:not(svg)')).toHaveText("◐");
-      await expect(entries.nth(2).locator('[aria-hidden="true"]:not(svg)')).toHaveText("○");
-      await expect(entries.nth(0)).toHaveAttribute("title", "Priority: high");
-      await expect(entries.nth(0).locator(".plan-content")).toHaveText("Read the spec");
-      // no interactive descendants, no added tab stop
-      await expect(row.locator("button, a, input, select, textarea, [tabindex]")).toHaveCount(0);
-      assertNoErrors(r);
-    } finally { await ctx.close(); }
+  test("renders one row with one entry line per host entry, status glyph + label, priority tooltip only", async ({ renderer: r }) => {
+    await r.showChat();
+    await pushAppend(r, PLAN_ITEM);
+    const row = r.page.locator('[data-id="plan-1"]');
+    await expect(row).toHaveCount(1);
+    await expect(row).toHaveClass(/row/);
+    await expect(row).toHaveClass(/plan/);
+    const list = row.locator("ul.plan-entries");
+    await expect(list).toHaveAttribute("aria-label", "Plan");
+    const entries = list.locator("li.plan-entry");
+    await expect(entries).toHaveCount(3);
+    await expect(entries.nth(0)).toHaveClass(/plan-entry--completed/);
+    await expect(entries.nth(1)).toHaveClass(/plan-entry--in_progress/);
+    await expect(entries.nth(2)).toHaveClass(/plan-entry--pending/);
+    await expect(entries.nth(0).locator(".plan-status")).toHaveAttribute("role", "img");
+    await expect(entries.nth(0).locator(".plan-status")).toHaveAttribute("aria-label", "completed");
+    await expect(entries.nth(1).locator(".plan-status")).toHaveAttribute("aria-label", "in progress");
+    await expect(entries.nth(2).locator(".plan-status")).toHaveAttribute("aria-label", "pending");
+    await expect(entries.nth(0).locator('[aria-hidden="true"]:not(svg)')).toHaveText("✓");
+    await expect(entries.nth(1).locator('[aria-hidden="true"]:not(svg)')).toHaveText("◐");
+    await expect(entries.nth(2).locator('[aria-hidden="true"]:not(svg)')).toHaveText("○");
+    await expect(entries.nth(0)).toHaveAttribute("title", "Priority: high");
+    await expect(entries.nth(0).locator(".plan-content")).toHaveText("Read the spec");
+    // no interactive descendants, no added tab stop
+    await expect(row.locator("button, a, input, select, textarea, [tabindex]")).toHaveCount(0);
+    expectNoPageErrors(r);
+  
   });
 
-  test("an empty entries list renders the host emptyLabel and never a [plan] placeholder", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await r.showChat();
-      await pushAppend(r, { ...PLAN_ITEM, id: "plan-empty", entries: [] });
-      const row = r.page.locator('[data-id="plan-empty"]');
-      await expect(row.locator("li.plan-entry")).toHaveCount(1);
-      await expect(row.locator("li.plan-entry--empty")).toHaveText("No plan items");
-      await expect(r.page.locator("[data-role='timeline']")).not.toContainText("[plan]");
-      assertNoErrors(r);
-    } finally { await ctx.close(); }
+  test("an empty entries list renders the host emptyLabel and never a [plan] placeholder", async ({ renderer: r }) => {
+    await r.showChat();
+    await pushAppend(r, { ...PLAN_ITEM, id: "plan-empty", entries: [] });
+    const row = r.page.locator('[data-id="plan-empty"]');
+    await expect(row.locator("li.plan-entry")).toHaveCount(1);
+    await expect(row.locator("li.plan-entry--empty")).toHaveText("No plan items");
+    await expect(r.page.locator("[data-role='timeline']")).not.toContainText("[plan]");
+    expectNoPageErrors(r);
+  
   });
 
-  test("a plan patch replaces only the ul children; the root node identity survives", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await r.showChat();
-      await pushAppend(r, PLAN_ITEM);
-      const row = r.page.locator('[data-id="plan-1"]');
-      await mark(r.page, '[data-id="plan-1"]');
-      await pushPatch(r, "plan-1", {
-        ...PLAN_ITEM,
-        entries: [{ content: "Only step left", status: "pending", priority: "low", glyph: "○", statusLabel: "pending", priorityLabel: "Priority: low" }],
-      });
-      expect(await isMarked(r.page, '[data-id="plan-1"]')).toBe(true);
-      await expect(row.locator("li.plan-entry")).toHaveCount(1);
-      await expect(row.locator(".plan-content")).toHaveText("Only step left");
-      assertNoErrors(r);
-    } finally { await ctx.close(); }
+  test("a plan patch replaces only the ul children; the root node identity survives", async ({ renderer: r }) => {
+    await r.showChat();
+    await pushAppend(r, PLAN_ITEM);
+    const row = r.page.locator('[data-id="plan-1"]');
+    await mark(r.page, '[data-id="plan-1"]');
+    await pushPatch(r, "plan-1", {
+      ...PLAN_ITEM,
+      entries: [{ content: "Only step left", status: "pending", priority: "low", glyph: "○", statusLabel: "pending", priorityLabel: "Priority: low" }],
+    });
+    expect(await isMarked(r.page, '[data-id="plan-1"]')).toBe(true);
+    await expect(row.locator("li.plan-entry")).toHaveCount(1);
+    await expect(row.locator(".plan-content")).toHaveText("Only step left");
+    expectNoPageErrors(r);
+  
   });
 });
 
@@ -146,147 +122,135 @@ const THOUGHT_TOGGLE = '[data-id="th1"] .thought-toggle';
 const THOUGHT_BODY = '[data-id="th1"] .thought-body';
 
 test.describe("thought row (FIX-03)", () => {
-  test("starts expanded, ticks mm:ss live and freezes at endedAt", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await r.showChat();
-      const item = thoughtItem();
-      await pushAppend(r, item);
-      const toggle = r.page.locator(THOUGHT_TOGGLE);
-      const row = r.page.locator('[data-id="th1"]');
-      await expect(toggle).toHaveAttribute("aria-expanded", "true");
-      expect(await toggle.getAttribute("aria-controls")).toBe(await r.page.locator(THOUGHT_BODY).getAttribute("id"));
-      await expect(row).toHaveClass(/open/);
-      await expect(r.page.locator(THOUGHT_BODY)).toHaveText(/Considering the renderer contract/);
-      const elapsed = row.locator(".thought-elapsed"); // the refreshed chip is a sibling of the toggle in the head
-      await expect(toggle.locator(".thought-label")).toHaveText("Reasoning");
-      await expect(elapsed).toHaveText(/^\d{2}:\d{2}$/);
-      const before = await elapsed.textContent();
-      await r.page.waitForTimeout(1100);
-      const after = await elapsed.textContent();
-      expect(after).not.toBe(before);
+  test("starts expanded, ticks mm:ss live and freezes at endedAt", async ({ renderer: r }) => {
+    const start = Date.now() + 60_000;
+    await r.page.clock.install();
+    await r.page.clock.pauseAt(start);
+    await r.showChat();
+    const item = thoughtItem({ createdAt: start - 5000 });
+    await pushAppend(r, item);
+    const toggle = r.page.locator(THOUGHT_TOGGLE);
+    const row = r.page.locator('[data-id="th1"]');
+    await expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(await toggle.getAttribute("aria-controls")).toBe(await r.page.locator(THOUGHT_BODY).getAttribute("id"));
+    await expect(row).toHaveClass(/open/);
+    await expect(r.page.locator(THOUGHT_BODY)).toHaveText(/Considering the renderer contract/);
+    const elapsed = row.locator(".thought-elapsed"); // the refreshed chip is a sibling of the toggle in the head
+    await expect(toggle.locator(".thought-label")).toHaveText("Reasoning");
+    await expect(elapsed).toHaveText("00:05");
+    await r.page.clock.runFor(1000);
+    await expect(elapsed).toHaveText("00:06");
 
-      // finalize the run: the label freezes at endedAt − createdAt
-      const endedAt = Date.now() - 2000;
-      await pushPatch(r, "th1", { ...item, endedAt });
-      await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      await expect(row).not.toHaveClass(/open/);
-      await expect(r.page.locator(THOUGHT_BODY)).toBeHidden();
-      const frozen = await elapsed.textContent();
-      expect(frozen).toMatch(/^\d{2}:\d{2}$/);
-      await r.page.waitForTimeout(1200);
-      expect(await elapsed.textContent()).toBe(frozen);
-      assertNoErrors(r);
-    } finally { await ctx.close(); }
+    // finalize the run: the label freezes at endedAt − createdAt
+    const endedAt = start - 2000;
+    await pushPatch(r, "th1", { ...item, endedAt });
+    await expect(toggle).toHaveAttribute("aria-expanded", "false");
+    await expect(row).not.toHaveClass(/open/);
+    await expect(r.page.locator(THOUGHT_BODY)).toBeHidden();
+    const frozen = await elapsed.textContent();
+    expect(frozen).toBe("00:03");
+    await r.page.clock.runFor(1200);
+    expect(await elapsed.textContent()).toBe(frozen);
+    expectNoPageErrors(r);
+  
   });
 
-  test("a focused toggle keeps focus and node identity across a patch", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await r.showChat();
-      const item = thoughtItem();
-      await pushAppend(r, item);
-      await r.page.locator(THOUGHT_TOGGLE).focus();
-      await mark(r.page, THOUGHT_TOGGLE);
-      await pushPatch(r, "th1", { ...item, html: "<p>streamed</p>" });
-      expect(await isMarked(r.page, THOUGHT_TOGGLE)).toBe(true);
-      expect(await r.page.evaluate(() => document.activeElement?.className ?? "")).toContain("thought-toggle");
-      await expect(r.page.locator(THOUGHT_BODY)).toHaveText("streamed");
-      assertNoErrors(r);
-    } finally { await ctx.close(); }
+  test("a focused toggle keeps focus and node identity across a patch", async ({ renderer: r }) => {
+    await r.showChat();
+    const item = thoughtItem();
+    await pushAppend(r, item);
+    await r.page.locator(THOUGHT_TOGGLE).focus();
+    await mark(r.page, THOUGHT_TOGGLE);
+    await pushPatch(r, "th1", { ...item, html: "<p>streamed</p>" });
+    expect(await isMarked(r.page, THOUGHT_TOGGLE)).toBe(true);
+    expect(await r.page.evaluate(() => document.activeElement?.className ?? "")).toContain("thought-toggle");
+    await expect(r.page.locator(THOUGHT_BODY)).toHaveText("streamed");
+    expectNoPageErrors(r);
+  
   });
 
   // UI-SPEC acceptance C: the elapsed interval is cleared on remove, snapshot
   // replace and view teardown. Only a real browser has host timers.
-  test("the elapsed interval is cleared on remove, snapshot replace and leaving the chat", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await r.showChat();
-      await r.page.evaluate(() => {
-        const w = window as unknown as { __p25timers: Set<number> };
-        w.__p25timers = new Set();
-        const set = window.setInterval.bind(window);
-        const clear = window.clearInterval.bind(window);
-        window.setInterval = ((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
-          const id = set(fn as () => void, ms, ...args);
-          w.__p25timers.add(id as unknown as number);
-          return id;
-        }) as typeof window.setInterval;
-        window.clearInterval = ((id?: number) => {
-          w.__p25timers.delete(id as number);
-          return clear(id);
-        }) as typeof window.clearInterval;
-      });
-      const activeTimers = () => r.page.evaluate(() =>
-        (window as unknown as { __p25timers: Set<number> }).__p25timers.size);
+  test("the elapsed interval is cleared on remove, snapshot replace and leaving the chat", async ({ renderer: r }) => {
+    await r.showChat();
+    await r.page.evaluate(() => {
+      const w = window as unknown as { __p25timers: Set<number> };
+      w.__p25timers = new Set();
+      const set = window.setInterval.bind(window);
+      const clear = window.clearInterval.bind(window);
+      window.setInterval = ((fn: TimerHandler, ms?: number, ...args: unknown[]) => {
+        const id = set(fn as () => void, ms, ...args);
+        w.__p25timers.add(id as unknown as number);
+        return id;
+      }) as typeof window.setInterval;
+      window.clearInterval = ((id?: number) => {
+        w.__p25timers.delete(id as number);
+        return clear(id);
+      }) as typeof window.clearInterval;
+    });
+    const activeTimers = () => r.page.evaluate(() =>
+      (window as unknown as { __p25timers: Set<number> }).__p25timers.size);
 
-      await pushAppend(r, thoughtItem());
-      await expect(r.page.locator(THOUGHT_TOGGLE)).toBeVisible();
-      expect(await activeTimers(), "running thought owns one interval").toBe(1);
+    await pushAppend(r, thoughtItem());
+    await expect(r.page.locator(THOUGHT_TOGGLE)).toBeVisible();
+    expect(await activeTimers(), "running thought owns one interval").toBe(1);
 
-      await r.receive({ t: "op", chatId: "c1", rev: 2, op: { kind: "remove", id: "th1" } });
-      await expect(r.page.locator('[data-id="th1"]')).toHaveCount(0);
-      expect(await activeTimers(), "remove clears the interval").toBe(0);
+    await r.receive({ t: "op", chatId: "c1", rev: 2, op: { kind: "remove", id: "th1" } });
+    await expect(r.page.locator('[data-id="th1"]')).toHaveCount(0);
+    expect(await activeTimers(), "remove clears the interval").toBe(0);
 
-      await pushAppend(r, thoughtItem({ id: "th2" }), 3);
-      expect(await activeTimers(), "a second live row owns one interval").toBe(1);
-      await r.receive({ t: "snapshot", chatId: "c1", rev: 4, items: [] });
-      await expect(r.page.locator('[data-id="th2"]')).toHaveCount(0);
-      expect(await activeTimers(), "snapshot replace clears the interval").toBe(0);
+    await pushAppend(r, thoughtItem({ id: "th2" }), 3);
+    expect(await activeTimers(), "a second live row owns one interval").toBe(1);
+    await r.receive({ t: "snapshot", chatId: "c1", rev: 4, items: [] });
+    await expect(r.page.locator('[data-id="th2"]')).toHaveCount(0);
+    expect(await activeTimers(), "snapshot replace clears the interval").toBe(0);
 
-      await pushAppend(r, thoughtItem({ id: "th3" }), 5);
-      expect(await activeTimers()).toBe(1);
-      await r.receive({ t: "view", view: "welcome", catalog: [{ name: "agent", displayName: "Agent" }] });
-      await expect(r.page.locator("[data-role='timeline']")).toHaveCount(0);
-      expect(await activeTimers(), "leaving the chat disposes the mounted timeline").toBe(0);
-      assertNoErrors(r);
-    } finally { await ctx.close(); }
+    await pushAppend(r, thoughtItem({ id: "th3" }), 5);
+    expect(await activeTimers()).toBe(1);
+    await r.receive({ t: "view", view: "welcome", catalog: [{ name: "agent", displayName: "Agent" }] });
+    await expect(r.page.locator("[data-role='timeline']")).toHaveCount(0);
+    expect(await activeTimers(), "leaving the chat disposes the mounted timeline").toBe(0);
+    expectNoPageErrors(r);
+  
   });
 
-  for (const width of [240]) {
-    test(`plan and thought rows fit ${width}px without horizontal overflow`, async ({ browser }) => {
-      const ctx = await browser.newContext();
-      const r = await openRenderer(ctx);
-      try {
-        await r.page.setViewportSize({ width, height: 700 });
-        await r.showChat();
-        await pushAppend(r, PLAN_ITEM);
-        const longToken = `https://example.com/${"a".repeat(180)}`;
-        await pushAppend(r, thoughtItem({ text: longToken, html: `<p>${longToken}</p>` }), 2);
-        await r.page.waitForTimeout(100);
-        const metrics = await r.page.evaluate(() => {
-          const doc = document.documentElement;
-          const plan = document.querySelector(".plan-content")!.getBoundingClientRect();
-          const glyph = document.querySelector(".plan-status")!.getBoundingClientRect();
-          const timer = document.querySelector(".thought-elapsed")!.getBoundingClientRect();
-          const toggle = document.querySelector(".thought-toggle")!.getBoundingClientRect();
-          const body = document.querySelector(".thought-body") as HTMLElement;
-          const headGlyph = document.querySelector(".thought-toggle .toggle-glyph")!.getBoundingClientRect();
-          return {
-            overflow: doc.scrollWidth - doc.clientWidth,
-            planWithin: plan.right <= doc.clientWidth + 1,
-            glyphWidth: glyph.width,
-            timerWidth: timer.width,
-            headGlyphX: headGlyph.x,
-            bodyX: body.getBoundingClientRect().x,
-            toggleWidth: toggle.width,
-            toggleHeight: toggle.height,
-            bodyWraps: body.scrollWidth <= body.clientWidth + 1,
-          };
-        });
-        expect(metrics.overflow).toBeLessThanOrEqual(0);
-        expect(metrics.planWithin).toBe(true);
-        expect(metrics.glyphWidth).toBeGreaterThan(0);
-        expect(metrics.timerWidth).toBeGreaterThan(0);
-        expect(metrics.headGlyphX, "the header glyph sits flush with the body's left edge").toBeCloseTo(metrics.bodyX, 0);
-        expect(metrics.toggleWidth).toBeGreaterThanOrEqual(24);
-        expect(metrics.toggleHeight).toBeGreaterThanOrEqual(24);
-        expect(metrics.bodyWraps, "long thought tokens wrap instead of clipping").toBe(true);
-        assertNoErrors(r);
-      } finally { await ctx.close(); }
+  test(`plan and thought rows fit 240px without horizontal overflow`, async ({ renderer: r }) => {
+    await r.page.setViewportSize({ width: 240, height: 700 });
+    await r.showChat();
+    await pushAppend(r, PLAN_ITEM);
+    const longToken = `https://example.com/${"a".repeat(180)}`;
+    await pushAppend(r, thoughtItem({ text: longToken, html: `<p>${longToken}</p>` }), 2);
+    await expect(r.page.locator(".thought-elapsed")).toBeVisible();
+    await nextFrames(r.page, 2);
+    const metrics = await r.page.evaluate(() => {
+      const doc = document.documentElement;
+      const plan = document.querySelector(".plan-content")!.getBoundingClientRect();
+      const glyph = document.querySelector(".plan-status")!.getBoundingClientRect();
+      const timer = document.querySelector(".thought-elapsed")!.getBoundingClientRect();
+      const toggle = document.querySelector(".thought-toggle")!.getBoundingClientRect();
+      const body = document.querySelector(".thought-body") as HTMLElement;
+      const headGlyph = document.querySelector(".thought-toggle .toggle-glyph")!.getBoundingClientRect();
+      return {
+        overflow: doc.scrollWidth - doc.clientWidth,
+        planWithin: plan.right <= doc.clientWidth + 1,
+        glyphWidth: glyph.width,
+        timerWidth: timer.width,
+        headGlyphX: headGlyph.x,
+        bodyX: body.getBoundingClientRect().x,
+        toggleWidth: toggle.width,
+        toggleHeight: toggle.height,
+        bodyWraps: body.scrollWidth <= body.clientWidth + 1,
+      };
     });
-  }
+    expect(metrics.overflow).toBeLessThanOrEqual(0);
+    expect(metrics.planWithin).toBe(true);
+    expect(metrics.glyphWidth).toBeGreaterThan(0);
+    expect(metrics.timerWidth).toBeGreaterThan(0);
+    expect(metrics.headGlyphX, "the header glyph sits flush with the body's left edge").toBeCloseTo(metrics.bodyX, 0);
+    expect(metrics.toggleWidth).toBeGreaterThanOrEqual(24);
+    expect(metrics.toggleHeight).toBeGreaterThanOrEqual(24);
+    expect(metrics.bodyWraps, "long thought tokens wrap instead of clipping").toBe(true);
+    expectNoPageErrors(r);
+  
+  });
 });

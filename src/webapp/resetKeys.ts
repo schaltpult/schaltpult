@@ -19,10 +19,10 @@ import { PENDING_ACTIONS_KEY, RESUME_KEY } from "../client/resumeToken.js";
 import { INPUT_ROUND_KEY } from "../client/nextInput.js";
 import { SWITCH_TARGET_KEY } from "../client/switchTarget.js";
 import { AGENTS_HEIGHT_KEY, DRAWER_KEY, RAIL_WIDTH_KEY } from "./shell.js";
+import { LAST_CHAT_KEY, LAST_PROJECT_KEY } from "../client/tabHints.js";
 
 /** Owned by main.ts / chatMountFeature.ts (private there; a test pins the literals). */
-export const LAST_CHAT_KEY = "schaltpult.lastChat";
-export const LAST_PROJECT_KEY = "schaltpult.lastProject";
+export { LAST_CHAT_KEY, LAST_PROJECT_KEY };
 export const COMPOSER_HEIGHT_KEY = "schaltpult.composerHeight";
 /** Set after a reset so the reloaded tab can show the one-line notice. */
 export const RESET_NOTICE_KEY = "schaltpult.resetNotice";

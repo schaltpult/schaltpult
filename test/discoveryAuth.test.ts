@@ -15,7 +15,7 @@ import {
 } from "../src/host/discoveryAuthController.js";
 import type { DiscoveryTarget } from "../src/discovery/discoveryIdentity.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 const authError = () => {
   throw new RequestError(-32000, "Authentication required");
@@ -420,7 +420,7 @@ describe("06.2-08 Task 2: controller unit matrix (argv/env precedence, scoped ca
     const closeListeners: Array<(t: { exitStatus: { code: number } | undefined }) => void> = [];
     const controller = createDiscoveryAuthController(
       {
-        log: collectLog((line) => logs.push(line)),
+        log: sinkLog((line) => logs.push(line)),
         showQuickPick: async (items, options) => {
           picks.push({ title: options.title, items: [...items] });
           return opts.pickAnswer !== undefined ? opts.pickAnswer(items) : undefined;

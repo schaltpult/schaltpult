@@ -9,6 +9,7 @@ import { resolve } from "node:path";
 import type { AgentsRowView, AgentsSnapshot } from "../src/agentsView/contract.js";
 import type { CardSummary, OverviewIntent, OverviewSnapshot } from "../src/agentOverview/contract.js";
 import { loadWebviewModule, minimalContext, textOf, type Element } from "./support/fakeDom.js";
+import { workingCard as card, snapshotOf } from "./support/overviewFixtures.js";
 
 type OverviewMount = {
   mountOverviewView(options: {
@@ -38,26 +39,6 @@ const overviewMountModule = (ctx: ReturnType<typeof minimalContext>): OverviewMo
 
 const agentsMountModule = (ctx: ReturnType<typeof minimalContext>): AgentsMount =>
   loadWebviewModule(ctx.context, resolve(__dirname, "../src/webview/agentsMount.js")) as AgentsMount;
-
-function card(chatId: string, extra: Partial<CardSummary> = {}): CardSummary {
-  return {
-    chatId,
-    title: `Conversation ${chatId}`,
-    agentDisplayName: "demo-agent",
-    agentKey: "demo-agent",
-    directoryLabel: "ws",
-    directoryFull: "/home/buz/code/ws",
-    primary: "working",
-    unread: false,
-    draft: false,
-    permittedActions: ["rename", "cancel-turn", "stop-and-close"],
-    ...extra,
-  };
-}
-
-function snapshotOf(rev: number, cards: readonly CardSummary[], extra: Partial<OverviewSnapshot> = {}): OverviewSnapshot {
-  return { overviewRev: rev, selection: { t: "none" }, cards, counts: { open: cards.length }, ...extra };
-}
 
 const agentRow: AgentsRowView = {
   id: "agent:claude", type: "agent", level: 1, label: "Claude",

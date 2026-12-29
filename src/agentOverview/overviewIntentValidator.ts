@@ -28,7 +28,11 @@ void commandsMatch;
 
 const ALLOWED_OVERVIEW_COMMANDS: ReadonlySet<string> = new Set<string>(OVERVIEW_COMMAND_LIST);
 
-export type OverviewIntentVerdict = Verdict<OverviewIntent>;
+function isOverviewIntentCommand(command: string): command is OverviewIntentCommand {
+  return ALLOWED_OVERVIEW_COMMANDS.has(command);
+}
+
+type OverviewIntentVerdict = Verdict<OverviewIntent>;
 
 /** Host-owned open-chat membership the validator gates targeted intents on. */
 export type OverviewHostState = {
@@ -58,10 +62,10 @@ export function validateOverviewIntent(raw: unknown, state: OverviewHostState): 
   if (!isPlainObject(raw)) return reject("malformed payload");
   const command = raw.command;
   if (typeof command !== "string") return reject("non-string command");
-  if (!ALLOWED_OVERVIEW_COMMANDS.has(command)) return reject("unknown command");
+  if (!isOverviewIntentCommand(command)) return reject("unknown command");
   // The single strict-key policy (shared helper), applied per command
   // before any state gate or mutation.
-  const unexpected = strictUnknownKeyReason(raw, OVERVIEW_ALLOWED_KEYS[command] ?? []);
+  const unexpected = strictUnknownKeyReason(raw, OVERVIEW_ALLOWED_KEYS[command]);
   if (unexpected !== undefined) return reject(unexpected);
   switch (command) {
     case "overview/local-ui":
@@ -72,6 +76,7 @@ export function validateOverviewIntent(raw: unknown, state: OverviewHostState): 
       return { accepted: true, intent: { command: "overview/local-ui", open } };
     case "overview/ready":
     case "overview/find":
+    case "overview/mark-all-read":
       return { accepted: true, intent: { command } };
     case "overview/start": {
       // Untargeted, but the card-menu variant may name its card as

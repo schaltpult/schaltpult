@@ -1,21 +1,28 @@
 // T-2: both Keep paths (the chat intent and the overview action) withdraw the
 // shared stop decision; a late close-stop must then be stale and close nothing.
 import assert from "node:assert/strict";
-import { captureChatStop, createStopGuard } from "../src/application/stopGuard.js";
-import { createPanelClose, type PanelCloseCtx } from "../src/vscode/panelClose.js";
+import { captureChatStop } from "../src/application/stopGuard.js";
+import { panelCloseFixture } from "./support/panelCloseFixture.js";
+import { fakeChat } from "./support/fakeChat.js";
 
 describe("panel close cancel decision (T-2)", () => {
   it("close request -> overview Keep clears the stop guard and a late close-stop does not close", async () => {
     const chatId = "chat-1";
-    const chat = {
-      state: () => ({ background: [], lifecycle: { phase: "ready" }, turn: { phase: "idle", turnToken: 0 } }),
+    const chat = fakeChat({
+      state: () => ({
+        background: [],
+        lifecycle: { phase: "ready" },
+        turn: { phase: "idle" },
+        binding: { state: "established", sessionId: "s", intent: { kind: "first-send" } },
+        sendNowOffered: false,
+        sendNowDefault: false,
+        turnIdentity: { status: "absent" },
+      }),
       turnIdentity: () => ({ status: "absent" as const }),
-      connectionIdentity: () => ({ generation: 0 }),
+      connectionIdentity: () => ({ chatId, generation: 0 }),
       pendingInteractions: () => [],
-      queuedProjection: () => ({ items: [], count: 0 }),
-    };
-    const entry = { chatId, agentName: "agent", cwd: "/work", chat } as never;
-    const stopGuard = createStopGuard();
+      queuedProjection: () => ({ count: 0, items: [] }),
+    });
     let pendingClose: string | undefined;
     let closed = 0;
     const view = "show-chat";
@@ -34,37 +41,18 @@ describe("panel close cancel decision (T-2)", () => {
       retire: () => { closed += 1; },
       selectAfterClose: () => undefined,
     };
-    const ctx = {
-      deps: { registry: { get: (id: string) => (id === chatId ? entry : undefined) } },
-      stopGuard,
+    const base = panelCloseFixture({
+      chatId,
+      chat,
       coordinator,
-      recoveryState: { pendingNewSessionChatId: undefined },
-      display: { setAttachments: () => {}, anchorOf: () => undefined, draftOf: () => "" },
-      messageCenter: { clearScope: () => 0 },
-      opRouter: { forget: () => false },
-      statusSink: { raise: () => undefined, clear: () => false },
-      STATUS_ID: "panel",
-      viewState: { track: () => undefined },
-      panelInitiatedClose: new Set<string>(),
-      flow: { epoch: 0 },
-      composerHeight: 120,
-      stopCaptureOf: (id: string) =>
-        captureChatStop(id, chat as never, { kind: "present", text: "unsent" }),
-      ui: () => ({ view, chatId }),
-      focusedChatId: () => chatId,
-      applyFlow: () => false,
-      post: () => undefined,
-      displayTitle: () => "title",
-      commandsOf: () => null,
-      optionsOf: () => null,
-      favoritesOf: () => ({}),
-      clearAttachmentMessages: () => undefined,
-      logError: () => 1,
-      refreshWelcome: () => undefined,
-      focusChat: () => undefined,
-      showWelcome: () => undefined,
-    } as unknown as PanelCloseCtx;
-    const close = createPanelClose(ctx);
+      focusedChatId: chatId,
+      uiChatId: chatId,
+      uiView: view,
+      display: { draftOf: () => "" },
+      stopCaptureOf: (id) => captureChatStop(id, chat, { kind: "present", text: "unsent" }),
+    });
+    const close = base.close;
+    const stopGuard = base.stopGuard;
     await close.closeChat(chatId);
     assert.notEqual(stopGuard.pending(chatId), undefined, "the close request armed the guard");
     // The overview card's Keep path (the same function the chat card's close-keep calls).

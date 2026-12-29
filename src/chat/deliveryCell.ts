@@ -3,7 +3,7 @@
 
 import { idleDelivery, type ChatDeliveryState } from "./chatDeliveryState.js";
 
-export type DeliveryCell = {
+type DeliveryCell = {
   get(): ChatDeliveryState;
   /** Apply `fn`; calls `onChange` only when the state reference changes. */
   transition(fn: (current: ChatDeliveryState) => ChatDeliveryState): boolean;

@@ -4,19 +4,20 @@
 // meanwhile, so no discovery child is ever spawned for a row nobody can see
 // and no slot is overwritten without releasing its operation.
 import assert from "node:assert/strict";
-import { AGENT, createHarness, tick } from "./support/agentsSessionHarness.js";
+import { AGENT, createHarness } from "./support/agentsSessionHarness.js";
+import { settle as tick } from "./support/ticks.js";
 
 describe("agentsSession: slot lifecycle across an awaited release (57 CR-01)", () => {
   for (const action of ["agents/refresh"] as const) {
     it(`${action} then collapse during the release starts no operation for the collapsed row`, async () => {
       const h = createHarness();
-      await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT } as never);
+      await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT });
       assert.deepEqual(h.started, ["op1"]);
       const hold = h.holdRelease("op1");
-      const pending = h.session.handle({ command: action, agentName: AGENT } as never);
+      const pending = h.session.handle({ command: action, agentName: AGENT });
       await tick();
       // Collapse while the first operation is still being released.
-      await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT } as never);
+      await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT });
       hold.open();
       await pending;
       assert.deepEqual(h.started, ["op1"], "no child is started for a collapsed agent");
@@ -26,10 +27,10 @@ describe("agentsSession: slot lifecycle across an awaited release (57 CR-01)", (
 
   it("a collapse shows at once, while the agent still ends its listing", async () => {
     const h = createHarness();
-    await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT } as never);
+    await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT });
     const hold = h.holdRelease("op1");
     const before = h.posts.length;
-    const pending = h.session.handle({ command: "agents/toggle-expand", agentName: AGENT } as never);
+    const pending = h.session.handle({ command: "agents/toggle-expand", agentName: AGENT });
     await tick();
     assert.equal(h.posts.length, before + 1);
     hold.open();
@@ -38,9 +39,9 @@ describe("agentsSession: slot lifecycle across an awaited release (57 CR-01)", (
 
   it("refresh then dispose (close or unbind) during the release starts no operation", async () => {
     const h = createHarness();
-    await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT } as never);
+    await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT });
     const hold = h.holdRelease("op1");
-    const pending = h.session.handle({ command: "agents/refresh", agentName: AGENT } as never);
+    const pending = h.session.handle({ command: "agents/refresh", agentName: AGENT });
     await tick();
     const disposed = h.session.dispose();
     hold.open();
@@ -51,13 +52,13 @@ describe("agentsSession: slot lifecycle across an awaited release (57 CR-01)", (
 
   it("a pending start from before dispose does not poison a later expand on the rebound session", async () => {
     const h = createHarness();
-    await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT } as never);
+    await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT });
     const hold = h.holdRelease("op1");
-    const pending = h.session.handle({ command: "agents/refresh", agentName: AGENT } as never);
+    const pending = h.session.handle({ command: "agents/refresh", agentName: AGENT });
     await tick();
     await h.session.dispose();
     // The same connection rebinds and expands again before the old release ends.
-    await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT } as never);
+    await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT });
     hold.open();
     await pending;
     assert.deepEqual(h.started, ["op1", "op2"], "only the new expand started an operation");
@@ -66,9 +67,9 @@ describe("agentsSession: slot lifecycle across an awaited release (57 CR-01)", (
 
   it("two starts that both observed a previous slot never overwrite a live slot without releasing it", async () => {
     const h = createHarness();
-    await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT } as never);
+    await h.session.handle({ command: "agents/toggle-expand", agentName: AGENT });
     const hold1 = h.holdRelease("op1");
-    const refresh = h.session.handle({ command: "agents/refresh", agentName: AGENT } as never);
+    const refresh = h.session.handle({ command: "agents/refresh", agentName: AGENT });
     await tick();
     // A fact change starts a second operation while op1 is still releasing.
     h.session.onFactsChanged();

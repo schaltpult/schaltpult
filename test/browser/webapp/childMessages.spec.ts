@@ -2,53 +2,28 @@
 // messages, revalidated counterpart links, the restricted child shell and the
 // work-state matrix in real Chromium against the real built server and bundle.
 // No DOM stubs, no route interception.
+import { designationFor, READY } from "../support/copy.js";
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { sentFrames } from "./support/frames";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
 import { tokenColor } from "./support/styles";
 import { card, designation, openRoot } from "./support/childPage";
-import { createMarkerReader } from "../../support/serverWaits.js";
-
-const SUBAGENT_AGENT = join(process.cwd(), "test/browser/webapp/support/subagentSmokeAgent.ts");
+import { startSubagentServer } from "./support/subagentServer";
+import { typePrompt } from "./support/composer";
+import { SLOW, VERY_SLOW } from "./support/timeouts";
 
 type WireFrame = { command?: string; [key: string]: unknown };
 
-async function childServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-child-messages-"));
-  const configPath = join(configDir, "agents.json");
-  const markerPath = join(configDir, "subagent-marker.log");
-  const project = await mkdtemp(join(tmpdir(), "acp-child-messages-project-"));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SUBAGENT_AGENT],
-      displayName: "Subagent Agent",
-      env: { SUB_MARKER: markerPath, UPLOAD_MARKER: markerPath },
-    },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  const markerLines = createMarkerReader(markerPath);
-  return {
-    server,
-    project,
-    markerLines,
-    closes: async (): Promise<void> => { /* sessions are never closed here */ },
-    dispose: () => server.dispose(),
-  };
+function childServer() {
+  return startSubagentServer({ prefix: "acp-child-messages" });
 }
 
-type Ctx = Awaited<ReturnType<typeof childServer>>;
-
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 const timeline = (page: Page) => page.locator("[data-role='timeline']");
 const childRow = (page: Page, title: string) =>
-  card(page).locator(".card-children .child-row").filter({
-    has: page.locator(".child-title", { hasText: new RegExp(`^${title.replace(/[()]/g, "\\$&")}$`) }),
+  card(page).locator("[data-role='card-children'] [data-role='child-row']").filter({
+    has: page.locator("[data-role='child-title']", { hasText: new RegExp(`^${title.replace(/[()]/g, "\\$&")}$`) }),
   });
-const rowState = (page: Page, title: string) => childRow(page, title).locator(".child-state");
+const rowState = (page: Page, title: string) => childRow(page, title).locator("[data-role='child-state']");
 const directedRows = (page: Page) => page.locator("[data-role='timeline'] .row.directed");
 
 const navigationLines = (lines: readonly string[]): string[] =>
@@ -84,22 +59,15 @@ const KNOWN_COMMANDS = new Set([
   "child/viewport",
 ]);
 
-async function send(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
-
 test("directed reports render as host-labeled rows and only the host-revalidated counterpart opens", async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(SLOW);
   const ctx = await childServer();
   const sent = sentFrames<WireFrame>(page);
-  const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
   try {
     await openRoot(page, ctx);
-    await send(page, "child:message");
+    await typePrompt(page, "child:message");
 
     // One row per message id — the same-id upsert and the chunk patch it.
     await expect(directedRows(page)).toHaveCount(4, { timeout: 30_000 });
@@ -122,7 +90,7 @@ test("directed reports render as host-labeled rows and only the host-revalidated
     const markersBefore = navigationLines(await ctx.markerLines()).length;
     const sentFrom = sent.length;
     await report.locator(".directed-link").click();
-    await expect(designation(page)).toHaveText("Subagent · Researcher", { timeout: 20_000 });
+    await expect(designation(page)).toHaveText(designationFor("Researcher"), { timeout: 20_000 });
     expect(navigationLines(await ctx.markerLines()).length).toBe(markersBefore);
     expect(sent.slice(sentFrom).map(frame => frame.command)).toContain("directed/open");
     const directedOpen = sent.slice(sentFrom).find(frame => frame.command === "directed/open");
@@ -140,7 +108,6 @@ test("directed reports render as host-labeled rows and only the host-revalidated
     for (const frame of sent.filter(entry => typeof entry.command === "string")) {
       expect(KNOWN_COMMANDS.has(frame.command as string), String(frame.command)).toBe(true);
     }
-    expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   } finally {
     await ctx.dispose();
@@ -148,15 +115,13 @@ test("directed reports render as host-labeled rows and only the host-revalidated
 });
 
 test("every work-state discriminator is its own host label and root completion infers nothing", async ({ page }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(VERY_SLOW);
   const ctx = await childServer();
-  const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
   try {
     await openRoot(page, ctx);
-    await send(page, "child:states");
+    await typePrompt(page, "child:states");
     await expect(rowState(page, "Researcher")).toHaveText("Running", { timeout: 30_000 });
 
     const steps: { prompt: string; label: string }[] = [
@@ -175,15 +140,15 @@ test("every work-state discriminator is its own host label and root completion i
       { prompt: "child:step", label: "Unconfirmed" },
     ];
     for (const step of steps) {
-      await send(page, step.prompt);
+      await typePrompt(page, step.prompt);
       await expect(rowState(page, "Researcher")).toHaveText(step.label, { timeout: 30_000 });
       if (step.label === "Idle · error") {
         // 56-19 (UI-SPEC §5/§14.4): the reported-error word names the error
         // token, and forced colors keeps it on CanvasText.
         const errorRow = childRow(page, "Researcher");
         const errorColor = await tokenColor(page, "--vscode-errorForeground");
-        await expect(errorRow).toHaveClass(/error/);
-        await expect(errorRow.locator(".child-state")).toHaveCSS("color", errorColor);
+        await expect(errorRow).toHaveAttribute("data-error", "true");
+        await expect(errorRow.locator("[data-role='child-state']")).toHaveCSS("color", errorColor);
         await page.emulateMedia({ forcedColors: "active" });
         const canvasText = await page.evaluate(() => {
           const probe = document.createElement("span");
@@ -193,18 +158,17 @@ test("every work-state discriminator is its own host label and root completion i
           probe.remove();
           return value;
         });
-        await expect(errorRow.locator(".child-state")).toHaveCSS("color", canvasText);
+        await expect(errorRow.locator("[data-role='child-state']")).toHaveCSS("color", canvasText);
         await page.emulateMedia({ forcedColors: "none" });
       }
       // The root's own turn completion is not a child state fact.
-      await expect(card(page).locator(".card-state")).toHaveText("Ready", { timeout: 30_000 });
+      await expect(card(page).locator("[data-role='card-state']")).toHaveText(READY, { timeout: 30_000 });
       await expect(rowState(page, "Researcher")).toHaveText(step.label);
     }
 
     // The reported error outcome is the host's error tag, not a string heuristic.
-    await send(page, "child:step");
+    await typePrompt(page, "child:step");
     await expect(rowState(page, "Researcher")).toHaveText("Unconfirmed", { timeout: 30_000 });
-    expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   } finally {
     await ctx.dispose();

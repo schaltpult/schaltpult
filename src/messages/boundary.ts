@@ -14,6 +14,7 @@ import type { MessageCenter, RaiseOptions } from "./messageCenter.js";
 import type { ClientMessageSink } from "./clientMessages.js";
 import type { MessageCode, MessageScope, UserMessage } from "./model.js";
 import { isObjectLike } from "../util/guards.js";
+import { errorMessage } from "../util/errorMessage.js";
 
 /** Where the boundary sends what a handler produced. Each host supplies one. */
 export type BoundarySink = {
@@ -128,9 +129,7 @@ export function failureDiagnosticText(failure: Failure): string {
 }
 
 /** One line of text for a log or diagnostics entry. */
-export function errorSummary(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
+export const errorSummary = errorMessage;
 
 /** The catalog sentence for a failure (for a host with no center to raise it through). */
 export function failureText(failure: Failure): string {

@@ -3,51 +3,28 @@
 // request handlers on top), wired into a real chatAggregate. In-process (no
 // real child process), but every dispose runs in the caller's finally.
 
-import {
-  client,
-  type ClientConnection,
-} from "@agentclientprotocol/sdk/unstable";
 import type { ChildProcess } from "node:child_process";
 import { createChatAggregate } from "../../src/chat/chatAggregate.js";
 import type { ChatAggregate, ChatConnection, ChatHooks, OutEnvelope } from "../../src/chat/chatTypes.js";
-import { registerAgentRequestHandlers } from "../../src/connection/connection.js";
-import { registerSessionUpdateListener } from "../../src/protocol/sessionUpdateListener.js";
 import { isAuthRequired } from "../../src/util/errors.js";
 import { noopLog } from "../../src/util/log.js";
-import type { AgentDefinition, SpawnedAgent, CrashInfo } from "../../src/connection/spawnTypes.js";
+import type { AgentDefinition } from "../../src/connection/spawnTypes.js";
+import type { RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import { createMockAgent, type MockAgent } from "../mocks/agent.js";
-import { TEST_CLIENT_VERSION, testV1Connection } from "./testInitialize.js";
 import type { AcpPeer } from "../../src/protocol/peer.js";
 import { createWaitFor } from "./waitFor.js";
+import { productionMockConnection } from "./agentFixtures.js";
+import { fakeSpawned } from "./fakeSpawned.js";
+import {
+  flattenSubagentRows,
+  type SubagentTreeParentGroup,
+  type SubagentTreeRow,
+  type SubagentTreeView,
+} from "../../src/agentOverview/treeProjection.js";
 
 export const waitFor = createWaitFor(5);
 
 export const agentDefinition: AgentDefinition = { command: "mock", args: [] };
-
-function fakeSpawned() {
-  const stderrCbs: Array<(line: string) => void> = [];
-  const crashCbs: Array<(info: CrashInfo) => void> = [];
-  const spawned = {
-    child: {} as ChildProcess,
-    mechanism: "posix" as const,
-    exited: new Promise<never>(() => {}),
-    killCount: 0,
-    async kill(this: { killCount: number }) { this.killCount++; },
-    // Required force signature ahead of the public contract (28-05); force
-    // shares the double's termination record.
-    forceKill(this: { killCount: number }) { this.killCount++; },
-    onStderrLine(cb: (line: string) => void) { stderrCbs.push(cb); },
-    onCrash(cb: (info: CrashInfo) => void) { crashCbs.push(cb); },
-    emitStderr(line: string) { for (const cb of stderrCbs) cb(line); },
-    emitCrash(info: CrashInfo) { for (const cb of crashCbs) cb(info); },
-  } satisfies SpawnedAgent & {
-    forceKill(): void;
-    killCount: number;
-    emitStderr(l: string): void;
-    emitCrash(i: CrashInfo): void;
-  };
-  return spawned;
-}
 
 export type TreeFixture = {
   chat: ChatAggregate;
@@ -61,12 +38,7 @@ export type TreeFixture = {
 /** Production-path connection: the exact registration order extension.ts
  * uses (parser at the session/update slot, request handlers on top). */
 export function productionConnection(hooks: ChatHooks, mock: MockAgent): ChatConnection {
-  const app = registerAgentRequestHandlers(
-    registerSessionUpdateListener(client({ name: "session-tree-e2e" }), hooks),
-    hooks,
-  );
-  const conn: ClientConnection = app.connect(mock.app);
-  return testV1Connection(conn);
+  return productionMockConnection(mock, hooks, "session-tree-e2e");
 }
 
 export function makeTreeFixture(
@@ -101,3 +73,44 @@ export function makeTreeFixture(
   };
 }
 
+
+/** Every row across a tree's main and idle partitions (production flatten). */
+export function rowsOf(tree: SubagentTreeView): readonly SubagentTreeRow[] {
+  return flattenSubagentRows(tree);
+}
+
+/** Rows in `f`'s tree for one session id, across both partitions. */
+export function rowsFor(f: TreeFixture, sessionId: string): readonly SubagentTreeRow[] {
+  return rowsOf(f.chat.subagentTree()).filter((row) => row.sessionId === sessionId);
+}
+
+/** One row in a tree by its session id, across both partitions. */
+export function rowBySession(tree: SubagentTreeView, sessionId: string): SubagentTreeRow | undefined {
+  return rowsOf(tree).find((row) => row.sessionId === sessionId);
+}
+
+/** Every row of one parent group, across its main and idle partitions. */
+export function rowsInGroup(group: SubagentTreeParentGroup): readonly SubagentTreeRow[] {
+  return flattenSubagentRows({ rootChatId: "", groups: [group] });
+}
+
+/** One agent message chunk update (unique messageId per text unless a prefix is given). */
+export function textChunk(t: string, prefix = "m"): SessionUpdate {
+  return { sessionUpdate: "agent_message_chunk", messageId: `${prefix}-${t}`, content: { type: "text", text: t } };
+}
+
+/** A minimal allow/deny permission request for a session/toolCall pair. */
+export function permissionRequest(sessionId: string, toolCallId: string, title = "Sandbox"): RequestPermissionRequest {
+  return {
+    sessionId,
+    toolCall: { toolCallId, title },
+    options: [
+      { optionId: "allow", name: "Allow", kind: "allow_once" },
+      { optionId: "deny", name: "Deny", kind: "reject_once" },
+    ],
+  };
+}
+
+/** The last posted frame matching `pred`. */
+export const postsLast = (posts: Record<string, unknown>[], pred: (p: Record<string, unknown>) => boolean) =>
+  [...posts].reverse().find(pred);

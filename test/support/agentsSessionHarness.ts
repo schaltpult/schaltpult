@@ -11,21 +11,26 @@ import type { DiscoveryOperationState } from "../../src/server/discoveryOperatio
 import type { ProjectRuntime } from "../../src/server/projectTypes.js";
 import type { ProjectEvent, ProjectEvents } from "../../src/server/projectEvents.js";
 import { createAgentsSession, type AgentsSession } from "../../src/server/agentsSession.js";
+import { deferred } from "./deferred.js";
 
 export const AGENT = "alpha";
 export const CWD = "/work/project";
 
-export type Gate = { promise: Promise<void>; open(): void };
+export type Gate = {
+  promise: Promise<void>;
+  open(): void;
+  /** Reject a held operation (e.g. a failing durable write). */
+  reject(error: unknown): void;
+};
 
 export function gate(): Gate {
-  let open!: () => void;
-  const promise = new Promise<void>(resolve => {
-    open = resolve;
-  });
-  return { promise, open };
+  const deferredGate = deferred<void>();
+  return {
+    promise: deferredGate.promise,
+    open: () => deferredGate.resolve(),
+    reject: (error: unknown) => deferredGate.reject(error),
+  };
 }
-
-export const tick = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
 export type HarnessOptions = {
   consented?: boolean;

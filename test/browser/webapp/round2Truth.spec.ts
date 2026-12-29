@@ -3,13 +3,14 @@
 // shimmering pill, the bell counts requests, a held reconnect is visible and
 // disables answers, and diagnostics name the project and conversation.
 
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
-import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
 import { openChat, startAgent } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
 import { clickHeaderMenu } from "./support/headerMenu";
+import { composer, typePrompt, composerButton } from "./support/composer";
 
 
 const smokeServer = () => agentServer({
@@ -17,20 +18,13 @@ const smokeServer = () => agentServer({
   projectPrefix: "acp-round2-project-",
   cleanup: false,
   marker: { fileName: "smoke-marker.log", envName: "SMOKE_MARKER" },
-  agents: [{ key: "smoke", displayName: "Smoke Agent", args: [SMOKE_AGENT] }],
+  agents: [{ key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT] }],
 });
 
 type Ctx = Awaited<ReturnType<typeof smokeServer>>;
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 const attentionBadge = (page: Page) => page.locator("#attention .acp-chip");
 const projectBasename = (dir: string): string => dir.split(/[\\/]/).filter(Boolean).pop()!;
-
-async function prompt(page: Page, text: string): Promise<void> {
-  await expect(composer(page)).toBeEnabled();
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
 
 /** Drag the composer's top handle so the field's inline height becomes `target`. */
 async function resizeTo(page: Page, target: number): Promise<void> {
@@ -52,16 +46,14 @@ const inputHeight = (page: Page) => composer(page).evaluate(el => Number.parseFl
 
 test("the composer height survives a reload at 194px and at 120px", async ({ page }) => {
   const ctx: Ctx = await smokeServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChat(page, ctx.server.url, ctx.project);
     await expect(composer(page)).toBeVisible();
     await expect.poll(() => inputHeight(page)).toBe(52);
     // A completed turn makes the root live before the first reload; a restore
     // re-presents a live root, never a session still being established.
-    await prompt(page, "please stream");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 1" })).toBeVisible({ timeout: 20_000 });
+    await typePrompt(page, "please stream");
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1" })).toBeVisible({ timeout: 20_000 });
 
     await resizeTo(page, 194);
     // The resize passed through the browser bridge's localStorage state.
@@ -79,7 +71,6 @@ test("the composer height survives a reload at 194px and at 120px", async ({ pag
     await expect.poll(() => inputHeight(page)).toBe(120);
     // The resize is page-local: it never becomes a server command.
     expect(ctx.server.stderr().filter(line => line.includes("refused command"))).toEqual([]);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -92,12 +83,12 @@ test("a ready agent with no session options renders no skeleton pill", async ({ 
     await expect(page.locator("[data-role='status-bar']")).toHaveCount(1);
     // The smoke agent never advertises options; once the session is ready the
     // provisional skeleton must be gone for good.
-    await expect(page.locator("[data-role='composer-btn']")).toHaveText("Send");
+    await expect(composerButton(page)).toHaveText("Send");
     await expect(page.locator("[data-role='status-bar'] .acp-skeleton")).toHaveCount(0);
-    await expect(page.locator("[data-role='status-bar'] .pending-note")).toHaveCount(0);
+    await expect(page.locator("[data-role='status-bar'] [data-role='pending-note']")).toHaveCount(0);
     // One real turn keeps it absent.
-    await prompt(page, "please stream");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 1" })).toBeVisible();
+    await typePrompt(page, "please stream");
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1" })).toBeVisible();
     await expect(page.locator("[data-role='status-bar'] .acp-skeleton")).toHaveCount(0);
   } finally { await ctx.dispose(); }
 });
@@ -106,8 +97,8 @@ test("the bell badge counts pending requests across conversations", async ({ pag
   const ctx: Ctx = await smokeServer();
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await prompt(page, "please permission");
-    const firstCard = page.locator("#app .permission-card").filter({ hasText: "Smoke permission" }).first();
+    await typePrompt(page, "please permission");
+    const firstCard = page.locator("#app [data-role='permission-card']").filter({ hasText: "Smoke permission" }).first();
     await expect(firstCard).toBeVisible({ timeout: 15_000 });
     await expect(attentionBadge(page)).toHaveText("1");
     await expect(page).toHaveTitle("(1) Schaltpult"); // all a tab in the background shows
@@ -122,13 +113,13 @@ test("the bell badge counts pending requests across conversations", async ({ pag
     // A second conversation in the same project holds its own request.
     await startAgent(page);
     await expect(page.locator("#stop-chat")).toBeVisible();
-    await prompt(page, "please permission");
-    const secondCard = page.locator("#app .permission-card").filter({ hasText: "Smoke permission" }).first();
+    await typePrompt(page, "please permission");
+    const secondCard = page.locator("#app [data-role='permission-card']").filter({ hasText: "Smoke permission" }).first();
     await expect(secondCard).toBeVisible({ timeout: 15_000 });
     await expect(attentionBadge(page)).toHaveText("2");
 
     await secondCard.getByRole("button", { name: "Allow", exact: true }).click();
-    await expect(page.locator("#app .row.md", { hasText: "Permission: selected" })).toBeVisible();
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Permission: selected" })).toBeVisible();
     // The first conversation's request is still pending.
     await expect(attentionBadge(page)).toHaveText("1");
     // The accessible name is independent of the count.
@@ -138,8 +129,6 @@ test("the bell badge counts pending requests across conversations", async ({ pag
 
 test("a held reconnect shows the strip and gives the answer actions the disabled look", async ({ page }) => {
   const ctx: Ctx = await smokeServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const streams: WebSocketRoute[] = [];
   let held: WebSocketRoute | undefined;
   await page.routeWebSocket(/\/api\/stream$/, ws => {
@@ -149,8 +138,8 @@ test("a held reconnect shows the strip and gives the answer actions the disabled
   });
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await prompt(page, "please permission");
-    const card = page.locator("#app .permission-card").filter({ hasText: "Smoke permission" }).first();
+    await typePrompt(page, "please permission");
+    const card = page.locator("#app [data-role='permission-card']").filter({ hasText: "Smoke permission" }).first();
     await expect(card).toBeVisible({ timeout: 15_000 });
     const allow = card.getByRole("button", { name: "Allow", exact: true });
     const enabledBackground = await allow.evaluate(el => getComputedStyle(el).backgroundColor);
@@ -171,7 +160,6 @@ test("a held reconnect shows the strip and gives the answer actions the disabled
     held!.connectToServer();
     await expect(page.locator("#app")).toHaveAttribute("data-connection", "live", { timeout: 10_000 });
     await expect(strip).toBeHidden();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -179,7 +167,7 @@ test("diagnostics name the project and the conversation, not ids or scope words"
   const ctx: Ctx = await smokeServer();
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toHaveText("Send");
+    await expect(composerButton(page)).toHaveText("Send");
     await clickHeaderMenu(page, "Diagnostics");
     await expect(page.locator("#diagnostics")).toBeVisible();
 

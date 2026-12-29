@@ -2,23 +2,22 @@
 // main.ts. The moved bodies are the pre-split text; only module-scope reads
 // became `ctx.*`. No module-scope mutable state.
 
-import type { ClientCommand } from "../../wire/clientCommands.js";
 import { icon } from "../../webview/icons.js";
-import type { ShellController } from "../shell.js";
 import type { ShellNavigation } from "../../client/navigation.js";
-import { noteAnswerAuthority, pendingAnswerCount, type PendingAuthority } from "../../client/answerAuthority.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
+import {
+  noteAnswerAuthority,
+  pendingAnswerCount,
+  type PendingAuthority,
+} from "../../client/answerAuthority.js";
+import type { ShellSessionPort, HostPort } from "../featurePorts.js";
 /** The title of the page the server sends. */
 export const PAGE_TITLE = "Schaltpult";
 
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. `pendingAuthority` is the one shell-owned map: the interactions
  * frame writes it; main reads one chat's record through `authorityFor`. */
-export type AttentionFeatureCtx = {
-  readonly shell: ShellController;
+type AttentionFeatureCtx = ShellSessionPort & HostPort & {
   readonly pendingAuthority: Map<string, PendingAuthority>;
-  readonly session: Pick<ViewSessionState, "selection" | "awaitingNextInput" | "currentChatId">;
-  postToHost(message: ClientCommand): void;
   navigation: Pick<ShellNavigation, "release">;
   /** Chats and subagents that wait: in the open project, and in the others. */
   waiting?(): { readonly own: number; readonly elsewhere: number };

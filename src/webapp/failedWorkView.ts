@@ -13,27 +13,14 @@ import {
 } from "../presentation/failedWorkCopy.js";
 import { h } from "../webview/dom.js";
 import { BYTES_UNAVAILABLE_SENTENCE } from "./uploadCopy.js";
+import type { FailedWorkRowView, HostMessage } from "../wire/protocol.js";
 
-export type FailedWorkOutcome = "failed" | "uncertain";
+type FailedWorkOutcome = "failed" | "uncertain";
 
-export type FailedWorkAttachment = {
-  readonly id: string;
-  readonly name: string;
-  readonly kind: string;
-  readonly size?: number;
-};
+export type FailedWorkAttachment = FailedWorkRowView["attachments"][number];
 
 /** The wire-safe row projection (no action, project or agent identity). */
-export type FailedWorkRow = {
-  itemId: string;
-  sequence: number;
-  text: string;
-  attachments: readonly FailedWorkAttachment[];
-  outcome: FailedWorkOutcome;
-  reason?: string;
-  /** True only when a held byte handle cannot be handed back. */
-  bytesUnavailable?: true;
-};
+export type FailedWorkRow = FailedWorkRowView;
 
 export type RecoverTarget = {
   chatId: string;
@@ -49,7 +36,7 @@ export type DiscardTarget = { chatId: string; itemId: string; recoveryId: string
 export type RetryTarget = { chatId: string; itemId: string; recoveryId: string };
 
 /** The one answer a host sends for an accepted recovery or discard. */
-export type FailedWorkOutcomeFrame =
+export type FailedWorkViewOutcome =
   | {
       kind: "recovered";
       itemId: string;
@@ -71,7 +58,59 @@ export type FailedWorkOutcomeFrame =
   | { kind: "refused"; itemId: string; reason: string; recoveryId?: string }
   | { kind: "unknown"; itemId: string; recoveryId?: string };
 
-export type FailedWorkViewOptions = {
+type FailedWorkOutcomeWire = Extract<HostMessage, { t: "failed-work-outcome" }>;
+
+/** The one mapping from the wire outcome frame to the view's normalized
+ * outcome; the caller supplies the correlated item id. Unknown wire kinds take
+ * the refused fall-through. */
+export function failedWorkViewOutcomeOf(message: FailedWorkOutcomeWire, itemId: string): FailedWorkViewOutcome {
+  const recoveryId = message.recoveryId;
+  switch (message.kind) {
+    case "recovered":
+      return {
+        kind: "recovered",
+        itemId,
+        ...(recoveryId === undefined ? {} : { recoveryId }),
+        destination: message.destination === "retained" ? "retained" : "draft",
+        resolution: typeof message.resolution === "string"
+          ? message.resolution as "direct" | "replace" | "append"
+          : "direct",
+      };
+    case "discarded":
+      return { kind: "discarded", itemId, ...(recoveryId === undefined ? {} : { recoveryId }) };
+    case "retried":
+      return { kind: "retried", itemId, ...(recoveryId === undefined ? {} : { recoveryId }) };
+    case "pending":
+      return { kind: "pending", itemId, ...(recoveryId === undefined ? {} : { recoveryId }) };
+    case "conflict":
+      return {
+        kind: "conflict",
+        itemId,
+        ...(recoveryId === undefined ? {} : { recoveryId }),
+        destination: message.destination === "retained" ? "retained" : "draft",
+        ...(typeof message.destinationRevision === "number" ? { destinationRevision: message.destinationRevision } : {}),
+      };
+    case "failed":
+      return {
+        kind: "failed",
+        itemId,
+        reason: typeof message.reason === "string" ? message.reason : "unknown",
+        ...(recoveryId === undefined ? {} : { recoveryId }),
+      };
+    case "unknown":
+      return { kind: "unknown", itemId, ...(recoveryId === undefined ? {} : { recoveryId }) };
+    case "refused":
+    default:
+      return {
+        kind: "refused",
+        itemId,
+        reason: typeof message.reason === "string" && message.reason.length > 0 ? message.reason : "unknown",
+        ...(recoveryId === undefined ? {} : { recoveryId }),
+      };
+  }
+}
+
+type FailedWorkViewOptions = {
   section: HTMLElement;
   list: HTMLElement;
   overflow: HTMLElement;
@@ -88,18 +127,18 @@ export type FailedWorkViewOptions = {
   focusFallback(): HTMLElement | null;
 };
 
-export type RenderOptions = {
+type RenderOptions = {
   announceInsertedItemId?: string;
   insertedOutcome?: FailedWorkOutcome;
   /** V9 (D6c): host gate — a live, established v2 connection for this chat. */
   retry?: boolean;
 };
 
-export type PendingRecovery = { itemId: string; recoveryId: string };
+type PendingRecovery = { itemId: string; recoveryId: string };
 
 export type FailedWorkView = {
   render(chatId: string, rows: readonly FailedWorkRow[], options?: RenderOptions): void;
-  applyOutcome(outcome: FailedWorkOutcomeFrame): void;
+  applyOutcome(outcome: FailedWorkViewOutcome): void;
   openConflict(itemId: string, variant: "draft" | "retained", destinationRevision?: number): void;
   /** Re-apply the live-connection gate without touching rows or focus. */
   refreshGating(): void;
@@ -483,17 +522,17 @@ export function createFailedWorkView(opts: FailedWorkViewOptions): FailedWorkVie
   }
 
   function openConflictState(st: RowState, variant: "draft" | "retained", destinationRevision?: number): void {
-    // Only one conflict is open at a time; the other closes silently.
+    // Only one open conflict without a commit in flight stays open; a row
+    // whose commit is on the wire keeps its conflict and busy state.
     for (const other of states.values()) {
-      if (other !== st && other.mode === "conflict") closeConflict(other, false);
+      if (other !== st && other.mode === "conflict" && !other.busy) closeConflict(other, false);
     }
     st.mode = "conflict";
     st.variant = variant;
     st.destinationRevision = destinationRevision;
-    if (st.recoveryId === undefined) {
-      st.recoveryId = opts.mintId();
-      st.emitted = true;
-    }
+    if (st.recoveryId === undefined) st.recoveryId = opts.mintId();
+    // A conflict answers the emitted recovery; only a resolution is pending.
+    st.emitted = false;
     if (st.conflict.id === "") buildConflict(st);
     st.conflictHeading.textContent = variant === "retained" ? CONFLICT_HEADING_RETAINED : CONFLICT_HEADING_DRAFT;
     const names = conflictNames(variant);
@@ -574,8 +613,15 @@ export function createFailedWorkView(opts: FailedWorkViewOptions): FailedWorkVie
     announce(DISCARD_CANCELLED);
   }
 
+  /** A terminal answer settles the request; a conflict keeps its id to retry a resolution. */
+  function settleOutcome(st: RowState): void {
+    st.emitted = false;
+    if (st.mode !== "conflict") st.recoveryId = undefined;
+  }
+
   /** Keep the row, clear busy and return focus to the decision's first choice. */
   function recoverFailed(st: RowState): void {
+    settleOutcome(st);
     setBusy(st, false);
     if (st.mode === "conflict") {
       st.replace.removeAttribute("aria-busy");
@@ -663,6 +709,7 @@ export function createFailedWorkView(opts: FailedWorkViewOptions): FailedWorkVie
         case "failed":
           if (st.mode === "confirm") {
             closeConfirm(st);
+            settleOutcome(st);
             st.discard.focus();
             announce(couldntDiscard(outcome.reason));
             return;
@@ -674,6 +721,7 @@ export function createFailedWorkView(opts: FailedWorkViewOptions): FailedWorkVie
           // The composition root maps the refusal reason to its own sentence.
           if (st.mode === "confirm") {
             closeConfirm(st);
+            settleOutcome(st);
             st.discard.focus();
             return;
           }
@@ -704,6 +752,7 @@ export function createFailedWorkView(opts: FailedWorkViewOptions): FailedWorkVie
     recoveryNotConfirmed(itemId) {
       const st = states.get(itemId);
       if (st === undefined) return;
+      settleOutcome(st);
       setBusy(st, false);
       announce(RECOVERY_NOT_CONFIRMED);
     },
@@ -711,6 +760,7 @@ export function createFailedWorkView(opts: FailedWorkViewOptions): FailedWorkVie
     retryFailed(itemId, reason) {
       const st = states.get(itemId);
       if (st === undefined) return;
+      settleOutcome(st);
       setBusy(st, false);
       announce(couldntRetry(reason));
     },

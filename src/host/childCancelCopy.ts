@@ -8,7 +8,7 @@
 
 import type { ChildFactsView } from "../wire/protocol.js";
 
-export type ChildCancelConfirmation = NonNullable<ChildFactsView["cancelConfirmation"]>;
+type ChildCancelConfirmation = NonNullable<ChildFactsView["cancelConfirmation"]>;
 
 const PROMPT = "Stop this subagent's current work?";
 const CONFIRM = "Cancel work";

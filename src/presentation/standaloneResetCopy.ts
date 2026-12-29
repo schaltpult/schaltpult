@@ -1,9 +1,9 @@
 // What a reset of the standalone server does, for each of its clients.
 
-import { buildResetCopy } from "../wire/resetPhrase.js";
+import { buildResetCopy, RESET_COPY_TITLE } from "../wire/resetPhrase.js";
 
 export const WEB_RESET_COPY = buildResetCopy({
-  title: "Reset Schaltpult settings and state",
+  title: RESET_COPY_TITLE,
   upFront: ["The Schaltpult server restarts at the end. If the restart fails, the server stops and you have to start it again."],
   removes: [
     "Removes Schaltpult settings, agent definitions and stored state for every project on this server.",

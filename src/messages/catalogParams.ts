@@ -1,0 +1,190 @@
+// Parameters and fixed state types for every message catalog code.
+// MessageCode is derived from this map so a new code has one declaration.
+// Pure: no DOM, no vscode.
+
+import type { FilesRefusal } from "../files/contract.js";
+import type { FilesRefusalRequest } from "../files/refusalCopy.js";
+
+/** The sign-in card's states (the `auth` frame's `state`); `none` shows no card. */
+export type AuthCardState =
+  | "waiting-pick"
+  | "agent-running"
+  | "terminal-waiting"
+  | "manual-waiting"
+  | "setup-failed"
+  | "auth-failed"
+  | "dismissed"
+  | "none";
+export type AuthCardFailure = "method-failed" | "establishment-failed";
+
+/** Parameters per code; `undefined` means the sentence is fixed. */
+export interface CatalogParams {
+  "internal.unexpected": undefined;
+  "child.stale-action": undefined;
+  "child.target-refused": undefined;
+  "child.cancel-send-failed": undefined;
+  "child.partial-invalidated": undefined;
+  "recovery.consequence-retry": undefined;
+  "recovery.consequence-start-new": undefined;
+  "recovery.confirm-new-session": { agent: string; cwd: string };
+  "recovery.open-failed": { agent: string; cwd: string };
+  "recovery.restore-failed": { agent: string; cwd: string };
+  "recovery.unsupported": undefined;
+  "recovery.gone": undefined;
+  "restart.confirm": { agent: string; cwd: string };
+  "auth.card": { state: AuthCardState; failure?: AuthCardFailure };
+  "auth.signed-out": undefined;
+  "auth.sign-out-failed": { reason: string };
+  "child.recovery": { text: string };
+  "tab.created": { title: string };
+  "tab.renamed": { title: string };
+  "tab.answered": { title: string };
+  "tab.stopped": { title: string };
+  "tab.superseded": undefined;
+  "tab.evicted": undefined;
+  "tab.stale": undefined;
+  "tab.ended-while-away": undefined;
+  "tab.ended-with-title": { title: string };
+  "stop.refusal": undefined;
+  "stop.max-tokens": undefined;
+  "stop.max-turn-requests": undefined;
+  "turn.stalled": { secondsSinceProgress: number; thresholdSeconds: number };
+  "turn.cancelled": undefined;
+  "connection.connecting": undefined;
+  "connection.not-authorized": undefined;
+  "connection.disconnected": undefined;
+  "connection.reconnecting": undefined;
+  "connection.unreachable": undefined;
+  "clone.used": undefined;
+  "clone.expired": undefined;
+  "duplicate.opening": undefined;
+  "duplicate.blocked": undefined;
+  "duplicate.opened": undefined;
+  "duplicate.retry": undefined;
+  "duplicate.expired": undefined;
+  "duplicate.failed": { reason: string };
+  "chat.loading": undefined;
+  "delivery.sending": undefined;
+  "delivery.accepted": undefined;
+  "delivery.not-accepted": undefined;
+  "delivery.unconfirmed-acceptance": undefined;
+  "delivery.uncertain": { count: number };
+  "delivery.uncertain-not-restored": undefined;
+  "delivery.uncertain-ran": undefined;
+  "delivery.failed": { reason: string | undefined; restored: boolean };
+  "restore.success": undefined;
+  "restore.refused-draft": undefined;
+  "restore.origin-gone": undefined;
+  "restore.origin-ended": undefined;
+  "send.whole-refusal": undefined;
+  "attachment.uri-only": undefined;
+  "attachment.restart-unavailable": undefined;
+  "send.restart-unavailable": undefined;
+  "attachment.snapshot-unavailable": undefined;
+  "attachment.bytes-unavailable": undefined;
+  "attachment.stop-bytes-unavailable": undefined;
+  "stop.conversation-stopped": { cleared: number; hasFailed: boolean; clearedNext?: number };
+  "stop.successor": { title: string; successor: string };
+  "stop.successor-launcher": { title: string };
+  "item.not-stoppable": undefined;
+  "item.stop-not-accepted": undefined;
+  "prompt.failed": { detail: string };
+  "prompt.not-sent": { agent: string };
+  "prompt.uncertain": { agent: string };
+  "stop.unknown": { reason: string };
+  "agent.crashed": undefined;
+  "agent.notice": { agent: string; title: string };
+  "agent.v1-fallback": undefined;
+  "agent.auth-required": { agent: string };
+  "agent.session-gone": { agent: string };
+  "agent.cancelled": undefined;
+  "agent.rejected-request": { agent: string };
+  "agent.quota-exceeded": { agent: string };
+  "agent.quota-warning": { agent: string; limit: string; reached: boolean; percent?: number };
+  "agent.unsupported": { agent: string; operation: string };
+  "agent.protocol-mismatch": { agent: string };
+  "agent.error": { agent: string };
+  "load.cancelled": undefined;
+  "queue.cleared-closed": undefined;
+  "queue.cleared-next": { count: number };
+  "session.earlier-unavailable": undefined;
+  "session.earlier-unavailable-detail": undefined;
+  "session.gone-open": undefined;
+  "session.open-failed": { reason: string };
+  "session.gone-restore": undefined;
+  "session.restore-failed": { reason: string };
+  "session.title-not-stored": { reason: string };
+  "session.fork-failed": { reason: string };
+  "session.rewind-failed": { reason: string };
+  "session.rewound-unplaced": undefined;
+  "session.restore-cancelled": undefined;
+  "session.restore-unsupported": undefined;
+  "session.restore-unsupported-retry": undefined;
+  "session.reopen-unsupported-v1": undefined;
+  "session.reopen-unsupported-v2": undefined;
+  "session.resume-unsupported": undefined;
+  "session.list-only": undefined;
+  "agents.remove-hint": undefined;
+  "log.traffic-disabled": undefined;
+  "chat.stop-close-failed": { title: string };
+  "options.none-session": undefined;
+  "options.none-model": undefined;
+  "options.hidden-session": undefined;
+  "options.hidden-model": undefined;
+  "chat.already-closed": undefined;
+  "history.forget-live": undefined;
+  "history.forget-needs-row": undefined;
+  "history.forget-stale": undefined;
+  "history.copy-needs-row": undefined;
+  "history.delete-refused": { reason: string };
+  "history.delete-failed": { reason: string };
+  "history.copy-failed": undefined;
+  "history.load-more-needs-row": undefined;
+  "history.load-more-stale": undefined;
+  "history.load-more-unavailable": undefined;
+  "agents.edit-not-found": { agent: string };
+  "agents.edit-bad-args": { agent: string };
+  "agents.added": { name: string; scope: string };
+  "agents.saved": { name: string; scope: string };
+  "agents.remove-not-found": { agent: string };
+  "agents.save-failed": { agent: string; reason: string };
+  "agents.remove-failed": { agent: string; reason: string };
+  "agents.removed": { agent: string; scope: string; revealed?: string };
+  "option.rejected": { optionName: string; reason: string };
+  "favorite.not-saved": { reason: string };
+  "permission-rule.not-saved": { reason: string };
+  "chats.none-open": undefined;
+  "chat.message-full": undefined;
+  "files.refused": { reason: FilesRefusal; request: FilesRefusalRequest; path?: string };
+  "captured.copy-failed": undefined;
+  "attachment.not-added": { kind: "file" | "image"; reason: string };
+  "attachment.upload-cap": { kind: "file" | "image"; via: "file" | "pasted-image"; max: number };
+  "attachment.unknown": { count: number };
+  "launch.failed": { reason: string };
+  "launch.already-starting": { agent: string };
+  "launch.connection-lost": undefined;
+  "consent.identity-changed": undefined;
+  "consent.not-saved": { reason: string };
+  "chat.previous-not-live": undefined;
+  "overview.none-need-input": undefined;
+  "overview.announcement": { text: string };
+  "agents.session-stale": undefined;
+  "agents.open-unknown-agent": undefined;
+  "agents.open-gone": undefined;
+  "configuration.missing-agent-definition": { agent: string };
+  "configuration.file-problem": { file: string };
+  "boundary.failure": { text: string };
+  "restore.previous-unavailable": undefined;
+  "project.refused": { reason: string };
+  "recovery.reconnect-failed": { reason: string };
+  "recovery.restart-failed": { reason: string };
+  "recovery.retry-failed": { reason: string };
+  "recovery.restart-refused": { reason: string };
+  "recovery.restart-stale": undefined;
+  "recovery.new-session-stale": undefined;
+  "recovery.new-session-failed": { reason: string };
+  "timeline.record": { text: string };
+  "section.delivery": undefined;
+  "section.rejected-work": undefined;
+  "section.failed-work": undefined;
+}

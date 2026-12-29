@@ -2,42 +2,32 @@
 // the card, no "Context unavailable" chip before the first report, host-named
 // session-control prefixes, an always-visible key hint and the slash card inside
 // the composer column. Real server + real Chromium + the stdio smoke agent.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Locator, type Page } from "@playwright/test";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { openRenderer } from "../support/rendererHarness.js";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
 import { openChat as openChatShared } from "./support/openChat";
 import { decodePng, inkRows } from "./support/inkPixels";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { composer } from "./support/composer";
 
 
 async function composerServer(): Promise<{ url: string; project: string; dispose(): Promise<void> }> {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-round2-composer-config-"));
-  const markerPath = join(configDir, "smoke-marker.log");
-  await writeFile(join(configDir, "agents.json"), JSON.stringify({
-    smoke: {
-      command: process.execPath,
+  const ctx = await agentServer({
+    configPrefix: "acp-round2-composer-config-",
+    projectPrefix: "acp-round2-composer-project-",
+    marker: { fileName: "smoke-marker.log", envName: "SMOKE_MARKER" },
+    agents: [{
+      key: "smoke",
+      displayName: SMOKE_AGENT_NAME,
       args: [SMOKE_AGENT],
-      displayName: "Smoke Agent",
-      env: { SMOKE_MARKER: markerPath, SMOKE_OPTIONS: "1", SMOKE_COMMANDS: "plan,review" },
-    },
-  }), "utf8");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-round2-composer-project-")));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: join(configDir, "agents.json") } });
-  return {
-    url: server.url,
-    project,
-    dispose: async () => {
-      await server.dispose().catch(() => {});
-      await rm(project, { recursive: true, force: true }).catch(() => {});
-      await rm(configDir, { recursive: true, force: true }).catch(() => {});
-    },
-  };
+      env: { SMOKE_OPTIONS: "1", SMOKE_COMMANDS: "plan,review" },
+    }],
+  });
+  return { url: ctx.server.url, project: ctx.project, dispose: ctx.dispose };
 }
 
-const composer = (page: Page) => page.locator("#app textarea[data-role='composer-input']");
 const card = (page: Page) => page.locator("#app .composer");
 const footer = (page: Page) => page.locator("#app [data-role='ctx-footer']");
 
@@ -48,8 +38,6 @@ async function openFixture(page: Page, fixture: { url: string; project: string }
 
 test("composer polish: one card ring, hidden unknown context, labelled controls and an always-visible hint", async ({ page }) => {
   const fixture = await composerServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openFixture(page, fixture);
 
@@ -76,10 +64,10 @@ test("composer polish: one card ring, hidden unknown context, labelled controls 
     // A first prompt is what creates the session and its option set.
     await composer(page).fill("establish session");
     await composer(page).press("Enter");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 20_000 });
-    await expect(page.locator("#app .status-controls .session-control-group")).toHaveCount(2, { timeout: 20_000 });
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.locator("#app [data-role='status-controls'] .session-control-group")).toHaveCount(2, { timeout: 20_000 });
     const edges = await page.evaluate(() => {
-      const row = document.querySelector("#app .row.md") as HTMLElement;
+      const row = document.querySelector("#app [data-role='row-md']") as HTMLElement;
       const card = document.querySelector("#app .composer") as HTMLElement;
       return { rowRight: row.getBoundingClientRect().right, cardRight: card.getBoundingClientRect().right };
     });
@@ -92,7 +80,6 @@ test("composer polish: one card ring, hidden unknown context, labelled controls 
     const opener = page.locator("#app [data-role='options-opener']");
     await expect(opener).toHaveAttribute("aria-label", "Session options");
     expect((await opener.getAttribute("title"))?.length ?? 0, "the icon opener carries a tooltip").toBeGreaterThan(0);
-    expect(errors, errors.join("\n")).toEqual([]);
   } finally {
     await fixture.dispose();
   }
@@ -100,19 +87,16 @@ test("composer polish: one card ring, hidden unknown context, labelled controls 
 
 test("composer polish: the context chip appears after the first usage report", async ({ page }) => {
   const fixture = await composerServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openFixture(page, fixture);
     await expect(footer(page)).toHaveCSS("position", "absolute");
 
     await composer(page).fill("usage please");
     await composer(page).press("Enter");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 20_000 });
     await expect(footer(page)).toHaveAttribute("data-state", "available", { timeout: 20_000 });
     await expect(footer(page)).toHaveCSS("position", "static");
     await expect(footer(page)).toContainText("Context");
-    expect(errors, errors.join("\n")).toEqual([]);
   } finally {
     await fixture.dispose();
   }
@@ -120,15 +104,13 @@ test("composer polish: the context chip appears after the first usage report", a
 
 test("composer polish: the slash card sits on the composer column", async ({ page }) => {
   const fixture = await composerServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openFixture(page, fixture);
     // Commands are announced with the first prompt; settle it before typing.
     await composer(page).fill("establish session");
     await composer(page).press("Enter");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 20_000 });
-    await expect(page.locator("#app .status-controls .session-control-group")).toHaveCount(2, { timeout: 20_000 });
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.locator("#app [data-role='status-controls'] .session-control-group")).toHaveCount(2, { timeout: 20_000 });
     await expect(page.locator(".composer-reason")).toHaveText("", { timeout: 20_000 });
 
     await composer(page).fill("/");
@@ -144,7 +126,6 @@ test("composer polish: the slash card sits on the composer column", async ({ pag
     expect(popupBox).not.toBeNull();
     expect(popupBox!.x).toBeCloseTo(cardBox!.x, 0);
     expect(popupBox!.width).toBeCloseTo(cardBox!.width, 0);
-    expect(errors, errors.join("\n")).toEqual([]);
   } finally {
     await fixture.dispose();
   }
@@ -179,23 +160,20 @@ async function measureLabelAndValueBaseline(group: Locator): Promise<{ label: nu
 
 test("composer polish: label and picker value baselines line up in the browser token map", async ({ page }) => {
   const fixture = await composerServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openFixture(page, fixture);
     await composer(page).fill("establish session");
     await composer(page).press("Enter");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 20_000 });
-    await expect(page.locator("#app .status-controls .session-control-group")).toHaveCount(2, { timeout: 20_000 });
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 20_000 });
+    await expect(page.locator("#app [data-role='status-controls'] .session-control-group")).toHaveCount(2, { timeout: 20_000 });
     await page.evaluate(() => document.fonts.ready);
-    const group = page.locator("#app .status-controls .session-control-group").filter({
+    const group = page.locator("#app [data-role='status-controls'] .session-control-group").filter({
       has: page.locator(".session-control-label", { hasText: "Model" }),
     });
     await expect(group.locator(".model-picker-input")).toHaveValue("Model One");
     const baseline = await measureLabelAndValueBaseline(group);
     expect(baseline.value, `label baseline row ${baseline.label} vs value baseline row ${baseline.value}`)
       .toBe(baseline.label);
-    expect(errors, errors.join("\n")).toEqual([]);
   } finally {
     await fixture.dispose();
   }

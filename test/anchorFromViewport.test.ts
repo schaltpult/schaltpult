@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { Element, loadWebviewModule, minimalContext } from "./support/fakeDom.js";
 
 type Mounted = {
+  append(item: Record<string, unknown>): void;
+  appendNoticeRow(notice: { id: string; tone: "error" | "warning"; text: string; local?: boolean }): void;
   replaceSnapshot(items: unknown[], target: Record<string, unknown>): void;
   setUnseenMarker(itemId: string | null): void;
   anchorFromViewport(): string | undefined;
@@ -46,6 +48,28 @@ describe("timelineView.anchorFromViewport (48-WR-03)", () => {
     const { tl, view } = mount();
     tl.scrollTop = ROW + 5; // row r1 straddles the top edge
     assert.equal(view.anchorFromViewport(), "r1");
+  });
+
+  it("skips a local notice row and anchors to the next real host row", () => {
+    const { tl, view } = mount();
+    view.replaceSnapshot([], {});
+    view.appendNoticeRow({ id: "notice-row-1", tone: "warning", text: "local", local: true });
+    view.append(items[0]!);
+    view.append(items[1]!);
+    const local = tl.children.find(row => row.dataset.id === "notice-row-1");
+    assert.equal(local?.dataset.local, "true");
+    const host = tl.children.find(row => row.dataset.id === "r0");
+    assert.equal(host?.dataset.local, undefined, "host notices carry no local marker");
+    tl.scrollTop = 5;
+    assert.equal(view.anchorFromViewport(), "r0", "the local row is not a reading position");
+  });
+
+  it("returns undefined when only local notice rows are visible", () => {
+    const { tl, view } = mount();
+    view.replaceSnapshot([], {});
+    view.appendNoticeRow({ id: "notice-row-1", tone: "warning", text: "local", local: true });
+    tl.scrollTop = 0;
+    assert.equal(view.anchorFromViewport(), undefined);
   });
 
   it("skips the unseen marker when it is the first visible child", () => {

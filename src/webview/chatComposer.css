@@ -1,0 +1,240 @@
+  @scope (.chat-mount) {
+    /* 4.3: one floating card — the textarea and the toolbar share it. */
+    .composer {
+      gap: var(--ui-space-xs);
+      /* The mount gutter owns the inline inset; only the bottom gap is local. */
+      margin-block-end: var(--ui-space-lg);
+      background: var(--ui-surface-panel);
+      border: 1px solid var(--ui-border);
+      border-radius: var(--ui-radius-sheet);
+      box-shadow: var(--ui-elevation-raised);
+    }
+    /* The author display beats the UA rule: a composer hidden under a consent stays hidden. */
+    .composer[hidden] { display: none; }
+    .composer textarea {
+      min-height: 0;
+      padding: var(--ui-space-lg);
+      border: 0;
+      border-radius: var(--ui-radius-card);
+      background: transparent;
+      color: var(--ui-text);
+      font-size: var(--ui-text-base);
+      line-height: var(--ui-leading-body);
+    }
+    /* R2-4 (F14): one ring, on the card — the field never draws its own.
+       The ring is inset: the composer fills the bottom scroller's content box,
+       so an outside ring would be clipped by its overflow on both sides. */
+    .composer:focus-within {
+      outline: 2px solid var(--ui-focus);
+      outline-offset: -3px;
+    }
+    .composer textarea,
+    .composer textarea:focus,
+    .composer textarea:focus-visible {
+      outline: none;
+    }
+    /* The queue strip is borderless inside the composer card, so header, rows
+       and expanded text share the field's --ui-space-lg text inset. */
+    .composer [data-role="queue-preview"] .queue-preview-head {
+      padding: var(--ui-space-xs) var(--ui-space-lg) var(--ui-space-xxs);
+    }
+    .composer [data-role="queue-preview"] .queue-item {
+      padding: var(--ui-space-xxs) var(--ui-space-lg);
+    }
+    .composer [data-role="queue-preview"] .queue-full-text {
+      padding: var(--ui-space-xxs) var(--ui-space-lg) var(--ui-space-sm);
+    }
+    /* An empty notice is not a row; a populated one keeps its own padding. */
+    .composer .composer-paste-note:empty,
+    .composer .composer-file-note:empty { display: none; }
+
+    /* 4.3: one toolbar row — Attach | status bar (controls … stats) | Send. */
+    .composer .composer-actions {
+      align-items: center;
+      gap: var(--ui-space-md);
+      padding: 0 var(--ui-space-lg) var(--ui-space-xs);
+    }
+    /* The host status line stays one quiet row inside the card. */
+    .composer .composer-reason {
+      flex: none;
+      padding: 0 var(--ui-space-lg) var(--ui-space-xs);
+      font-size: var(--ui-text-compact);
+      line-height: var(--ui-leading-tight);
+    }
+    .composer .composer-reason-link {
+      appearance: none;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      border-radius: var(--ui-radius-sm);
+      background: transparent;
+      color: var(--ui-link);
+      font: inherit;
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      cursor: pointer;
+    }
+    .composer .composer-reason-link:hover { color: var(--ui-text); }
+    .composer .composer-reason.warn .composer-reason-link { color: inherit; }
+    .composer .composer-reason-link:focus-visible {
+      outline: 2px solid var(--ui-focus);
+      outline-offset: 2px;
+    }
+    .composer .composer-actions > .composer-attach {
+      order: 0;
+      align-self: center;
+      min-width: 32px;
+      min-height: var(--ui-control-height-lg);
+      padding: 0;
+    }
+    .composer .composer-actions > .composer-pending-chip { order: 2; align-self: center; min-height: var(--ui-control-height-lg); }
+    .composer .composer-actions > .composer-later { order: 2; align-self: center; min-height: var(--ui-control-height-lg); min-width: 32px; }
+    .composer .composer-actions > .composer-send-now { order: 2; align-self: center; min-height: var(--ui-control-height-lg); }
+    .composer .composer-actions > [data-role="composer-btn"] {
+      order: 3;
+      align-self: center;
+      width: var(--ui-control-height-lg);
+      height: var(--ui-control-height-lg);
+      min-width: var(--ui-control-height-lg);
+      min-height: var(--ui-control-height-lg);
+      padding: 0;
+      border-radius: var(--ui-radius-pill);
+    }
+    .composer [data-role="composer-btn"][data-action="cancelling"] .acp-icon {
+      animation: acp-spin 1s linear infinite;
+    }
+    /* R2-1 (F5): Send/Stop loses the accent while the connection gate marks
+       it inert. The native disabled states (waiting for ready, cancelling)
+       keep the stage-4 one-accent action and carry their own visible reason. */
+    .composer [data-role="composer-btn"][aria-disabled="true"] {
+      border-color: var(--ui-border);
+      background: var(--ui-surface-widget);
+      color: var(--ui-text-muted);
+      box-shadow: none;
+      cursor: not-allowed;
+    }
+
+    /* R2-4 (F14): the slash list is a card in the composer's column. */
+    :is([data-role="slash-popup"], [data-role="file-popup"]) {
+      margin-block-end: var(--ui-space-md);
+      padding: var(--ui-space-xs);
+      border: 1px solid var(--ui-border-strong);
+      border-radius: var(--ui-radius-card);
+      background: var(--ui-surface-widget);
+      box-shadow: var(--ui-elevation-raised);
+      max-height: 240px;
+    }
+    :is([data-role="slash-popup"], [data-role="file-popup"]) .slash-opt {
+      gap: var(--ui-space-md);
+      min-height: var(--ui-control-height-md);
+      padding: var(--ui-space-xs) var(--ui-space-md);
+      border-radius: var(--ui-radius-control);
+    }
+    :is([data-role="slash-popup"], [data-role="file-popup"]) .slash-opt:hover { background: var(--ui-surface-sunken); }
+    :is([data-role="slash-popup"], [data-role="file-popup"]) .slash-opt.active {
+      background: var(--ui-selected);
+      color: var(--ui-text-selected);
+    }
+    :is([data-role="slash-popup"], [data-role="file-popup"]) .slash-empty {
+      padding: var(--ui-space-md);
+      color: var(--ui-text-muted);
+      font-size: var(--ui-text-compact);
+    }
+
+    /* R2-3 (F13): a transcript edge so a scrolled row is never cut off with
+       no boundary. The fade is driven by the shell's scroll listener. */
+    .middle > [data-role="timeline"] { border-block-start: 1px solid var(--ui-border);
+      padding-block-end: var(--ui-space-xs); }
+    .middle::before {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      inset-block-start: 0;
+      height: 12px;
+      background: linear-gradient(to bottom, var(--ui-surface-panel), transparent);
+      opacity: 0;
+      transition: opacity var(--ui-duration-fast) var(--ui-ease);
+      pointer-events: none;
+      z-index: 1;
+    }
+    .middle[data-scrolled="true"]::before { opacity: 1; }
+
+    @media (forced-colors: active) {
+      .composer,
+      .composer [data-role="status-bar"] :is(.model-picker-input, [data-role="options-opener"], [data-role="ctx-footer"]),
+      .composer-key-hint .acp-kbd,
+      :is([data-role="slash-popup"], [data-role="file-popup"]) { border-color: CanvasText;
+        forced-color-adjust: auto; }
+      .composer:focus-within {
+        outline: 2px solid Highlight;
+        forced-color-adjust: auto;
+      }
+      .composer textarea { background: Canvas; color: CanvasText; forced-color-adjust: auto; }
+      .composer [data-role="composer-btn"][aria-disabled="true"] {
+        border-color: GrayText;
+        background: ButtonFace;
+        color: GrayText;
+        forced-color-adjust: auto;
+      }
+      :is([data-role="slash-popup"], [data-role="file-popup"]) .slash-opt.active {
+        background: Highlight;
+        color: HighlightText;
+        forced-color-adjust: auto;
+      }
+      .middle > [data-role="timeline"] { border-block-start-color: CanvasText; }
+      .middle::before { display: none; }
+    }
+    .row.tool .diff-changes {
+      display: flex; flex-direction: column; gap: var(--ui-space-xs);
+      margin-block-start: var(--ui-space-md);
+    }
+    .row.tool .diff-change {
+      display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--ui-space-md);
+      min-width: 0; font-size: var(--ui-text-compact); color: var(--ui-text-muted);
+    }
+    .row.tool .diff-change-op {
+      flex: none; font-weight: 600; color: var(--ui-text);
+    }
+    .row.tool .diff-change-path {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    /* V5: v2-only diff rows. The change list is authoritative; the hunks
+       reuse the existing unified look and the side-by-side toggle. */
+    .row.tool .diff-change-type, .banner .banner-sub .banner-background { flex: none;
+      color: var(--ui-text-subtle); font-size: var(--ui-text-xs); }
+    .row.plan .plan-markdown { font-size: var(--ui-text-compact); color: var(--ui-text-muted); }
+    .row.plan .plan-status-raw,
+    .row.plan .plan-priority-raw {
+      margin-inline-start: var(--ui-space-md); font-size: var(--ui-text-xs);
+    }
+    /* V6: v2 display terminals — a sanitized transcript, not an emulator. */
+    .row.tool .tool-terminals {
+      display: flex; flex-direction: column; gap: var(--ui-space-md);
+      margin-block-start: var(--ui-space-md); min-width: 0;
+    }
+    .row.tool .tool-terminal-head {
+      display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--ui-space-md);
+      min-width: 0;
+    }
+    .row.tool .tool-terminal-command {
+      min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      color: var(--ui-text);
+    }
+    .row.tool .tool-terminal-cwd,
+    .row.tool .tool-terminal-truncated {
+      color: var(--ui-text-subtle); font-size: var(--ui-text-xs);
+    }
+    .row.tool .tool-terminal-status {
+      display: inline-flex; align-items: center; gap: var(--ui-space-xs);
+      margin-inline-start: auto; color: var(--ui-text-muted); font-size: var(--ui-text-xs);
+    }
+    .row.tool .tool-terminal-output {
+      max-height: 240px; overflow: auto; margin: 0;
+      padding: var(--ui-space-md); border-radius: var(--ui-radius-control);
+      background: var(--ui-surface-sunken);
+    }
+    .row.tool .tool-cancel-item { align-self: flex-start; }
+    @media (prefers-reduced-motion: reduce) {
+      .composer [data-role="composer-btn"] .acp-icon { animation: none; }
+    }
+  }

@@ -3,33 +3,21 @@
 
 import { MESSAGE_CAP, tooLongText } from "../client/composerSubmission.js";
 import { atDate, atTime, dayOf, inAmount, needsDate, SEND_LATER_COPY as COPY, timeOf, type Moment, type WhenKind } from "../presentation/sendLater.js";
-import { h } from "./dom.js";
+import { button, h } from "./dom.js";
+import { select } from "./formControls.js";
 import { isImeComposing } from "./ime.js";
 
-export type WhenFields = { readonly el: HTMLElement; readonly first: HTMLElement; value(): Moment };
-
-function select<T extends string>(label: string, role: string, options: readonly (readonly [T, string])[]): HTMLSelectElement {
-  const el = h("select", "send-later-field") as HTMLSelectElement;
-  el.setAttribute("aria-label", label);
-  el.dataset.role = role;
-  for (const [value, text] of options) {
-    const option = h("option") as HTMLOptionElement;
-    option.value = value;
-    option.textContent = text;
-    el.append(option);
-  }
-  return el;
-}
+type WhenFields = { readonly el: HTMLElement; readonly first: HTMLElement; value(): Moment };
 
 /** `at`: the present time of a row that is changed. */
-function whenFields(at?: number): WhenFields {
+function whenFields(at: number | undefined, now: () => number): WhenFields {
   const el = h("div", "send-later-when");
-  const now = Date.now();
-  const chooseDate = at !== undefined && needsDate(at, now);
+  const current = now();
+  const chooseDate = at !== undefined && needsDate(at, current);
   const kind = select<WhenKind>(COPY.when, "send-later-kind", [
     ["in", COPY.in], ["today", COPY.today], ["tomorrow", COPY.tomorrow],
     ...(chooseDate ? [["on", COPY.on] as const] : []),
-  ]);
+  ], "send-later-field");
   const amount = h("input", "send-later-field send-later-amount") as HTMLInputElement;
   amount.type = "number";
   amount.min = "1";
@@ -37,7 +25,7 @@ function whenFields(at?: number): WhenFields {
   amount.value = "30";
   amount.setAttribute("aria-label", COPY.amount);
   amount.dataset.role = "send-later-amount";
-  const unit = select<"minutes" | "hours">(COPY.unit, "send-later-unit", [["minutes", COPY.minutes], ["hours", COPY.hours]]);
+  const unit = select<"minutes" | "hours">(COPY.unit, "send-later-unit", [["minutes", COPY.minutes], ["hours", COPY.hours]], "send-later-field");
   const date = h("input", "send-later-field") as HTMLInputElement;
   date.type = "date";
   date.setAttribute("aria-label", COPY.date);
@@ -47,9 +35,9 @@ function whenFields(at?: number): WhenFields {
   time.type = "time";
   time.setAttribute("aria-label", COPY.time);
   time.dataset.role = "send-later-time";
-  time.value = timeOf(at ?? now + 3_600_000);
-  kind.value = at === undefined || at <= now ? "in"
-    : new Date(at).toDateString() === new Date(now).toDateString() ? "today"
+  time.value = timeOf(at ?? current + 3_600_000);
+  kind.value = at === undefined || at <= current ? "in"
+    : new Date(at).toDateString() === new Date(current).toDateString() ? "today"
     : chooseDate ? "on" : "tomorrow";
   unit.value = "minutes";
   const sync = (): void => {
@@ -67,9 +55,10 @@ function whenFields(at?: number): WhenFields {
     el,
     first: kind,
     value: () => {
-      if (kind.value === "in") return inAmount(Date.now(), amount.value, unit.value === "hours" ? "hours" : "minutes");
-      if (kind.value === "on") return atDate(Date.now(), date.value, time.value);
-      return atTime(Date.now(), kind.value === "today" ? "today" : "tomorrow", time.value);
+      const at = now();
+      if (kind.value === "in") return inAmount(at, amount.value, unit.value === "hours" ? "hours" : "minutes");
+      if (kind.value === "on") return atDate(at, date.value, time.value);
+      return atTime(at, kind.value === "today" ? "today" : "tomorrow", time.value);
     },
   };
 }
@@ -86,13 +75,15 @@ export function createSendLaterForm(options: {
   readonly confirm: string;
   readonly at?: number;
   readonly text?: string;
+  /** Wall clock; production uses Date.now. */
+  readonly now?: () => number;
   submit(change: { at?: number; text?: string }): string | undefined;
   close(): void;
 }): SendLaterForm {
   const el = h("form", "send-later-form") as HTMLFormElement;
   el.dataset.role = "send-later-form";
   el.setAttribute("aria-label", COPY.action);
-  const when = whenFields(options.at);
+  const when = whenFields(options.at, options.now ?? (() => Date.now()));
   let text: HTMLTextAreaElement | undefined;
   let timeChanged = options.at === undefined;
   when.el.addEventListener("change", () => { timeChanged = true; });
@@ -110,16 +101,8 @@ export function createSendLaterForm(options: {
   problem.setAttribute("role", "alert");
   const note = h("p", "send-later-note");
   note.textContent = COPY.note;
-  const button = (label: string, role: string, type: "submit" | "button"): HTMLButtonElement => {
-    const made = h("button", "btn-secondary") as HTMLButtonElement;
-    made.type = type;
-    made.textContent = label;
-    made.dataset.role = role;
-    return made;
-  };
-  const confirm = button(options.confirm, "send-later-confirm", "submit");
-  const cancel = button(COPY.cancel, "send-later-cancel", "button");
-  cancel.addEventListener("click", () => options.close());
+  const confirm = button(options.confirm, { className: "btn-secondary", type: "submit", role: "send-later-confirm" });
+  const cancel = button(COPY.cancel, { className: "btn-secondary", role: "send-later-cancel", onClick: () => options.close() });
   const row = h("div", "send-later-row");
   row.append(when.el, confirm, cancel);
   el.append(row, problem, note);

@@ -12,7 +12,7 @@ export type CapturedBodyOwner = {
   field: "input" | "output";
 };
 
-export type CapturedBodyResolve =
+type CapturedBodyResolve =
   | { ok: true; text: string }
   | { ok: false; reason: "stale" };
 

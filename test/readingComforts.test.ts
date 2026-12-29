@@ -2,21 +2,19 @@
 // table of keys: the shared rules and the shared transcript.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { OutEnvelope } from "../src/chat/chatTypes.js";
 import { ownPrompts, positionText, searchOwnPrompts } from "../src/presentation/ownPrompts.js";
 import { turnReceipts, turnTime } from "../src/presentation/turnReceipt.js";
-import type { AcpPeer } from "../src/protocol/peer.js";
 import { createTheme } from "../src/tui/theme.js";
 import { ChatRow } from "../src/tui/views/chatRow.js";
 import { isAuthRequired } from "../src/util/errors.js";
 import { keyText, pressed, shortcutGroups, SHORTCUTS, type ShortcutId } from "../src/webview/shortcuts.js";
 import { createMockAgent } from "./mocks/agent.js";
-import { connectMockAgent } from "./support/agentFixtures.js";
-import { Element, loadWebviewModule, minimalContext, textOf } from "./support/fakeDom.js";
-import { fakeSpawned } from "./support/fakeSpawned.js";
+import { Element, loadSourceModule, minimalContext, textOf } from "./support/fakeDom.js";
 import { createRecordingLog } from "./support/recordingLog.js";
+import { aggregateFixture } from "./support/aggregateFixture.js";
+import { createManualClock } from "./support/manualClock.js";
+import { settle } from "./support/ticks.js";
 
 const user = (id: string, text = id, more = {}) => ({ type: "user", id, text, ...more });
 const agent = (id: string, more = {}) => ({ type: "agent", id, text: id, html: id, ...more });
@@ -65,17 +63,19 @@ describe("the line after a finished turn", () => {
     let clock = 1_000;
     const mock = createMockAgent();
     const sent: OutEnvelope[] = [];
-    const chat = createChatAggregate({
-      agentDefinition: { command: "mock", args: [] }, cwd: "/ws", chatId: "c",
-      deps: {
-        spawnAgent: () => fakeSpawned(), createConnection: connectMockAgent(mock), initialize: (peer: AcpPeer) => peer.initialize(),
-        isAuthIntent: isAuthRequired, isAuthRequired, log: createRecordingLog().log, now: () => clock, onStateChange: () => {},
-        emit: envelope => {
-          sent.push(envelope);
-          if (envelope.op.kind === "append" && envelope.op.item.type === "user") clock += 65_000;
-        },
+    const f = aggregateFixture({
+      mock,
+      chatId: "c",
+      agentDefinition: { command: "mock", args: [] },
+      isAuthRequired,
+      log: createRecordingLog().log,
+      now: () => clock,
+      onEnvelope: (envelope) => {
+        sent.push(envelope);
+        if (envelope.op.kind === "append" && envelope.op.item.type === "user") clock += 65_000;
       },
     });
+    const chat = f.chat;
     await chat.start();
     await chat.prompt("hello");
     const { items } = chat.snapshot();
@@ -94,11 +94,11 @@ describe("the transcript with finished turns", () => {
     replaceSnapshot(items: object[], target: object): void; setTurnRunning(running: boolean): void; goTo(id: string): boolean; dispose(): void;
     setUnseenMarker(id: string | null): void;
   };
-  function mount() {
-    const dom = minimalContext();
-    const load = (name: string) => loadWebviewModule(dom.context, join(__dirname, `../src/webview/${name}.js`));
-    const { ViewPreferences } = load("viewPreferences") as { ViewPreferences: new () => unknown };
-    const { createTimelineView } = load("timelineView") as { createTimelineView(el: Element, env: object): View };
+  function mount(timers?: Record<string, unknown>) {
+    const dom = minimalContext({ timers });
+    const load = <T>(name: string): T => loadSourceModule<T>(dom, `src/webview/${name}.js`);
+    const { ViewPreferences } = load<{ ViewPreferences: new () => unknown }>("viewPreferences");
+    const { createTimelineView } = load<{ createTimelineView(el: Element, env: object): View }>("timelineView");
     const el = dom.mountPoint("timeline");
     const view = createTimelineView(el, {
       chatId: () => "c1", scope: () => "root", prefs: new ViewPreferences(), emit: () => undefined, onCrashSeen: () => undefined,
@@ -135,11 +135,16 @@ describe("the transcript with finished turns", () => {
   });
 
   it("does not keep tools that arrive later from folding with the ones before", async () => {
-    const { view, order } = mount();
+    const clock = createManualClock();
+    const { view, order } = mount({
+      setTimeout: (run: () => void, ms?: number) => clock.setTimer(run, ms ?? 0),
+      clearTimeout: (handle: unknown) => clock.clearTimer(handle),
+    });
     view.replaceSnapshot([user("u1"), tool("t1")], { pinned: true });
     assert.deepEqual(order(), ["u1", "t1", "turn-receipt"]);
     view.append(tool("t2"));
-    await new Promise(resolve => setTimeout(resolve, 400));
+    clock.advance(1_000);
+    await settle();
     assert.deepEqual(order(), ["u1", "row tool-run", "turn-receipt"]);
     view.dispose();
   });

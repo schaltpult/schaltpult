@@ -34,8 +34,10 @@ import {
   type ResumeSessionResponse,
   type SetSessionTitleRequest,
   type SetSessionTitleResponse,
-  type ContentBlock,
 } from "@agentclientprotocol/sdk/unstable";
+
+/** Typed request, or the explicit raw escape for malformed/extension probes. */
+export type ElicitationCreateInput = CreateElicitationRequest | { readonly raw: Record<string, unknown> };
 
 export type MockAgentOverrides = {
   /** Replaces the default initialize response. */
@@ -133,8 +135,10 @@ export type MockAgent = {
   announceSubagent(parentSessionId: string, childSessionId: string, fields?: Record<string, unknown>): void;
   /** Sends a `session/request_permission` request; resolves with the client's answer. */
   requestPermission(params: RequestPermissionRequest): Promise<RequestPermissionResponse>;
-  /** Sends an `elicitation/create` request; resolves with the client's answer. */
-  elicitationCreate(params: CreateElicitationRequest): Promise<CreateElicitationResponse>;
+  /** Sends an `elicitation/create` request; resolves with the client's answer.
+   *  `{ raw }` is the explicit escape for deliberately malformed or
+   *  extension-mode requests the typed union cannot express. */
+  elicitationCreate(params: ElicitationCreateInput): Promise<CreateElicitationResponse>;
   /** Sends an `elicitation/complete` notification (URL cards, 05-03). */
   completeElicitation(elicitationId: string): void;
   /** 46-01: clears the auth gate without an authenticate call (models an
@@ -359,9 +363,11 @@ export function createMockAgent(overrides: MockAgentOverrides = {}): MockAgent {
       if (!connection) {
         throw new Error("elicitationCreate: no client connected yet");
       }
+      // The raw escape feeds deliberately malformed/untyped wire probes.
+      const request = "raw" in params ? (params.raw as unknown as CreateElicitationRequest) : params;
       return connection.client.request(
         methods.client.elicitation.create,
-        params,
+        request,
       );
     },
     /** 05-03: agent-side elicitation/complete notification (URL cards). */

@@ -7,12 +7,10 @@ import { join } from "node:path";
 import { createKeymap, pressedKey, type PressedKey } from "../src/tui/keymap.js";
 import { withKeyAt } from "../src/tui/keysPage.js";
 import { changeTuiKeys, readTuiSettings } from "../src/tui/tuiSettings.js";
-import { joinTui, startTuiServer, type RunningTui, type TuiServer } from "./support/tuiHarness.js";
+import { openTui, pastGuard, startTuiServer, type RunningTui, type TuiServer, MENU_FILTER, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
 import { KEYS } from "./support/virtualTerminal.js";
 
 const F11 = "\x1b[23~";
-const pastGuard = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 450));
-
 describe("terminal client: changing keys", () => {
   let directory = "";
   let path = "";
@@ -74,13 +72,15 @@ describe("terminal client: changing keys", () => {
     this.timeout(40_000);
     let server: TuiServer;
     let tui: RunningTui | undefined;
-    afterEach(async () => { await tui?.quit(); tui = undefined; await server.dispose(); });
+    afterEach(async () => {
+      await disposeTui(server, tui);
+      tui = undefined;
+    });
 
     it("changes a key by pressing it, asks before it takes one, and cycles a display mode", async () => {
       server = await startTuiServer();
-      tui = joinTui(server, { rows: 40, changeKeys: changes => changeTuiKeys(path, changes) });
+      tui = await openTui(server, { rows: 40, changeKeys: changes => changeTuiKeys(path, changes) });
       const { terminal } = tui;
-      await terminal.waitForText("Connected");
       await terminal.click("F5 menu");
       await terminal.click("Display");
       await terminal.click("Keys: show and change");
@@ -120,7 +120,7 @@ describe("terminal client: changing keys", () => {
       terminal.press(KEYS.escape);
       terminal.press(KEYS.escape);
       terminal.press(KEYS.escape);
-      await terminal.waitForNoText("Letters: filter");
+      await terminal.waitForNoText(MENU_FILTER);
       terminal.press("\x1bt");
       await terminal.waitForText("Tool calls: Collapsed");
       terminal.press("\x1br");

@@ -2,23 +2,29 @@
 // pre-split text; only module-scope reads became `ctx.*`. No module-scope
 // mutable state.
 
-import type { ClientCommand } from "../../wire/clientCommands.js";
-import type { ShellController } from "../shell.js";
 import { framesOf, type ShellFrames } from "../../client/frameHandler.js";
-import { createFilesView, type FilesFrame, type FilesView } from "../filesView.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
-import { changedPathsFromItems, resolveProjectPath, toolCwdOf, type ToolPathLocation } from "../../files/toolPaths.js";
+import {
+  createFilesView,
+  type FilesFrame,
+  type FilesView,
+} from "../filesView.js";
+import {
+  changedPathsFromItems,
+  resolveProjectPath,
+  toolCwdOf,
+  type ToolPathLocation,
+} from "../../files/toolPaths.js";
 import { createToolCallRecords } from "../toolCallRecords.js";
 import { isPlainObject } from "../../util/guards.js";
+import { isNarrow, viewportWidth } from "../viewport.js";
+import type {
+  ShellSessionPort,
+  HostPort,
+  DrawerPort,
+} from "../featurePorts.js";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value; `openDrawer`/`closeDrawer` are main's shell drawer pair. */
-export type FilesFeatureCtx = {
-  readonly shell: ShellController;
-  readonly session: Pick<ViewSessionState, "selection" | "currentChatId" | "currentChildId">;
-  postToHost(message: ClientCommand): void;
-  openDrawer(key: "files" | "projects"): void;
-  closeDrawer(): void;
-};
+type FilesFeatureCtx = ShellSessionPort & HostPort & DrawerPort;
 
 export type FilesFeature = {
   mount(): void;
@@ -59,11 +65,6 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
   let filesPendingOpenFocus = false;
   let filesWasHidden = false;
   const records = createToolCallRecords();
-
-  function isNarrowViewport(): boolean {
-    return typeof window !== "undefined" && typeof window.matchMedia === "function"
-      && window.matchMedia("(max-width: 600px)").matches;
-  }
 
   /** Bind the view to the tab's current project; a switch resets old navigation. */
   function syncFilesProject(): void {
@@ -179,7 +180,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
 
   function openFilesRegion(): void {
     syncFilesProject();
-    if (isNarrowViewport()) {
+    if (isNarrow()) {
       shell.setRightTab("files");
       if (shell.drawerKey() !== "files") ctx.openDrawer("files");
       return;
@@ -237,7 +238,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
   function closeFromDrawer(reason: "close" | "widen"): void {
     if (reason === "close") {
       filesView.setOpen(false);
-      if (isNarrowViewport()) shell.setFiles(false);
+      if (isNarrow()) shell.setFiles(false);
     }
   }
 
@@ -263,7 +264,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
       root: shell.regions.files,
       projectId: null,
       storage: typeof sessionStorage === "undefined" ? null : sessionStorage,
-      viewportWidth: typeof window === "undefined" ? 1440 : window.innerWidth,
+      viewportWidth: viewportWidth(),
       railWidth: shell.sizes().railWidth,
       on: {
         onList: path => ctx.postToHost({ command: "files/list", path }),
@@ -283,7 +284,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
     // The shell's own listener toggles filesOpen first; this one then re-lists and
     // moves focus. One list and one read, never a timer.
     shell.regions.filesToggle.addEventListener("click", () => {
-      if (isNarrowViewport()) return;
+      if (isNarrow()) return;
       syncFilesProject();
       const open = shell.rightShows("files");
       filesView.setOpen(open);
@@ -293,13 +294,14 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
         filesView.focus();
       }
     });
-    // The width preference is the tab hint's fourth field.
-    for (const type of ["pointerup", "keyup"] as const) {
-      shell.regions.filesResize.addEventListener(type, () => {
-        syncFilesProject();
-        filesView.setWidth(shell.sizes().filesWidth, typeof window === "undefined" ? 1440 : window.innerWidth, shell.sizes().railWidth);
-      });
-    }
+    // The view owns the persisted width; shell gestures stage it here.
+    shell.setFilesWidthOwner({
+      set: (pref, persistNow) => filesView.setWidth(pref, viewportWidth(), shell.sizes().railWidth, persistNow),
+    });
+    shell.registerDrawer("files", "Files", shell.regions.files, {
+      onOpen: () => { if (shell.rightTab() === "files") openInDrawer(); },
+      onClose: reason => closeFromDrawer(reason),
+    });
   }
 
   const frames: ShellFrames = framesOf(

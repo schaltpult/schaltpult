@@ -5,15 +5,15 @@
 import assert from "node:assert/strict";
 import { createLevelledLog, type LogLevel } from "../src/util/log.js";
 import { applyLogLevelSetting } from "../src/vscode/logLevelConfig.js";
+import { FIXED_STAMP, fixedNow } from "./support/manualClock.js";
 
-const STAMP = "2026-12-15T10:00:00.000Z";
 
 function harness(level: LogLevel = "info") {
   const lines: string[] = [];
   const log = createLevelledLog({
     write: (line) => lines.push(line),
     level,
-    now: () => new Date(STAMP),
+    now: fixedNow,
   });
   return { log, lines };
 }
@@ -50,7 +50,7 @@ describe("vscode log level config handler", () => {
   it("logs a valid change with always and writes no change line or diagnostic when unchanged", () => {
     const { log, lines } = harness("error");
     applyLogLevelSetting(log, "debug");
-    assert.deepStrictEqual(lines, [`${STAMP} [info] log level set to debug`]);
+    assert.deepStrictEqual(lines, [`${FIXED_STAMP} [info] log level set to debug`]);
     assert.strictEqual(log.level(), "debug");
 
     // Debug is above the "always" line level, so both the change line and the
@@ -60,8 +60,8 @@ describe("vscode log level config handler", () => {
 
     applyLogLevelSetting(log, "error");
     assert.deepStrictEqual(lines, [
-      `${STAMP} [info] log level set to debug`,
-      `${STAMP} [info] log level set to error`,
+      `${FIXED_STAMP} [info] log level set to debug`,
+      `${FIXED_STAMP} [info] log level set to error`,
     ]);
   });
 
@@ -73,8 +73,8 @@ describe("vscode log level config handler", () => {
     // Invalid normalizes to info; the level is applied before the diagnostic so
     // the warn line is not hidden by the previous error threshold.
     assert.deepStrictEqual(lines, [
-      `${STAMP} [warn] logLevel must be one of "error", "warn", "info", "debug" — got "DEBUG"; using the default "info"`,
-      `${STAMP} [info] log level set to info`,
+      `${FIXED_STAMP} [warn] logLevel must be one of "error", "warn", "info", "debug" — got "DEBUG"; using the default "info"`,
+      `${FIXED_STAMP} [info] log level set to info`,
     ]);
   });
 
@@ -84,7 +84,7 @@ describe("vscode log level config handler", () => {
     assert.strictEqual(result.level, "info");
     assert.strictEqual(result.changed, false);
     assert.deepStrictEqual(lines, [
-      `${STAMP} [warn] logLevel must be one of "error", "warn", "info", "debug" — got "DEBUG"; using the default "info"`,
+      `${FIXED_STAMP} [warn] logLevel must be one of "error", "warn", "info", "debug" — got "DEBUG"; using the default "info"`,
     ]);
   });
 });

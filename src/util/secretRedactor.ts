@@ -4,7 +4,7 @@
 // shows a launched argument or environment value. Values live only in this closure.
 
 /** The two launch facts a redactor reads (structural: no connection import). */
-export type RedactionSource = { args?: readonly string[]; env?: Readonly<Record<string, string>> };
+type RedactionSource = { args?: readonly string[]; env?: Readonly<Record<string, string>> };
 
 /** Replace every launched argument/env value present in agent output.
  * Longest-first: a shorter secret that is a substring of a longer one must not

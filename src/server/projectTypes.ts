@@ -31,6 +31,7 @@ import type { DiscoveryOperations } from "./discoveryOperations.js";
 import type { ProjectHistoryStores } from "./historyDocuments.js";
 import type { StandaloneAuthFlow } from "./standaloneAuth.js";
 import type { TabContextStore } from "./tabContext.js";
+import type { OpenSessionRef } from "../sessionTree/model.js";
 
 export type StopOutcome =
   | { kind: "unknown-chat" }
@@ -80,7 +81,7 @@ export type FailedWorkChange =
   | { kind: "updated"; chatId: string; itemId: string };
 
 /** The acting connection's own live draft destination. */
-export type FailedRecoveryLive = {
+type FailedRecoveryLive = {
   destination: RecoveryDestination;
   commit(text: string): void;
 };
@@ -144,7 +145,7 @@ export type FailedRecoveryStateOutcome =
   | FailedWorkDiscardOutcome
   | Extract<FailedRetryResult, { kind: "retried" }>;
 
-export type ProjectRefusal = "not-absolute" | "not-found" | "not-directory" | "catalog-error" | "catalog-write-failed";
+type ProjectRefusal = "not-absolute" | "not-found" | "not-directory" | "catalog-error" | "catalog-write-failed";
 
 export type SelectResult =
   | { ok: true; projectId: string; canonicalDir: string; existed: boolean }
@@ -179,6 +180,8 @@ export type StoppedChatsContract = {
   retireAgentChats(name: string, chatIds: readonly string[]): Promise<ChatRetirement>;
   /** Withdraw a pending stop decision without destructive action. */
   cancelStop(chatId: string): boolean;
+  /** The stop guard's number for this chat's pending question. */
+  pendingStopQuestion(chatId: string): number | undefined;
   /** Owner-scoped summary of this tab's retained stopped work. */
   stoppedWork(tabId: string): StoppedWorkSummary[];
   /** Retain one view's own draft before retirement. */
@@ -238,6 +241,8 @@ export type ProjectRuntime = {
   endLaunch(agentName: string): void;
   /** The runtime's stopped-chat transaction surface. */
   stoppedChats: StoppedChatsContract;
+  /** Sessions with a delete in flight, shared by every tab of this project. */
+  deletingSessions(): Set<OpenSessionRef>;
   /** This runtime's chat-owned failed work. */
   failedWorkRows(chatId: string): Array<FailedWorkRow & { bytesUnavailable?: true }>;
   onFailedWorkChange(listener: (change: FailedWorkChange) => void): () => void;

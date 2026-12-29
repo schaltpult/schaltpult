@@ -23,7 +23,7 @@ import { fakeSpawned } from "./support/fakeSpawned.js";
 import { deferred, type Deferred } from "./support/deferred.js";
 import { settle, until } from "./support/ticks.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 const CAPABILITIES: PeerCapabilities = {
   loadSession: true,
@@ -113,7 +113,7 @@ function makeFixture(version: ProtocolVersion): Fixture {
     initialize: (connectionPeer) => connectionPeer.initialize(),
     isAuthIntent: () => false,
     isAuthRequired: () => false,
-    log: collectLog(() => {}),
+    log: sinkLog(() => {}),
     emit: (_envelope: OutEnvelope) => {},
     onStateChange: () => {},
     now: () => now,

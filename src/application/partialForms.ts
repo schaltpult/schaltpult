@@ -8,7 +8,7 @@ import { isPlainObject } from "../util/guards.js";
 export type PartialFormValue = string | number | boolean | readonly string[];
 export type PartialFormValues = Readonly<Record<string, PartialFormValue>>;
 
-export type PartialFormParse =
+type PartialFormParse =
   | { ok: true; values: PartialFormValues }
   | { ok: false; reason: string };
 

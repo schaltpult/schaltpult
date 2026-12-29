@@ -1,0 +1,396 @@
+---
+// The hero's simulated chat: answer on any screen and all three change.
+import { footer, OPENING, row, SIMULATION_NOTE, STATUS } from '../lib/liveDemo';
+
+const screens = [['Browser', 'browser'], ['Phone', 'phone'], ['Terminal', 'terminal']] as const;
+---
+
+<div class="live-demo" data-live-demo data-state={OPENING.state}>
+  <div class="screens">
+    {screens.map(([name, id]) => (
+      <div class:list={['screen', id]} role="group" aria-label={name} data-screen={id}>
+        <div class="bar">{name} <span class="status" data-status>{STATUS[OPENING.state]}</span></div>
+        <div class="log" data-log tabindex="0" role="region" aria-label={`${name} chat`} set:html={OPENING.log.map((entry) => row(entry, id)).join('')} />
+        <div class="foot" data-foot set:html={footer(OPENING.state, id)} />
+      </div>
+    ))}
+  </div>
+  <div class="under">
+    <span role="status" data-note>{SIMULATION_NOTE}</span>
+    <button type="button" data-reset>Start over</button>
+  </div>
+</div>
+
+<script>
+  import { footer, OPENING, row, SIMULATION_NOTE, STATUS, stepsFor, type DemoAction, type DemoScreen, type DemoState } from '../lib/liveDemo';
+
+  for (const root of document.querySelectorAll<HTMLElement>('[data-live-demo]')) {
+    const screens = [...root.querySelectorAll<HTMLElement>('[data-screen]')];
+    const note = root.querySelector<HTMLElement>('[data-note]')!;
+    let log = [...OPENING.log];
+    let timer: number | undefined;
+
+    const draw = (state: DemoState) => {
+      root.dataset.state = state;
+      for (const screen of screens) {
+        const id = screen.dataset.screen as DemoScreen;
+        const view = screen.querySelector<HTMLElement>('[data-log]')!;
+        screen.querySelector('[data-status]')!.textContent = STATUS[state];
+        screen.querySelector('[data-foot]')!.innerHTML = footer(state, id);
+        view.innerHTML = log.map((entry) => row(entry, id)).join('');
+        view.scrollTop = view.scrollHeight;
+      }
+    };
+
+    const run = (steps: ReturnType<typeof stepsFor>) => {
+      const [step, ...rest] = steps;
+      if (step === undefined) return;
+      const apply = () => {
+        log = step.clear ? [...step.add] : [...log, ...step.add];
+        draw(step.state);
+        if (step.note) note.textContent = step.note;
+        run(rest);
+      };
+      if (step.after === 0) apply();
+      else timer = window.setTimeout(apply, step.after);
+    };
+
+    root.addEventListener('click', (event) => {
+      const button = (event.target as Element).closest<HTMLElement>('[data-action]');
+      const screen = button?.closest<HTMLElement>('[data-screen]');
+      if (!button || !screen) return;
+      window.clearTimeout(timer);
+      run(stepsFor(button.dataset.action as DemoAction, screen.dataset.screen!));
+      // The pressed button is gone: keep the keyboard on the same screen.
+      (screen.querySelector<HTMLElement>('[data-foot] button') ?? screen.querySelector<HTMLElement>('[data-log]'))?.focus({ preventScroll: true });
+    });
+
+    root.querySelector('[data-reset]')!.addEventListener('click', () => {
+      window.clearTimeout(timer);
+      log = [...OPENING.log];
+      note.textContent = SIMULATION_NOTE;
+      draw(OPENING.state);
+    });
+
+    draw(OPENING.state);
+  }
+</script>
+
+<!-- Global because the script replaces the markup inside the screens. -->
+<style is:global>
+  .live-demo {
+    --demo-on-accent: var(--sp-on-accent);
+  }
+  .live-demo .screens {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) 316px minmax(0, 1.05fr);
+    gap: 20px;
+  }
+  .live-demo .screen {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    height: 500px;
+    overflow: hidden;
+    border-radius: 14px;
+    background: var(--site-paper);
+    color: var(--site-soft);
+    font-size: 0.9375rem;
+    line-height: 1.45;
+  }
+  .live-demo .bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 11px 16px;
+    background: var(--sp-surface-2);
+    color: var(--site-heading);
+    font-weight: 600;
+  }
+  .live-demo .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.875rem;
+    white-space: nowrap;
+  }
+  .live-demo .status::before {
+    content: '';
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--sp-ok);
+  }
+  .live-demo[data-state='asking'] .status::before {
+    background: var(--sp-warn);
+  }
+  .live-demo:is([data-state='working'], [data-state='resuming']) .status::before {
+    background: var(--sp-info);
+  }
+  .live-demo .log {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px;
+    overflow: auto;
+  }
+  .live-demo .log > :first-child {
+    margin-top: auto;
+  }
+  .live-demo .log p {
+    margin: 0;
+  }
+  .live-demo .mine {
+    align-self: flex-end;
+    max-width: 85%;
+    padding: 8px 13px;
+    border-radius: 14px;
+    background: var(--sp-accent-soft);
+    color: var(--site-heading);
+  }
+  .live-demo .tool {
+    padding: 7px 12px;
+    border-radius: 8px;
+    background: var(--sp-surface-2);
+    font: 500 0.8125rem/1.5 var(--sl-font-mono);
+    overflow-wrap: anywhere;
+  }
+  .live-demo .tool b {
+    float: right;
+    margin-left: 8px;
+  }
+  .live-demo .output {
+    margin-top: 4px;
+    color: var(--sp-text-2);
+  }
+  .live-demo .receipt {
+    padding: 6px 12px;
+    border: 1px solid var(--sp-border);
+    border-radius: 8px;
+    font-size: 0.875rem;
+    overflow-wrap: anywhere;
+  }
+  .live-demo .ok {
+    color: var(--sp-ok);
+  }
+  .live-demo .bad {
+    color: var(--sp-bad);
+  }
+  .live-demo .foot {
+    padding: 12px 16px 16px;
+    border-top: 1px solid var(--sp-border);
+  }
+  .live-demo .foot strong {
+    display: block;
+    color: var(--site-heading);
+  }
+  .live-demo .foot code {
+    display: block;
+    margin-top: 2px;
+    font: 500 0.8125rem/1.6 var(--sl-font-mono);
+  }
+  .live-demo .foot :is(strong, code) + .answers {
+    margin-top: 10px;
+  }
+  .live-demo .answers {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .live-demo .answers button {
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--sp-border);
+    border-radius: 9px;
+    background: none;
+    color: var(--site-heading);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .live-demo .answers .yes {
+    border-color: var(--sp-accent);
+    background: var(--sp-accent);
+    color: var(--demo-on-accent);
+  }
+  .live-demo .answers .no {
+    border-color: var(--sp-bad);
+    color: var(--sp-bad);
+  }
+  .live-demo .answers button:hover {
+    border-color: var(--site-heading);
+  }
+  .live-demo .quiet {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--sp-text-2);
+  }
+  .live-demo .screen :focus-visible {
+    outline: 3px solid var(--site-heading);
+    outline-offset: -3px;
+  }
+  .live-demo .answers :focus-visible {
+    outline-offset: 2px;
+  }
+
+  .live-demo .phone {
+    border: 8px solid var(--site-ink);
+    border-radius: 34px;
+  }
+  .live-demo .phone .bar {
+    border-bottom: 1px solid var(--sp-border);
+    background: none;
+    padding-inline: 14px;
+  }
+  .live-demo .phone :is(.log, .foot) {
+    padding-inline: 12px;
+  }
+  .live-demo .phone .answers {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .live-demo .phone .answers button {
+    flex: 1 1 auto;
+    padding-inline: 8px;
+    font-size: 0.875rem;
+    white-space: nowrap;
+  }
+
+  /* A terminal is dark in both schemes. */
+  .live-demo .terminal {
+    background: var(--site-code);
+    color: var(--site-term-text);
+    font: 500 0.8125rem/1.6 var(--sl-font-mono);
+    font-variant-ligatures: none;
+  }
+  .live-demo .terminal .bar {
+    border-bottom: 1px solid var(--site-term-border);
+    background: none;
+    color: var(--site-term-ok);
+    font-weight: 500;
+  }
+  .live-demo .terminal .you {
+    color: var(--site-term-ok);
+  }
+  .live-demo .terminal :is(.dim, .output) {
+    color: var(--site-term-text-2);
+  }
+  .live-demo .terminal :is(.tool, .receipt) {
+    padding: 0;
+    border: 0;
+    background: none;
+    font-size: inherit;
+  }
+  .live-demo .terminal .output {
+    margin: 0;
+    padding-left: 2ch;
+  }
+  .live-demo .terminal .ok {
+    color: var(--site-term-ok);
+  }
+  .live-demo .terminal .bad {
+    color: var(--site-term-bad);
+  }
+  .live-demo .terminal .foot {
+    border-color: var(--site-term-border);
+  }
+  .live-demo .terminal .foot strong {
+    color: var(--site-term-warn);
+  }
+  /* A list, as in the terminal client: the marked line is the current choice. */
+  .live-demo .terminal .answers {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+  }
+  .live-demo .terminal .answers button {
+    min-height: 28px;
+    padding: 0 0.5ch 0 2.5ch;
+    border: 0;
+    border-radius: 0;
+    color: var(--site-term-text);
+    font-weight: 500;
+    position: relative;
+  }
+  .live-demo .terminal .answers .yes {
+    background: none;
+  }
+  .live-demo .terminal .answers:not(:has(:hover, :focus-visible)) button:first-child,
+  .live-demo .terminal .answers button:is(:hover, :focus-visible) {
+    background: linear-gradient(90deg, transparent 2ch, var(--site-term-text) 2ch);
+    color: var(--site-ink);
+  }
+  .live-demo .terminal .answers:not(:has(:hover, :focus-visible)) button:first-child::before,
+  .live-demo .terminal .answers button:is(:hover, :focus-visible)::before {
+    content: '>';
+    position: absolute;
+    left: 0;
+    color: var(--site-term-text);
+  }
+  .live-demo .terminal .quiet {
+    color: var(--site-term-text);
+  }
+  .live-demo .terminal :focus-visible {
+    outline-color: var(--site-term-warn);
+  }
+
+  .live-demo .under {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 24px;
+    margin-top: 18px;
+    color: var(--site-ink);
+    font-size: 1.0625rem;
+    font-weight: 500;
+  }
+  .live-demo .under button {
+    min-height: 44px;
+    padding: 0 4px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+    cursor: pointer;
+  }
+  .live-demo .under :focus-visible {
+    outline: 3px solid var(--site-ink);
+  }
+
+  @media (max-width: 64rem) {
+    .live-demo .screens {
+      grid-template-columns: minmax(0, 1fr) 316px;
+    }
+    .live-demo .terminal {
+      grid-column: 1 / -1;
+      height: 460px;
+    }
+  }
+  @media (max-width: 47.5rem) {
+    .live-demo .screens {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .live-demo .screen {
+      height: auto;
+    }
+    .live-demo .log {
+      max-height: 250px;
+    }
+    .live-demo .phone {
+      order: -1;
+      width: min(100%, 316px);
+      height: 500px;
+      margin-inline: auto;
+    }
+    .live-demo .phone .log {
+      max-height: none;
+    }
+  }
+</style>

@@ -1,9 +1,8 @@
-import { createProjectFacts } from "../src/application/projectFacts.js";
 // 06.3-06 Task 1 (§15.3 step 3 — PHASE TRACER): one card path through every
 // layer — registry membership → coordinator snapshot → provider post →
 // renderer card → activation → Chat display with ZERO aggregate-seam
-// traffic (AO-05 slice). The provider loads compiled (dist-test) under a
-// Module._load vscode stub (panelHostHarness precedent); the host side is
+// traffic (AO-05 slice). The provider loads compiled (dist-test) under the
+// shared vscode stub; the host side is
 // the REAL coordinator over registry/chatService fakes (coordinator-test
 // style); the card leg boots the compiled overview bundle via fakeDom.
 
@@ -11,152 +10,19 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { overviewRenderer, serializeTree } from "./support/fakeDom.js";
-import { completeChat } from "./support/fakeChat.js";
-import { loadProviderModule } from "./support/providerModule.js";
-import { createChatOpRouter } from "../src/chat/chatRegistry.js";
-import type {
-  ChatRegistry,
-  ChatRegistryChange,
-  ChatRegistryEntry,
-} from "../src/chat/chatRegistry.js";
-import type { AggregateViewSeams } from "../src/application/chatService.js";
-import type { LifecycleState } from "../src/connection/lifecycle.js";
-import { provisionalBinding, type SessionBinding } from "../src/connection/sessionBinding.js";
-import { createOverviewCoordinator } from "../src/agentOverview/coordinator.js";
+import { sinkLog } from "./support/recordingLog.js";
 import type { OverviewSnapshot } from "../src/agentOverview/contract.js";
-import type { TurnState } from "../src/domain/turn.js";
-import { noopLog, type Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { resolveView, fakeWebviewView, type FakeWebviewView } from "./support/fakeWebviewView.js";
+import { loadOverviewProvider, overviewProviderDeps, resolveOverviewView } from "./support/overviewProviderHarness.js";
+import {
+  createHostHarness,
+  makeFakeChat as makeChat,
+  type FakeChat,
+  type Host,
+} from "./support/overviewCoordinatorFakes.js";
 
-// --- Host fakes (coordinator-test style) --------------------------------------
-
-type FakeChat = {
-  lifecycle: LifecycleState["phase"];
-  turn: TurnState["phase"];
-  binding: SessionBinding;
-  state(): { lifecycle: LifecycleState; turn: TurnState; sessionId?: string; binding: SessionBinding };
-  snapshot(): { rev: number; items: unknown[] };
-  sessionTitle(): string | undefined;
-  pendingInteractions(): { interactionId: string; kind: string }[];
-  queuedProjection(): { count: number; items: { id: string; preview: string; attachments: number }[] };
-};
-
-function makeChat(): FakeChat {
-  const chat = {
-    lifecycle: "ready" as LifecycleState["phase"],
-    turn: "idle" as TurnState["phase"],
-    binding: provisionalBinding() as SessionBinding,
-  };
-  return completeChat(Object.assign(chat, {
-    state: () => ({ background: [],
-      lifecycle: { phase: chat.lifecycle } as LifecycleState,
-      turn: { phase: chat.turn } as TurnState,
-      binding: chat.binding,
-    }),
-    snapshot: () => ({ rev: 0, items: [] }),
-    sessionTitle: () => undefined,
-    pendingInteractions: () => [],
-    queuedProjection: () => ({ count: 0, items: [] }),
-  }));
-}
-
-function makeRegistry() {
-  const entries: ChatRegistryEntry[] = [];
-  const listeners = new Set<(c: ChatRegistryChange) => void>();
-  let focusedId: string | undefined;
-  let seq = 0;
-  const notify = () => {
-    const change: ChatRegistryChange = { entries: [...entries], focusedId };
-    for (const cb of listeners) cb(change);
-  };
-  return {
-    register(agentName = "demo-agent", chat: FakeChat = makeChat()) {
-      const chatId = `chat-${++seq}`;
-      entries.push({ chatId, agentName, cwd: "/w", chat: chat as never });
-      notify();
-      return chatId;
-    },
-    get: (chatId: string) => entries.find((e) => e.chatId === chatId),
-    focus: (chatId: string) => {
-      const entry = entries.find((e) => e.chatId === chatId);
-      if (!entry) return undefined;
-      focusedId = chatId;
-      notify();
-      return entry;
-    },
-    focused: () => (focusedId === undefined ? undefined : entries.find((e) => e.chatId === focusedId)),
-    all: () => [...entries],
-    onChatsChange: (cb: (c: ChatRegistryChange) => void) => {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-    _remove: (chatId: string) => {
-      const i = entries.findIndex((e) => e.chatId === chatId);
-      if (i >= 0) entries.splice(i, 1);
-      if (focusedId === chatId) focusedId = undefined;
-      notify();
-    },
-  };
-}
-
-type FakeRegistry = ReturnType<typeof makeRegistry>;
-
-type FakePresentation = {
-  makeView(chatId: string, agentName: string, cwd: string): AggregateViewSeams;
-  events: { chatRegistered(chatId: string): void; loadOverlay(chatId: string, up: boolean, label?: string): void };
-};
-
-/** The aggregate seam recorder: EVERY call crossing chatService.attach
- * (makeView, emit via the wrapped view, events.*) is named in `calls` —
- * the zero-RPC activation truth is "calls did not grow". */
-function makeChatService() {
-  const calls: string[] = [];
-  const presentations: FakePresentation[] = [];
-  return {
-    calls,
-    presentations,
-    attach(p: FakePresentation) {
-      presentations.push(p);
-    },
-    asCoordinatorDep: undefined as never,
-  };
-}
-
-type FakeChatService = ReturnType<typeof makeChatService>;
-
-type Host = ReturnType<typeof makeHost>;
-
-function makeHost() {
-  const registry = makeRegistry();
-  const chatService = makeChatService();
-  const activations: { t: string; chatId: string; childId?: string; generation: number }[] = [];
-  const delivered: { chatId: string }[] = [];
-  const chatViewCalls: string[] = [];
-  const coordinator = createOverviewCoordinator({
-    registry: registry as unknown as ChatRegistry,
-    facts: createProjectFacts(chatService as never, registry as never),
-    opRouter: createChatOpRouter(() => registry.focused()?.chatId),
-    agentDisplayName: (agentName) => agentName,
-  });
-  // §7.1 presentation: the Chat view's CoordinatorView stand-in — the same
-  // seam panel.ts installs (activate = show-chat + snapshot replay).
-  coordinator.setView({
-    activate: (target, generation) => activations.push({ ...target, generation }),
-    delivered: (env) => delivered.push({ chatId: env.chatId }),
-    onStateChange: () => chatViewCalls.push("onStateChange"),
-    onSessionInfo: () => chatViewCalls.push("onSessionInfo"),
-    onInteractionsChange: () => chatViewCalls.push("onInteractionsChange"),
-    loadOverlay: () => chatViewCalls.push("loadOverlay"),
-  });
-  return {
-    registry,
-    chatService,
-    coordinator,
-    activations,
-    delivered,
-    chatViewCalls,
-    registerChat: () => registry.register(),
-  };
+function makeHost(): Host {
+  return createHostHarness({ agentDisplayName: (agentName) => agentName });
 }
 
 // --- Provider loading (compiled, vscode-stubbed) ------------------------------
@@ -164,93 +30,19 @@ function makeHost() {
 type ProviderModule = typeof import("../src/agentOverview/provider.js");
 
 
-// --- Fake WebviewView -----------------------------------------------------------
 
-function makeFakeView() {
-  const posts: Record<string, unknown>[] = [];
-  const logs: string[] = [];
-  let receive: (raw: unknown) => void = () => {};
-  const disposeListeners: Array<() => void> = [];
-  const visibilityListeners: Array<() => void> = [];
-  const webview = {
-    options: {} as Record<string, unknown>,
-    html: "",
-    cspSource: "",
-    asWebviewUri: (u: unknown) => ({
-      toString: () => `vscode-webview://${String((u as { toString(): string }).toString())}`,
-    }),
-    postMessage: async (m: Record<string, unknown>) => {
-      posts.push(m);
-      return true;
-    },
-    onDidReceiveMessage: (cb: (raw: unknown) => void) => {
-      receive = cb;
-      return { dispose: () => undefined };
-    },
-  };
-  const view = {
-    webview,
-    viewType: "schaltpult.overview.view",
-    show: () => undefined,
-    description: "",
-    visible: true,
-    onDidDispose: (cb: () => void) => {
-      disposeListeners.push(cb);
-      return { dispose: () => undefined };
-    },
-    onDidChangeVisibility: (cb: () => void) => {
-      visibilityListeners.push(cb);
-      return { dispose: () => undefined };
-    },
-  };
-  return {
-    view,
-    posts,
-    logs,
-    receive: (raw: unknown) => receive(raw),
-    html: () => webview.html,
-    setVisible: (visible: boolean) => {
-      view.visible = visible;
-      for (const cb of visibilityListeners) cb();
-    },
-    disposeView: () => {
-      for (const cb of disposeListeners) cb();
-    },
-  };
-}
+type FakeView = FakeWebviewView;
 
-type FakeView = ReturnType<typeof makeFakeView>;
+type ProviderDeps = Parameters<ProviderModule["createOverviewProvider"]>[0];
 
-/** 06.3-08: inert action stub (individual tests override what they assert). */
-const inertActions = () => ({
-  start: () => undefined,
-  find: () => undefined,
-  nextInput: () => undefined,
-  rename: () => undefined, pin: () => undefined, markUnread: () => undefined,
-  cancelTurn: () => undefined,
-  restartRequest: () => undefined,
-  closeRequest: () => undefined,
-  closeConfirm: () => undefined,
-  closeCancel: () => undefined,
-});
-
-/** Wire the real provider over the real coordinator host (extension.ts shape:
- * activate = coordinator §7.1 activation + Chat reveal). */
-function makeOverview(host: Host): { fake: FakeView; reveals: string[]; logs: string[]; localUi: boolean[]; handle: ReturnType<ProviderModule["createOverviewProvider"]> } {
-  const reveals: string[] = [];
-  const logs: string[] = [];
-  const localUi: boolean[] = [];
-  const providerModule = loadProviderModule<ProviderModule>(require.resolve("../src/agentOverview/provider.js"));
-  const handle = providerModule.createOverviewProvider({
+function providerDeps(host: Host, overrides: Partial<ProviderDeps> = {}): ProviderDeps {
+  return overviewProviderDeps({
     extensionUri: { toString: () => "file:///ext" } as never,
     subscribe: (cb) => host.coordinator.subscribe(cb),
     snapshot: () => host.coordinator.snapshot(),
     openChatIds: () => host.registry.all().map((e) => e.chatId),
-      restartOfferedChatIds: () => [],
-    activate: (chatId) => {
-      host.coordinator.activate(chatId);
-      reveals.push(chatId);
-    },
+    restartOfferedChatIds: () => [],
+    activate: () => undefined,
     childIdsByChat: () => host.coordinator.childIdsByChat(),
     childIntents: {
       select: (chatId, childId) => { host.coordinator.activateChild(chatId, childId); },
@@ -258,14 +50,29 @@ function makeOverview(host: Host): { fake: FakeView; reveals: string[]; logs: st
       toggleIdleGroup: (chatId, childId) => { host.coordinator.toggleExpand(chatId, childId); },
       cancel: (chatId, childId) => { host.coordinator.cancelChildWork(chatId, childId); },
     },
-    actions: inertActions(),
-    setLocalUiOpen: (open) => localUi.push(open),
-    log: collectLog((line) => logs.push(line)),
+    ...overrides,
   });
-  const fake = makeFakeView();
-  // The structural vscode.WebviewView surface only matters at runtime; the
-  // fake records posts/listeners without the full Uri bag of properties.
-  handle.provider.resolveWebviewView(fake.view as never, { state: {} }, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) } as never);
+}
+
+function loadProvider(host: Host, overrides: Partial<ProviderDeps> = {}) {
+  return loadOverviewProvider(providerDeps(host, overrides));
+}
+
+/** Wire the real provider over the real coordinator host (extension.ts shape:
+ * activate = coordinator §7.1 activation + Chat reveal). */
+function makeOverview(host: Host): { fake: FakeView; reveals: string[]; logs: string[]; localUi: boolean[]; handle: ReturnType<ProviderModule["createOverviewProvider"]> } {
+  const reveals: string[] = [];
+  const logs: string[] = [];
+  const localUi: boolean[] = [];
+  const handle = loadProvider(host, {
+    activate: (chatId) => {
+      host.coordinator.activate(chatId);
+      reveals.push(chatId);
+    },
+    setLocalUiOpen: (open) => localUi.push(open),
+    log: sinkLog((line) => logs.push(line)),
+  });
+  const fake = resolveOverviewView(handle);
   return { fake, reveals, logs, localUi, handle };
 }
 
@@ -305,7 +112,7 @@ describe("agentOverviewProvider lifecycle (06.3-06 Task 2)", () => {
     const chatB = host.registerChat();
     const { fake } = makeOverview(host);
     host.coordinator.display().flagUnread(chatB, "item-1");
-    const seamBefore = host.chatService.calls.length;
+    const seamBefore = host.service.calls.length;
     const viewBefore = host.chatViewCalls.length;
 
     fake.receive({ command: "overview/ready" });
@@ -315,7 +122,7 @@ describe("agentOverviewProvider lifecycle (06.3-06 Task 2)", () => {
     // Merely seeing the card does not mark the transcript read (§8.1).
     assert.equal(host.coordinator.display().hasUnread(chatB), true);
     // No agent RPC replay and no Chat DOM rebuild crossed the seams.
-    assert.equal(host.chatService.calls.length, seamBefore);
+    assert.equal(host.service.calls.length, seamBefore);
     assert.equal(host.chatViewCalls.length, viewBefore);
     assert.notEqual(chatA, chatB);
   });
@@ -349,8 +156,7 @@ describe("agentOverviewProvider lifecycle (06.3-06 Task 2)", () => {
     assert.equal(host.registry.all().length, 2);
     assert.equal(overviewPosts(fake).length, postsAtDispose); // no view to post to
 
-    const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) };
-    handle.provider.resolveWebviewView(fake.view as never, { state: {} }, token as never);
+    resolveView(handle.provider, fake);
     const last = overviewPosts(fake).at(-1)!;
     assert.equal(last.cards.length, 2);
   });
@@ -373,20 +179,9 @@ describe("agentOverviewProvider lifecycle (06.3-06 Task 2)", () => {
   it("malformed persisted view state is discarded and a fresh snapshot still replays (belt 2)", () => {
     const host = makeHost();
     host.registerChat();
-    const providerModule = loadProviderModule<ProviderModule>(require.resolve("../src/agentOverview/provider.js"));
-    const handle = providerModule.createOverviewProvider({
-      extensionUri: { toString: () => "file:///ext" } as never,
-      subscribe: (cb) => host.coordinator.subscribe(cb),
-      snapshot: () => host.coordinator.snapshot(),
-      openChatIds: () => host.registry.all().map((e) => e.chatId),
-      restartOfferedChatIds: () => [],
-      activate: () => undefined,
-      actions: inertActions(),
-      log: noopLog,
-    });
-    const fake = makeFakeView();
-    const token = { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) };
-    handle.provider.resolveWebviewView(fake.view as never, { state: "garbage" }, token as never);
+    const handle = loadProvider(host);
+    const fake = fakeWebviewView("schaltpult.overview.view");
+    resolveView(handle.provider, fake, "garbage");
     const posts = overviewPosts(fake);
     assert.equal(posts.length, 1);
     assert.equal(posts[0].cards.length, 1);
@@ -429,7 +224,7 @@ describe("agentOverviewProvider tracer (06.3-06 §15.3 step 3)", () => {
     const chatB = host.registerChat();
     const { fake, reveals } = makeOverview(host);
 
-    const seamBefore = host.chatService.calls.length;
+    const seamBefore = host.service.calls.length;
     const viewBefore = host.chatViewCalls.length;
 
     // The renderer's own activation intent (a card click posts exactly this).
@@ -444,7 +239,7 @@ describe("agentOverviewProvider tracer (06.3-06 §15.3 step 3)", () => {
     assert.equal(host.registry.focused()?.chatId, chatB);
 
     // ZERO ACP/aggregate traffic: no makeView, no emit, no Chat seam push.
-    assert.equal(host.chatService.calls.length, seamBefore);
+    assert.equal(host.service.calls.length, seamBefore);
     assert.equal(host.delivered.length, 0);
     assert.equal(host.chatViewCalls.length, viewBefore);
 
@@ -484,25 +279,20 @@ describe("overview provider action wiring (06.3-08)", () => {
       rename: (id: string, title: string) => calls.push(`rename:${id}:${title}`),
       pin: (id: string, pinned: boolean) => calls.push(`pin:${id}:${pinned}`),
       markUnread: (id: string) => calls.push(`mark-unread:${id}`),
+      markAllRead: () => calls.push("mark-all-read"),
       cancelTurn: (id: string) => calls.push(`cancel-turn:${id}`),
       restartRequest: () => undefined,
       closeRequest: (id: string) => calls.push(`close-request:${id}`),
       closeConfirm: (id: string) => calls.push(`close-confirm:${id}`),
       closeCancel: (id: string) => calls.push(`close-cancel:${id}`),
     };
-    const providerModule = loadProviderModule<ProviderModule>(require.resolve("../src/agentOverview/provider.js"));
-    const handle = providerModule.createOverviewProvider({
-      extensionUri: { toString: () => "file:///ext" } as never,
+    const handle = loadProvider(host, {
       subscribe: () => () => undefined,
-      snapshot: () => host.coordinator.snapshot(),
       openChatIds: () => [chatId],
-      restartOfferedChatIds: () => [],
-      activate: () => undefined,
       actions,
-      log: noopLog,
     });
-    const fake = makeFakeView();
-    handle.provider.resolveWebviewView(fake.view as never, { state: {} }, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) } as never);
+    const fake = fakeWebviewView("schaltpult.overview.view");
+    resolveView(handle.provider, fake);
     const send = async (raw: Record<string, unknown>) => {
       fake.receive(raw);
       await Promise.resolve();
@@ -518,6 +308,7 @@ describe("overview provider action wiring (06.3-08)", () => {
     await send({ command: "overview/start" });
     await send({ command: "overview/next-input" });
     await send({ command: "overview/next-input", chatId: "chat-not-open" });
+    await send({ command: "overview/mark-all-read" });
     assert.deepEqual(calls, [
       `close-request:${chatId}`,
       `close-confirm:${chatId}`,
@@ -530,29 +321,20 @@ describe("overview provider action wiring (06.3-08)", () => {
       "start:",
       "next-input",
       "next-input",
+      "mark-all-read",
     ]);
   });
 
   it("collapsed-view attention count rides the view description (§8.2 A2)", async () => {
     const host = makeHost();
     host.registerChat();
-    const providerModule = loadProviderModule<ProviderModule>(require.resolve("../src/agentOverview/provider.js"));
-    const handle = providerModule.createOverviewProvider({
-      extensionUri: { toString: () => "file:///ext" } as never,
-      subscribe: (cb) => host.coordinator.subscribe(cb),
-      snapshot: () => host.coordinator.snapshot(),
-      openChatIds: () => host.registry.all().map((e) => e.chatId),
-      restartOfferedChatIds: () => [],
-      activate: () => undefined,
-      actions: inertActions(),
-      log: noopLog,
-    });
-    const fake = makeFakeView();
-    handle.provider.resolveWebviewView(fake.view as never, { state: {} }, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) } as never);
+    const handle = loadProvider(host);
+    const fake = fakeWebviewView("schaltpult.overview.view");
+    resolveView(handle.provider, fake);
     assert.equal(fake.view.description, "", "no attention targets → no count");
     // flag unread + a pending permission turns the card needs-input → count 1
     const chatId = host.registry.all()[0].chatId;
-    const seam = host.chatService.presentations[0].makeView(chatId, "demo-agent", "/w");
+    const seam = host.service.attached[0].makeView(chatId, "demo-agent", "/w");
     (host.registry.get(chatId)!.chat as { pendingInteractions: unknown }).pendingInteractions =
       () => [{ interactionId: "i1", kind: "permission" }];
     seam.onInteractionsChange();
@@ -594,7 +376,7 @@ describe("agentOverviewProvider child intents (21-02)", () => {
         return { kind: "refused", reason: "not-a-member" };
       },
     }) as TreeChat;
-    const chatId = host.registry.register("demo-agent", chat);
+    const chatId = host.registry.register("demo-agent", chat).chatId;
     return { host, chat, chatId };
   }
 
@@ -619,16 +401,10 @@ describe("agentOverviewProvider child intents (21-02)", () => {
 
   it("22-03: toggle-idle-group validates and routes to the coordinator dependency seam", () => {
     const host = makeHost();
-    const chatId = host.registry.register();
-    const providerModule = loadProviderModule<ProviderModule>(require.resolve("../src/agentOverview/provider.js"));
+    const chatId = host.registry.register().chatId;
     const routed: { chatId: string; childId: string }[] = [];
-    const handle = providerModule.createOverviewProvider({
-      extensionUri: { toString: () => "file:///ext" } as never,
-      subscribe: (cb) => host.coordinator.subscribe(cb),
-      snapshot: () => host.coordinator.snapshot(),
+    const handle = loadProvider(host, {
       openChatIds: () => [chatId],
-      restartOfferedChatIds: () => [],
-      activate: () => undefined,
       childIdsByChat: () => ({ [chatId]: ["ig:root"] }),
       childIntents: {
         select: () => undefined,
@@ -638,12 +414,9 @@ describe("agentOverviewProvider child intents (21-02)", () => {
         toggleIdleGroup: (cid, gid) => { routed.push({ chatId: cid, childId: gid }); },
         cancel: () => undefined,
       },
-      actions: inertActions(),
-      setLocalUiOpen: () => undefined,
-      log: noopLog,
     });
-    const fake = makeFakeView();
-    handle.provider.resolveWebviewView(fake.view as never, { state: {} }, { isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) } as never);
+    const fake = fakeWebviewView("schaltpult.overview.view");
+    resolveView(handle.provider, fake);
     fake.receive({ command: "overview/toggle-idle-group", chatId, childId: "ig:root" });
     assert.deepEqual(routed, [{ chatId, childId: "ig:root" }],
       "the validated group-toggle intent forwards to the coordinator seam");

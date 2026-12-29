@@ -6,7 +6,7 @@
 // capped at `maxLines` (default 2000). Beyond the cap nothing is compared; a
 // linear prefix/suffix trim gives a cheap, documented approximation instead.
 
-export type DiffOp = " " | "+" | "-";
+type DiffOp = " " | "+" | "-";
 
 export interface DiffLine {
   op: DiffOp;
@@ -17,7 +17,7 @@ export interface DiffLine {
   newNo?: number;
 }
 
-export interface DiffHunk {
+interface DiffHunk {
   lines: DiffLine[];
 }
 
@@ -38,7 +38,7 @@ export interface LineDiffTooLarge {
 const DIFF_CONTEXT = 3;
 const DIFF_MAX_LINES = 2000;
 
-export interface LineDiffOptions {
+interface LineDiffOptions {
   /** Unchanged lines kept on each side of a change (default 3). */
   context?: number;
   /** Per-side line cap before the fallback (default 2000). */

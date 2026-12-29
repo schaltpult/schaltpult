@@ -13,27 +13,19 @@ import type { OverviewSnapshot } from "../src/agentOverview/contract.js";
 import { formatActivityTime, type OverviewComponent, type OverviewClock, type OverviewIntents } from "../src/webview/overviewComponent.js";
 import { loadWebviewModule, minimalContext, overviewRenderer } from "./support/fakeDom.js";
 import { noopLog } from "../src/util/log.js";
-
+import { card, overviewSnapshot } from "./support/overviewFixtures.js";
 
 function snapshot(overrides: Partial<OverviewSnapshot["cards"][number]> = {}, rev = 1): OverviewSnapshot {
-  return {
+  return overviewSnapshot({
     overviewRev: rev,
-    selection: { t: "none" },
-    cards: [{
+    cards: [card({
       chatId: "chat-1",
       title: "Conversation 1",
       agentDisplayName: "Demo Agent",
-      agentKey: "demo-agent",
-      directoryLabel: "project",
-      directoryFull: "/work/project",
-      primary: "ready",
-      unread: false,
-      draft: false,
       permittedActions: ["rename"],
       ...overrides,
-    }],
-    counts: { open: 1 },
-  };
+    })],
+  });
 }
 
 describe("formatActivityTime (E2 relative label boundaries)", () => {
@@ -97,7 +89,7 @@ describe("overview card time (E2)", () => {
     const cleared: unknown[] = [];
     const noop = (): void => undefined;
     const intents: OverviewIntents = {
-      ready: noop, localUi: noop, activate: noop, find: noop, start: noop, nextInput: noop, rename: noop, pin: noop, markUnread: noop,
+      ready: noop, localUi: noop, activate: noop, find: noop, start: noop, nextInput: noop, rename: noop, pin: noop, markUnread: noop, markAllRead: noop,
       cancelTurn: noop, restartRequest: noop, closeRequest: noop, closeConfirm: noop, closeCancel: noop,
       selectChild: noop, toggleExpand: noop, toggleIdleGroup: noop, cancelChild: noop, dismissHealth: noop,
     };

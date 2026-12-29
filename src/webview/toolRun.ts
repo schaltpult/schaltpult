@@ -7,7 +7,7 @@ import { h } from "./dom.js";
 import { allocateDomId } from "./domId.js";
 import { applyDisclosureOpen } from "./disclosure.js";
 import { createDisclosureGlyph, type DisclosureGlyph } from "./disclosureGlyph.js";
-import { cssEscape } from "./cssEscape.js";
+import { rowOf } from "./timelineDom.js";
 import { icon } from "./icons.js";
 import { toolRunFacts } from "../presentation/toolRuns.js";
 import type { ToolRowItem } from "./toolRowTypes.js";
@@ -91,10 +91,25 @@ export function toolRunBody(container: HTMLElement): HTMLElement | undefined {
   return undefined;
 }
 
-/** The element a saved/read anchor id resolves to: a row inside a folded
- * group anchors on its summary container. */
+/** The anchor id of a run's summary. The first member's plain id is also the
+ * run key, so the prefix tells a summary anchor from that member's own row. */
+const RUN_ANCHOR_PREFIX = "run:";
+export function runAnchorId(key: string): string {
+  return `${RUN_ANCHOR_PREFIX}${key}`;
+}
+
+/** The element a saved/read anchor id resolves to: a run summary anchor
+ * resolves to its container, and a row inside a folded group anchors on its
+ * summary container; a visible member resolves to itself. */
 export function resolveAnchorRow(root: HTMLElement, id: string): HTMLElement | null {
-  const row = root.querySelector<HTMLElement>(`[data-id="${cssEscape(id)}"]`);
+  if (id.startsWith(RUN_ANCHOR_PREFIX)) {
+    const key = id.slice(RUN_ANCHOR_PREFIX.length);
+    const container = Array.from(root.querySelectorAll<HTMLElement>(".tool-run"))
+      .find((node) => node.dataset.runId === key) ?? null;
+    // The run may be gone (a changed filter or row set): its first row stands in.
+    return container ?? resolveAnchorRow(root, key);
+  }
+  const row = rowOf(root, id);
   if (row == null) return null;
   const group = typeof row.closest === "function" ? row.closest<HTMLElement>(".tool-run") : null;
   if (group != null && !group.classList.contains("open")) return group;

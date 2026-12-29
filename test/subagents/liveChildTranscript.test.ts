@@ -9,6 +9,9 @@
 
 import assert from "node:assert/strict";
 import { renderer } from "../support/fakeDom.js";
+import { childStripPatch, childStripView } from "../support/childViewFrame.js";
+import { HISTORICAL_BANNER_COPY } from "../../src/host/childFactsView.js";
+import { childCostLine } from "../../src/presentation/backgroundText.js";
 
 type Facts = Record<string, unknown>;
 
@@ -20,30 +23,24 @@ const inMessageBar = (el: { parent?: unknown; dataset: Record<string, string | u
   return false;
 };
 
-const baseView = (over: Facts = {}): Facts => ({
-  t: "view",
-  view: "show-child",
-  chatId: "root-1",
-  childId: "c1",
-  cwd: "/ws",
-  designation: "Subagent · Researcher",
+const DEFAULT_USAGE = { used: 7, size: 9, cost: { amount: 0.3, currency: "USD" } };
+const STRIP_DEFAULTS = {
   breadcrumb: [{ label: "Root", chatId: "root-1" }],
   pinnedNotice: "This subagent's work is assigned by Root.",
   cancelPermitted: true,
-  cancelPending: false,
-  historical: false,
-  usage: { used: 7, size: 9, cost: { amount: 0.3, currency: "USD" } },
-  usageHistorical: false,
-  costLine: "Cost: $0.3",
+  usage: DEFAULT_USAGE,
+  costLine: childCostLine(DEFAULT_USAGE),
   dirs: { cwd: "/ws", additionalDirectories: ["/extra"] },
-  draft: null,
-  ...over,
-});
+};
+
+const baseView = (over: Facts = {}): Facts => {
+  const { chatId = "root-1", childId = "c1", ...rest } = over;
+  return childStripView(String(chatId), String(childId), { ...STRIP_DEFAULTS, ...rest });
+};
 
 const baseFacts = (over: Facts = {}): Facts => {
-  const view = baseView(over);
-  const { t: _t, view: _v, chatId, childId, cwd: _cwd, draft: _draft, ...facts } = view;
-  return { t: "child-facts", chatId, childId, ...facts };
+  const { chatId = "root-1", childId = "c1", ...rest } = over;
+  return childStripPatch(String(chatId), String(childId), { ...STRIP_DEFAULTS, ...rest });
 };
 
 /** Activation: the show-child view plus its snapshot, through the shared
@@ -112,7 +109,7 @@ describe("child strip renderer (31-02, POST-01)", () => {
     assert.equal(byId(r, "child-cancelling"), undefined, "no cancelling overlay when not pending");
     assert.equal(stripOrder(r).join(","), "line,notice,cancel", "baseline strip order");
     assert.equal(byId(r, "child-usage")!.textContent, "Context 7/9 (78%) · $0.3");
-    assert.equal(byId(r, "child-cost")!.textContent, "Cost: $0.3");
+    assert.equal(byId(r, "child-cost")!.textContent, childCostLine(DEFAULT_USAGE));
     assert.equal(byId(r, "child-dirs")!.textContent, "/ws (+1 directory)");
   });
 
@@ -130,7 +127,7 @@ describe("child strip renderer (31-02, POST-01)", () => {
       designation: "Subagent · Builder",
       pinnedNotice: "This subagent's work is assigned by Main.",
       usage: { used: 8, size: 9, cost: { amount: 0.4, currency: "USD" } },
-      costLine: "Cost: $0.4",
+      costLine: childCostLine({ used: 8, size: 9, cost: { amount: 0.4, currency: "USD" } }),
       dirs: { cwd: "/other" },
       usageHistorical: false,
     }));
@@ -146,7 +143,7 @@ describe("child strip renderer (31-02, POST-01)", () => {
     assert.equal(notice!.textContent, "This subagent's work is assigned by Main.");
     assert.equal(notice!.title, "This subagent's work is assigned by Main.");
     assert.match(usage!.textContent ?? "", /^Context 8\/9/);
-    assert.equal(cost!.textContent, "Cost: $0.4");
+    assert.equal(cost!.textContent, childCostLine({ used: 8, size: 9, cost: { amount: 0.4, currency: "USD" } }));
     assert.equal(dirs!.textContent, "/other", "dirs re-render in place");
   });
 
@@ -155,7 +152,7 @@ describe("child strip renderer (31-02, POST-01)", () => {
     r.receive(baseFacts({
       cancelPending: true,
       historical: true,
-      historicalBanner: "Agent-reported history — may be incomplete",
+      historicalBanner: HISTORICAL_BANNER_COPY,
       gapLines: ["gone 1", "gone 2"],
     }));
     assert.equal(
@@ -168,7 +165,7 @@ describe("child strip renderer (31-02, POST-01)", () => {
       cancelPermitted: false,
       cancelPending: true,
       historical: true,
-      historicalBanner: "Agent-reported history — may be incomplete",
+      historicalBanner: HISTORICAL_BANNER_COPY,
       gapLines: ["gone 1", "gone 2"],
     }));
     assert.equal(stripOrder(r).join(","), "line,notice,banner,gap,gap,cancelling");
@@ -219,16 +216,16 @@ describe("child strip renderer (31-02, POST-01)", () => {
 
   it("an identical gap-line set replaces no node", () => {
     const r = bootChild();
-    r.receive(baseFacts({ historical: true, historicalBanner: "Agent-reported history — may be incomplete", gapLines: ["a", "b"] }));
+    r.receive(baseFacts({ historical: true, historicalBanner: HISTORICAL_BANNER_COPY, gapLines: ["a", "b"] }));
     const gaps = stripOf(r).children.filter((el) => el.className.includes("child-historical-gap"));
     assert.equal(gaps.length, 2);
-    r.receive(baseFacts({ historical: true, historicalBanner: "Agent-reported history — may be incomplete", gapLines: ["a", "b"] }));
+    r.receive(baseFacts({ historical: true, historicalBanner: HISTORICAL_BANNER_COPY, gapLines: ["a", "b"] }));
     const after = stripOf(r).children.filter((el) => el.className.includes("child-historical-gap"));
     assert.equal(after.length, 2);
     assert.equal(after[0], gaps[0], "identical ordered set keeps the first node");
     assert.equal(after[1], gaps[1], "identical ordered set keeps the second node");
     // A different set replaces them.
-    r.receive(baseFacts({ historical: true, historicalBanner: "Agent-reported history — may be incomplete", gapLines: ["a"] }));
+    r.receive(baseFacts({ historical: true, historicalBanner: HISTORICAL_BANNER_COPY, gapLines: ["a"] }));
     const replaced = stripOf(r).children.filter((el) => el.className.includes("child-historical-gap"));
     assert.equal(replaced.length, 1);
     assert.notEqual(replaced[0], gaps[0], "a changed set replaces the nodes");
@@ -241,8 +238,8 @@ describe("child strip renderer (31-02, POST-01)", () => {
     assert.deepEqual(footer.children.map((el) => el.dataset.role), ["child-usage", "child-dirs"]);
     assert.equal(byId(r, "child-usage")!.textContent, "Context unavailable");
     // A later facts patch may add it back between usage and dirs.
-    r.receive(baseFacts({ usage: { used: 5, size: 9 }, costLine: "Cost: unknown" }));
-    assert.equal(byId(r, "child-cost")!.textContent, "Cost: unknown");
+    r.receive(baseFacts({ usage: { used: 5, size: 9 }, costLine: childCostLine({ used: 5, size: 9 }) }));
+    assert.equal(byId(r, "child-cost")!.textContent, childCostLine({ used: 5, size: 9 }));
     assert.deepEqual(
       r.root.querySelector(".child-footer")!.children.map((el) => el.dataset.role),
       ["child-usage", "child-cost", "child-dirs"],

@@ -13,8 +13,9 @@ import {
 } from "../sessionTree/model.js";
 import { deletionQuestions, SESSION_DELETION_COPY } from "../presentation/sessionDeletionCopy.js";
 import type { AgentsRowAnnotation, AgentsRowView } from "./contract.js";
+import { getOwnValue } from "../storage/dictionary.js";
 
-export type AgentsProjectionInput = {
+type AgentsProjectionInput = {
   state: SessionTreeState;
   /** Host-owned expansion set — tier-2 rows of collapsed agents
    * are withheld from the snapshot unless `visibleAgents` overrides the
@@ -29,7 +30,7 @@ export type AgentsProjectionInput = {
   annotations?: Record<string, AgentsRowAnnotation>;
 };
 
-export type AgentsProjectionOutput = {
+type AgentsProjectionOutput = {
   rows: readonly AgentsRowView[];
   focusedRowId: string | null;
 };
@@ -66,7 +67,7 @@ function deletionFacts(
   if (state.deleting?.some(ref => ref.agentName === agentName && ref.cwd === cwd && ref.sessionId === sessionId) === true) {
     return { openable: false, status: { tone: "info", text: SESSION_DELETION_COPY.running } };
   }
-  if (session.openInChat || state.capabilities[agentName]?.sessionDelete !== true || state.consented[agentName] !== true) return {};
+  if (session.openInChat || getOwnValue(state.capabilities, agentName)?.sessionDelete !== true || getOwnValue(state.consented, agentName) !== true) return {};
   return { deletion: deletionQuestions({ label: session.label, agent, sessionId }) };
 }
 
@@ -101,7 +102,7 @@ export function projectAgentsSnapshot(input: AgentsProjectionInput): AgentsProje
         // Browser-only: a known capability record with no load/resume means
         // the row is visible but inert. An UNKNOWN record never claims that.
         const openable = state.browser === true
-          && state.capabilities[child.agentName] !== undefined
+          && getOwnValue(state.capabilities, child.agentName) !== undefined
           && child.reopen === "none"
           ? false
           : undefined;

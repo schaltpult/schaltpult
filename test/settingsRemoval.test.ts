@@ -3,18 +3,21 @@
 // that only clears a view (or writes 0) fails here.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { noopLog } from "../src/util/log.js";
 import { createSettingsStore } from "../src/server/settingsStore.js";
 import { createConfigurationStore } from "../src/server/configurationStore.js";
 import { resolveEffectiveSettings, settingsEntryRevision } from "../src/server/settings.js";
+import { tempDirs } from "./support/tempDir.js";
+
+const temp = tempDirs();
+afterEach(temp.afterEachCleanup);
 
 async function roots(): Promise<{ configDir: string; stateDir: string }> {
   return {
-    configDir: await mkdtemp(join(tmpdir(), "acp-removal-config-")),
-    stateDir: await mkdtemp(join(tmpdir(), "acp-removal-state-")),
+    configDir: await temp.dir("acp-removal-config-"),
+    stateDir: await temp.dir("acp-removal-state-"),
   };
 }
 

@@ -6,6 +6,7 @@ description: Agent definitions, the state directory and environment variables.
 import { Aside } from '@astrojs/starlight/components';
 import HostBadge from '../../../components/HostBadge.astro';
 import Kbd from '../../../components/Kbd.astro';
+import BusySendNote from '../../../components/docs/BusySendNote.astro';
 
 ## Agent definitions
 
@@ -26,7 +27,7 @@ An example definition:
 { "my-agent": { "command": "my-agent", "args": ["--acp"] } }
 ```
 
-Ready-made definitions for Claude Code, Codex and OpenCode 2 are under [ACP agent configuration](/guides/agent-configuration/).
+Ready-made definitions for Claude Code, Codex, OpenCode 2 and other popular agents are under [ACP agent configuration](/guides/agent-configuration/).
 
 A remote wrapper is just another definition. What it runs remotely is your responsibility:
 
@@ -93,8 +94,9 @@ Two server processes sharing one state root are unsupported: there is no cross-p
 These settings exist in VS Code and in the web app. The terminal client follows the web app's settings but cannot change them. In the web app they are in the **Settings** view, named without the `schaltpult.` prefix, with a global layer and per-project overrides.
 
 - `autoApprovePermissions`: `ask` (default) or `allowAll`.
-- `busySendMode`: `queue` (default) or `sendNow`. <Kbd>Enter</Kbd>'s mode on live ACP v2 chats while busy; the `Send now` / `Queue` send-action button and <Kbd>Alt+Enter</Kbd> send with the other mode. v1 always queues and the setting is never inferred from agent options.
+- `busySendMode`: `queue` (default) or `sendNow`. <BusySendNote variant="brief" />
 - `inactivityWarningSeconds`: whole seconds, default `300`. `0` disables the warning. In the web app the value must be between `0` and `86400`.
+- `logLevel`: `error`, `warn`, `info` (default) or `debug`. Least severe level written to the log; global-only and applies immediately.
 - `promptHistory`: `save` (default) or `off`. Whether sent messages are kept for **Search earlier messages**. They can contain secrets; `off` also removes the saved ones.
 - `keepUnsent`: `save` (default) or `off`. Whether drafts and waiting messages are kept, so that they survive a restart. Nothing is sent by itself. They can contain secrets; `off` also removes the saved ones.
 

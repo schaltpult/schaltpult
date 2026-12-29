@@ -10,7 +10,7 @@ import type { ToolRowItem } from "./toolRowTypes.js";
 
 /** Structural view of a host-built `ToolTerminalView` (agent data never
  *  reaches the renderer unvalidated; every field is re-checked here). */
-export type TerminalView = {
+type TerminalView = {
   terminalId: string;
   command?: string;
   cwd?: string;

@@ -2,8 +2,6 @@ import { testV1Peer } from "./support/testInitialize.js";
 import { deliverV1 } from "./support/v1Updates.js";
 import { createProjectFacts } from "../src/application/projectFacts.js";
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import type { ChildProcess } from "node:child_process";
 import {
   agent,
   client,
@@ -20,10 +18,13 @@ import {
   type MockAgent,
 } from "./mocks/agent.js";
 import type { CrashInfo } from "../src/connection/spawnTypes.js";
-import { failFastRendererDispatch, loadWebviewModule, minimalContext, textOf } from "./support/fakeDom.js";
-import { TEST_CLIENT_VERSION } from "./support/testInitialize.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
+import { failFastRendererDispatch, minimalContext, type Element } from "./support/fakeDom.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { deferred } from "./support/deferred.js";
+import { createRendererPanelVscodeApi, loadPanelWithFreshModules, mountRendererBundle } from "./support/panelRendererHarness.js";
+import { settle } from "./support/ticks.js";
+import { messageText } from "../src/messages/catalog.js";
 import { noopLog } from "../src/util/log.js";
 
 
@@ -104,12 +105,8 @@ function fixture() {
     })
     .connect(streams.agentStream);
 
-  const vscodeApi = {
-  EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
-    Uri: { joinPath: () => "webview.js" },
+  const vscodeApi = createRendererPanelVscodeApi({
     window: {
-      createTreeView: () => ({ dispose: () => undefined, reveal: () => undefined, onDidCollapseElement: () => ({ dispose: () => undefined }), onDidExpandElement: () => ({ dispose: () => undefined }) }),
-      registerWebviewPanelSerializer: () => ({ dispose: () => undefined }),
       registerWebviewViewProvider: (
         _id: string,
         provider: { resolveWebviewView(view: unknown): void },
@@ -143,22 +140,15 @@ function fixture() {
         return { dispose() {} };
       },
     },
-  };
-  loadWebviewModule({
-    ...env.context,
+  });
+  mountRendererBundle(env, {
     acquireVsCodeApi: () => ({
       postMessage: (message: Record<string, unknown>) => {
         sent.push(message);
         receive?.(message);
       },
     }),
-    window: {
-      ...(env.context.window as Record<string, unknown>),
-      addEventListener: (type: string, handler: typeof hostMessage) => {
-        if (type !== "message") return;
-        hostMessage = handler;
-      },
-    },
+    onWindowMessage: (handler) => { hostMessage = handler; },
   });
   // A08 (06.2-21): mutable service ports — reassignments stay visible.
   const ports: ServiceFixturePorts = {
@@ -169,23 +159,10 @@ function fixture() {
     createHostDeps: () => ({
       spawnAgent: () => {
         spawns++;
-        return {
-          child: {} as ChildProcess,
-          mechanism: "posix" as const,
-          exited: new Promise(() => {}),
-          onStderrLine: (handler) => {
-            stderr.push(handler);
-          },
-          onCrash: (handler) => {
-            crashes.push(handler);
-          },
-          async kill() {
-            kills++;
-          },
-          forceKill() {
-            kills++;
-          },
-        };
+        const fake = fakeSpawned({ onKill: () => { kills++; }, onForceKill: () => { kills++; } });
+        stderr.push((line) => fake.emitStderr(line));
+        crashes.push((info) => fake.emitCrash(info));
+        return fake;
       },
       createConnection: (_child, hooks) => {
         const clientApp = client({ name: "cancel-tracer" })
@@ -251,50 +228,31 @@ function fixture() {
     },
     log: noopLog,
   };
-  const Module = require("node:module") as {
-    _load: (...args: unknown[]) => unknown;
-  };
-  const original = Module._load;
-  const panelPath = require.resolve("../src/vscode/panel.js");
-  const panelSurfacePath = require.resolve("../src/vscode/panelSurface.js");
-  const panelCommandsPath = require.resolve("../src/vscode/panelCommands.js");
-  const cached = require.cache[panelPath];
-  const cachedSurface = require.cache[panelSurfacePath];
-  const cachedCommands = require.cache[panelCommandsPath];
-  try {
-    Module._load = function (
-      this: unknown,
-      request: string,
-      ...rest: unknown[]
-    ) {
-      return request === "vscode"
-        ? vscodeApi
-        : original.apply(this, [request, ...rest]);
-    } as typeof Module._load;
-    delete require.cache[panelPath];
-    delete require.cache[panelSurfacePath];
-    delete require.cache[panelCommandsPath];
-    const panel = require(panelPath) as {
-      createPanel(context: unknown, deps: PanelDeps): void;
-    };
-    panel.createPanel({ subscriptions: [], extensionUri: {}, workspaceState: new Map() }, deps);
-  } finally {
-    Module._load = original;
-    if (cached) require.cache[panelPath] = cached;
-    else delete require.cache[panelPath];
-    if (cachedSurface) require.cache[panelSurfacePath] = cachedSurface;
-    else delete require.cache[panelSurfacePath];
-    if (cachedCommands) require.cache[panelCommandsPath] = cachedCommands;
-    else delete require.cache[panelCommandsPath];
-  }
+  loadPanelWithFreshModules({ api: vscodeApi }, (panelModule) => {
+    panelModule.createPanel({ subscriptions: [], extensionUri: {}, workspaceState: new Map() }, deps);
+  });
   const element = (id: string) => {
     const el = app.find((e) => (e.id === id || e.dataset.role === id));
     assert.ok(el, `${id} remains rendered`);
     return el;
   };
+  const startButton = (): Element => {
+    const button = app.find((el) => el.tag === "button" && el.classList.contains("btn-primary"));
+    assert.ok(button, "start button remains rendered");
+    return button;
+  };
+  const reconnectButton = (): Element => {
+    const crash = app.find((el) => el.classList.contains("crash"));
+    assert.ok(crash, "crash row remains rendered");
+    const button = crash.children.find((el) => el.tag === "button");
+    assert.ok(button, "crash row has its Reconnect button");
+    return button;
+  };
   return {
     app,
     element,
+    startButton,
+    reconnectButton,
     registry,
     mock,
     peer,
@@ -324,7 +282,8 @@ describe("turn cancellation e2e", () => {
     it(`crash during ${phase} releases UI and pending requests without false cancellation; Reconnect isolates late results`, async () => {
       const f = fixture();
       try {
-        f.app.find((el) => el.tag === "button" && el.textContent === "Start conversation")!.dispatch("click");
+        assert.equal(f.startButton().textContent, "Start conversation", "start action copy");
+        f.startButton().dispatch("click");
         await f.ready.promise;
         const old = f.registry.focused()!.chat;
         f.element("composer-input").value = "first";
@@ -358,18 +317,21 @@ describe("turn cancellation e2e", () => {
         );
         assert.equal(old.state().lifecycle.phase, "crashed");
         assert.equal(f.contexts.at(-1), false);
-        assert.equal(textOf(f.element("composer-btn")), "Send");
+        assert.equal(f.element("composer-btn").dataset.action, "send");
+        assert.equal(f.element("composer-btn").getAttribute("aria-label"), "Send", "reply action label is Send");
         assert.equal(f.element("timeline"), timeline);
         assert.equal(f.element("composer-input").value, "draft survives crash");
-        assert.ok(f.app.find((el) => el.textContent === "Reconnect"));
+        assert.ok(f.reconnectButton(), "crash row offers Reconnect");
+        assert.equal(f.reconnectButton().textContent, "Reconnect", "reconnect action copy");
         assert.ok(f.app.find((el) => el.textContent === "final stderr €"));
         assert.equal(
           f.posts.filter((m) => m.t === "view").at(-1)!.view,
           "show-chat",
         );
         assert.equal(
-          f.app.find((el) => el.textContent === "turn cancelled"),
-          undefined,
+          f.element("timeline").children.some((el) => el.classList.contains("notice")),
+          false,
+          "no cancellation notice after a crash",
         );
         if (permission) {
           assert.deepEqual(await permission, {
@@ -385,17 +347,17 @@ describe("turn cancellation e2e", () => {
           sends,
         );
         assert.equal(f.element("composer-input").value, "draft survives crash");
-        f.app.find((el) => el.textContent === "Reconnect")!.dispatch("click");
+        f.reconnectButton().dispatch("click");
         await f.reconnected.promise;
         // The same-chat reconnect settles its restore binding after ready.
-        await new Promise<void>((resolve) => setImmediate(resolve));
+        await settle();
         const replacement = f.registry.focused()!.chat;
         assert.equal(replacement, old, "reconnect keeps the same chat");
         const postCount = f.posts.length;
         f.response.resolve({ stopReason: "cancelled" });
         f.stderr[0]("retired stderr");
         f.crashes[0]({ code: 1, signal: null, stderr: "retired crash" });
-        await new Promise<void>((resolve) => setImmediate(resolve));
+        await settle();
         assert.equal(f.posts.length, postCount);
         assert.equal(replacement.state().turn.phase, "idle");
         assert.equal(replacement.state().lifecycle.phase, "ready");
@@ -415,7 +377,7 @@ describe("turn cancellation e2e", () => {
   it("late tool replacements remain visible between Stop and end_turn, without a cancellation notice", async () => {
     const f = fixture();
     try {
-      f.app.find((el) => el.tag === "button" && el.textContent === "Start conversation")!.dispatch("click");
+      f.startButton().dispatch("click");
       await f.ready.promise;
       f.element("composer-input").value = "first";
       f.element("composer-btn").dispatch("click");
@@ -434,7 +396,7 @@ describe("turn cancellation e2e", () => {
           ],
         },
       });
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await settle();
       f.element("composer-input").value = "draft";
       f.element("composer-btn").dispatch("click");
       await f.cancelled.promise;
@@ -452,7 +414,7 @@ describe("turn cancellation e2e", () => {
           ],
         },
       });
-      await new Promise<void>((resolve) => setImmediate(resolve));
+      await settle();
       assert.ok(
         f.app.find((el) => el.innerHTML.includes("<strong>after</strong>")),
       );
@@ -460,8 +422,9 @@ describe("turn cancellation e2e", () => {
       f.response.resolve({ stopReason: "end_turn" });
       await f.idle.promise;
       assert.equal(
-        f.app.find((el) => el.textContent === "turn cancelled"),
-        undefined,
+        f.element("timeline").children.some((el) => el.classList.contains("notice")),
+        false,
+        "no cancellation notice for late tool replacements",
       );
       assert.equal(f.element("composer-input").value, "draft");
       assert.equal(f.contexts.at(-1), false);
@@ -475,7 +438,7 @@ describe("turn cancellation e2e", () => {
   it("forged cancellation has no effects on a pending production turn; duplicate owning intents never send twice", async () => {
     const f = fixture();
     try {
-      f.app.find((el) => el.tag === "button" && el.textContent === "Start conversation")!.dispatch("click");
+      f.startButton().dispatch("click");
       await f.ready.promise;
       const shown = f.posts.find(
         (m) => m.t === "view" && m.view === "show-chat",
@@ -509,7 +472,7 @@ describe("turn cancellation e2e", () => {
       f.receive({ command: "chat/cancel-turn", chatId: shown.chatId, ...target });
       await f.cancelled.promise;
       assert.deepEqual(f.mock.received.cancel, [{ sessionId: "s1" }]);
-      assert.equal(textOf(f.element("composer-btn")), "Cancelling…");
+      assert.equal(f.element("composer-btn").dataset.action, "cancelling");
       assert.equal(f.element("composer-btn").disabled, true);
       assert.equal(f.posts.filter((m) => m.t === "view").at(-1), shown);
       assert.equal(f.contexts.at(-1), true);
@@ -526,7 +489,7 @@ describe("turn cancellation e2e", () => {
   it("production Stop retains the chat, wire, child, timeline and draft until the owning response; next prompt reuses the session", async () => {
     const f = fixture();
     try {
-      f.app.find((el) => el.tag === "button" && el.textContent === "Start conversation")!.dispatch("click");
+      f.startButton().dispatch("click");
       await f.ready.promise;
       const chat = f.registry.focused()!.chat;
       const shown = f.posts.find(
@@ -540,7 +503,7 @@ describe("turn cancellation e2e", () => {
       const html = timeline.children[0].innerHTML;
       f.element("composer-input").value = "retained draft";
       f.element("composer-input").dispatch("input");
-      assert.equal(textOf(f.element("composer-btn")), "Stop");
+      assert.equal(f.element("composer-btn").dataset.action, "stop");
       f.element("composer-btn").dispatch("click");
       assert.equal(
         f.counts().closes,
@@ -552,7 +515,7 @@ describe("turn cancellation e2e", () => {
         "cancelRequested",
         "Stop requests cancellation in place",
       );
-      assert.equal(textOf(f.element("composer-btn")), "Cancelling…");
+      assert.equal(f.element("composer-btn").dataset.action, "cancelling");
       assert.equal(f.element("composer-btn").disabled, true);
       await f.cancelled.promise;
       assert.deepEqual(f.mock.received.cancel, [{ sessionId: "s1" }]);
@@ -591,13 +554,12 @@ describe("turn cancellation e2e", () => {
       );
       f.response.resolve({ stopReason: "cancelled" });
       await f.idle.promise;
-      assert.equal(textOf(f.element("composer-btn")), "Send");
-      assert.equal(
-        f
-          .element("timeline")
-          .children.filter((el) => el.textContent === "turn cancelled").length,
-        1,
-      );
+      assert.equal(f.element("composer-btn").dataset.action, "send");
+      const cancelledNotices = f
+        .element("timeline")
+        .children.filter((el) => el.classList.contains("notice"));
+      assert.equal(cancelledNotices.length, 1);
+      assert.equal(cancelledNotices[0]!.textContent, messageText("turn.cancelled"), "the notice copy comes from the catalog");
       assert.equal(f.contexts.at(-1), false);
       assert.equal(f.element("composer-input").value, "");
       f.element("composer-btn").dispatch("click");
@@ -607,7 +569,7 @@ describe("turn cancellation e2e", () => {
       assert.equal(
         f
           .element("timeline")
-          .children.filter((el) => el.textContent === "turn cancelled").length,
+          .children.filter((el) => el.classList.contains("notice")).length,
         1,
       );
       assert.equal(f.mock.received.sessionNew.length, 1);

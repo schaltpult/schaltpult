@@ -1,38 +1,30 @@
 // 23-06 (ACCT-01/02): wave-0 accounting suite — per-session usage/cost display
 // discipline and the proof-by-test negative matrix that child identity grants
 // nothing new. Style: childNode table rows + the restrictedActions negative
-// matrix precedent. RED at HEAD for the cost-line display-state cases (the
-// footer currently conflates never-reported with reported-without-cost);
-// everything else pins already-landed behavior.
+// matrix precedent.
 
 import assert from "node:assert/strict";
+import { panelHostState } from "../support/panelHostState.js";
 import { createV1TimelineReducer, createV1ChildNode } from "../support/v1Updates.js";
 import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import type { TimelineItem } from "../../src/timeline/types.js";
 import { validatePanelIntent, type PanelHostState } from "../../src/wire/intentValidator.js";
 import { CHILD_PERMITTED_OPERATIONS } from "../../src/subagents/restrictedActions.js";
 import { renderer } from "../support/fakeDom.js";
-import {
-  loadHostPanel,
-  startChat,
-  waitFor as waitForHost,
-  flushTwice,
-} from "../support/panelHostHarness.js";
+import { loadHostPanel, startChat, flushTwice, waitForValue, waitUntil } from "../support/panelHostHarness.js";
 import { makeTreeFixture, waitFor } from "../support/sessionTreeHarness.js";
 import { noopLog } from "../../src/util/log.js";
+import { PNG_1X1_B64 } from "../support/png.js";
+import { usageUpdate as usageWith } from "../support/sessionUpdates.js";
+import { childCostLine } from "../../src/presentation/backgroundText.js";
+import { CHILD_CHANGE_DEBOUNCE_MS } from "../../src/subagents/childChangeNotifier.js";
+import { createManualClock, manualWakeAfter } from "../support/manualClock.js";
+import { settleTicks } from "../support/ticks.js";
 
 const log = noopLog;
 
 const child = (childId: string, childSessionId: string, lifetime = 1) =>
   createV1ChildNode({ rootChatId: "chat-1", childId, childSessionId, lifetime, ports: { log } });
-
-const usageWith = (used: number, cost?: { amount: number; currency: string }): SessionUpdate =>
-  ({
-    sessionUpdate: "usage_update",
-    used,
-    size: 200,
-    ...(cost !== undefined ? { cost } : {}),
-  }) as SessionUpdate;
 
 // --- Display states (ACCT-01): the cost line discipline ---------------------
 
@@ -48,8 +40,8 @@ describe("subagents/accounting cost display states (23-06, ACCT-01)", () => {
     historical: boolean;
   };
   const rows: Row[] = [
-    { name: "reported without cost → an explicit host-built unknown label, never a numeric", reports: [usageWith(42)], costLine: "Cost: unknown", historical: false },
-    { name: "historical reported usage keeps the existing historical title suffix", reports: [usageWith(42, { amount: 0.3, currency: "USD" })], costLine: "Cost: $0.3", historical: true },
+    { name: "reported without cost → an explicit host-built unknown label, never a numeric", reports: [usageWith(42)], costLine: childCostLine({ used: 42, size: 200 }), historical: false },
+    { name: "historical reported usage keeps the existing historical title suffix", reports: [usageWith(42, { amount: 0.3, currency: "USD" })], costLine: childCostLine({ used: 42, size: 200, cost: { amount: 0.3, currency: "USD" } }), historical: true },
   ];
 
   for (const row of rows) {
@@ -90,13 +82,19 @@ describe("subagents/accounting cost display states (23-06, ACCT-01)", () => {
   }
 
   it("host payload: activation carries the view cost line; live cost arrives through child-facts (omit / unknown / costString)", async () => {
-    const h = loadHostPanel();
+    const clock = createManualClock();
+    const h = loadHostPanel(undefined, undefined, { aggregateDeps: () => ({ wakeAfter: manualWakeAfter(clock) }) });
+    const settleChildChange = async (): Promise<void> => {
+      await settleTicks(8);
+      clock.advance(CHILD_CHANGE_DEBOUNCE_MS);
+      await flushTwice();
+    };
     const chatId = await startChat(h);
     const tools = h.toolsFor(chatId);
     await h.receive({ command: "chat/send", chatId, text: "hi" });
-    await waitForHost(() => tools.mock.received.prompt.length === 1);
+    await waitUntil(() => tools.mock.received.prompt.length === 1);
     tools.mock.announceSubagent("s1", "child-1", { title: "Researcher" });
-    const childId = await waitForHost(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
+    const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
     h.panel.overview.activateChild(chatId, childId);
     await flushTwice();
     const lastChildView = () =>
@@ -111,28 +109,29 @@ describe("subagents/accounting cost display states (23-06, ACCT-01)", () => {
     // (2) reported without cost → the host-built unknown label on a live
     // child-facts patch (31-02: live cost is a strip fact, not a re-shell).
     tools.mock.sendChildUpdate("child-1", usageWith(7, undefined));
-    await waitForHost(() => {
+    await settleChildChange();
+    await waitForValue(() => {
       const f = lastChildFacts();
-      return f?.costLine === "Cost: unknown" ? f : undefined;
+      return f?.costLine === childCostLine({ used: 7, size: 200 }) ? f : undefined;
     });
 
     // (3) reported with cost → the precomputed costString value; repeated
     // cumulative reports replace (idempotent), never accumulate.
     tools.mock.sendChildUpdate("child-1", usageWith(9, { amount: 0.3, currency: "USD" }));
-    await waitForHost(() => {
+    await settleChildChange();
+    await waitForValue(() => {
       const f = lastChildFacts();
-      return f?.costLine === "Cost: $0.3" ? f : undefined;
+      return f?.costLine === childCostLine({ used: 9, size: 200, cost: { amount: 0.3, currency: "USD" } }) ? f : undefined;
     });
     const f3 = lastChildFacts()!;
     assert.deepEqual(f3.usage, { used: 9, size: 200, cost: { amount: 0.3, currency: "USD" } });
     const beforeRepeat = factsCount();
     tools.mock.sendChildUpdate("child-1", usageWith(9, { amount: 0.3, currency: "USD" }));
-    await new Promise((r) => setTimeout(r, 40));
-    await flushTwice();
+    await settleChildChange();
     assert.equal(factsCount(), beforeRepeat, "the identical cumulative report posts no second patch");
     const f4 = lastChildFacts()!;
     assert.deepEqual(f4.usage, { used: 9, size: 200, cost: { amount: 0.3, currency: "USD" } }, "the same cumulative report twice yields the single latest value");
-    assert.equal(f4.costLine, "Cost: $0.3");
+    assert.equal(f4.costLine, childCostLine({ used: 9, size: 200, cost: { amount: 0.3, currency: "USD" } }));
     // No 0.00 synthesis anywhere in the payload.
     assert.ok(!JSON.stringify(h.posts).includes("0.00"), "no synthesized 0.00 in any posted payload");
   });
@@ -161,9 +160,9 @@ describe("subagents/accounting parent card shows the parent's own cost only (23-
     const chatId = await startChat(h);
     const tools = h.toolsFor(chatId);
     await h.receive({ command: "chat/send", chatId, text: "hi" });
-    await waitForHost(() => tools.mock.received.prompt.length === 1);
+    await waitUntil(() => tools.mock.received.prompt.length === 1);
     tools.mock.announceSubagent("s1", "child-1", { title: "Researcher" });
-    const childId = await waitForHost(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
+    const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
     tools.mock.sendChildUpdate("child-1", usageWith(9, { amount: 0.3, currency: "USD" }));
     await flushTwice();
     h.panel.activateChat(chatId, "overview");
@@ -182,20 +181,13 @@ describe("subagents/accounting parent card shows the parent's own cost only (23-
 // --- ACCT-02 proof-by-test: policy coverage over child content --------------
 
 describe("subagents/accounting ACCT-02 negative matrix (23-06)", () => {
-  const state = (over: Partial<PanelHostState> = {}): PanelHostState => ({
-    view: "show-chat",
-    chatId: "root-1",
-    live: true,
-    crashed: false,
-    openChatIds: ["root-1"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
-    pendingInteractions: [],
-    childIdsByChat: { "root-1": ["c1"] },
-    ...over,
-  });
+  const state = (over: Partial<PanelHostState> = {}): PanelHostState =>
+    panelHostState({
+      chatId: "root-1",
+      openChatIds: ["root-1"],
+      childIdsByChat: { "root-1": ["c1"] },
+      ...over,
+    });
 
   it("(a) child-scoped intents naming fs/terminal operations fail at the restricted-actions allowlist", () => {
     // Not in CHILD_PERMITTED_OPERATIONS → rejected before any aggregate sees it.
@@ -217,8 +209,6 @@ describe("subagents/accounting ACCT-02 negative matrix (23-06)", () => {
   });
 
   it("(b) child content passes through the IDENTICAL validateImageBlock/markdown path as root content — shared call, not a parallel one", () => {
-    const PNG_1X1_B64 =
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
     const shared: SessionUpdate[] = [
       { sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text: "hello **markdown** <script>alert(1)</script>" } },
       { sessionUpdate: "agent_message_chunk", messageId: "m2", content: { type: "image", data: PNG_1X1_B64, mimeType: "image/png" } },
@@ -262,7 +252,6 @@ describe("subagents/accounting ACCT-02 negative matrix (23-06)", () => {
       assert.equal(f.spawnCount(), 1, "only the root spawn ever happened — a child adds zero processes");
       // Connection-wide trust/recovery intents stay root-keyed: a child
       // reference on them dies at the same shared entry point.
-      await f.dispose();
     } finally {
       await f.dispose();
     }

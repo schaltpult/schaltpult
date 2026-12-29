@@ -17,7 +17,6 @@
 import {
   client,
   methods,
-  ndJsonStream,
   type ClientConnection,
   type SessionUpdate,
 } from "@agentclientprotocol/sdk/unstable";
@@ -29,7 +28,7 @@ import * as path from "node:path";
 import { initializeConnection } from "../src/connection/connection.js";
 import { registerSessionUpdateListener } from "../src/protocol/sessionUpdateListener.js";
 import { createMockAgent } from "./mocks/agent";
-import { memoryStreamPair } from "./mocks/streams";
+import { memoryStreamPair, rawInjectPair, sendRawLine } from "./mocks/streams";
 import { TEST_CLIENT_VERSION } from "./support/testInitialize.js";
 import { createWaitFor } from "./support/waitFor.js";
 
@@ -205,26 +204,12 @@ type ReplayPair = {
 };
 
 function replayPair(): ReplayPair {
-  const agentToClient = new TransformStream<Uint8Array, Uint8Array>();
-  const clientToAgent = new TransformStream<Uint8Array, Uint8Array>();
-  const inject = new TransformStream<Uint8Array, Uint8Array>();
-  void inject.readable.pipeTo(agentToClient.writable).catch(() => {});
-  void clientToAgent.readable.pipeTo(new WritableStream({ write() {} })).catch(() => {});
   const received: unknown[] = [];
-  const conn = registerSessionUpdateListener(client({ name: "fixture-replay" }), {
-    onUpdate: (params) => received.push(params),
-  }).connect(ndJsonStream(clientToAgent.writable, agentToClient.readable));
-  return { inject: inject.writable, conn, received };
-}
-
-/** Injects one committed corpus line VERBATIM (exact wire bytes). */
-async function sendLine(to: WritableStream<Uint8Array>, line: string): Promise<void> {
-  const writer = to.getWriter();
-  try {
-    await writer.write(new TextEncoder().encode(`${line}\n`));
-  } finally {
-    writer.releaseLock();
-  }
+  const pair = rawInjectPair((stream) =>
+    registerSessionUpdateListener(client({ name: "fixture-replay" }), {
+      onUpdate: (params) => received.push(params),
+    }).connect(stream));
+  return { inject: pair.inject, conn: pair.connection, received };
 }
 
 async function closeConn(conn: ClientConnection): Promise<void> {
@@ -247,7 +232,7 @@ async function replayCorpus(name: string, expectedUpdates: unknown[]): Promise<v
     for (const line of lines) {
       if (!isSessionUpdate(parseFrame(line))) continue;
       const before = rp.received.length;
-      await sendLine(rp.inject, line);
+      await sendRawLine(rp.inject, line);
       await waitFor(() => rp.received.length > before, `${name} frame ${sent} to reach the handler`);
       const params = rp.received[rp.received.length - 1] as { sessionId: string; update: unknown };
       assert.deepEqual(

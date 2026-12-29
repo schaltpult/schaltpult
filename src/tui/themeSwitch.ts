@@ -11,7 +11,7 @@ const ANSWER_MS = 3_000;
 /** Per channel; terminals round. */
 const TOLERANCE = 3;
 
-export type ThemeSwitch = {
+type ThemeSwitch = {
   /** Undefined: the terminal's own colours. */
   choose(id: ThemeId | undefined): void;
   /** This terminal kept its background, so no theme is used. */

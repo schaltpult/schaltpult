@@ -4,13 +4,13 @@
 // All text goes through textContent and attributes.
 
 import type { AgentGroup, AgentGroupsModel, OtherRow } from "../agentOverview/agentGroups.js";
-import { isWaitingState } from "../agentOverview/agentGroups.js";
 import type { ProjectChildRow } from "../agentOverview/projectFeed.js";
-import { PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
+import { isWaitingState, PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
 import { backgroundTaskText } from "../presentation/backgroundText.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
 import { h, setText, setTitle, toggleHidden } from "./dom.js";
 import { icon } from "./icons.js";
+import { dropMissing, placeInOrder } from "./reconcile.js";
 
 export type OtherTarget = { readonly projectId: string; readonly chatId: string; readonly childId?: string };
 
@@ -52,28 +52,12 @@ type GroupEls = {
   rows: Map<string, RowEls>;
 };
 
-export type OverviewGroups = {
+type OverviewGroups = {
   readonly root: HTMLElement;
   update(): void;
   /** Every element the arrow keys reach, with those of the open project between. */
   chain(own: readonly HTMLElement[]): HTMLElement[];
 };
-
-/** Put `wanted` in order into `container`; what is in place already stays. */
-function place(container: HTMLElement, wanted: readonly HTMLElement[]): void {
-  wanted.forEach((element, index) => {
-    const there = container.children[index] as HTMLElement | undefined;
-    if (there !== element) container.insertBefore(element, there ?? null);
-  });
-}
-
-function drop<Els>(entries: Map<string, Els>, wanted: ReadonlySet<string>, remove: (els: Els) => void): void {
-  for (const [key, els] of [...entries]) {
-    if (wanted.has(key)) continue;
-    remove(els);
-    entries.delete(key);
-  }
-}
 
 export function createOverviewGroups(options: OverviewGroupsOptions, port: {
   /** The open project's own elements. */
@@ -96,17 +80,26 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
 
   function buildGroup(projectId: () => string | undefined): GroupEls {
     const section = h("section", "agent-group");
+    section.dataset.role = "agent-group";
     const head = h("div", "agent-group-head");
+    head.dataset.role = "agent-group-head";
     const toggle = h("button", "agent-group-toggle");
+    toggle.dataset.role = "agent-group-toggle";
     toggle.type = "button";
     toggle.setAttribute("tabindex", "-1");
     const chevron = icon("chevron-right", 16);
     const name = h("span", "agent-group-name");
+    name.dataset.role = "agent-group-name";
     const hint = h("span", "agent-group-hint");
+    hint.dataset.role = "agent-group-hint";
     const mark = h("span", "agent-group-mark");
+    mark.dataset.role = "agent-group-mark";
     mark.textContent = "Open";
     const state = h("span", "card-state agent-group-state");
+    state.dataset.role = "card-state";
+    state.dataset.groupState = "true";
     const count = h("span", "agent-group-count");
+    count.dataset.role = "agent-group-count";
     toggle.append(chevron, name, hint, mark, state, count);
     const collapse = (collapsed: boolean): void => {
       const id = projectId();
@@ -121,6 +114,7 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
       collapse(event.key === "ArrowLeft");
     });
     const add = h("button", "agent-group-new");
+    add.dataset.role = "agent-group-new";
     add.type = "button";
     add.append(icon("plus", 16));
     add.addEventListener("click", () => {
@@ -129,6 +123,7 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     });
     head.append(toggle, add);
     const body = h("div", "agent-group-body");
+    body.dataset.role = "agent-group-body";
     section.append(head, body);
     return { section, head, toggle, name, hint, mark, count, state, add, body, rows: new Map() };
   }
@@ -156,21 +151,31 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
   function buildRow(target: OtherTarget): RowEls {
     const item = h("div", "card other-card");
     item.setAttribute("role", "listitem");
+    item.dataset.role = "running-card";
     // Not `chatId`: another project may use the same one.
     item.dataset.otherChatId = target.chatId;
     const main = buildLink("card-main", target);
+    main.dataset.role = "card-main";
     const title = h("span", "card-title");
+    title.dataset.role = "card-title";
     const agent = h("span", "card-agent");
+    agent.dataset.role = "card-agent";
     const status = h("span", "card-status");
+    status.dataset.role = "card-status";
     const state = h("span", "card-state");
+    state.dataset.role = "card-state";
     const badges = h("span", "other-badges");
+    badges.dataset.role = "other-badges";
     status.append(state, badges);
     const detail = h("span", "card-detail");
+    detail.dataset.role = "card-detail";
     const more = h("span", "card-descendant");
+    more.dataset.role = "card-descendant";
     main.append(title, agent, status, detail, more);
     const head = h("div", "card-head");
     head.append(main);
     const children = h("div", "card-children");
+    children.dataset.role = "card-children";
     children.setAttribute("role", "list");
     item.append(head, children);
     return { item, main, title, agent, state, badges, detail, more, children, childRows: new Map() };
@@ -179,12 +184,16 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
   function buildChild(target: OtherTarget): ChildEls {
     const item = h("div", "child-row");
     item.setAttribute("role", "listitem");
+    item.dataset.role = "child-row";
     item.dataset.otherChildId = target.childId;
     const main = buildLink("child-row-main", target);
+    main.dataset.role = "child-row-main";
     const dot = h("span", "child-input-dot");
     dot.setAttribute("aria-hidden", "true");
     const title = h("span", "child-title");
+    title.dataset.role = "child-title";
     const state = h("span", "child-state");
+    state.dataset.role = "child-state";
     main.append(dot, title, state);
     item.append(main);
     return { item, main, dot, title, state };
@@ -236,14 +245,15 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     els.main.setAttribute("aria-label", `${facts.join(", ")}. Opens the project.`);
     setCurrent(els.main, current);
 
-    drop(els.childRows, new Set(row.children.map(child => child.childId)), child => child.item.remove());
-    place(els.children, row.children.map(child => {
+    dropMissing(els.childRows, new Set(row.children.map(child => child.childId)), child => child.item.remove());
+    placeInOrder(els.children, row.children.map(child => {
       let childEls = els.childRows.get(child.childId);
       if (childEls === undefined) {
         childEls = buildChild({ projectId: group.projectId, chatId: card.chatId, childId: child.childId });
         els.childRows.set(child.childId, childEls);
       }
       const state = childWord(child);
+      childEls.item.dataset.depth = String(child.depth);
       childEls.item.className = `child-row indent-${Math.min(child.depth, 3)}`;
       childEls.item.setAttribute("aria-level", String(child.depth + 1));
       setText(childEls.title, child.title);
@@ -259,6 +269,7 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
   function patchGroup(els: GroupEls, group: AgentGroup, model: AgentGroupsModel): void {
     const { summary, collapsed } = group;
     els.section.dataset.projectId = group.projectId;
+    els.section.dataset.open = String(group.open);
     const label = group.directoryHint === undefined ? group.name : `${group.name}, ${group.directoryHint}`;
     if (model.showHeaders) {
       els.section.setAttribute("role", "group");
@@ -290,8 +301,8 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     els.section.classList.toggle("agent-group-stale", !group.open && !model.current);
     toggleHidden(els.body, collapsed);
     if (group.open) return;
-    drop(els.rows, new Set(group.rows.map(row => row.card.chatId)), row => row.item.remove());
-    place(els.body, group.rows.map(row => {
+    dropMissing(els.rows, new Set(group.rows.map(row => row.card.chatId)), row => row.item.remove());
+    placeInOrder(els.body, group.rows.map(row => {
       let rowEls = els.rows.get(row.card.chatId);
       if (rowEls === undefined) {
         rowEls = buildRow({ projectId: group.projectId, chatId: row.card.chatId });
@@ -322,9 +333,9 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
   function update(): void {
     const model = options.model();
     root.classList.toggle("grouped", model.showHeaders);
-    drop(groups, new Set(model.groups.filter(group => !group.open).map(group => group.projectId)), els => els.section.remove());
+    dropMissing(groups, new Set(model.groups.filter(group => !group.open).map(group => group.projectId)), els => els.section.remove());
     let openShown = false;
-    place(root, model.groups.map(group => {
+    placeInOrder(root, model.groups.map(group => {
       if (group.open) {
         openShown = true;
         patchGroup(openGroup, group, model);

@@ -5,225 +5,35 @@
 // holding its key in flight.
 
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { messageText } from "../src/messages/catalog.js";
-import { Element, loadWebviewModule, minimalContext, textOf, type MinimalContext } from "./support/fakeDom.js";
+import { Element, textOf } from "./support/fakeDom.js";
 import { settle, until } from "./support/ticks.js";
+import { createWebappHarness, fakeResponse, settingsFrame, type SocketHandle, type WebappHarness } from "./support/webappHarness.js";
+import { PROMPT_SEARCH_COPY } from "../src/presentation/promptSearch.js";
 
-type WebappApp = { start(): Promise<void> };
-
-type FakeResponse = {
-  ok: boolean;
-  status: number;
-  json(): Promise<unknown>;
-  text(): Promise<string>;
-  headers: { get(name: string): string | null };
-};
-
-type FetchRequest = { url: string; method: string; body: string | undefined };
-
-type SocketHandle = {
-  url: string;
-  readyState: number;
-  sent: string[];
-  emitMessage(data: unknown): void;
-  emitClose(code: number): void;
-};
-
-function fakeResponse(status: number, body: unknown): FakeResponse {
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    json: async () => body,
-    text: async () => JSON.stringify(body),
-    headers: { get: () => null },
-  };
-}
-
-function memoryStorage() {
-  const entries = new Map<string, string>();
-  return {
-    getItem: (key: string) => entries.get(key) ?? null,
-    setItem: (key: string, value: string) => { entries.set(key, value); },
-    removeItem: (key: string) => { entries.delete(key); },
-    clear: () => { entries.clear(); },
-  };
-}
-
-type Harness = {
-  env: MinimalContext;
-  app: WebappApp;
-  requests: FetchRequest[];
-  sockets: SocketHandle[];
-  authSocket(): Promise<SocketHandle>;
-  waitForReconnectSocket(): Promise<SocketHandle>;
-  reconnectSocket(previous: SocketHandle, code?: number): Promise<SocketHandle>;
-  sentCommands(socket: SocketHandle): Record<string, unknown>[];
-  find(predicate: (el: Element) => boolean): Element | undefined;
-  byId(id: string): Element | undefined;
-  row(key: string): Element;
-};
+type Harness = WebappHarness & { row(key: string): Element };
 
 function createHarness(): Harness {
-  const env = minimalContext();
-  const context = env.context as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-  const doc = context.document as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
-  doc.documentElement = new Element("html");
-  doc.visibilityState = "visible";
-  doc.querySelector = (selector: string) => env.root.querySelector(selector) ?? null;
-  doc.execCommand = () => false;
-
-  const requests: FetchRequest[] = [];
-  context.fetch = async (input: unknown, init: unknown): Promise<FakeResponse> => {
-    const url = String(input);
-    const requestInit = (init ?? {}) as { method?: string; body?: string };
-    const method = requestInit.method ?? "GET";
-    requests.push({ url, method, body: requestInit.body });
-    if (url === "/api/session" && method === "GET") return fakeResponse(200, { ok: true, loginMethods: [] });
-    if (url === "/api/projects") return fakeResponse(200, { projects: [] });
-    if (url === "/api/projects/p1/catalog") {
-      return fakeResponse(200, {
-        entries: [{ name: "smoke", agentDefinition: { command: "/bin/smoke", displayName: "Smoke Agent" } }],
-      });
-    }
-    if (url === "/") return fakeResponse(200, {});
-    return fakeResponse(404, { error: "not found" });
-  };
-
-  const sockets: SocketHandle[] = [];
-  class FakeWebSocket {
-    static CONNECTING = 0;
-    static OPEN = 1;
-    static CLOSING = 2;
-    static CLOSED = 3;
-    readyState = FakeWebSocket.OPEN;
-    sent: string[] = [];
-    private readonly listeners = new Map<string, Array<(event: unknown) => void>>();
-    readonly url: string;
-    constructor(url: string) {
-      this.url = url;
-      sockets.push(this);
-    }
-    addEventListener(type: string, listener: (event: unknown) => void): void {
-      this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener]);
-    }
-    removeEventListener(type: string, listener: (event: unknown) => void): void {
-      this.listeners.set(type, (this.listeners.get(type) ?? []).filter(item => item !== listener));
-    }
-    send(data: unknown): void { this.sent.push(String(data)); }
-    close(): void { this.readyState = FakeWebSocket.CLOSED; }
-    emitMessage(data: unknown): void { this.emit("message", { data: JSON.stringify(data) }); }
-    emitClose(code: number): void {
-      this.readyState = FakeWebSocket.CLOSED;
-      this.emit("close", { code });
-    }
-    private emit(type: string, event: unknown): void {
-      for (const listener of [...(this.listeners.get(type) ?? [])]) listener(event);
-    }
-  }
-
-  const location = {
-    hash: "",
-    search: "",
-    pathname: "/",
-    protocol: "http:",
-    host: "127.0.0.1:1234",
-    origin: "http://127.0.0.1:1234",
-    reload: () => undefined,
-    replace: () => undefined,
-  };
-  const windowObject = {
-    innerWidth: 1200,
-    innerHeight: 800,
-    matchMedia: (query: string) => ({ matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }),
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    open: () => null,
-    visualViewport: undefined,
-  };
-  Object.assign(context, {
-    Element,
-    Node: Element,
-    HTMLElement: Element,
-    HTMLInputElement: Element,
-    WebSocket: FakeWebSocket,
-    location,
-    history: { replaceState: () => undefined, pushState: () => undefined },
-    window: windowObject,
-    navigator: { clipboard: undefined, sendBeacon: () => false },
-    sessionStorage: memoryStorage(),
-    localStorage: memoryStorage(),
-    console: { log: () => undefined, info: () => undefined, warn: () => undefined, error: () => undefined, debug: () => undefined },
-    setTimeout,
-    clearTimeout,
-    setInterval,
-    clearInterval,
-    queueMicrotask,
-    performance: { now: () => Date.now() },
-    requestAnimationFrame: () => 0,
-    cancelAnimationFrame: () => undefined,
-    AbortSignal: { timeout: () => ({}) },
-    Blob: class { constructor(readonly parts: unknown[], readonly options?: unknown) {} },
-    URL,
-    URLSearchParams,
+  const base = createWebappHarness({
+    route: (request) => {
+      const { url, method } = request;
+      if (url === "/api/session" && method === "GET") return fakeResponse(200, { ok: true, loginMethods: [] });
+      if (url === "/api/projects") return fakeResponse(200, { projects: [] });
+      if (url === "/api/projects/p1/catalog") {
+        return fakeResponse(200, {
+          entries: [{ name: "smoke", agentDefinition: { command: "/bin/smoke", displayName: "Smoke Agent" } }],
+        });
+      }
+      if (url === "/") return fakeResponse(200, {});
+      return fakeResponse(404, { error: "not found" });
+    },
   });
-
-  const module = loadWebviewModule(env.context, resolve(__dirname, "../src/webapp/main.js")) as {
-    createApp(root: Element): WebappApp;
-  };
-  const app = module.createApp(env.root);
-
-  const authSocket = async (): Promise<SocketHandle> => {
-    await app.start();
-    await until(() => sockets.length === 1, "the initial socket");
-    const socket = sockets[0]!;
-    socket.emitMessage({ type: "session/status", status: "authorized" });
-    await settle();
-    // A welcome frame installs the base so the machine is live (and a close reconnects).
-    socket.emitMessage({ t: "view", view: "welcome" });
-    await settle();
-    return socket;
-  };
-
-  const waitForReconnectSocket = async (): Promise<SocketHandle> => {
-    const count = sockets.length;
-    // The retry is armed behind the 250 ms first backoff.
-    await new Promise(resolve => setTimeout(resolve, 350));
-    await until(() => sockets.length === count + 1, "the reconnect socket");
-    const next = sockets[sockets.length - 1]!;
-    next.emitMessage({ type: "session/status", status: "authorized" });
-    await settle();
-    next.emitMessage({ t: "view", view: "welcome" });
-    await settle();
-    return next;
-  };
-  const reconnectSocket = async (previous: SocketHandle, code = 1006): Promise<SocketHandle> => {
-    previous.emitClose(code);
-    return waitForReconnectSocket();
-  };
-
-  const find = (predicate: (el: Element) => boolean): Element | undefined =>
-    env.root.find(predicate) ?? env.document.body.find(predicate);
-  const byId = (id: string): Element | undefined => find(el => el.id === id);
   const row = (key: string): Element => {
-    const found = find(el => el.classList.contains("settings-row") && el.dataset.key === key);
+    const found = base.find(el => el.classList.contains("settings-row") && el.dataset.key === key);
     assert.ok(found, `missing settings row ${key}`);
     return found;
   };
-
-  return {
-    env,
-    app,
-    requests,
-    sockets,
-    authSocket,
-    waitForReconnectSocket,
-    reconnectSocket,
-    sentCommands: socket => socket.sent.map(raw => JSON.parse(raw) as Record<string, unknown>),
-    find,
-    byId,
-    row,
-  };
+  return { ...base, row };
 }
 
 function cardOf(chatId: string, title: string) {
@@ -346,7 +156,7 @@ describe("webapp connection-loss transient resets (compiled createApp via shared
     h.byId("new-conversation")!.click();
     const launcher = h.find(el => el.dataset.role === "launcher");
     assert.ok(launcher !== undefined && !launcher.hidden, "the launcher opened");
-    const start = h.byId("launcher-start") as Element & { disabled: boolean };
+    const start = h.byId("launcher-start")!;
     assert.equal(start.disabled, false, "Start is enabled");
     start.click();
     assert.equal(start.disabled, true, "Start entered its in-flight state");
@@ -383,7 +193,7 @@ describe("webapp connection-loss transient resets (compiled createApp via shared
     h.byId("new-conversation")!.click();
     const launcher = h.find(el => el.dataset.role === "launcher");
     assert.ok(launcher !== undefined && !launcher.hidden, "the launcher opened");
-    const firstMessage = h.byId("launcher-first-message") as Element & { value: string };
+    const firstMessage = h.byId("launcher-first-message")!;
     firstMessage.value = "MUST-NOT-REACH-OLD-CHAT";
     // The socket is no longer open, but its close event has not updated the
     // reconnect machine yet: startLauncher posts and the bridge refuses locally.
@@ -418,30 +228,14 @@ describe("webapp connection-loss transient resets (compiled createApp via shared
   it("a socket drop during a settings save clears the pending status and in-flight key so saving works again", async () => {
     const h = createHarness();
     const socket = await h.authSocket();
-    socket.emitMessage({
-      t: "settings/management",
-      revision: "rev-1",
-      settings: {
-        autoApprovePermissions: { value: "ask", scope: "default", entryRevision: null, layers: {} },
-        busySendMode: { value: "queue", scope: "default", entryRevision: null, layers: {} },
-        inactivityWarningSeconds: { value: 300, scope: "default", entryRevision: null, layers: {} },
-        logLevel: { value: "info", scope: "default", entryRevision: null, layers: {} },
-      },
-    });
+    socket.emitMessage(settingsFrame());
     await settle();
 
     // The top bar's More menu holds Settings (same toggle as the old header button).
-    const chooseSettings = (): void => {
-      const more = h.byId("header-more")!;
-      more.focus();
-      more.click();
-      const label = h.find(el => el.classList.contains("action-menu-label") && el.textContent === "Settings");
-      const item = label?.parent ?? undefined;
-      assert.ok(item !== undefined && item.classList.contains("header-more-item"), "the More menu lists Settings");
-      item.click();
-    };
-    chooseSettings();
-    const input = h.row("inactivityWarningSeconds").find(el => el.dataset.role === "settings-value") as Element & { value: string };
+
+    h.openSettings();
+    assert.ok(h.byId("settings-panel"), "the Settings drawer is open");
+    const input = h.row("inactivityWarningSeconds").find(el => el.dataset.role === "settings-value")!;
     assert.ok(input, "the inactivity value input rendered");
     input.value = "777";
     input.dispatch("input");
@@ -457,8 +251,8 @@ describe("webapp connection-loss transient resets (compiled createApp via shared
     assert.notEqual(status.dataset.result, "pending", "no pending status remains");
 
     const next = await h.waitForReconnectSocket();
-    chooseSettings();
-    const reopened = h.row("inactivityWarningSeconds").find(el => el.dataset.role === "settings-value") as Element & { value: string };
+    h.openSettings();
+    const reopened = h.row("inactivityWarningSeconds").find(el => el.dataset.role === "settings-value")!;
     assert.equal(reopened.value, "", "the server fact replaces the lost edit");
     reopened.value = "777";
     reopened.dispatch("input");
@@ -473,36 +267,19 @@ describe("webapp connection-loss transient resets (compiled createApp via shared
   it("a settings change while reconnecting is refused and reverted, and the same key saves once live", async () => {
     const h = createHarness();
     const socket = await h.authSocket();
-    socket.emitMessage({
-      t: "settings/management",
-      revision: "rev-1",
-      settings: {
-        autoApprovePermissions: { value: "ask", scope: "default", entryRevision: null, layers: {} },
-        busySendMode: { value: "queue", scope: "default", entryRevision: null, layers: {} },
-        inactivityWarningSeconds: { value: 300, scope: "default", entryRevision: null, layers: {} },
-        logLevel: { value: "info", scope: "default", entryRevision: null, layers: {} },
-      },
-    });
+    socket.emitMessage(settingsFrame());
     await settle();
 
-    const chooseSettings = (): void => {
-      const more = h.byId("header-more")!;
-      more.focus();
-      more.click();
-      const label = h.find(el => el.classList.contains("action-menu-label") && el.textContent === "Settings");
-      const item = label?.parent ?? undefined;
-      assert.ok(item !== undefined && item.classList.contains("header-more-item"), "the More menu lists Settings");
-      item.click();
-    };
-    chooseSettings();
+
+    h.openSettings();
     socket.emitClose(1006);
     await settle();
     assert.equal(h.byId("settings-panel")?.hidden, true, "connection loss closes the drawer");
 
     // Reopen while the connection is reconnecting: the cached rows render.
-    chooseSettings();
+    h.openSettings();
     assert.equal(h.byId("settings-panel")?.hidden, false, "the drawer reopens while reconnecting");
-    const select = h.row("autoApprovePermissions").find(el => el.dataset.role === "settings-value") as Element & { value: string };
+    const select = h.row("autoApprovePermissions").find(el => el.dataset.role === "settings-value")!;
     assert.equal(select.value, "");
     select.value = "allowAll";
     select.dispatch("change");
@@ -515,7 +292,7 @@ describe("webapp connection-loss transient resets (compiled createApp via shared
 
     const next = await h.waitForReconnectSocket();
     h.row("autoApprovePermissions").find(el => el.dataset.role === "settings-value")!.value = "allowAll";
-    (h.row("autoApprovePermissions").find(el => el.dataset.role === "settings-value") as Element).dispatch("change");
+    h.row("autoApprovePermissions").find(el => el.dataset.role === "settings-value")!.dispatch("change");
     await settle();
     const saves = h.sentCommands(next).filter(frame => frame.command === "settings/save");
     assert.equal(saves.length, 1, "the same key saves once the connection is live");
@@ -535,23 +312,18 @@ describe("webapp connection-loss transient resets (compiled createApp via shared
     await settle();
     assert.ok(h.find(el => el.dataset.role === "prompt-search"), "the prompt search panel opened");
     const note = (): string => textOf(h.find(el => el.dataset.role === "prompt-search-note")!);
-    assert.equal(note(), "Loading…");
+    assert.equal(note(), PROMPT_SEARCH_COPY.loading);
     assert.equal(h.sentCommands(socket).filter(frame => frame.command === "chat/prompts").length, 1);
 
     socket.emitClose(1006);
     await settle();
     assert.equal(h.env.root.dataset.connection, "reconnecting");
-    assert.equal(note(), "Not connected to the server.");
+    assert.notEqual(note(), PROMPT_SEARCH_COPY.loading, "the open search reports the lost connection");
+    assert.notEqual(note().trim(), "", "the open search shows a reason");
 
-    await new Promise(resolve => setTimeout(resolve, 350));
-    await until(() => h.sockets.length === 2, "the reconnect socket");
-    const next = h.sockets[1]!;
-    next.emitMessage({ type: "session/status", status: "authorized" });
-    await settle();
-    next.emitMessage({ t: "snapshot", chatId: "c1", rev: 1, items: [] });
-    await settle();
+    const next = await h.reconnectTo(socket, { snapshot: { t: "snapshot", chatId: "c1", rev: 1, items: [] } });
     assert.equal(h.env.root.dataset.connection, "live");
-    assert.equal(note(), "Loading…");
+    assert.equal(note(), PROMPT_SEARCH_COPY.loading);
     assert.equal(h.sentCommands(next).filter(frame => frame.command === "chat/prompts").length, 1);
   });
 

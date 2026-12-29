@@ -119,4 +119,26 @@ describe("reverse apply of a git_patch file (V5)", () => {
     const emptied = fileOf([...head, "@@ -1,2 +0,0 @@", "-a", "-b", ""].join("\n"));
     assert.deepEqual(reverseApplyFile(emptied, ""), { ok: true, oldText: "a\nb\n" });
   });
+
+  it("keeps the old text when a zero-count new range deletes the last no-newline line", () => {
+    const head = ["diff --git /w/e.txt /w/e.txt", "--- /w/e.txt", "+++ /w/e.txt"];
+    const deleted = fileOf([...head, "@@ -3 +2,0 @@", "-c", "\\ No newline at end of file", ""].join("\n"));
+    assert.deepEqual(reverseApplyFile(deleted, "a\nb\n"), { ok: true, oldText: "a\nb\nc" });
+  });
+
+  it("keeps the old trailing newline when a zero-count old range appends a no-newline line", () => {
+    const head = ["diff --git /w/e.txt /w/e.txt", "--- /w/e.txt", "+++ /w/e.txt"];
+    const appended = fileOf([...head, "@@ -3,0 +4 @@", "+d", "\\ No newline at end of file", ""].join("\n"));
+    assert.deepEqual(reverseApplyFile(appended, "a\nb\nc\nd"), { ok: true, oldText: "a\nb\nc\n" });
+  });
+
+  it("handles zero-count hunks at EOF when a file becomes empty or starts empty", () => {
+    const head = ["diff --git /w/e.txt /w/e.txt", "--- /w/e.txt", "+++ /w/e.txt"];
+    const emptiedNoNewline = fileOf([...head, "@@ -1,3 +0,0 @@", "-a", "-b", "-c", "\\ No newline at end of file", ""].join("\n"));
+    assert.deepEqual(reverseApplyFile(emptiedNoNewline, ""), { ok: true, oldText: "a\nb\nc" });
+    const fromEmpty = fileOf([...head, "@@ -0,0 +1 @@", "+a", "\\ No newline at end of file", ""].join("\n"));
+    assert.deepEqual(reverseApplyFile(fromEmpty, "a"), { ok: true, oldText: "" });
+    const fromEmptyNewline = fileOf([...head, "@@ -0,0 +1 @@", "+a", ""].join("\n"));
+    assert.deepEqual(reverseApplyFile(fromEmptyNewline, "a\n"), { ok: true, oldText: "" });
+  });
 });

@@ -71,14 +71,14 @@ export type TurnHealth =
       secondsSinceProgress: number;
     };
 
-export type WatchdogClock = { now(): number }; // monotonic ms
-export type WatchdogTimer = {
+type WatchdogClock = { now(): number }; // monotonic ms
+type WatchdogTimer = {
   schedule(delayMs: number, run: () => void): unknown;
   cancel(handle: unknown): void;
 };
 export type WatchdogPorts = { clock: WatchdogClock; timer: WatchdogTimer };
 
-export type ProgressKind = "message" | "tool" | "output" | "plan" | "usage" | "announcement";
+type ProgressKind = "message" | "tool" | "output" | "plan" | "usage" | "announcement";
 /** `value` participates in duplicate suppression: an identical (key,value)
  * pair for tool/usage signals is a no-op, never a reset; an announcement
  * signature is remembered for the whole generation. */
@@ -88,7 +88,7 @@ export type WatchdogIdentity = { generation: number; turnToken: number };
 export type WatchdogTurnState = { phase: string; pending: number };
 /** Generation-scoped descendant fact: it intentionally survives settlement
  * within the generation, so there is no turn token. */
-export type DescendantScope = { generation: number };
+type DescendantScope = { generation: number };
 
 export type TurnWatchdog = {
   configure(policy: InactivityPolicy): void;
@@ -227,6 +227,14 @@ export function createTurnWatchdog(
     }
   };
 
+  const settle = (): void => {
+    cancelTimer();
+    armed = undefined;
+    lastTurn = undefined;
+    eligibleNow = false; // a stale combined cache never leaks into a re-armed turn
+    publish({ state: "healthy" });
+  };
+
   return {
     configure(next) {
       const wasDisabled = policy.state === "disabled";
@@ -259,7 +267,7 @@ export function createTurnWatchdog(
     turnState(identity, turn) {
       if (disposed) return;
       if (turn.phase === "idle") {
-        this.settle();
+        settle();
         return;
       }
       if (armed === undefined || armed.identity.generation !== identity.generation || armed.identity.turnToken !== identity.turnToken) {
@@ -303,15 +311,9 @@ export function createTurnWatchdog(
       publish({ state: "healthy" }); // fresh progress clears any warning
       evaluate();
     },
-    settle() {
-      cancelTimer();
-      armed = undefined;
-      lastTurn = undefined;
-      eligibleNow = false; // a stale combined cache never leaks into a re-armed turn
-      publish({ state: "healthy" });
-    },
+    settle,
     retire() {
-      this.settle();
+      settle();
       descendantWaiting = undefined;
       announcementSignatures.clear();
     },

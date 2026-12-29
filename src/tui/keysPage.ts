@@ -3,7 +3,7 @@
 
 import type { Dialog, MenuEntry, MenuHost, MenuPage } from "./chatMenu.js";
 import type { KeyAction, KeyChanges, KeyRow, PressedKey } from "./keymap.js";
-import { createQuestions, words } from "./questions.js";
+import { choice, createQuestions, words } from "./questions.js";
 import { cleanLine } from "./sanitize.js";
 import type { Theme } from "./theme.js";
 import { errorMessage } from "../util/errorMessage.js";
@@ -67,8 +67,8 @@ export function keysPage(theme: Theme, host: KeysHost): MenuPage {
           key: `taken:${key.id}`, title: `${key.label} is in use`,
           rows: [
             words(`It is a key for: ${from.help}`),
-            { kind: "choice", label: "Choose another key", run: () => { taken = undefined; } },
-            { kind: "choice", label: "Use it here instead", run: () => use(key, from) },
+            choice("Choose another key", () => { taken = undefined; }),
+            choice("Use it here instead", () => use(key, from)),
           ],
         };
       }
@@ -78,7 +78,7 @@ export function keysPage(theme: Theme, host: KeysHost): MenuPage {
           words(`Press the new key for: ${SLOTS[slot]!.toLowerCase()}. Esc: cancel`),
           words(theme.dim("A function key, or a key with Ctrl or Alt. Some terminals, zellij and tmux keep keys for themselves; nothing happens here then.")),
           ...(refused === undefined ? [] : [words(theme.error(refused))]),
-          { kind: "choice", label: "Cancel", run: host.back },
+          choice("Cancel", host.back),
         ],
         press(key) {
           refused = undefined;

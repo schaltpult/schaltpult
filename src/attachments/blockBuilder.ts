@@ -3,7 +3,8 @@
 // Field names per the installed SDK's contracts (09-RESEARCH).
 
 import type { ContentBlock } from "@agentclientprotocol/sdk/unstable";
-import { MAX_CLIENT_FILE_BYTES, MAX_CLIENT_FILE_TOTAL_BYTES, MAX_CLIENT_IMAGE_BYTES } from "./limits.js";
+import { MAX_CLIENT_FILE_TOTAL_BYTES } from "./limits.js";
+import { extensionOf, perFileByteCap } from "./admission.js";
 import type { AttachmentDraft, AttachmentKind } from "./attachmentDraft.js";
 import { sniffAudioMime } from "./sniff.js";
 
@@ -27,19 +28,19 @@ export function attachmentKind(name: string, mimeType?: string): AttachmentKind 
     if (mimeType.startsWith("image/")) return "image";
     if (mimeType.startsWith("audio/")) return "audio";
   }
-  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  const ext = extensionOf(name);
   if (IMAGE_EXT.has(ext)) return "image";
   if (AUDIO_EXT.has(ext)) return "audio";
   return "file";
 }
 
 /** What the block of one attachment is built from. */
-export type BuildAttachment = Pick<AttachmentDraft, "id" | "name" | "kind" | "bytes" | "mimeType">;
+type BuildAttachment = Pick<AttachmentDraft, "id" | "name" | "kind" | "bytes" | "mimeType">;
 
 type AttachmentOutcome =
   | { status: "sent"; attachmentId: string; block: ContentBlock }
   | { status: "failed"; attachmentId: string; reason: string };
-export type BuildResult = { blocks: ContentBlock[]; outcomes: AttachmentOutcome[] };
+type BuildResult = { blocks: ContentBlock[]; outcomes: AttachmentOutcome[] };
 
 /** Typed send failure: per-attachment reasons for the visible error surface. */
 export class AttachmentSendError extends Error {
@@ -56,7 +57,7 @@ const decoder = new TextDecoder("utf-8", { fatal: true }); // Pitfall 7: binary 
 /** Capabilities that gate byte representation. */
 export type ByteCapabilities = { embeddedContext: boolean; promptImage?: boolean; promptAudio?: boolean };
 
-export type ByteRepresentation =
+type ByteRepresentation =
   | { status: "sent"; block: ContentBlock }
   | { status: "failed"; reason: string };
 
@@ -73,7 +74,7 @@ export function representByteAttachment(
 ): ByteRepresentation {
   // An attachment has no address the agent could read, so what this connection
   // cannot take fails; there is no link instead.
-  const perFileCap = a.kind === "image" ? MAX_CLIENT_IMAGE_BYTES : MAX_CLIENT_FILE_BYTES;
+  const perFileCap = perFileByteCap(a.kind);
   if (a.bytes.length > perFileCap) {
     return {
       status: "failed",
@@ -139,10 +140,19 @@ export function buildBlocks(input: {
   attachments: readonly BuildAttachment[];
   capabilities: ByteCapabilities;
 }): BuildResult {
-  // An attachments-only message carries no text block: some model APIs refuse empty text.
-  const blocks: ContentBlock[] = input.text.length === 0 && input.attachments.length > 0
+  return promptBlocksOf(input.text, input.attachments, input.capabilities);
+}
+
+/** The one prompt block assembly: an attachments-only message carries no text
+ * block, because some model APIs refuse empty text. */
+export function promptBlocksOf(
+  text: string,
+  attachments: readonly BuildAttachment[],
+  capabilities: ByteCapabilities,
+): BuildResult {
+  const blocks: ContentBlock[] = text.length === 0 && attachments.length > 0
     ? []
-    : [{ type: "text", text: input.text }];
+    : [{ type: "text", text }];
   const outcomes: AttachmentOutcome[] = [];
   // Amended 2026-10-06 (user): per-kind 2 MiB text/other (original
   // Value, unchanged), 8 MiB image, 20 MiB/message. Wire math: 20 MiB
@@ -151,8 +161,8 @@ export function buildBlocks(input: {
   // intent is an 8 MiB image ≈ 10,485,760 base64 chars (~10 MiB), well under
   // the verified-INCLUSIVE 16 MiB per-block limit (~5.7 MiB raw of margin).
   const total = { bytes: 0 };
-  for (const a of input.attachments) {
-    const representation = representByteAttachment(a, input.capabilities, total);
+  for (const a of attachments) {
+    const representation = representByteAttachment(a, capabilities, total);
     if (representation.status === "sent") blocks.push(representation.block);
     outcomes.push({ attachmentId: a.id, ...representation });
   }

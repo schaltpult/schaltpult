@@ -14,7 +14,7 @@ import type { MessageCenter } from "../messages/messageCenter.js";
 import type { MessageCode, MessageScope, Severity } from "../messages/model.js";
 import type { NativeMessagePort } from "./nativeMessages.js";
 
-export type PanelNoticePorts = {
+type PanelNoticePorts = {
   /** The panel is open (a live, visible webview can post the bar). */
   panelOpen(): boolean;
   center: Pick<MessageCenter, "raise">;

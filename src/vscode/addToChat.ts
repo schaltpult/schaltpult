@@ -9,7 +9,7 @@ export const ADD_SELECTION_COMMAND = "schaltpult.addSelectionToChat";
 export const ADD_FILES_COMMAND = "schaltpult.addFilesToChat";
 export const ADD_PROBLEMS_COMMAND = "schaltpult.addProblemsToChat";
 
-export type AddToChatDeps = {
+type AddToChatDeps = {
   /** The directory of the open chat, which the agent reads paths from; undefined without a chat. */
   directory(): string | undefined;
   /** Put the text into the message box and show the chat, or tell why not. */

@@ -13,14 +13,14 @@ import type { WorkStateView } from "./workState.js";
 
 /** Every authorization refusal carries a reason (audit/diagnostics only —
  * never surfaced as an invented protocol outcome). */
-export type CancelRefusal =
+type CancelRefusal =
   | "not-a-member" // Node membership
   | "stale-generation" // connection generation (owns-guard shape)
   | "restore-pending" // restore success (a pending restore never qualifies)
   | "capability-withdrawn" // fresh effective cancel grant
   | "confirmed-idle"; // work state: idle work has nothing to cancel
 
-export type CancelAuthorization =
+type CancelAuthorization =
   | { authorized: true }
   | { authorized: false; reason: CancelRefusal };
 
@@ -90,7 +90,7 @@ export type CancelActivation =
 /** The send-path ports the wiring site provides (chatAggregate exposes only
  * this minimal seam — root-connection send + diagnostic record + flag
  * storage on the child node). */
-export type CancelPorts = {
+type CancelPorts = {
   /** Exactly-one send of session/cancel for the child on the ROOT
    * connection. Returns false when the notify threw (send failure). */
   sendCancel(childSessionId: string): boolean;

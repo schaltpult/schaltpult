@@ -3,7 +3,9 @@
 
 /** Without the brackets of an IPv6 address; undefined when it is no host. */
 export function parseBindHost(value: string): string | undefined {
-  return /^[A-Za-z0-9.:[\]-]+$/.test(value) ? value.replace(/^\[(.*)\]$/, "$1") : undefined;
+  if (!/^[A-Za-z0-9.:[\]-]+$/.test(value)) return undefined;
+  const host = value.replace(/^\[(.*)\]$/, "$1");
+  return host === "" ? undefined : host;
 }
 
 export function parseBindPort(value: string): number | undefined {

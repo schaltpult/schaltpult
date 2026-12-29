@@ -5,7 +5,6 @@
 
 import { noopLog } from "../src/util/log.js";
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
 import type { ChatAggregate, ChatAggregateDeps } from "../src/chat/chatTypes.js";
 import { isAuthRequired } from "../src/util/errors.js";
 import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE, type MockAgentOverrides } from "./mocks/agent.js";
@@ -16,53 +15,10 @@ import type { SpawnedAgent } from "../src/connection/spawnTypes.js";
 import sinon from "sinon";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { settle } from "./support/ticks.js";
-
-function createVscodeStub() {
-  const vscodeApi: Record<string, unknown> = {
-  EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
-    ConfigurationTarget: { Global: 1 },
-    languages: { registerCodeActionsProvider: () => ({ dispose() {} }) },
-    CodeActionKind: { QuickFix: "quickfix" },
-    workspace: {
-      registerFileSystemProvider: () => ({ dispose: () => undefined }),
-      onDidCloseTextDocument: () => ({ dispose: () => undefined }),
-      registerTextDocumentContentProvider: () => ({ dispose: () => undefined }),
-      isTrusted: true,
-      workspaceFolders: undefined,
-      getConfiguration: () => ({
-        get: () => undefined,
-        update: async () => undefined,
-      }),
-      onDidChangeConfiguration: () => ({ dispose: () => undefined }),
-      onDidChangeWorkspaceFolders: () => ({ dispose: () => undefined }),
-    },
-    env: { createTelemetryLogger: () => ({ logUsage: () => undefined, logError: () => undefined }) },
-    window: {
-      createOutputChannel: () => ({
-        appendLine: () => undefined,
-        show: () => undefined,
-        dispose: () => undefined,
-      }),
-      showWarningMessage: async () => undefined,
-      showWorkspaceFolderPick: async () => undefined,
-      showOpenDialog: async () => undefined,
-      onDidCloseTerminal: () => ({ dispose: () => undefined }),
-      registerWebviewPanelSerializer: () => ({ dispose: () => undefined }),
-      registerWebviewViewProvider: () => ({ dispose: () => undefined }),
-      createTreeView: () => ({ dispose: () => undefined, reveal: () => undefined, onDidCollapseElement: () => ({ dispose: () => undefined }), onDidExpandElement: () => ({ dispose: () => undefined }) }),
-    },
-    commands: {
-      registerCommand: () => ({ dispose: () => undefined }),
-      executeCommand: async () => undefined,
-    },
-  };
-  const context = {
-    subscriptions: [] as unknown[],
-    extension: { packageJSON: { version: "0.0.0-test" } },
-    workspaceState: { get: () => undefined, update: async () => undefined },
-  };
-  return { vscodeApi, context };
-}
+import { createWaitFor } from "./support/waitFor.js";
+import { createVscodeStub, loadCompiledExtension as loadCompiledExtensionModule } from "./support/vscodeStub.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
+import { trackChildren } from "./support/childFixture.js";
 
 type ExtensionModule = {
   activate(context: unknown): void;
@@ -91,17 +47,17 @@ function chatFixture(chatId: string, killLog: string[], overrides: MockAgentOver
   const mock = createMockAgent({ newSession: () => ({ sessionId: `sess-${chatId}` }), ...overrides });
   const handle = { killCount: 0 };
   const deps: ChatAggregateDeps = {
-    spawnAgent: (() => ({
-      child: {} as ChildProcess,
-      exited: new Promise(() => {}),
-      async kill() {
+    spawnAgent: (() => fakeSpawned({
+      onKill: () => {
         handle.killCount++;
         killLog.push(chatId);
       },
-      onStderrLine: () => {},
-      onCrash: () => {},
+      onForceKill: () => {
+        handle.killCount++;
+        killLog.push(chatId);
+      },
     })) as never,
-    createConnection: connectMockAgent(mock, "deactivate-test", "raw"),
+    createConnection: connectMockAgent(mock, "deactivate-test", { legacyRequestHandler: "raw" }),
     initialize: (peer: AcpPeer) => peer.initialize(),
     isAuthIntent: isAuthRequired,
     isAuthRequired,
@@ -136,48 +92,21 @@ function ready(agent: SpawnedAgent): Promise<void> {
   });
 }
 
-/** Fixture backstop: force, then wait a bounded time for exit. */
-async function reap(agent: SpawnedAgent): Promise<void> {
-  try { agent.forceKill(); } catch { /* already gone */ }
-  await Promise.race([
-    agent.exited.then(() => undefined, () => undefined),
-    new Promise<void>((resolve) => realSetTimeout(resolve, 3000)),
-  ]);
-}
-
-async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error("waitFor timed out");
-    await new Promise<void>((resolve) => realSetTimeout(resolve, 25));
-  }
-}
+/** Real-timer poll: some tests fake global setTimeout while waiting on real child exits. */
+const waitFor = createWaitFor(25, 3000, (ms) => new Promise<void>((resolve) => realSetTimeout(resolve, ms)));
 
 /** Fresh module load under the stub; activate is the caller's decision. */
 function loadCompiledExtension(activate: boolean) {
   const stub = createVscodeStub();
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const Module = require("node:module") as { _load: (...args: unknown[]) => unknown };
-  const origLoad = Module._load;
-  Module._load = function (this: unknown, request: string, ...rest: unknown[]) {
-    if (request === "vscode") return stub.vscodeApi;
-    return origLoad.apply(this, [request, ...rest]);
-  } as typeof Module._load;
-  try {
-    const extPath = require.resolve("../src/extension.js");
-    const panelPath = require.resolve("../src/vscode/panel.js");
-    delete require.cache[extPath as keyof typeof require.cache];
-    delete require.cache[panelPath as keyof typeof require.cache];
-    const panelSurfacePath = require.resolve("../src/vscode/panelSurface.js");
-    delete require.cache[panelSurfacePath as keyof typeof require.cache];
-    const panelCommandsPath = require.resolve("../src/vscode/panelCommands.js");
-    delete require.cache[panelCommandsPath as keyof typeof require.cache];
-    const ext = require(extPath) as ExtensionModule;
-    if (activate) ext.activate(stub.context);
-    return ext;
-  } finally {
-    Module._load = origLoad;
-  }
+  return loadCompiledExtensionModule<ExtensionModule>({
+    api: stub.api,
+    context: {
+      subscriptions: [] as unknown[],
+      extension: { packageJSON: { version: "0.0.0-test" } },
+      workspaceState: { get: () => undefined, update: async () => undefined },
+    },
+    activate,
+  });
 }
 
 describe("deactivate() wiring (CON-09)", () => {
@@ -329,9 +258,10 @@ describe("activation-owned process shutdown (FIX-15)", () => {
     const ownership = ext.__processOwnershipForTest!()!;
     const adapters = ext.__spawnAdaptersForTest!()!;
     const registry = ext.__chatRegistryForTest!()!;
+    const children = trackChildren();
     const shutdown = registry.shutdownAll.bind(registry);
     registry.shutdownAll = (async (...args: Parameters<typeof shutdown>) => {
-      late = adapters.chat("late", agentDefinitionFor(RESISTANT), process.cwd());
+      late = children.track(adapters.chat("late", agentDefinitionFor(RESISTANT), process.cwd()));
       return shutdown(...args);
     }) as typeof registry.shutdownAll;
     const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldClearNativeTimers: true });
@@ -350,32 +280,37 @@ describe("activation-owned process shutdown (FIX-15)", () => {
       await waitFor(() => ownership.size() === 0);
     } finally {
       clock.restore();
-      if (late) await reap(late);
+      await children.reapAll();
     }
   });
 
   it("cooperative owners retire early without force or a surviving budget timer", async () => {
     const ext = loadCompiledExtension(true) as OwnershipSeams;
     const ownership = ext.__processOwnershipForTest!()!;
-    const agent = ext.__spawnAdaptersForTest!()!.discovery(agentDefinitionFor(COOPERATIVE), process.cwd());
-    const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldClearNativeTimers: true });
+    const children = trackChildren();
     try {
-      await ext.deactivate();
-      assert.notStrictEqual((await agent.exited).signal, "SIGKILL");
-      await waitFor(() => ownership.size() === 0);
-      assert.strictEqual(clock.countTimers(), 0);
+      const agent = children.track(ext.__spawnAdaptersForTest!()!.discovery(agentDefinitionFor(COOPERATIVE), process.cwd()));
+      const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldClearNativeTimers: true });
+      try {
+        await ext.deactivate();
+        assert.notStrictEqual((await agent.exited).signal, "SIGKILL");
+        await waitFor(() => ownership.size() === 0);
+        assert.strictEqual(clock.countTimers(), 0);
+      } finally {
+        clock.restore();
+      }
     } finally {
-      clock.restore();
-      await reap(agent);
+      await children.reapAll();
     }
   });
 
   it("keeps the budget alive for a detached resistant discovery owner", async () => {
     const ext = loadCompiledExtension(true) as OwnershipSeams;
     const ownership = ext.__processOwnershipForTest!()!;
-    const first = ext.__spawnAdaptersForTest!()!.discovery(agentDefinitionFor(RESISTANT), process.cwd());
-    const sibling = spawnAgent(agentDefinitionFor(RESISTANT), process.cwd(), { baseEnv: process.env });
+    const children = trackChildren();
     try {
+      const first = children.track(ext.__spawnAdaptersForTest!()!.discovery(agentDefinitionFor(RESISTANT), process.cwd()));
+      const sibling = children.track(spawnAgent(agentDefinitionFor(RESISTANT), process.cwd(), { baseEnv: process.env }));
       await Promise.all([ready(first), ready(sibling)]);
       const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldClearNativeTimers: true });
       try {
@@ -399,8 +334,7 @@ describe("activation-owned process shutdown (FIX-15)", () => {
         clock.restore();
       }
     } finally {
-      await reap(first);
-      await reap(sibling);
+      await children.reapAll();
     }
   });
 
@@ -411,9 +345,10 @@ describe("activation-owned process shutdown (FIX-15)", () => {
     assert.ok(ownership, "activate() must expose its acquisition inventory");
     assert.ok(adapters, "activate() must expose both production spawn adapters");
     const agentDefinition = agentDefinitionFor(COOPERATIVE);
-    const discoveryAgent = adapters.discovery(agentDefinition, process.cwd());
-    const chatAgent = adapters.chat("mock", agentDefinition, process.cwd());
+    const children = trackChildren();
     try {
+      const discoveryAgent = children.track(adapters.discovery(agentDefinition, process.cwd()));
+      const chatAgent = children.track(adapters.chat("mock", agentDefinition, process.cwd()));
       assert.strictEqual(ownership.size(), 2, "both adapters registered their owner before returning");
       assert.strictEqual(
         ext.__chatRegistryForTest?.()?.all().length,
@@ -425,8 +360,7 @@ describe("activation-owned process shutdown (FIX-15)", () => {
       await waitFor(() => ownership.size() === 0);
       assert.strictEqual(ownership.size(), 0, "released on actual retirement, not on map removal");
     } finally {
-      await reap(discoveryAgent);
-      await reap(chatAgent);
+      await children.reapAll();
     }
   });
 
@@ -442,21 +376,18 @@ describe("activation-owned process shutdown (FIX-15)", () => {
     const ext = loadCompiledExtension(true) as OwnershipSeams;
     const ownership = ext.__processOwnershipForTest!()!;
     const chatSpawn = ext.__spawnAdaptersForTest!()!.chat;
-    const first = chatSpawn("mock", agentDefinitionFor(COOPERATIVE), process.cwd());
+    const children = trackChildren();
     try {
+      const first = children.track(chatSpawn("mock", agentDefinitionFor(COOPERATIVE), process.cwd()));
       await first.kill();
       await first.exited;
       await waitFor(() => ownership.size() === 0);
-      const successor = chatSpawn("mock", agentDefinitionFor(COOPERATIVE), process.cwd());
-      try {
-        assert.strictEqual(ownership.size(), 1, "the successor acquisition is tracked");
-        await ext.deactivate();
-        await successor.exited;
-      } finally {
-        await reap(successor);
-      }
+      const successor = children.track(chatSpawn("mock", agentDefinitionFor(COOPERATIVE), process.cwd()));
+      assert.strictEqual(ownership.size(), 1, "the successor acquisition is tracked");
+      await ext.deactivate();
+      await successor.exited;
     } finally {
-      await reap(first);
+      await children.reapAll();
     }
   });
 
@@ -464,9 +395,6 @@ describe("activation-owned process shutdown (FIX-15)", () => {
     const ext = loadCompiledExtension(true) as OwnershipSeams;
     const ownership = ext.__processOwnershipForTest!()!;
     const adapters = ext.__spawnAdaptersForTest!()!;
-    const first = adapters.discovery(agentDefinitionFor(RESISTANT), process.cwd());
-    const sibling = spawnAgent(agentDefinitionFor(RESISTANT), process.cwd(), { baseEnv: process.env });
-    await Promise.all([ready(first), ready(sibling)]);
     // Hold the ordinary path past the total budget with a real durable write.
     const workspaceState = ext.__workspaceStateForTest!()!;
     const history = ext.__historyStoreForTest!()!;
@@ -474,82 +402,89 @@ describe("activation-owned process shutdown (FIX-15)", () => {
     workspaceState.update = () => new Promise<void>((resolve) => { releaseDurable = resolve; });
     history.upsert({ agentName: "demo-agent", cwd: "/ws", sessionId: "s1" });
 
-    const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldClearNativeTimers: true });
-    let second: SpawnedAgent | undefined;
+    const children = trackChildren();
     try {
-      let firstExited = false;
-      void first.exited.then(() => { firstExited = true; });
-      const done = ext.deactivate();
-      // Acquisition during shutdown must still be forced at expiry.
-      second = adapters.chat("mock", agentDefinitionFor(RESISTANT), process.cwd());
-      await ready(second);
-      const secondAgent = second;
-      let secondExited = false;
-      void secondAgent.exited.then(() => { secondExited = true; });
+      const first = children.track(adapters.discovery(agentDefinitionFor(RESISTANT), process.cwd()));
+      const sibling = children.track(spawnAgent(agentDefinitionFor(RESISTANT), process.cwd(), { baseEnv: process.env }));
+      await Promise.all([ready(first), ready(sibling)]);
+      const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldClearNativeTimers: true });
+      try {
+        let firstExited = false;
+        void first.exited.then(() => { firstExited = true; });
+        const done = ext.deactivate();
+        // Acquisition during shutdown must still be forced at expiry.
+        const second = children.track(adapters.chat("mock", agentDefinitionFor(RESISTANT), process.cwd()));
+        await ready(second);
+        let secondExited = false;
+        void second.exited.then(() => { secondExited = true; });
 
-      await clock.tickAsync(2999);
-      assert.strictEqual(firstExited, false, "no force before the shared 3000 ms deadline");
-      assert.strictEqual(secondExited, false);
-      assert.strictEqual(
-        process.kill(sibling.child.pid!, 0),
-        true,
-        "a non-owned sibling is untouched by the ordinary kill prefix",
-      );
+        await clock.tickAsync(2999);
+        assert.strictEqual(firstExited, false, "no force before the shared 3000 ms deadline");
+        assert.strictEqual(secondExited, false);
+        assert.strictEqual(
+          process.kill(sibling.child.pid!, 0),
+          true,
+          "a non-owned sibling is untouched by the ordinary kill prefix",
+        );
 
-      await clock.tickAsync(1);
-      await done;
-      const [exitA, exitB] = await Promise.all([first.exited, secondAgent.exited]);
-      assert.strictEqual(exitA.signal, "SIGKILL", "TERM-resistant owner retired by the force sweep");
-      assert.strictEqual(exitB.signal, "SIGKILL", "owner acquired during shutdown was forced too");
-      assert.strictEqual(
-        process.kill(sibling.child.pid!, 0),
-        true,
-        "the non-owned sibling survives the force sweep",
-      );
+        await clock.tickAsync(1);
+        await done;
+        const [exitA, exitB] = await Promise.all([first.exited, second.exited]);
+        assert.strictEqual(exitA.signal, "SIGKILL", "TERM-resistant owner retired by the force sweep");
+        assert.strictEqual(exitB.signal, "SIGKILL", "owner acquired during shutdown was forced too");
+        assert.strictEqual(
+          process.kill(sibling.child.pid!, 0),
+          true,
+          "the non-owned sibling survives the force sweep",
+        );
+      } finally {
+        clock.restore();
+        releaseDurable?.();
+      }
     } finally {
-      clock.restore();
-      releaseDurable?.();
-      await reap(first);
-      if (second !== undefined) await reap(second);
-      await reap(sibling);
+      await children.reapAll();
     }
   });
 
   it("an owner already retiring behind an unanswered optional close is forced at expiry", async () => {
     const ext = loadCompiledExtension(true) as OwnershipSeams;
     const registry = ext.__chatRegistryForTest!()!;
-    const owner = ext.__spawnAdaptersForTest!()!.chat("mock", agentDefinitionFor(RESISTANT), process.cwd());
-    await ready(owner);
-    const never = new Promise<unknown>(() => {});
-    const fixture = chatFixture("retiring", [], {
-      initialize: {
-        ...DEFAULT_INITIALIZE_RESPONSE,
-        agentCapabilities: { sessionCapabilities: { close: {} } },
-      },
-      closeSession: () => never,
-    });
-    const deps = { ...fixture.deps, spawnAgent: () => owner };
-    const { chat } = registry.register({
-      chatId: "retiring", agentName: "mock", cwd: "/ws",
-      agentDefinition: { command: "mock", args: [] }, deps,
-    });
-    await chat.start();
-    await chat.prompt("hi");
-
-    const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldClearNativeTimers: true });
+    const children = trackChildren();
     try {
-      // Interactive close: retirement waits on the never-settling session/close.
-      void chat.close();
-      await settle();
-      const done = ext.deactivate();
-      await clock.tickAsync(2999);
-      await clock.tickAsync(1);
-      await done;
-      const exit = await owner.exited;
-      assert.strictEqual(exit.signal, "SIGKILL", "pending optional close never blocks shutdown force");
+      const owner = children.track(ext.__spawnAdaptersForTest!()!.chat("mock", agentDefinitionFor(RESISTANT), process.cwd()));
+      await ready(owner);
+      const never = new Promise<unknown>(() => {});
+      const fixture = chatFixture("retiring", [], {
+        initialize: {
+          ...DEFAULT_INITIALIZE_RESPONSE,
+          agentCapabilities: { sessionCapabilities: { close: {} } },
+        },
+        closeSession: () => never,
+      });
+      const deps = { ...fixture.deps, spawnAgent: () => owner };
+      const { chat } = registry.register({
+        chatId: "retiring", agentName: "mock", cwd: "/ws",
+        agentDefinition: { command: "mock", args: [] }, deps,
+      });
+      await chat.start();
+      await chat.prompt("hi");
+
+      const clock = sinon.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldClearNativeTimers: true });
+      try {
+        // Interactive close: retirement waits on the never-settling session/close.
+        void chat.close();
+        await settle();
+        const done = ext.deactivate();
+        await clock.tickAsync(2999);
+        await clock.tickAsync(1);
+        await done;
+        const exit = await owner.exited;
+        assert.strictEqual(exit.signal, "SIGKILL", "pending optional close never blocks shutdown force");
+      } finally {
+        clock.restore();
+      }
     } finally {
-      clock.restore();
-      await reap(owner);
+      await children.reapAll();
     }
   });
 });

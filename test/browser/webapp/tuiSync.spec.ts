@@ -3,19 +3,20 @@
 // what only both together can get wrong.
 
 import { join } from "node:path";
-import { expect, type Page } from "@playwright/test";
+import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { readLocalServer } from "../../../src/util/localServer";
-import { startTui, type RunningTui } from "../../support/tuiHarness";
+import { pastGuard, startTui, type RunningTui } from "../../support/tuiHarness";
 import { KEYS, type VirtualTerminal } from "../../support/virtualTerminal";
 import { agentServer } from "./support/agentServer";
 import { send } from "./support/composer";
 import { recordErrors } from "./support/pageErrors";
 import { test } from "./support/serverHarness";
+import { SHORT } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SHORT });
 
 const support = (name: string): string[] => ["--no-warnings", join(process.cwd(), "test/support", name)];
-/** A question ignores answers this long after it appears. */
-const pastGuard = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 450));
-
 async function menu(terminal: VirtualTerminal, entry: string): Promise<void> {
   terminal.press(KEYS.f5);
   await terminal.waitForText("Letters: filter");
@@ -44,14 +45,15 @@ const chatText = (page: Page): Promise<string> => page.locator("#chat-region").i
 const answers = (text: string): string[] => text.match(/Answer to: step \d/g) ?? [];
 
 test("the terminal client and the browser stay in step on one server", async ({ browser }) => {
-  test.setTimeout(60_000);
   const ctx = await agentServer({
     configPrefix: "acp-sync-config-", projectPrefix: "acp-sync-project-", cleanup: true,
     agents: [{ key: "scripted", displayName: "Scripted", protocol: "v2", args: support("v2Agent.ts"), env: { ACP_V2_AGENT_CHILD: "1" } }],
   });
-  const context = await browser.newContext();
+  let context: BrowserContext | undefined;
+  let pageContext: BrowserContext | undefined;
   let tui: RunningTui | undefined;
   try {
+    context = await browser.newContext();
     tui = startTui({ kind: "own", serverArgs: [] }, { project: ctx.project, findServer: () => readLocalServer(ctx.server.stateDir), columns: 140, rows: 40 });
     const { terminal } = tui;
     await terminal.waitForText("Connected");
@@ -73,7 +75,8 @@ test("the terminal client and the browser stay in step on one server", async ({ 
     await terminal.waitForText("Answer to: step 1");
 
     // With one it opens that chat, in a browser that never signed in before.
-    const page = await (await browser.newContext()).newPage();
+    pageContext = await browser.newContext();
+    const page = await pageContext.newPage();
     const errors = recordErrors(page);
     await page.goto(await browserLink(terminal));
     await expect(page.locator("#chat-region")).toContainText("Answer to: step 1");
@@ -89,9 +92,9 @@ test("the terminal client and the browser stay in step on one server", async ({ 
     // A question stands in both; the answer of one ends it in the other.
     say(terminal, "permission");
     await terminal.waitForText("The agent asks for permission");
-    await page.locator("#app .permission-card").getByRole("button", { name: "Allow", exact: true }).click();
+    await page.locator("#app [data-role='permission-card']").getByRole("button", { name: "Allow", exact: true }).click();
     await terminal.waitForNoText("The agent asks for permission");
-    await expect(page.locator("#app .permission-card").getByRole("button", { name: "Allow", exact: true })).toHaveCount(0);
+    await expect(page.locator("#app [data-role='permission-card']").getByRole("button", { name: "Allow", exact: true })).toHaveCount(0);
     await terminal.waitForText(/Ready \|/);
 
     // A page that is loaded again in the middle of a turn catches up.
@@ -108,10 +111,16 @@ test("the terminal client and the browser stay in step on one server", async ({ 
     const last = answers(await terminal.text());
     expect(last).toEqual(answers(await chatText(page)).slice(-last.length));
     expect(errors).toEqual([]);
-    await page.context().close();
   } finally {
-    await tui?.quit();
-    await context.close();
-    await ctx.dispose();
+    await pageContext?.close().catch(() => undefined);
+    try {
+      await tui?.quit();
+    } finally {
+      try {
+        await context?.close();
+      } finally {
+        await ctx.dispose();
+      }
+    }
   }
 });

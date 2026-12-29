@@ -10,8 +10,9 @@
 // sentence.
 
 import type { HostMessage } from "../wire/protocol.js";
-import { CATALOG, messageText } from "./catalog.js";
-import type { CatalogEntry, CatalogParams } from "./catalog.js";
+import { messageTextUnchecked } from "./catalog.js";
+import type { CatalogParams } from "./catalog.js";
+import { composeFromText } from "./compose.js";
 import type { MessageCode, MessageScope, UserMessage } from "./model.js";
 
 export type NoticeFrame = Extract<HostMessage, { t: "notice" }>;
@@ -33,7 +34,7 @@ export function noticeFrame<C extends MessageCode>(code: C, ...rest: NoticeRest<
   return {
     t: "notice",
     code,
-    text: (messageText as (code: MessageCode, params?: unknown) => string)(code, params),
+    text: messageTextUnchecked(code, params),
     ...(target?.chatId === undefined ? {} : { chatId: target.chatId }),
     ...(target?.childId === undefined ? {} : { childId: target.childId }),
     ...(target?.tone === undefined ? {} : { tone: target.tone }),
@@ -42,19 +43,9 @@ export function noticeFrame<C extends MessageCode>(code: C, ...rest: NoticeRest<
 
 /** The bar entry of a notice that is not a timeline row: transient, replaced by the next one. */
 export function noticeMessage(frame: NoticeFrame, now: number): UserMessage {
-  const entry = CATALOG[frame.code] as CatalogEntry<unknown>;
   const scope: MessageScope =
     frame.chatId === undefined
       ? { kind: "app" }
       : { kind: "chat", chatId: frame.chatId, ...(frame.childId !== undefined ? { childId: frame.childId } : {}) };
-  return {
-    key: NOTICE_KEY,
-    code: frame.code,
-    text: frame.text,
-    scope,
-    severity: entry.severity,
-    lifetime: entry.lifetime,
-    dismissible: entry.dismissible,
-    createdAt: now,
-  };
+  return composeFromText(frame.code, scope, frame.text, { key: NOTICE_KEY }, now);
 }

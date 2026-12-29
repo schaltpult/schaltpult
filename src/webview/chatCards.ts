@@ -6,8 +6,9 @@ import type { EmitCommand } from "../wire/clientCommands.js";
 import type { ChatViewState } from "./chatViewState.js";
 import { h } from "./dom.js";
 import { El } from "./chatElements.js";
+import { REMOVE_AGENT_LABEL, removalConfirmText } from "../presentation/agentManagement.js";
 
-export type ChatCardsPort = {
+type ChatCardsPort = {
   readonly root: HTMLElement;
   readonly viewState: ChatViewState;
   byId(id: string): HTMLElement | null;
@@ -28,12 +29,10 @@ function renderRemoveConfirmCard(m: { agentName: string; liveChats: number }): v
   const card = h("div", "consent");
   card.dataset.role = "remove-confirm-card";
   const text = h("div");
-  text.textContent = m.liveChats > 0
-    ? `Removing ${m.agentName} stops its ${m.liveChats} running chat${m.liveChats === 1 ? "" : "s"}.`
-    : `Remove agent ${m.agentName}?`;
+  text.textContent = removalConfirmText(m.agentName, m.liveChats);
   const actions = h("div", "btn-row");
   const confirm = h("button", "btn-secondary");
-  confirm.textContent = "Remove agent";
+  confirm.textContent = REMOVE_AGENT_LABEL;
   confirm.addEventListener("click", () => emit("welcome/remove-confirm", { agentName: m.agentName }));
   const cancel = h("button", "btn-secondary");
   cancel.textContent = "Cancel";
@@ -59,12 +58,15 @@ function renderLoadOverlay(): void {
   const spinner = h("span", "load-spinner");
   spinner.textContent = "◐"; // static glyph under prefers-reduced-motion (CSS)
   const title = h("div", "load-title");
+  title.dataset.role = "load-title";
   title.textContent = "Loading session…";
   const sub = h("div", "load-sub");
+  sub.dataset.role = "load-sub";
   sub.textContent = viewState.session.loadOverlay.label;
   const hint = h("div", "load-hint");
   hint.textContent = LOAD_ESCAPE_HINT;
   const cancel = h("button", "cancel-load");
+  cancel.dataset.role = "cancel-load";
   cancel.textContent = "Cancel Load";
   cancel.addEventListener("click", () => emit("chat/cancel-load", { chatId: viewState.session.currentChatId }));
   cancel.addEventListener("keydown", (e) => {

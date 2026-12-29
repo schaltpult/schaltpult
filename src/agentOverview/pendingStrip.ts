@@ -2,7 +2,7 @@
 // projection. Browser-safe types only — no DOM, storage, transport or host
 // imports; the shell renders these rows and never derives facts.
 
-import type { CardSummary, OverviewSnapshot } from "./contract.js";
+import type { CardSummary, OverviewSnapshot, PendingRequestKind } from "./contract.js";
 import type { ProjectGroup } from "./projectFeed.js";
 
 /** One strip row: identity plus a summary composed from request kinds only
@@ -16,7 +16,7 @@ export type PendingStripRow = {
   childId?: string;
   title: string;
   agentDisplayName: string;
-  kind: "permission" | "elicitation-form" | "mixed" | "subagent";
+  kind: PendingRequestKind | "mixed" | "subagent";
   requestCount: number;
   summary: string;
 };

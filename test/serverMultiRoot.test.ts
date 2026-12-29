@@ -7,66 +7,41 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startIsolatedStandalone } from "./support/isolatedServer.js";
-import { createWaitForMarker, createMarkerReader } from "./support/serverWaits.js";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
 import { isTabNoticeFrame, messageOf, tabNoticeChatIdOf, tabNoticesIn } from "./support/tabNotices.js";
-import { apiCall } from "./support/standaloneApi.js";
-import { delay } from "./support/ticks.js";
-import { SMOKE_AGENT } from "./support/smokeAgents.js";
+import { launchViaConsent } from "./support/standaloneApi.js";
+import { SMOKE_AGENT, smokeAgentDefinition } from "./support/smokeAgents.js";
 
 const RAW_SESSION = "smoke-session";
 
-
-type SelectBody = { projectId: string; canonicalDir: string };
-
 async function multiRootServer(options: { delayInitializeMs?: number } = {}) {
-  let projectDir = "";
-  let markerPath = "";
-  const runtime = await startIsolatedStandalone({
+  const server = await startStandaloneFixture({
     port: 0,
-    config: ({ root }) => ({ kind: "path", path: join(root, "agents.json") }),
-    prepare: async ({ root, projectDir: makeProjectDir }) => {
-      projectDir = await makeProjectDir();
-      markerPath = join(root, "smoke-marker.log");
+    markerTimeoutMs: 10_000,
+    agents: (_paths, markerPath) => {
       const env: Record<string, string> = { SMOKE_MARKER: markerPath };
       if (options.delayInitializeMs !== undefined) env.SMOKE_DELAY_INITIALIZE_MS = String(options.delayInitializeMs);
-      const agentDefinition = (displayName: string) => ({ command: process.execPath, args: [SMOKE_AGENT], displayName, env });
-      await writeFile(join(root, "agents.json"), JSON.stringify({ one: agentDefinition("Agent One"), two: agentDefinition("Agent Two") }));
+      const agentDefinition = (displayName: string) => smokeAgentDefinition({ script: SMOKE_AGENT, displayName, env });
+      return { one: agentDefinition("Agent One"), two: agentDefinition("Agent Two") };
     },
   });
-  try {
-    const url = new URL(runtime.url);
-    const origin = url.origin;
-    const session = await fetch(`${origin}/api/session`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
-    });
-    assert.equal(session.status, 200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
-    const call = <T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> => apiCall<T>(origin, cookie, path, init);
-    const selected = await call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: projectDir } });
-    const markerLines = createMarkerReader(markerPath);
-    const waitForMarker = createWaitForMarker(markerLines, 10_000);
-    const chats = () => runtime.server.projects.get(selected.projectId)?.application()?.registry.all() ?? [];
-    return { runtime, origin, cookie, projectId: selected.projectId, markerPath, markerLines, waitForMarker, chats, dispose: runtime.dispose };
-  } catch (error) {
-    await runtime.dispose().catch(() => {});
-    throw error;
-  }
+  return {
+    runtime: server.runtime,
+    origin: server.origin,
+    cookie: server.cookie,
+    projectId: server.projectId,
+    markerPath: server.markerPath,
+    markerLines: server.markerLines,
+    waitForMarker: server.waitForMarker,
+    chats: server.chats,
+    dispose: server.dispose,
+  };
 }
 
 /** Launch one agent from this connection, answering its consent card. */
-async function launch(client: WsClient, server: Awaited<ReturnType<typeof multiRootServer>>, name: string): Promise<{ chatId: string }> {
-  const from = client.frames.length;
-  client.send({ command: "welcome/click", projectId: server.projectId, name });
-  const consent = await client.waitFor(frame => frame.t === "view" && frame.view === "consent", `${name} consent`, from);
-  const acceptedFrom = client.frames.length;
-  client.send({ command: "consent/accept", projectId: server.projectId, chatId: consent.chatId });
-  const chat = await client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", `${name} show-chat`, acceptedFrom);
-  return { chatId: chat.chatId as string };
-}
+const launch = (client: WsClient, server: Awaited<ReturnType<typeof multiRootServer>>, name: string): Promise<{ chatId: string }> =>
+  launchViaConsent(client, server.projectId, name);
 
 const spawnCount = (lines: string[]): number => lines.filter(line => line === "agent-started").length;
 
@@ -86,7 +61,8 @@ describe("multi-root project (47, NAV-01)", () => {
       // Background registration does not steal A's focus: A sees no frame of
       // root two at all (no presentation, no op/turn traffic). 48-01: the one
       // deliberate exception is the content-free attributed cross-tab notice.
-      await delay(150);
+      await clientA.waitFor(frame => isTabNoticeFrame(frame), "the other-tab notice", focusedBefore);
+      await clientA.sync();
       const noticesA = tabNoticesIn(clientA.frames, focusedBefore);
       assert.equal(noticesA.length, 1, "exactly one other-tab notice");
       assert.equal(messageOf(noticesA[0]!).code, "tab.created");
@@ -118,7 +94,8 @@ describe("multi-root project (47, NAV-01)", () => {
       );
       await clientA.waitFor(frame => JSON.stringify(frame).includes("after tool"), "root one turn", fromA);
       await clientB.waitFor(frame => JSON.stringify(frame).includes("after tool"), "root two turn", fromB);
-      await delay(200);
+      await clientA.sync();
+      await clientB.sync();
 
       const sessions = server.chats().map(entry => entry.chat.state().sessionId);
       assert.deepEqual(sessions, [RAW_SESSION, RAW_SESSION], "both raw session ids coincide");
@@ -156,7 +133,7 @@ describe("multi-root project (47, NAV-01)", () => {
       const notice = await clientB.waitFor(frame => frame.t === "notice", "refusal notice", noticeFrom);
       assert.match(String(notice.text), /already starting/);
 
-      await delay(400);
+      await clientB.sync();
       assert.equal(spawnCount(await server.markerLines()), 1, "the refused launch never spawned a second process");
       assert.equal(server.chats().length, 1, "only one live chat");
     } finally {

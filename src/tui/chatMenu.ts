@@ -1,6 +1,7 @@
 // The menu of the displayed chat: everything that is used now and then and
 // would otherwise need its own key.
 
+import { MARK_ALL_READ_LABEL, anyUnread } from "../agentOverview/cardActions.js";
 import type { EmitChatCommand } from "../wire/clientCommands.js";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { isLivePhase } from "../client/chatModel.js";
@@ -8,6 +9,7 @@ import { buildOptionsPanel, findCategoryOption, takesFavorites } from "../presen
 import { queuedBadgeLabel } from "../presentation/queueText.js";
 import { AUTO_CONTINUE, continueLabel, USAGE_LIMIT_COPY, usageLimitText } from "../presentation/usageLimit.js";
 import { SEND_LATER_COPY } from "../presentation/sendLater.js";
+import { displayedChatActions } from "../presentation/chatActionCopy.js";
 import { FORK_COPY, REWIND_COPY } from "../presentation/rowActionCopy.js";
 import { WEB_RESET_COPY } from "../presentation/standaloneResetCopy.js";
 import { getOwnValue } from "../storage/dictionary.js";
@@ -42,7 +44,7 @@ import { OWN_PROMPTS_COPY } from "../presentation/ownPrompts.js";
 import { PROMPT_SEARCH_COPY } from "../presentation/promptSearch.js";
 import { THEMES, type ThemeId } from "../presentation/themes.js";
 import { createQueuePages } from "./queuePages.js";
-import { createQuestions, words } from "./questions.js";
+import { choice, createQuestions, words } from "./questions.js";
 import type { PromptModel } from "./views/promptPanel.js";
 
 export const THEME_REFUSED = "This terminal did not change its background, so its own colours stay.";
@@ -95,7 +97,7 @@ export type MenuPage = {
   panes?(): readonly MenuPane[] | undefined;
 };
 
-export type MenuPane = {
+type MenuPane = {
   readonly id: string;
   readonly label: string;
   mark(): string | undefined;
@@ -205,86 +207,135 @@ function searchEntry({ key, path, entry }: SearchLeaf): MenuEntry {
 }
 
 /** "Review changes" of the displayed chat. */
-export const chatChanges = (client: TuiClient, theme: Theme, host: MenuHost): MenuPage => changesPage(client, theme, {
+const chatChanges = (client: TuiClient, theme: Theme, host: MenuHost): MenuPage => changesPage(client, theme, {
   notes: () => host.memory().reviewNotes(client.feed.model.session.currentChatId), view: host.viewChanges, add: host.append, tell: host.tell,
 });
 
-/** The values of one session option, such as the models. */
-function optionPage(client: TuiClient, theme: Theme, id: string, title: string): MenuPage {
-  const { feed } = client;
-  const block = () => buildOptionsPanel(feed.model.session.sessionOptions).blocks.find(entry => entry.pickers.some(picker => picker.id === id));
-  const picker = () => block()?.pickers.find(entry => entry.id === id);
-  /** As in the web app, only models can be favourites; they come first. */
-  const starred = takesFavorites(block()?.category, picker() ?? {});
-  const favorites = (): readonly string[] => starred ? getOwnValue(feed.favorites(), id) ?? [] : [];
-  const favoritesFirst = <T extends { value: string }>(values: readonly T[]): T[] => {
-    const chosen = new Set(favorites());
-    return [...values.filter(value => chosen.has(value.value)), ...values.filter(value => !chosen.has(value.value))];
-  };
-  return {
-    title,
-    ...(starred ? { keys: "Letters: filter  Ctrl+F or ☆: favourite" } : {}),
-    empty: "The agent no longer offers this option.",
-    current: () => picker()?.currentValue,
-    entries: () => favoritesFirst(picker()?.values ?? []).map(value => ({
-      id: value.value,
-      ...(starred ? {
-        mark: favorites().includes(value.value) ? theme.warning("★") : "☆",
-        toggle: () => client.command("chat/option-favorite", { configId: id, value: value.value, favorite: !favorites().includes(value.value) }),
-      } : {}),
-      label: `${value.group === undefined ? "" : `${cleanLine(value.group)}: `}${cleanLine(value.label)}`,
-      ...(value.description === undefined ? {} : { detail: cleanLine(value.description) }),
-      run: () => { if (value.value !== (client.feed.model.session.pendingPicks[id] ?? picker()?.currentValue)) pickOption(client, id, value.value); },
-    })),
-  };
-}
+/** One value of a session option, cleaned and without styling. */
+type OptionValueRow = {
+  readonly id: string;
+  readonly label: string;
+  readonly detail?: string;
+  readonly value: string;
+  readonly current: boolean;
+  readonly favorite: boolean;
+  select(): void;
+  readonly toggle?: () => void;
+};
+
+/** One session option with its values, as the menu, the settings page and the
+ * filter see it. */
+type OptionRow = {
+  readonly id: string;
+  readonly name: string;
+  readonly value: string;
+  readonly changing: boolean;
+  readonly starred: boolean;
+  readonly currentValue: string | undefined;
+  readonly values: readonly OptionValueRow[];
+  readonly flip?: () => void;
+};
 
 function pickOption(client: TuiClient, id: string, value: string): void {
   if (client.command("chat/option-select", { configId: id, value })) client.feed.model.session.pendingPicks[id] = value;
 }
 
-/** The options of the displayed chat with the value in effect or on its way. */
-export function sessionSettings(client: TuiClient): readonly (Setting & { flip?(): void })[] {
-  const { session } = client.feed.model;
-  return buildOptionsPanel(session.sessionOptions).blocks.flatMap(block => block.pickers).map(picker => {
-    const pending = session.pendingPicks[picker.id];
-    const shown = pending === undefined ? picker.currentLabel : picker.values.find(value => value.value === pending)?.label ?? pending;
-    return { id: picker.id, name: cleanLine(picker.name), value: cleanLine(shown), changing: pending !== undefined,
-      // An on/off option needs no list of values.
-      ...(picker.toggle === true ? { flip: () => pickOption(client, picker.id, String((pending ?? picker.currentValue) !== "true")) } : {}),
-    };
-  });
+/** As in the web app, only models can be favourites; they come first. */
+function optionRow(client: TuiClient, picker: { id: string; name: string; currentValue: string; currentLabel: string; toggle?: true; values: readonly { value: string; label: string; description?: string; group?: string }[] }, category: Parameters<typeof takesFavorites>[0]): OptionRow {
+  const { feed } = client;
+  const id = picker.id;
+  const starred = takesFavorites(category, picker);
+  const favorites = (): readonly string[] => starred ? getOwnValue(feed.favorites(), id) ?? [] : [];
+  const currentOf = (value: string): boolean => value === (feed.model.session.pendingPicks[id] ?? picker.currentValue);
+  const pending = feed.model.session.pendingPicks[id];
+  const shown = pending === undefined ? picker.currentLabel : picker.values.find(value => value.value === pending)?.label ?? pending;
+  const chosen = new Set(favorites());
+  const ordered = starred
+    ? [...picker.values.filter(value => chosen.has(value.value)), ...picker.values.filter(value => !chosen.has(value.value))]
+    : picker.values;
+  return {
+    id,
+    name: cleanLine(picker.name),
+    value: cleanLine(shown),
+    changing: pending !== undefined,
+    starred,
+    currentValue: picker.currentValue,
+    values: ordered.map(value => ({
+      id: value.value,
+      label: `${value.group === undefined ? "" : `${cleanLine(value.group)}: `}${cleanLine(value.label)}`,
+      ...(value.description === undefined ? {} : { detail: cleanLine(value.description) }),
+      value: value.value,
+      current: currentOf(value.value),
+      favorite: chosen.has(value.value),
+      select: () => { if (!currentOf(value.value)) pickOption(client, id, value.value); },
+      ...(starred ? {
+        toggle: () => client.command("chat/option-favorite", { configId: id, value: value.value, favorite: !favorites().includes(value.value) }),
+      } : {}),
+    })),
+    // An on/off option needs no list of values.
+    ...(picker.toggle === true ? { flip: () => pickOption(client, id, String((pending ?? picker.currentValue) !== "true")) } : {}),
+  };
 }
 
-const optionEntries = (client: TuiClient, theme: Theme): MenuEntry[] => sessionSettings(client).map(({ id, name, value, changing, flip }) => ({
-  id: `option:${id}`,
-  label: flip === undefined ? `${name}…` : name,
-  mark: `${value}${changing ? theme.dim(" (changing)") : ""}`,
-  ...(flip === undefined ? { open: () => optionPage(client, theme, id, name) } : { stays: true, run: flip }),
-}));
+/** Every option of the displayed chat with the value in effect or on its way. */
+function optionRows(client: TuiClient): readonly OptionRow[] {
+  return buildOptionsPanel(client.feed.model.session.sessionOptions).blocks.flatMap(block =>
+    block.pickers.map(picker => optionRow(client, picker, block.category)));
+}
+
+function optionValueEntry(theme: Theme, row: OptionValueRow): MenuEntry {
+  return {
+    id: row.id,
+    ...(row.toggle === undefined ? {} : { mark: row.favorite ? theme.warning("★") : "☆", toggle: row.toggle }),
+    label: row.label,
+    ...(row.detail === undefined ? {} : { detail: row.detail }),
+    run: row.select,
+  };
+}
+
+/** The values of one session option, such as the models. */
+function optionPage(client: TuiClient, theme: Theme, id: string, title: string): MenuPage {
+  const first = optionRows(client).find(row => row.id === id);
+  const starred = first?.starred === true;
+  const row = (): OptionRow | undefined => optionRows(client).find(entry => entry.id === id);
+  return {
+    title,
+    ...(starred ? { keys: "Letters: filter  Ctrl+F or ☆: favourite" } : {}),
+    empty: "The agent no longer offers this option.",
+    current: () => row()?.currentValue,
+    entries: () => (row()?.values ?? []).map(value => optionValueEntry(theme, value)),
+  };
+}
+
+/** The options of the displayed chat with the value in effect or on its way. */
+export function sessionSettings(client: TuiClient): readonly (Setting & { flip?(): void })[] {
+  return optionRows(client).map(row => ({
+    id: row.id, name: row.name, value: row.value, changing: row.changing,
+    ...(row.flip === undefined ? {} : { flip: row.flip }),
+  }));
+}
 
 /** All options on one page. The values of an option unfold below it, one option
  * at a time, and fold away after a choice. */
 export function settingsPage(client: TuiClient, theme: Theme): MenuPage {
   let unfolded: string | undefined;
   const rows = (shows: (id: string) => boolean): MenuEntry[] => {
-    const settings = sessionSettings(client);
-    const nameWidth = Math.max(0, ...settings.map(({ name }) => visibleWidth(name)));
-    return settings.flatMap(({ id, name, value, changing, flip }): MenuEntry[] => {
-      const self = `option:${id}`;
-      const label = `${name}${" ".repeat(nameWidth - visibleWidth(name) + 3)}${value}`;
-      const mark = changing ? theme.dim(" (changing)") : "";
-      if (flip !== undefined) return [{ id: self, level: 0, stays: true, thenSelect: self, label: `${label}${mark}`, run: flip }];
-      const page = optionPage(client, theme, id, name);
-      const current = client.feed.model.session.pendingPicks[id] ?? page.current?.();
+    const options = optionRows(client);
+    const nameWidth = Math.max(0, ...options.map(({ name }) => visibleWidth(name)));
+    return options.flatMap((row): MenuEntry[] => {
+      const self = `option:${row.id}`;
+      const label = `${row.name}${" ".repeat(nameWidth - visibleWidth(row.name) + 3)}${row.value}`;
+      const mark = row.changing ? theme.dim(" (changing)") : "";
+      if (row.flip !== undefined) return [{ id: self, level: 0, stays: true, thenSelect: self, label: `${label}${mark}`, run: row.flip }];
       return [{
         id: self, level: 0, stays: true, thenSelect: self,
-        label: `${label} ${unfolded === id ? "▴" : "▾"}${mark}`,
-        run: () => { unfolded = unfolded === id ? undefined : id; },
-      }, ...(shows(id) ? page.entries().map(({ detail, run, ...entry }): MenuEntry => ({
-        ...entry, id: `${self}:${entry.id}`, level: 1, stays: true, thenSelect: self,
-        label: `  ${entry.id === current ? "●" : "○"} ${entry.label}${detail === undefined ? "" : theme.dim(`  ${detail}`)}`,
-        run: () => { run?.(); unfolded = undefined; },
+        label: `${label} ${unfolded === row.id ? "▴" : "▾"}${mark}`,
+        run: () => { unfolded = unfolded === row.id ? undefined : row.id; },
+      }, ...(shows(row.id) ? row.values.map((value): MenuEntry => ({
+        ...optionValueEntry(theme, value),
+        id: `${self}:${value.id}`, level: 1, stays: true, thenSelect: self,
+        label: `  ${value.current ? "●" : "○"} ${value.label}${value.detail === undefined ? "" : theme.dim(`  ${value.detail}`)}`,
+        run: () => { value.select(); unfolded = undefined; },
       })) : [])];
     });
   };
@@ -299,7 +350,7 @@ export function settingsPage(client: TuiClient, theme: Theme): MenuPage {
 
 /** The values of one option; undefined when the agent no longer offers it. */
 export function settingPage(client: TuiClient, theme: Theme, id: string): MenuPage | undefined {
-  const setting = sessionSettings(client).find(entry => entry.id === id);
+  const setting = optionRows(client).find(row => row.id === id);
   return setting === undefined ? undefined : optionPage(client, theme, id, setting.name);
 }
 
@@ -328,17 +379,14 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       rows: [
         ...paragraphs.map(words),
         words("Unsent texts this client kept on this computer are removed too."),
-        ...(problem === undefined ? [] : [words(theme.error(problem))]),
+        ...(problem === undefined ? [] : [words(theme.error(cleanLine(problem)))]),
         { kind: "input", id: "phrase", value: "", set: next => { typed = next; } },
         answer("Cancel"),
-        {
-          kind: "choice", label: "Reset settings and state",
-          run: () => {
-            if (!isResetPhrase(typed)) { problem = "This is not the phrase. Nothing was reset."; return; }
-            if (!client.reset(typed)) { problem = "Not connected to the server. Nothing was reset."; return; }
-            host.close();
-          },
-        },
+        choice("Reset settings and state", () => {
+          if (!isResetPhrase(typed)) { problem = "This is not the phrase. Nothing was reset."; return; }
+          if (!client.reset(typed)) { problem = "Not connected to the server. Nothing was reset."; return; }
+          host.close();
+        }),
       ],
     });
   }
@@ -494,21 +542,18 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
         words(SAVE_MARKDOWN_COPY.help),
         words(theme.bold("New file on this computer")),
         { kind: "input", id: "path", value: cleanLine(path), set: next => { path = next; } },
-        ...(problem === undefined ? [] : [words(theme.error(problem))]),
-        {
-          kind: "choice", label: "Save",
-          run: () => {
-            if (saving) return;
-            saving = true;
-            const target = path;
-            void host.saveNew(target, chatMarkdown(feed.transcript.items(), about)).then(reason => {
-              saving = false;
-              problem = reason;
-              if (reason === undefined) { host.close(); host.tell(`Saved: ${cleanLine(target)}`); }
-              client.refresh();
-            });
-          },
-        },
+        ...(problem === undefined ? [] : [words(theme.error(cleanLine(problem)))]),
+        choice("Save", () => {
+          if (saving) return;
+          saving = true;
+          const target = path;
+          void host.saveNew(target, chatMarkdown(feed.transcript.items(), about)).then(reason => {
+            saving = false;
+            problem = reason;
+            if (reason === undefined) { host.close(); host.tell(`Saved: ${cleanLine(target)}`); }
+            client.refresh();
+          });
+        }),
         answer("Cancel"),
       ],
     });
@@ -536,13 +581,14 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     return {
       title: "This terminal client",
       entries: () => {
-        const { quiet = false, askProject = false, otherSubagents, scrollbars = true, menuLayout } = host.view();
+        const { quiet = false, askProject = false, otherSubagents, scrollbars = true, dense = false, menuLayout } = host.view();
         return [
           { id: "theme", label: "Theme…", mark: THEMES.find(entry => entry.id === host.view().theme)?.label ?? "terminal", open: themePage },
           toggle("notify", "Bell and notification when an agent finishes or needs you, while this terminal is in the background", !quiet, { quiet: !quiet }),
           toggle("reopen", "Start with the project and chat of the last time", !askProject, { askProject: !askProject }),
           toggle("other-subagents", "List all active subagents of other projects, not only those that wait for you", otherSubagents === "all", { otherSubagents: otherSubagents === "all" ? "waiting" : "all" }),
           toggle("scrollbars", "Show scrollbars where there is more than fits", scrollbars, { scrollbars: !scrollbars }),
+          toggle("dense", "Dense: fewer empty lines in the chat, one line per entry in the lists", dense, { dense: !dense }),
           toggle("menu-layout", "Group the menu by topic", menuLayout !== "flat", { menuLayout: menuLayout === "flat" ? "hierarchical" : "flat" }),
           ...(host.editSettings === undefined ? [] : [{ id: "settings", label: "Edit your keys and colours…", detail: "Colours count from the next start of this client", run: host.editSettings }]),
         ];
@@ -687,7 +733,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     return [
       limit.continueAt === undefined
         ? { id: "limit-continue", label, ask: () => askWhen(USAGE_LIMIT_COPY.confirm, USAGE_LIMIT_COPY.confirm, at => command("chat/limit-continue", { sendAt: at })()) }
-        : { id: "limit-continue", label, detail: usageLimitText(limit, Date.now()), run: command("chat/limit-continue") },
+        : { id: "limit-continue", label, detail: cleanLine(usageLimitText(limit, Date.now())), run: command("chat/limit-continue") },
       { id: "limit-dismiss", label: "Do not continue after the usage limit", run: command("chat/limit-dismiss") },
     ];
   }
@@ -760,31 +806,29 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     }] : [];
   }
 
-  function pinEntries(): MenuEntry[] {
-    if (!isChat()) return [];
-    const { currentChatId: chatId } = feed.model.session;
-    const card = client.cards().find(entry => entry.chatId === chatId && entry.permittedActions.includes("pin"));
-    const markable = card !== undefined && !card.unread && card.permittedActions.includes("mark-unread");
-    return [
-      ...(card === undefined ? [] : [{
-        id: "pin", label: card.pinned === true ? "Unpin this chat" : "Pin this chat to the top",
-        run: () => client.projectCommand({ command: "overview/pin", chatId, pinned: card.pinned !== true }),
-      }]),
-      ...(markable ? [{ id: "mark-unread", label: "Mark this chat as unread", run: () => client.projectCommand({ command: "overview/mark-unread", chatId }) }] : []),
-    ];
-  }
-
-  function renameCloseEntries(): MenuEntry[] {
+  function cardEntries(): MenuEntry[] {
     if (!isChat()) return [];
     const header = feed.header();
     const { currentChatId: chatId } = feed.model.session;
-    return [
-      {
-        id: "rename", label: "Rename this chat…",
-        ask: () => askTitle(header?.title ?? "", title => { client.projectCommand({ command: "overview/rename", chatId, title }); }),
-      },
-      { id: "close", label: "Stop and close this chat…", run: command("chat/stop") },
-    ];
+    const card = client.cards().find(entry => entry.chatId === chatId);
+    return displayedChatActions(card).map(({ id, label }): MenuEntry => {
+      switch (id) {
+        case "rename":
+          return {
+            id, label,
+            ask: () => askTitle(header?.title ?? "", title => { client.projectCommand({ command: "overview/rename", chatId, title }); }),
+          };
+        case "mark-unread":
+          return { id, label, run: () => client.projectCommand({ command: "overview/mark-unread", chatId }) };
+        case "pin":
+          return {
+            id, label,
+            run: () => client.projectCommand({ command: "overview/pin", chatId, pinned: card?.pinned !== true }),
+          };
+        case "stop-and-close":
+          return { id: "close", label, run: command("chat/stop") };
+      }
+    });
   }
 
   function sidebarEntries(): MenuEntry[] {
@@ -826,6 +870,9 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     const waiting = host.waiting();
     return waiting === 0 ? [] : [{ id: "next-input", label: "Go to the next chat that needs input", mark: String(waiting), run: host.nextInput }];
   }
+
+  const markAllReadEntries = (): MenuEntry[] => anyUnread(client.cards())
+    ? [{ id: "mark-all-read", label: MARK_ALL_READ_LABEL, run: client.markAllRead }] : [];
 
   const messageListEntries = (): MenuEntry[] => [{ id: "messages", label: "Messages…", mark: String(client.messages().length), open: messagesPage }];
 
@@ -877,19 +924,16 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     if (!isChat()) return [];
     const path = [GROUP_LABEL.chat, "Session options…"];
     const key = ["chat", "options"];
-    return sessionSettings(client).flatMap(({ id, name, value, changing, flip }): SearchLeaf[] => {
-      const page = flip === undefined ? optionPage(client, theme, id, name) : undefined;
-      return [
-        {
-          key: [...key, id], path,
-          entry: flip === undefined
-            ? { id: `option:${id}`, label: `${name}…`, mark: `${value}${changing ? theme.dim(" (changing)") : ""}`, open: () => optionPage(client, theme, id, name) }
-            : { id: `option:${id}`, label: name, mark: value, stays: true, run: flip },
-        },
-        ...(page === undefined ? [] : page.entries().map((entry): SearchLeaf => ({
-          key: [...key, id, entry.id], path: [...path, name], entry,
-        }))),
-      ];
+    return optionRows(client).flatMap((row): SearchLeaf[] => {
+      const parent: SearchLeaf = {
+        key: [...key, row.id], path,
+        entry: row.flip === undefined
+          ? { id: `option:${row.id}`, label: `${row.name}…`, mark: `${row.value}${row.changing ? theme.dim(" (changing)") : ""}`, open: () => optionPage(client, theme, row.id, row.name) }
+          : { id: `option:${row.id}`, label: row.name, mark: row.value, stays: true, run: row.flip },
+      };
+      return [parent, ...row.values.map((value): SearchLeaf => ({
+        key: [...key, row.id, value.id], path: [...path, row.name], entry: optionValueEntry(theme, value),
+      }))];
     });
   }
 
@@ -943,150 +987,90 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
   const sentMessagesSearchLeaves = (): SearchLeaf[] =>
     pageLeaves(sentMessagesPage(), ["server", "sent-messages"], [GROUP_LABEL.server, "Saving messages…"]);
 
-  const groups = (): readonly MenuGroup[] => [
-    {
-      id: "chat", label: GROUP_LABEL.chat,
-      mark: () => working() ? "Working" : undefined,
-      entries: () => [
-        ...childEntries(),
-        ...(isChat() ? [
-          sessionOptionsEntry(),
-          autoApproveEntry(),
-          autoContinueEntry(),
-          ...turnEntries(),
-          ...backgroundEntries(),
-          ...forkEntries(),
-          ...accountEntries(),
-          ...pinEntries(),
-          ...renameCloseEntries(),
-        ] : []),
-      ],
-      deeper: () => [...optionSearchLeaves(), ...backgroundSearchLeaves()],
+  type MenuSource = {
+    readonly id: string;
+    readonly group: keyof typeof GROUP_LABEL;
+    readonly build: () => MenuEntry[];
+    /** Entries of a chooser page opened from this source, found by every layout's filter. */
+    readonly deeper?: () => readonly SearchLeaf[];
+  };
+
+  const groupOrder: readonly (keyof typeof GROUP_LABEL)[] = ["chat", "write", "project", "display", "server"];
+  const groupMarks: Record<keyof typeof GROUP_LABEL, () => string | undefined> = {
+    chat: () => working() ? "Working" : undefined,
+    write: () => queuedDescription() || undefined,
+    project: () => {
+      const review = currentReview();
+      const waiting = host.waiting();
+      return [
+        ...(review === undefined || review.files.length === 0 ? [] : [reviewSummary(review)]),
+        ...(waiting === 0 ? [] : [`${waiting} waiting`]),
+      ].join(" · ") || undefined;
     },
-    {
-      id: "write", label: GROUP_LABEL.write,
-      mark: () => queuedDescription() || undefined,
-      entries: () => [
-        ...limitEntries(),
-        ...attachEntries(),
-        ...sendLaterEntries(),
-        ...queueEntries(),
-        ...editorEntries(),
-        ...quoteEntries(),
-        ...copyEntries(),
-        ...messageActionEntries(),
-        ...searchPromptsEntries(),
-        ...savedPromptsEntries(),
-        ...keptEntries(),
-      ],
-      deeper: () => [
-        ...queueSearchLeaves(),
-        ...attachmentsSearchLeaves(),
-        ...keptSearchLeaves(),
-        ...promptsSearchLeaves(),
-      ],
-    },
-    {
-      id: "project", label: GROUP_LABEL.project,
-      mark: () => {
-        const review = currentReview();
-        const waiting = host.waiting();
-        return [
-          ...(review === undefined || review.files.length === 0 ? [] : [reviewSummary(review)]),
-          ...(waiting === 0 ? [] : [`${waiting} waiting`]),
-        ].join(" · ") || undefined;
-      },
-      entries: () => [
-        ...reviewEntries(),
-        ...historyEntries(),
-        ...filesEntries(),
-        ...nextInputEntries(),
-        ...messageListEntries(),
-      ],
-      deeper: () => [
-        ...filesSearchLeaves(),
-        ...messagesSearchLeaves(),
-      ],
-    },
-    {
-      id: "display", label: GROUP_LABEL.display,
-      mark: () => undefined,
-      entries: () => [
-        ...sidebarEntries(),
-        ...displayEntries(),
-        ...clientEntries(),
-        ...keysEntries(),
-      ],
-      deeper: () => [
-        ...displaySearchLeaves(),
-        ...clientSearchLeaves(),
-      ],
-    },
-    {
-      id: "server", label: GROUP_LABEL.server,
-      mark: () => undefined,
-      entries: () => [
-        ...browserEntries(),
-        ...keepServerEntries(),
-        ...stopServerEntries(),
-        ...agentEntries(),
-        ...permissionRuleEntries(),
-        ...sentMessagesEntries(),
-        ...resetEntries(),
-      ],
-      deeper: () => [
-        ...permissionSearchLeaves(),
-        ...agentSearchLeaves(),
-        ...sentMessagesSearchLeaves(),
-      ],
-    },
+    display: () => undefined,
+    server: () => undefined,
+  };
+
+  // One declarative source: the grouped, flat and pane layouts all derive from
+  // it, so a new entry cannot be added to one layout and miss another.
+  const sources: readonly MenuSource[] = [
+    { id: "child", group: "chat", build: childEntries },
+    { id: "options", group: "chat", build: () => isChat() ? [sessionOptionsEntry()] : [], deeper: optionSearchLeaves },
+    { id: "auto-approve", group: "chat", build: () => isChat() ? [autoApproveEntry()] : [] },
+    { id: "auto-continue", group: "chat", build: () => isChat() ? [autoContinueEntry()] : [] },
+    { id: "turn", group: "chat", build: turnEntries },
+    { id: "background", group: "chat", build: backgroundEntries, deeper: backgroundSearchLeaves },
+    { id: "fork", group: "chat", build: forkEntries },
+    { id: "account", group: "chat", build: accountEntries },
+    { id: "card-actions", group: "chat", build: cardEntries },
+    { id: "limit", group: "write", build: limitEntries },
+    { id: "attach", group: "write", build: attachEntries, deeper: attachmentsSearchLeaves },
+    { id: "send-later", group: "write", build: sendLaterEntries },
+    { id: "queue", group: "write", build: queueEntries, deeper: queueSearchLeaves },
+    { id: "editor", group: "write", build: editorEntries },
+    { id: "quote", group: "write", build: quoteEntries },
+    { id: "copy", group: "write", build: copyEntries },
+    { id: "message-actions", group: "write", build: messageActionEntries },
+    { id: "search-prompts", group: "write", build: searchPromptsEntries },
+    { id: "saved-prompts", group: "write", build: savedPromptsEntries, deeper: promptsSearchLeaves },
+    { id: "kept", group: "write", build: keptEntries, deeper: keptSearchLeaves },
+    { id: "review", group: "project", build: reviewEntries },
+    { id: "history", group: "project", build: historyEntries },
+    { id: "files", group: "project", build: filesEntries, deeper: filesSearchLeaves },
+    { id: "next-input", group: "project", build: nextInputEntries },
+    { id: "mark-all-read", group: "project", build: markAllReadEntries },
+    { id: "messages", group: "project", build: messageListEntries, deeper: messagesSearchLeaves },
+    { id: "sidebar", group: "display", build: sidebarEntries },
+    { id: "display", group: "display", build: displayEntries, deeper: displaySearchLeaves },
+    { id: "client", group: "display", build: clientEntries, deeper: clientSearchLeaves },
+    { id: "keys", group: "display", build: keysEntries },
+    { id: "browser", group: "server", build: browserEntries },
+    { id: "keep-server", group: "server", build: keepServerEntries },
+    { id: "stop-server", group: "server", build: stopServerEntries },
+    { id: "agent-definitions", group: "server", build: agentEntries, deeper: agentSearchLeaves },
+    { id: "permission-rules", group: "server", build: permissionRuleEntries, deeper: permissionSearchLeaves },
+    { id: "sent-messages", group: "server", build: sentMessagesEntries, deeper: sentMessagesSearchLeaves },
+    { id: "reset", group: "server", build: resetEntries },
   ];
+
+  const sourcesOf = (group: keyof typeof GROUP_LABEL): readonly MenuSource[] =>
+    sources.filter(source => source.group === group);
+
+  const groups = (): readonly MenuGroup[] => groupOrder.map(id => ({
+    id, label: GROUP_LABEL[id], mark: groupMarks[id],
+    entries: () => sourcesOf(id).flatMap(source => source.build()),
+    deeper: () => sourcesOf(id).flatMap(source => source.deeper?.() ?? []),
+  }));
 
   const hierarchical = (): boolean => host.view().menuLayout !== "flat";
 
   const attentionEntries = (): MenuEntry[] => [...contextEntries(), ...reconnectEntries()];
 
-  const flatEntries = (): MenuEntry[] => [
-    ...childEntries(),
-    ...contextEntries(),
-    ...(isChat() ? [
-      ...optionEntries(client, theme),
-      autoApproveEntry(),
-      autoContinueEntry(),
-      ...attachEntries(),
-      ...sendLaterEntries(),
-      ...queueEntries(),
-      ...backgroundEntries(),
-      ...turnEntries(),
-      ...reconnectEntries(),
-      ...forkEntries(),
-      ...searchPromptsEntries(),
-      ...savedPromptsEntries(),
-      ...quoteEntries(),
-      ...editorEntries(),
-      ...pinEntries(),
-      ...renameCloseEntries(),
-    ] : []),
-    ...sidebarEntries(),
-    ...reviewEntries(),
-    ...copyEntries(),
-    ...messageActionEntries(),
-    ...displayEntries(),
-    ...historyEntries(),
-    ...filesEntries(),
-    ...nextInputEntries(),
-    ...messageListEntries(),
-    ...keptEntries(),
-    ...browserEntries(),
-    ...keepServerEntries(),
-    ...stopServerEntries(),
-    ...keysEntries(),
-    ...clientEntries(),
-    ...agentEntries(),
-    ...permissionRuleEntries(),
-    ...sentMessagesEntries(),
-    ...resetEntries(),
-  ];
+  /** Every grouped entry and the attention entries; the flat layout is exactly their union. */
+  const flatEntries = (): MenuEntry[] => [...attentionEntries(), ...groups().flatMap(group => group.entries())];
+
+  /** The filter reads deeper leaves of chooser pages in every layout. */
+  const deeperSearchEntries = (): MenuEntry[] => groups().flatMap(group => (group.deeper?.() ?? []).map(searchEntry));
 
   const panes = (): readonly MenuPane[] => {
     const attention = attentionEntries();
@@ -1118,12 +1102,12 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
   const searchEntries = (): MenuEntry[] => [
     ...groups().flatMap(group => group.entries().map((entry): MenuEntry =>
       searchEntry({ key: [group.id], path: [group.label], entry }))),
-    ...groups().flatMap(group => (group.deeper?.() ?? []).map(searchEntry)),
+    ...deeperSearchEntries(),
   ];
 
   const allMenuEntries = (): readonly MenuEntry[] => hierarchical()
     ? [...rootEntries(), ...searchEntries()]
-    : flatEntries();
+    : [...flatEntries(), ...deeperSearchEntries()];
 
   return { title: "Menu", entries: rootEntries, all: allMenuEntries, panes: () => hierarchical() ? panes() : undefined };
 }

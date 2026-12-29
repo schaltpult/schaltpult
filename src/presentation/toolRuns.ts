@@ -8,7 +8,7 @@ export function isSuccessStatus(status: string): boolean {
   return status === "done" || status === "completed";
 }
 
-export type ToolRun<T> = {
+type ToolRun<T> = {
   /** Where the first member is in the list that was given. */
   readonly start: number;
   /** At least two. */
@@ -28,7 +28,7 @@ export function toolRuns<T>(rows: readonly (T | undefined)[]): readonly ToolRun<
   return runs;
 }
 
-export type ToolRunFacts = {
+type ToolRunFacts = {
   /** "3 tool calls" */
   readonly count: string;
   /** Absent when no line changed. */

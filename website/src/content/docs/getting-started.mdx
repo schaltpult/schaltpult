@@ -7,10 +7,12 @@ import { Aside, Steps } from '@astrojs/starlight/components';
 import HostBadge from '../../components/HostBadge.astro';
 import Kbd from '../../components/Kbd.astro';
 import StoreLinks from '../../components/StoreLinks.astro';
+import NoOpenPort from '../../components/docs/NoOpenPort.astro';
+import { RELEASES } from '../../lib/links';
 
 Schaltpult runs as a VS Code extension, as a standalone web app and as a [terminal client](#terminal-client). Pick one, or use them together.
 
-New to ACP agents? [ACP agent configuration](/guides/agent-configuration/) has ready-made definitions for Claude Code, Codex and OpenCode 2.
+New to ACP agents? [ACP agent configuration](/guides/agent-configuration/) has ready-made definitions for Claude Code, Codex, OpenCode 2 and other popular agents.
 
 <Aside type="caution" title="Live current: run it in a sandbox">
 Agents are real processes that run under your user account and credentials. Read [Security and sandboxing](/security/) before you start.
@@ -26,7 +28,7 @@ The same agent chats in a browser: a local server serves the app over loopback H
 
 <Steps>
 
-1. Download `schaltpult-webapp-<version>.tar.gz` from [GitHub releases](https://github.com/schaltpult/schaltpult/releases) and extract it into its own folder. There is nothing to build.
+1. Download `schaltpult-webapp-<version>.tar.gz` from <a href={RELEASES}>GitHub releases</a> and extract it into its own folder. There is nothing to build.
 
    ```bash
    mkdir schaltpult
@@ -70,7 +72,7 @@ This prompts for a username and a hidden password (at least 16 characters, or le
 - `--host <address>` binds a specific address instead of loopback, for example `--host 0.0.0.0` for a VM whose browser runs on the host, or the WireGuard interface address for a phone over a VPN tunnel. A wildcard bind prints one URL per non-internal IPv4 address.
 
 <Aside type="danger">
-Binding a non-loopback address is explicit network exposure; the app has no per-user accounts, and the optional single-operator password gate still speaks plain HTTP. Never open or port-forward the Schaltpult port to the internet; for phone access use a VPN such as WireGuard. See [Security and sandboxing](/security/).
+Binding a non-loopback address is explicit network exposure. <NoOpenPort as="span" /> See [Security and sandboxing](/security/).
 </Aside>
 
 ### Platforms
@@ -87,7 +89,7 @@ Development and the automated tests use **Chromium**. **Firefox**, **Safari** an
 
 At widths of 600 px or less the web app switches to its phone layout: the rail collapses to an icon strip and each region opens in a drawer. See the [mobile gallery](/gallery/mobile/) for captures at 360 × 640 CSS pixels rendered at 3× (1080 × 1920).
 
-The server still runs on your computer. To use it from a phone, connect the phone and the server over a VPN — **WireGuard in particular** — and reach the server through the tunnel, bound to loopback or its WireGuard address. **Do not simply open or port-forward the Schaltpult port:** it has no per-user accounts (the optional single-operator password gate is plain HTTP) and speaks plain HTTP. See [Security and sandboxing](/security/).
+The server still runs on your computer. To use it from a phone, connect the phone and the server over a VPN — **WireGuard in particular** — and reach the server through the tunnel, bound to loopback or its WireGuard address. <NoOpenPort as="span" /> See [Security and sandboxing](/security/).
 
 Continue with the [Web app guide](/guides/webapp/).
 
@@ -103,7 +105,7 @@ The extension targets VS Code `^1.125.0`.
 
    <StoreLinks />
 
-   Without a store, download the VSIX from [GitHub releases](https://github.com/schaltpult/schaltpult/releases) and run **Extensions: Install from VSIX**.
+   Without a store, download the VSIX from <a href={RELEASES}>GitHub releases</a> and run **Extensions: Install from VSIX**.
 
    Some hosts require the VSIX version to differ from the installed one, otherwise the install can silently do nothing. If that happens, rebuild with a bumped `version`.
 
@@ -139,7 +141,7 @@ The same agent chats in a terminal. The client joins the server that already run
 
 <Steps>
 
-1. Download `schaltpult-tui-<version>.tar.gz` from [GitHub releases](https://github.com/schaltpult/schaltpult/releases) and extract it:
+1. Download `schaltpult-tui-<version>.tar.gz` from <a href={RELEASES}>GitHub releases</a> and extract it:
 
    ```bash
    tar -xzf schaltpult-tui-<version>.tar.gz

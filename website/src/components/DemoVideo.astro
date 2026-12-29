@@ -1,278 +1,208 @@
 ---
-// Demo video player: plays the generated demo clips with a surface switcher.
-// Nothing is downloaded before the player is in view; until then it shows the
-// picture that belongs to the first clip. Videos are generated (gitignored) into src/assets/videos;
-// missing files simply drop their tab.
-// One clip per scheme (videos/<dark|light>/<surface>.webm); the player picks the
-// one matching the site theme and falls back to the other when one is missing.
+// Demo video player with a clip switcher. Click to play: until then it shows a
+// screenshot of the chosen clip and downloads no video.
+// Videos are generated (gitignored) into src/assets/videos/<dark|light>/<clip>.webm;
+// a clip with no file drops its tab, and one scheme stands in for a missing other.
 import { getImage } from 'astro:assets';
-import type { ImageMetadata } from 'astro';
+import { CLIPS } from '../../../scripts/lib/siteMedia.mjs';
+import { shotPair } from '../lib/media';
 
-const modules = import.meta.glob('/src/assets/videos/*/*.webm', {
+const videos = import.meta.glob('/src/assets/videos/*/*.webm', {
   eager: true,
   query: '?url',
   import: 'default',
 }) as Record<string, string>;
 
-const posters = import.meta.glob<{ default: ImageMetadata }>('/src/assets/videos/*/tour.png', { eager: true });
-const poster = async (scheme: 'dark' | 'light') => {
-  const picture = posters[`/src/assets/videos/${scheme}/tour.png`]?.default;
-  return picture && (await getImage({ src: picture, width: 1440, format: 'webp' })).src;
+type Scheme = 'dark' | 'light';
+const other = (scheme: Scheme): Scheme => (scheme === 'dark' ? 'light' : 'dark');
+const video = (id: string, scheme: Scheme) =>
+  videos[`/src/assets/videos/${scheme}/${id}.webm`] ?? videos[`/src/assets/videos/${other(scheme)}/${id}.webm`];
+const poster = async (shot: string, scheme: Scheme) => {
+  const [surface, name] = shot.split('/');
+  const pair = shotPair(surface as Parameters<typeof shotPair>[0], name!);
+  const picture = scheme === 'dark' ? pair.dark : pair.light;
+  return picture && (await getImage({ src: picture, width: Math.min(1440, picture.width), format: 'webp' })).src;
 };
-const posterDark = await poster('dark');
-const posterLight = await poster('light');
 
-const candidates = [
-  {
-    id: 'tour',
-    label: 'All in one',
-    dark: modules['/src/assets/videos/dark/tour.webm'] ?? modules['/src/assets/videos/light/tour.webm'],
-    light: modules['/src/assets/videos/light/tour.webm'] ?? modules['/src/assets/videos/dark/tour.webm'],
-    description: 'One Schaltpult chat, started in the browser, approved on a phone and finished in the terminal',
-    orientation: 'landscape',
-  },
-  {
-    id: 'webapp',
-    label: 'Web app',
-    dark: modules['/src/assets/videos/dark/webapp.webm'] ?? modules['/src/assets/videos/light/webapp.webm'],
-    light: modules['/src/assets/videos/light/webapp.webm'] ?? modules['/src/assets/videos/dark/webapp.webm'],
-    description: 'Schaltpult web app demo video',
-    orientation: 'landscape',
-  },
-  {
-    id: 'vscode',
-    label: 'VS Code',
-    dark: modules['/src/assets/videos/dark/vscode.webm'] ?? modules['/src/assets/videos/light/vscode.webm'],
-    light: modules['/src/assets/videos/light/vscode.webm'] ?? modules['/src/assets/videos/dark/vscode.webm'],
-    description: 'Schaltpult VS Code extension demo video',
-    orientation: 'landscape',
-  },
-  {
-    id: 'mobile',
-    label: 'Mobile',
-    dark: modules['/src/assets/videos/dark/mobile.webm'] ?? modules['/src/assets/videos/light/mobile.webm'],
-    light: modules['/src/assets/videos/light/mobile.webm'] ?? modules['/src/assets/videos/dark/mobile.webm'],
-    description: 'Schaltpult mobile web app demo video',
-    orientation: 'portrait',
-  },
-  {
-    id: 'tui',
-    label: 'Terminal',
-    dark: modules['/src/assets/videos/dark/tui.webm'] ?? modules['/src/assets/videos/light/tui.webm'],
-    light: modules['/src/assets/videos/light/tui.webm'] ?? modules['/src/assets/videos/dark/tui.webm'],
-    description: 'Schaltpult terminal client demo video',
-    orientation: 'landscape',
-  },
-];
-const sources = candidates.filter((source): source is typeof source & { dark: string; light: string } => typeof source.dark === 'string' && typeof source.light === 'string');
-const initial = sources[0];
+const clips = (await Promise.all(CLIPS.map(async (clip) => ({
+  ...clip,
+  dark: video(clip.id, 'dark'),
+  light: video(clip.id, 'light'),
+  posterDark: await poster(clip.shot, 'dark'),
+  posterLight: await poster(clip.shot, 'light'),
+})))).filter((clip) => clip.dark !== undefined);
+const initial = clips[0];
 ---
 
 {initial && (
   <div class="demo-video not-content" data-demo-video>
-    <div class="demo-video-bar">
-      <div class="demo-video-tabs" role="group" aria-label="Choose demo video">
-        {sources.map((source, index) => (
-          <button
-            type="button"
-            class="demo-video-tab"
-            data-video-tab
-            data-src-dark={source.dark}
-            data-src-light={source.light}
-            data-label={source.description}
-            data-orientation={source.orientation}
-            aria-pressed={index === 0 ? 'true' : 'false'}
-          >{source.label}</button>
-        ))}
-      </div>
-      <button type="button" class="demo-video-toggle" data-video-toggle aria-label="Play video">Play</button>
+    <div class="tabs" role="group" aria-label="Choose a video">
+      {clips.map((clip) => (
+        <button
+          type="button"
+          data-video-tab
+          data-src-dark={clip.dark}
+          data-src-light={clip.light}
+          data-poster-dark={clip.posterDark}
+          data-poster-light={clip.posterLight}
+          data-label={clip.description}
+          aria-pressed={clip === initial ? 'true' : 'false'}
+        >{clip.label}</button>
+      ))}
     </div>
-    <div class="demo-video-frame" data-video-frame data-orientation={initial.orientation}>
-      <video
-        data-demo-player
-        poster={initial.id === 'tour' ? posterDark : undefined}
-        data-poster-dark={initial.id === 'tour' ? posterDark : undefined}
-        data-poster-light={initial.id === 'tour' ? posterLight : undefined}
-        muted
-        loop
-        playsinline
-        preload="none"
-        aria-label={initial.description}
-      ></video>
+    <div class="player">
+      <video muted playsinline preload="none" aria-label={initial.description}></video>
+      <button type="button" class="play" data-video-play aria-label={`Play video: ${initial.description}`}>
+        <span>
+          <svg width="24" height="26" viewBox="0 0 24 26" fill="currentColor" aria-hidden="true"><path d="M3 2.5v21a1.5 1.5 0 0 0 2.3 1.3l16.5-10.5a1.5 1.5 0 0 0 0-2.6L5.3 1.2A1.5 1.5 0 0 0 3 2.5z" /></svg>
+          Play video
+        </span>
+      </button>
     </div>
+    <p class="error" role="alert" data-video-error></p>
   </div>
 )}
 
 <style>
-  .demo-video {
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
-  }
-  .demo-video-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-  .demo-video-tabs {
+  .tabs {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+    margin-bottom: 18px;
   }
-  .demo-video-tab {
+  .tabs button {
     min-height: 44px;
     padding: 0 18px;
     border: 0;
-    border-radius: 10px;
+    border-radius: 999px;
     background: var(--site-field);
     color: var(--site-heading);
-    font: 600 15px var(--sl-font);
+    font: 600 1rem var(--sl-font);
     cursor: pointer;
   }
-  .demo-video-tab:hover {
+  .tabs button:hover {
     background: var(--sp-surface-3);
   }
-  .demo-video-tab[aria-pressed='true'] {
-    background: var(--sp-accent);
-    color: var(--site-ink);
+  .tabs button[aria-pressed='true'] {
+    background: var(--site-pill);
+    color: var(--site-pill-ink);
   }
-  .demo-video-tab:focus-visible,
-  .demo-video-toggle:focus-visible {
-    outline: 2px solid var(--sp-focus);
+  .tabs button:focus-visible {
+    outline: 3px solid var(--sp-focus);
     outline-offset: 2px;
   }
-  .demo-video-toggle {
-    min-height: 44px;
-    padding: 0 16px;
-    border: 0;
-    border-radius: 10px;
-    background: none;
-    color: var(--sp-text-2);
-    font: 500 15px var(--sl-font);
-    cursor: pointer;
-  }
-  .demo-video-toggle:hover {
-    background: var(--sp-surface-2);
-    color: var(--sp-text);
-  }
-  .demo-video-frame {
+  .player {
     position: relative;
     aspect-ratio: 16 / 9;
-    width: 100%;
     overflow: hidden;
-    border-radius: 14px;
-    background: var(--sp-on-accent);
-    box-shadow: var(--site-shot-shadow);
-    cursor: pointer;
+    border: 1px solid var(--sp-border);
+    border-radius: 16px;
+    background: var(--sp-surface-2);
   }
-  .demo-video-frame[data-orientation='portrait'] {
-    aspect-ratio: 9 / 16;
-    height: min(60vh, 580px);
-    width: auto;
-    max-width: 100%;
-    margin-inline: auto;
-  }
-  .demo-video-frame video {
+  video {
     display: block;
     width: 100%;
     height: 100%;
     object-fit: contain;
-    background: var(--sp-on-accent);
+  }
+  .play {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    width: 100%;
+    border: 0;
+    background: none;
+    cursor: pointer;
+  }
+  .play[hidden] {
+    display: none;
+  }
+  .play span {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 72px;
+    padding: 0 34px 0 28px;
+    border-radius: 999px;
+    background: var(--sp-accent);
+    color: var(--site-ink);
+    font: 700 1.4rem var(--site-display);
+  }
+  .play:hover span {
+    background: var(--site-accent-hover);
+  }
+  .play:focus-visible {
+    outline: 3px solid var(--sp-focus);
+    outline-offset: -6px;
+    border-radius: 16px;
+  }
+  .error {
+    margin: 12px 0 0;
+    color: var(--sp-bad);
+  }
+  .error:empty {
+    display: none;
+  }
+  @media (max-width: 47.5rem) {
+    .play span {
+      min-height: 56px;
+      padding: 0 24px 0 20px;
+      font-size: 1.15rem;
+    }
   }
 </style>
 
 <script>
-  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  for (const root of document.querySelectorAll<HTMLElement>('[data-demo-video]')) {
+    const video = root.querySelector('video')!;
+    const play = root.querySelector<HTMLButtonElement>('[data-video-play]')!;
+    const error = root.querySelector<HTMLElement>('[data-video-error]')!;
+    const tabs = [...root.querySelectorAll<HTMLButtonElement>('[data-video-tab]')];
+    let current = tabs[0]!;
+    const light = () => document.documentElement.dataset.theme === 'light';
 
-  for (const root of document.querySelectorAll('[data-demo-video]')) {
-    const video = root.querySelector('[data-demo-player]');
-    const tabs = Array.from(root.querySelectorAll('[data-video-tab]'));
-    const toggle = root.querySelector('[data-video-toggle]');
-    const frame = root.querySelector('[data-video-frame]');
-    if (!(video instanceof HTMLVideoElement) || !(toggle instanceof HTMLButtonElement) || tabs.length === 0) continue;
-
-    video.muted = true;
-    let userPaused = reducedMotion;
-    let visible = false;
-
-    const syncToggle = () => {
-      const playing = !video.paused && !video.ended;
-      toggle.textContent = playing ? 'Pause' : 'Play';
-      toggle.setAttribute('aria-label', playing ? 'Pause video' : 'Play video');
-    };
-
-    const play = () => {
-      if (userPaused || !visible) return;
-      load();
-      video.play().catch(() => syncToggle());
-    };
-
-    const scheme = () => (document.documentElement.dataset.theme === 'light' ? 'light' : 'dark');
-    let current = tabs.find((tab) => tab.getAttribute('aria-pressed') === 'true') ?? tabs[0];
-
-    const load = () => {
-      const src = scheme() === 'light' ? current.dataset.srcLight : current.dataset.srcDark;
-      if (src && video.getAttribute('src') !== src) {
-        video.src = src;
-        video.load();
-      }
-    };
-
-    const select = (tab) => {
-      // The picture shows the first clip only.
-      const picture = tab === tabs[0] && (scheme() === 'light' ? video.dataset.posterLight : video.dataset.posterDark);
+    /** Back to the picture and the play button of one clip. */
+    const show = (tab: HTMLButtonElement) => {
+      current = tab;
+      error.textContent = '';
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      video.controls = false;
+      const picture = light() ? tab.dataset.posterLight : tab.dataset.posterDark;
       if (picture) video.poster = picture;
       else video.removeAttribute('poster');
-      current = tab;
-      for (const candidate of tabs) {
-        candidate.setAttribute('aria-pressed', String(candidate === tab));
-      }
-      if (video.hasAttribute('src')) load();
-      const label = tab.dataset.label;
-      if (label) video.setAttribute('aria-label', label);
-      if (frame instanceof HTMLElement && tab.dataset.orientation) {
-        frame.dataset.orientation = tab.dataset.orientation;
-      }
-      play();
+      const label = tab.dataset.label ?? '';
+      video.setAttribute('aria-label', label);
+      play.setAttribute('aria-label', `Play video: ${label}`);
+      play.hidden = false;
+      for (const candidate of tabs) candidate.setAttribute('aria-pressed', String(candidate === tab));
     };
 
-    for (const tab of tabs) {
-      tab.addEventListener('click', () => {
-        select(tab);
-        load();
+    for (const tab of tabs) tab.addEventListener('click', () => show(tab));
+    play.addEventListener('click', () => {
+      const tab = current;
+      video.src = (light() ? tab.dataset.srcLight : tab.dataset.srcDark) ?? '';
+      video.controls = true;
+      play.hidden = true;
+      video.focus();
+      video.play().catch((reason: unknown) => {
+        // Choosing another clip interrupts play(); that is not a failure.
+        if (tab !== current || (reason instanceof DOMException && reason.name === 'AbortError')) return;
+        show(tab);
+        error.textContent = 'The video could not be loaded.';
       });
-    }
-
-    toggle.addEventListener('click', () => {
-      if (video.paused) {
-        userPaused = false;
-        play();
-      } else {
-        userPaused = true;
-        video.pause();
-      }
     });
+    video.addEventListener('ended', () => show(current));
 
-    if (frame instanceof HTMLElement) {
-      frame.addEventListener('click', () => toggle.click());
-    }
-
-    video.addEventListener('play', syncToggle);
-    video.addEventListener('playing', syncToggle);
-    video.addEventListener('pause', syncToggle);
-    video.addEventListener('ended', syncToggle);
-
-    syncToggle();
-    // Follow the site theme: on load and whenever Starlight's picker changes it.
-    select(current);
-    new MutationObserver(() => select(current)).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-    new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-      if (visible) play();
-      else video.pause();
-    }, { threshold: 0.3 }).observe(video);
+    show(current);
+    // Pictures and clips exist in both schemes: follow the theme picker.
+    let wasLight = light();
+    new MutationObserver(() => {
+      if (light() === wasLight) return;
+      wasLight = light();
+      show(current);
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   }
 </script>

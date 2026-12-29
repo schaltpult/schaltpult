@@ -4,8 +4,9 @@ description: Which Agent Client Protocol features Schaltpult supports in VS Code
 ---
 
 import { Aside } from '@astrojs/starlight/components';
+import { FEATURE_MATRIX } from '../../../lib/links';
 
-Schaltpult is an ACP client and speaks ACP v1 and v2 over stdio. Both hosts share the same chat, connection and history core; the table below condenses the project's full [feature matrix](https://github.com/schaltpult/schaltpult/blob/main/docs/ACP-FEATURE-MATRIX.md) into what you can observe in the app.
+Schaltpult is an ACP client and speaks ACP v1 and v2 over stdio. Both hosts share the same chat, connection and history core; the table below condenses the project's full <a href={FEATURE_MATRIX}>feature matrix</a> into what you can observe in the app.
 
 <Aside type="note" title="What your agent supports matters">
 Every feature also needs the agent to implement it. **Yes** means Schaltpult implements the feature when the agent advertises it; **Partial** means it works with the caveat in the notes; **No** means it is not implemented. ACP v2 is still a preview specification.

@@ -5,7 +5,6 @@
 // notices come from refusalAnswers through the `refusals` port and
 // `displayedChildIdFor` from ConnectionAccess. No module-scope mutable state.
 
-import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import * as os from "node:os";
 import path from "node:path";
 import type { AuthorizedOf } from "../authority/types.js";
@@ -14,18 +13,17 @@ import type { CapturedBodyOwner, CapturedBodyStore } from "../../host/capturedBo
 import type { Failure } from "../../messages/failure.js";
 import { filesRefusedFailure } from "../../messages/refusalMessages.js";
 import { capturedRawRequest, type CapturedRefusalReason } from "../../application/toolBodies.js";
-import type { ProjectFilesIo } from "../../files/projectFiles.js";
 import { listProjectDirectory, readProjectFile } from "../../files/projectFiles.js";
-import type { ProjectRuntimes } from "../projects.js";
+import type { FilesRefusalRequest } from "../../files/refusalCopy.js";
 import { liveChat } from "../liveChat.js";
 import type { TimelineItem, ToolItem } from "../../timeline/types.js";
-import type { HostMessage } from "../../wire/protocol.js";
+import { childNodeOf } from "../../subagents/childNode.js";
 import { MAX_FILE_LINE } from "../authority/payloads.js";
 import { detectPathFamily, resolveAgentPath } from "../../util/pathFamily.js";
-import { toWirePath } from "../../files/contract.js";
-import type { ConnectionAccess } from "../connectionAccess.js";
+import { toWirePath, type FilesRefusal } from "../../files/contract.js";
+import type { ViewChannelDeps, ViewPort } from "../channelDeps.js";
+import type { ProjectRuntime } from "../projectTypes.js";
 
-import type { Log } from "../../util/log.js";
 export const FILES_CAPTURED_COMMANDS = [
   "files/read",
   "files/list",
@@ -36,13 +34,17 @@ export const FILES_CAPTURED_COMMANDS = [
   "tool/cancel-item",
 ] as const;
 
-export type FilesCapturedCommand = (typeof FILES_CAPTURED_COMMANDS)[number];
+type FilesCapturedCommand = (typeof FILES_CAPTURED_COMMANDS)[number];
 type FilesCapturedAuthorized = AuthorizedOf<FilesCapturedCommand>;
 
 export type CapturedField = "input" | "output";
 
+type ReadFileSuccess = Extract<Awaited<ReturnType<typeof readProjectFile>>, { readonly ok: true }>;
+type ListDirectorySuccess = Extract<Awaited<ReturnType<typeof listProjectDirectory>>, { readonly ok: true }>;
+type FileCommandOutcome<Ok> = Ok | { readonly ok: false; readonly reason: FilesRefusal };
+
 /** The refusal/captured notice helpers posted through refusalAnswers. */
-export type FilesCapturedRefusals = {
+type FilesCapturedRefusals = {
   projectPathField(raw: unknown): { path?: string };
   capturedRefusal(
     projectId: string,
@@ -66,17 +68,10 @@ export type FilesCapturedRefusals = {
 /** The connection facts this family reads. Reassigned closure variables are
  * functions, so the call site reads the live value. */
 export type FilesCapturedHandlersCtx = {
-  readonly deps: {
-    readonly projects: ProjectRuntimes;
-    readonly filesIo?: ProjectFilesIo;
-  };
+  readonly deps: Pick<ViewChannelDeps, "projects" | "filesIo">;
   readonly capturedStore: CapturedBodyStore;
-  readonly tabId: string;
-  readonly send: (message: ServerFrame) => void;
-  readonly post: (message: HostMessage) => void;
-  readonly log: Log;
   readonly refusals: FilesCapturedRefusals;
-} & Pick<ConnectionAccess, "runSafely" | "displayedChildIdFor">;
+} & Pick<ViewPort, "tabId" | "send" | "post" | "log" | "runSafely" | "displayedChildIdFor">;
 
 export type FilesCapturedHandlers = {
   /** A refused files command returns its typed failure so the dispatcher boundary raises it. */
@@ -136,7 +131,7 @@ export function createFilesCapturedHandlers(ctx: FilesCapturedHandlersCtx): File
     const children = entry.chat.childNodes();
     const displayed = ctx.displayedChildIdFor(chatId);
     if (displayed !== undefined) {
-      const node = children.find(child => child.childId === displayed);
+      const node = childNodeOf(entry.chat, displayed);
       const item = node === undefined ? undefined : toolItemIn(node.snapshot().items, toolCallId);
       if (item !== undefined) return { item, childScoped: false };
       const rootHas = toolItemIn(entry.chat.snapshot().items, toolCallId) !== undefined;
@@ -158,21 +153,63 @@ export function createFilesCapturedHandlers(ctx: FilesCapturedHandlersCtx): File
     return { tabId, chatId, toolCallId, field, ...(childId !== undefined ? { childId } : {}) };
   }
 
+  /** One refused file command: the drawer frame plus the typed failure the dispatcher raises. */
+  function refuseFile(
+    projectId: string,
+    request: FilesRefusalRequest,
+    path: string | undefined,
+    reason: FilesRefusal,
+  ): Failure {
+    ctx.send({
+      t: "files/refused",
+      projectId,
+      request,
+      ...(path === undefined ? {} : { path }),
+      reason,
+    });
+    return filesRefusedFailure(tabId, projectId, request, path, reason);
+  }
+
+  /** The shared `files/read`/`files/list` body: resolve the runtime, run the file
+   * operation, then answer with the success frame or the shared refusal. */
+  function answerFileCommand<Ok extends { readonly ok: true }>(input: {
+    readonly command: "files/read" | "files/list";
+    readonly request: FilesRefusalRequest;
+    readonly projectId: string;
+    readonly relPath: unknown;
+    readonly run: (runtime: ProjectRuntime) => Promise<FileCommandOutcome<Ok>>;
+    readonly onOk: (runtime: ProjectRuntime, outcome: Ok) => void;
+  }): Promise<Failure | undefined> | undefined {
+    const runtime = ctx.deps.projects.get(input.projectId);
+    if (runtime === undefined) {
+      ctx.log.warn(`channel: ${input.command} for an unknown runtime`);
+      return undefined;
+    }
+    return (async (): Promise<Failure | undefined> => {
+      const outcome = await input.run(runtime);
+      if (outcome.ok) {
+        input.onOk(runtime, outcome);
+        return undefined;
+      }
+      const path = ctx.refusals.projectPathField(input.relPath).path;
+      return refuseFile(runtime.projectId, input.request, path, outcome.reason);
+    })();
+  }
+
   function handle(authorized: FilesCapturedAuthorized): unknown {
     switch (authorized.command) {
       case "files/read": {
         // 53: canonicalDir is the containment root — never a client
         // value. Read through the descriptor-verified module; log the label
         // only, never the path or bytes, and answer this connection only.
-        const runtime = ctx.deps.projects.get(authorized.target.projectId);
-        if (runtime === undefined) {
-          ctx.log.warn("channel: files/read for an unknown runtime");
-          return;
-        }
         const relPath = authorized.payload.path;
-        return (async (): Promise<Failure | undefined> => {
-          const outcome = await readProjectFile(runtime.canonicalDir, relPath, ctx.deps.filesIo);
-          if (outcome.ok) {
+        return answerFileCommand<ReadFileSuccess>({
+          command: "files/read",
+          request: "read",
+          projectId: authorized.target.projectId,
+          relPath,
+          run: runtime => readProjectFile(runtime.canonicalDir, relPath, ctx.deps.filesIo),
+          onOk: (runtime, outcome) => {
             ctx.send({
               t: "files/content",
               projectId: runtime.projectId,
@@ -180,49 +217,28 @@ export function createFilesCapturedHandlers(ctx: FilesCapturedHandlersCtx): File
               text: outcome.text,
               lineCount: outcome.lineCount,
             });
-            return undefined;
-          }
-          const path = ctx.refusals.projectPathField(relPath).path;
-          ctx.send({
-            t: "files/refused",
-            projectId: runtime.projectId,
-            request: "read",
-            ...(path === undefined ? {} : { path }),
-            reason: outcome.reason,
-          });
-          return filesRefusedFailure(tabId, runtime.projectId, "read", path, outcome.reason);
-        })();
+          },
+        });
       }
       case "files/list": {
         // 53: one directory per request; the canonical root comes from
         // the runtime, never the envelope. A refused listing is a typed frame.
-        const runtime = ctx.deps.projects.get(authorized.target.projectId);
-        if (runtime === undefined) {
-          ctx.log.warn("channel: files/list for an unknown runtime");
-          return;
-        }
         const relPath = authorized.payload.path;
-        return (async (): Promise<Failure | undefined> => {
-          const outcome = await listProjectDirectory(runtime.canonicalDir, relPath, ctx.deps.filesIo);
-          if (outcome.ok) {
+        return answerFileCommand<ListDirectorySuccess>({
+          command: "files/list",
+          request: "list",
+          projectId: authorized.target.projectId,
+          relPath,
+          run: runtime => listProjectDirectory(runtime.canonicalDir, relPath, ctx.deps.filesIo),
+          onOk: (runtime, outcome) => {
             ctx.send({
               t: "files/listing",
               projectId: runtime.projectId,
               path: relPath,
               entries: outcome.entries,
             });
-            return undefined;
-          }
-          const path = ctx.refusals.projectPathField(relPath).path;
-          ctx.send({
-            t: "files/refused",
-            projectId: runtime.projectId,
-            request: "list",
-            ...(path === undefined ? {} : { path }),
-            reason: outcome.reason,
-          });
-          return filesRefusedFailure(tabId, runtime.projectId, "list", path, outcome.reason);
-        })();
+          },
+        });
       }
       case "captured/body": {
         // Bounded ids only. Re-read the live root item;
@@ -314,8 +330,7 @@ export function createFilesCapturedHandlers(ctx: FilesCapturedHandlersCtx): File
         const chatId = authorized.target.chatId;
         const entry = runtime.application()?.registry.get(chatId);
         if (entry === undefined) {
-          ctx.send({ t: "files/refused", projectId: runtime.projectId, request: "read", reason: "unusable-location" });
-          return filesRefusedFailure(tabId, runtime.projectId, "read", undefined, "unusable-location");
+          return refuseFile(runtime.projectId, "read", undefined, "unusable-location");
         }
         const intent = authorized.intent;
         // Scope and cwd are host facts. A child view reads the
@@ -333,8 +348,7 @@ export function createFilesCapturedHandlers(ctx: FilesCapturedHandlersCtx): File
             ...(resolved.line !== undefined ? { line: resolved.line } : {}),
           });
         } else {
-          ctx.send({ t: "files/refused", projectId: runtime.projectId, request: "read", reason: resolved.reason });
-          return filesRefusedFailure(tabId, runtime.projectId, "read", undefined, resolved.reason);
+          return refuseFile(runtime.projectId, "read", undefined, resolved.reason);
         }
         return;
       }

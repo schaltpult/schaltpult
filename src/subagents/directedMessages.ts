@@ -9,7 +9,7 @@
 // test/subagents/directedMessages.test.ts source scan).
 
 import type { ContentBlockView, SessionMessageChunkOps, SessionMessageOps } from "../protocol/subagentWire.js";
-import type { Patch } from "../protocol/normalized.js";
+import { applyPatchDetailed } from "../protocol/normalized.js";
 import type { DirectedMessageItem } from "../timeline/types.js";
 import type { DirectedDiagnosticKind } from "./diagnostic.js";
 
@@ -28,7 +28,7 @@ export const DIRECTED_LINK_TITLES = {
   disabled: "The other conversation is not available on this connection.",
 } as const;
 
-export type DirectedMessagePorts = {
+type DirectedMessagePorts = {
   /** The owning timeline reducer's directed-item entry point. */
   applyItem(item: DirectedMessageItem): unknown;
   /** Host-computed next item id. */
@@ -47,12 +47,6 @@ export type DirectedMessagePorts = {
    * trade-off). */
   displayNameOf?(sessionId: string): string | undefined;
 };
-
-function patchTo<T>(patch: Patch<T>, current: T | undefined): { value: T | undefined; changed: boolean } {
-  if (patch.kind === "keep") return { value: current, changed: false };
-  if (patch.kind === "clear") return { value: undefined, changed: true };
-  return { value: patch.value, changed: true };
-}
 
 /** Block projection: text blocks contribute their text verbatim;
  * every other block contributes exactly one discriminator-only label carrying
@@ -192,8 +186,8 @@ export function createDirectedMessageStore(ports: DirectedMessagePorts) {
       };
 
       // --- Participant consistency (validate BEFORE mutation) ------
-      const nextSender = patchTo(ops.senderSessionId, base.participants.sender).value;
-      const nextRecipient = patchTo(ops.recipientSessionId, base.participants.recipient).value;
+      const nextSender = applyPatchDetailed(base.participants.sender, ops.senderSessionId).value;
+      const nextRecipient = applyPatchDetailed(base.participants.recipient, ops.recipientSessionId).value;
       if (nextSender !== undefined && nextRecipient !== undefined && nextSender === nextRecipient) {
         ports.diagnostic("inconsistent-participants", "session_message sender equals recipient");
       } else if (nextSender !== undefined && nextRecipient !== undefined &&
@@ -210,8 +204,8 @@ export function createDirectedMessageStore(ports: DirectedMessagePorts) {
       }
 
       // Evaluate each reference patch exactly once.
-      const nextSenderRef = patchTo(ops.senderMessageId, base.references.senderMessageId).value;
-      const nextRecipientRef = patchTo(ops.recipientMessageId, base.references.recipientMessageId).value;
+      const nextSenderRef = applyPatchDetailed(base.references.senderMessageId, ops.senderMessageId).value;
+      const nextRecipientRef = applyPatchDetailed(base.references.recipientMessageId, ops.recipientMessageId).value;
       const item: DirectedMessageItem = {
         ...base,
         participants: { ...(nextSender !== undefined ? { sender: nextSender } : {}), ...(nextRecipient !== undefined ? { recipient: nextRecipient } : {}) },

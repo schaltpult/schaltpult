@@ -5,43 +5,33 @@
 // In-memory SDK pairs only (no real children — nothing can hold mocha open).
 
 import assert from "node:assert";
-import { deliverV1 } from "./support/v1Updates.js";
-import {
-  client,
-  methods,
-  type ClientConnection,
-} from "@agentclientprotocol/sdk/unstable";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
-import {
-  createChatService,
-  type ChatService,
-} from "../src/application/chatService.js";
-import { createChatRegistry } from "../src/chat/chatRegistry.js";
+import type { ChatService } from "../src/application/chatService.js";
 import type { LifecycleState } from "../src/connection/lifecycle.js";
 import type { SessionBinding } from "../src/connection/sessionBinding.js";
 import {
-  createMockAgent,
   DEFAULT_INITIALIZE_RESPONSE,
   type MockAgentOverrides,
 } from "./mocks/agent.js";
 import type { InitializeResponse } from "@agentclientprotocol/sdk/unstable";
-import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
-import { mockSpawnedAgent } from "./support/agentFixtures.js";
-import { settle } from "./support/serverWaits.js";
-import type { AcpPeer } from "../src/protocol/peer.js";
+import { settleTicks } from "./support/ticks.js";
 import { deferred } from "./support/deferred.js";
 import type { TurnState } from "../src/domain/turn.js";
-import { noopLog } from "../src/util/log.js";
+import { mockChatServiceFixture, type MockChatServiceFixture } from "./support/chatServiceFixture.js";
+import { catalogEntry } from "./support/agentFixtures.js";
+
+const liveFixtures: MockChatServiceFixture[] = [];
+afterEach(async () => {
+  const fixtures = liveFixtures.splice(0);
+  for (const fixture of fixtures) await fixture.dispose();
+});
 
 const SESSION_CAPS: InitializeResponse = {
   ...DEFAULT_INITIALIZE_RESPONSE,
   agentCapabilities: { loadSession: true, sessionCapabilities: { list: {}, resume: {} } },
 };
 
-const ENTRY: CatalogEntry = {
-  name: "demo-agent",
-  agentDefinition: { command: "mock" },
-} as unknown as CatalogEntry;
+const ENTRY: CatalogEntry = catalogEntry("demo-agent");
 
 type SeamState = {
   lifecycle: LifecycleState;
@@ -58,42 +48,18 @@ type Fixture = {
 
 function serviceFixture(opts?: { agentOverrides?: MockAgentOverrides }): Fixture {
   const states: SeamState[] = [];
-  const service = createChatService({
-    registry: createChatRegistry(),
+  const fixture = mockChatServiceFixture({
+    agentOverrides: opts?.agentOverrides,
     catalog: () => [ENTRY],
-    consent: { has: () => true },
+    consent: true,
     resolveCwd: async () => ({ dir: "/w" }),
-    createHostDeps: () =>
-      ({
-        spawnAgent: () => mockSpawnedAgent(),
-        createConnection: (_c: unknown, hooks: {
-          onUpdate(params: unknown): void;
-        }) => {
-          const mock = createMockAgent({ initialize: SESSION_CAPS, ...(opts?.agentOverrides ?? {}) });
-          const app = client({ name: "chat-creating-session-test" }).onNotification(
-            methods.client.session.update,
-            (ctx) => deliverV1(hooks, ctx.params),
-          );
-          const conn: ClientConnection = app.connect(mock.app);
-          return testV1Connection(conn);
-        },
-        initialize: (peer: AcpPeer) => peer.initialize(),
-        isAuthIntent: () => false,
-        isAuthRequired: () => false,
-        log: noopLog,
-      }) as never,
-    log: noopLog,
+    initializeCaps: SESSION_CAPS,
+    isAuthIntent: () => false,
+    isAuthRequired: () => false,
+    view: { onStateChange: (state) => states.push(state) },
   });
-  service.attach({
-    makeView: () => ({
-      emit: () => {},
-      onStateChange: (state: SeamState) => states.push(state),
-      onSessionInfo: () => {},
-      onInteractionsChange: () => {},
-    }),
-    events: { chatRegistered: () => {}, loadOverlay: () => {} },
-  });
-  return { service, states };
+  liveFixtures.push(fixture);
+  return { service: fixture.service, states };
 }
 
 async function startedChat(f: Fixture): Promise<string> {
@@ -148,7 +114,7 @@ describe("chatCreatingSession (06.3-03, §6.2/D-01)", () => {
     const outcome = await sending;
     assert.strictEqual(outcome.status, "sent");
     assert.strictEqual((outcome as { firstPrompt: boolean }).firstPrompt, true);
-    await settle(5);
+    await settleTicks(5);
     // true only while session/new was in flight; false from settle onward
     const last = f.states[f.states.length - 1];
     assert.strictEqual(last.creatingSession, false, "fact settled false after success");
@@ -173,7 +139,7 @@ describe("chatCreatingSession (06.3-03, §6.2/D-01)", () => {
     assert.strictEqual(last.binding?.state, "failed-open", "Session creation failed, not Open failed (§6.2/§10.5)");
     assert.ok(last.binding && last.binding.state === "failed-open" && last.binding.intent.kind === "first-send");
     assert.ok(!("sessionId" in (last.binding ?? {})) || (last.binding as { sessionId?: string }).sessionId === undefined, "no session id exists");
-    await settle(5);
+    await settleTicks(5);
     const entryStates = f.states.filter((s) => s.creatingSession === true);
     assert.ok(entryStates.length >= 1, "the operation start was visible before the failure");
   });
@@ -195,7 +161,7 @@ describe("chatCreatingSession (06.3-03, §6.2/D-01)", () => {
     await entered.promise;
     await f.service.closeConversation(chatId);
     release.resolve();
-    await settle(5);
+    await settleTicks(5);
     await sending.catch(() => {}); // the closed-over send fails — the fact is what matters
     assert.ok(f.states.some((s) => s.creatingSession === true), "creation started visibly");
     const last = f.states[f.states.length - 1];
@@ -212,7 +178,7 @@ describe("chatCreatingSession (06.3-03, §6.2/D-01)", () => {
     f.states.length = 0;
     await f.service.submitPrompt(chatId, "first on established session");
     await f.service.submitPrompt(chatId, "second turn");
-    await settle(5);
+    await settleTicks(5);
     assert.strictEqual(
       f.states.filter((s) => s.creatingSession === true).length,
       0,

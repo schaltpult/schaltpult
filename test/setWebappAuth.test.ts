@@ -1,11 +1,11 @@
 import { strict as assert } from "node:assert";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { runSetWebappAuth, type SetWebappAuthOptions } from "../src/server/setWebappAuth.js";
 import { readAuthFile, readOptionalAuthFile, verifyPassword } from "../src/server/authFile.js";
 import { untilTime } from "./support/ticks.js";
+import { withTempDir } from "./support/tempDir.js";
 
 const PASSWORD = "CorrectHorseBatteryStaple";
 
@@ -58,14 +58,8 @@ async function runScripted(
   }
 }
 
-async function withTempRoot<T>(run: (root: string) => Promise<T>): Promise<T> {
-  const root = await mkdtemp(join(tmpdir(), "acp-set-auth-"));
-  try {
-    return await run(root);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-}
+const withTempRoot = <T>(run: (root: string) => Promise<T>): Promise<T> =>
+  withTempDir("acp-set-auth-", run);
 
 const happySteps = (username = "alice", password = PASSWORD): Step[] => [
   { prompt: "Username: ", answer: username },

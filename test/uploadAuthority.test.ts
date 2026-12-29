@@ -4,6 +4,8 @@
 // leaves the store-spy call count at zero; the native dialog command stays
 // unauthorized.
 import assert from "node:assert/strict";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
 import type { PanelHostState } from "../src/wire/intentValidator.js";
@@ -13,34 +15,11 @@ const tabId = "0123456789abcdef";
 type Facts = AuthorityFacts;
 
 function makeFacts(overrides: Partial<AuthorityFacts> = {}): Facts {
-  return {
-    lease: () => "active",
-    tabId: () => tabId,
-    boundProjectId: () => undefined,
-    projectExists: projectId => projectId === "p1",
-    chatExists: (projectId, chatId) => projectId === "p1" && chatId === "c1",
-    generationOf: (projectId, chatId) => (projectId === "p1" && chatId === "c1" ? 3 : undefined),
-    turnTokenOf: () => undefined,
-    requestOwnerOf: () => "unknown",
-    authRetryable: () => false,
-    authFlowState: () => undefined,
-    ...overrides,
-  };
+  return authorityFacts({ tabId: () => tabId, ...overrides });
 }
 
 function chatState(): PanelHostState {
-  return {
-    view: "show-chat",
-    chatId: "c1",
-    live: true,
-    crashed: false,
-    openChatIds: ["c1"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
-    pendingInteractions: [],
-  };
+  return panelHostState();
 }
 
 /** Stand-in for the handler's byte-store call: only an authorized attach

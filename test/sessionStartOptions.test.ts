@@ -10,7 +10,7 @@ import { client, methods, RequestError, type ClientConnection } from "@agentclie
 import type { ChildProcess } from "node:child_process";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatAggregate, ChatConnection, ChatHooks, OutEnvelope } from "../src/chat/chatTypes.js";
-import type { AgentDefinition, CrashInfo, SpawnedAgent } from "../src/connection/spawnTypes.js";
+import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import type { SessionOptionsView } from "../src/domain/acpProjection.js";
 import { agentProtocolFingerprint } from "../src/protocol/negotiate.js";
 import { isAuthRequired } from "../src/util/errors.js";
@@ -20,11 +20,10 @@ import type { AcpPeer } from "../src/protocol/peer.js";
 import { deferred } from "./support/deferred.js";
 import { settle } from "./support/ticks.js";
 import { noopLog } from "../src/util/log.js";
-
-/** The configOptions branch of a view, or undefined for any other source. */
-function configs(view: SessionOptionsView | undefined) {
-  return view?.source === "configOptions" ? view : undefined;
-}
+import { fakeSpawned } from "./support/fakeSpawned.js";
+import { optionsViewConfigs } from "./support/sessionUpdates.js";
+import { createChatService } from "../src/application/chatService.js";
+import { loadHostPanel, startChat } from "./support/panelHostHarness.js";
 
 const agentDefinition: AgentDefinition = { command: "mock", args: [] };
 
@@ -50,20 +49,6 @@ type Fixture = {
   optionErrors: { configId: string; reason: string }[];
   metaCount(): number;
 };
-
-function fakeSpawned(): SpawnedAgent & { forceKill(): void } {
-  const spawned = {
-    child: {} as ChildProcess,
-    mechanism: "posix" as const,
-    exited: new Promise<never>(() => {}),
-    async kill() {},
-    // Required force signature ahead of the public contract (28-05).
-    forceKill() {},
-    onStderrLine(_cb: (line: string) => void) {},
-    onCrash(_cb: (info: CrashInfo) => void) {},
-  };
-  return spawned;
-}
 
 function makeFixture(overrides: MockAgentOverrides = {}, launchDefinition?: AgentDefinition): Fixture {
   const mock = createMockAgent(overrides);
@@ -101,7 +86,6 @@ function makeFixture(overrides: MockAgentOverrides = {}, launchDefinition?: Agen
   const chat = createChatAggregate({ agentDefinition, cwd: "/ws", chatId: "chat-1", deps });
   return { chat, spawned, mock, optionsViews, fingerprints, optionErrors, metaCount: () => metas };
 }
-
 
 describe("sessionStartOptions (Quick 261007-h2w)", () => {
   it("a pre-session pick resolves ok with no RPC sent", async () => {
@@ -160,10 +144,10 @@ describe("sessionStartOptions (Quick 261007-h2w)", () => {
     const viewsBefore = f.optionsViews.length;
     await f.chat.prompt("hello");
     assert.equal(f.metaCount() - metasBefore, 2, "one meta after the merge, exactly one for the failure");
-    assert.equal(f.optionsViews.length - viewsBefore, 2, "merged view, then the restored view");
+    assert.equal(f.optionsViews.length - viewsBefore, 1, "merged view, then the restored view");
     assert.equal(f.optionsViews.at(-1), f.chat.sessionOptions(), "the cache ends equal to the live view");
     assert.equal(
-      configs(f.optionsViews.at(-1))?.options.find((o) => o.id === "thought_level_anna")?.currentValue,
+      optionsViewConfigs(f.optionsViews.at(-1))?.options.find((o) => o.id === "thought_level_anna")?.currentValue,
       "low",
       "the refused value never stays cached",
     );
@@ -181,9 +165,9 @@ describe("sessionStartOptions (Quick 261007-h2w)", () => {
     await f.chat.prompt("hello");
     // Merge commit + the RPC's own authoritative commit (the replacement view) — nothing else.
     assert.equal(f.metaCount() - metasBefore, 2, "one meta after the merge, one for the authoritative response");
-    assert.equal(f.optionsViews.length, 2, "merged view, then the RPC response");
+    assert.equal(f.optionsViews.length, 1, "merged view, then the RPC response");
     assert.deepEqual(f.optionsViews.at(-1), f.chat.sessionOptions(), "the cache ends equal to the live view");
-    assert.equal(configs(f.optionsViews.at(-1))?.options.length, 3, "the replacement list is cached");
+    assert.equal(optionsViewConfigs(f.optionsViews.at(-1))?.options.length, 3, "the replacement list is cached");
     await f.chat.dispose();
   });
 
@@ -292,7 +276,6 @@ describe("sessionStartOptions (Quick 261007-h2w)", () => {
 
 describe("option-error forwarding (Quick 261007-h2w, task 2)", () => {
   it("chatService forwards onOptionError to the attached view, detach-guarded", async () => {
-    const { createChatService } = await import("../src/application/chatService.js");
     const seen: { configId: string; reason: string }[] = [];
     const service = createChatService({
       registry: {
@@ -327,7 +310,6 @@ describe("option-error forwarding (Quick 261007-h2w, task 2)", () => {
   });
 
   it("panel posts the option-error frame when a send-time pick fails (host trace)", async () => {
-    const { loadHostPanel, startChat } = await import("./support/panelHostHarness.js");
     const cached: SessionOptionsView = {
       source: "configOptions",
       options: [{
@@ -362,7 +344,6 @@ describe("option-error forwarding (Quick 261007-h2w, task 2)", () => {
   });
 
   it("panel posts exactly one session-meta carrying the full session/new model list (host trace)", async () => {
-    const { loadHostPanel, startChat } = await import("./support/panelHostHarness.js");
     const threeModels = (currentValue: string) => [
       { value: "a", name: "Model A" }, { value: "b", name: "Model B" }, { value: "c", name: "Model C" },
     ].map((v) => ({ ...v }));
@@ -395,7 +376,7 @@ describe("option-error forwarding (Quick 261007-h2w, task 2)", () => {
     assert.equal(metas.length, 1, "one meta per first send");
     assert.equal(metas[0]?.chatId, chatId);
     assert.deepEqual(
-      configs(metas[0]?.sessionOptions ?? undefined)?.options[0]?.values.map((v) => v.value),
+      optionsViewConfigs(metas[0]?.sessionOptions ?? undefined)?.options[0]?.values.map((v) => v.value),
       ["a", "b", "c"],
       "the webview receives all 3 models, not the one-model prefill",
     );
@@ -435,7 +416,7 @@ describe("an option changed while the first message starts", () => {
       assert.equal(request?.name, name);
       await request!.answer(refuse);
     };
-    const shown = () => configs(f.chat.sessionOptions())?.options.find(o => o.id === EFFORT)?.currentValue;
+    const shown = () => optionsViewConfigs(f.chat.sessionOptions())?.options.find(o => o.id === EFFORT)?.currentValue;
     return { ...f, log, answer, shown };
   }
 

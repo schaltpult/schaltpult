@@ -7,8 +7,8 @@
 
 import assert from "node:assert";
 import { renderer, type Element as FakeElement } from "./support/fakeDom.js";
-import { barLine, barMarkers } from "./support/messageBarDom.js";
-import { createMessageCenter } from "../src/messages/messageCenter.js";
+import { barLine, barMarkers, chooseOption, pickerOf, showChat } from "./support/messageBarDom.js";
+import { publishingCenter } from "./support/messageCenterFixture.js";
 import {
   clearFavoriteFailure,
   favoriteFailure,
@@ -52,16 +52,7 @@ const MODEL_VIEW_OPTIONS = {
 };
 
 function chat(r: ReturnType<typeof renderer>, extra: Record<string, unknown> = {}): void {
-  r.receive({
-    t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "demo-agent",
-    sessionOptions: VIEW_OPTIONS, ...extra,
-  });
-}
-
-function pickerOf(scope: FakeElement, configId: string): FakeElement {
-  const root = scope.find((e) => e.classList.contains("model-picker") && e.dataset.configId === configId);
-  assert.ok(root, `picker for ${configId}`);
-  return root!;
+  showChat(r, { sessionOptions: VIEW_OPTIONS, ...extra });
 }
 
 function barPicker(r: ReturnType<typeof renderer>, configId: string): FakeElement {
@@ -87,15 +78,8 @@ function panelInputOf(r: ReturnType<typeof renderer>, configId: string): FakeEle
   return input!;
 }
 
-function chooseIn(scope: FakeElement, configId: string, label: string): void {
-  const row = pickerOf(scope, configId).querySelectorAll(".model-picker-option")
-    .find((option) => option.querySelector(".model-picker-option-label")?.textContent === label);
-  assert.ok(row, `option ${label} for ${configId}`);
-  row!.click();
-}
-
 function pushOptions(r: ReturnType<typeof renderer>, options: unknown, usage: unknown = null): void {
-  r.receive({ t: "session-meta", chatId: "c", bannerTitle: "demo-agent", usage, sessionOptions: options } as never);
+  r.receive({ t: "session-meta", chatId: "c", bannerTitle: "demo-agent", usage, sessionOptions: options });
 }
 
 function panelRow(r: ReturnType<typeof renderer>, configId: string): FakeElement {
@@ -108,11 +92,7 @@ function panelRow(r: ReturnType<typeof renderer>, configId: string): FakeElement
 
 /** The host's center, publishing straight into the renderer. */
 function hostFor(r: ReturnType<typeof renderer>) {
-  return createMessageCenter({
-    now: () => 1000,
-    dismissals: { has: () => false, add: () => undefined },
-    publish: (frame) => { r.receive(frame); },
-  });
+  return publishingCenter(r);
 }
 
 function panelModelInput(r: ReturnType<typeof renderer>): FakeElement {
@@ -165,7 +145,7 @@ describe("U04: optionsView native panel controls (06.2-25)", () => {
       ["Ask", "Build", "Code"],
     );
     assert.equal(mode.value, "Ask", "current label selected");
-    chooseIn(panel, "mode", "Code");
+    chooseOption(panel, "mode", "Code");
     assert.deepEqual({ ...r.sent.at(-1) }, { command: "chat/option-select", chatId: "c", configId: "mode", value: "c" });
   });
 
@@ -174,7 +154,7 @@ describe("U04: optionsView native panel controls (06.2-25)", () => {
     chat(r);
     r.root.find((e) => e.dataset.role === "options-opener")!.click();
     const panel = r.root.find((e) => e.dataset.role === "options-panel")!;
-    chooseIn(panel, "mode", "Build");
+    chooseOption(panel, "mode", "Build");
     assert.deepEqual({ ...r.sent.at(-1) }, { command: "chat/option-select", chatId: "c", configId: "mode", value: "b" });
     assert.equal(panelInputOf(r, "mode").value, "Build", "optimistic label sticks");
     assert.ok(panel.find((el) => el.textContent === "applying…"), "pending affordance visible");
@@ -209,7 +189,7 @@ describe("U04: optionsView native panel controls (06.2-25)", () => {
     r.root.find((e) => e.dataset.role === "options-opener")!.click();
     const panel = r.root.find((e) => e.dataset.role === "options-panel")!;
     const mode = panelInputOf(r, "mode");
-    chooseIn(panel, "mode", "Build");
+    chooseOption(panel, "mode", "Build");
     mode.focus();
     const focused = r.document.activeElement;
     // unrelated push: same configs, temp value changed, mode still pending
@@ -252,9 +232,9 @@ describe("U04: optionsView native panel controls (06.2-25)", () => {
     const panel = r.root.find((e) => e.dataset.role === "options-panel")!;
     const host = hostFor(r);
     const mode = panelInputOf(r, "mode");
-    chooseIn(panel, "mode", "Build");
+    chooseOption(panel, "mode", "Build");
     raiseFieldFailure(host, optionFailure("c", "mode", "Mode", "rejected by agent"));
-    r.receive({ t: "option-error", chatId: "c", optionName: "Mode", reason: "rejected by agent" } as never);
+    r.receive({ t: "option-error", chatId: "c", optionName: "Mode", reason: "rejected by agent" });
     assert.equal(panelInputOf(r, "mode"), mode, "same node after rollback");
     assert.equal(mode.value, "Ask", "reverted to the authoritative value");
     assert.equal(barLine(r.root)?.text, "Couldn't set Mode: rejected by agent. Reverted.");
@@ -372,7 +352,7 @@ describe("U04: status-bar control stability (06.2-25)", () => {
     const bar = r.root.find((e) => e.dataset.role === "status-bar")!;
     const input = barInputOf(r, "mode");
     input.focus();
-    chooseIn(bar, "mode", "Build");
+    chooseOption(bar, "mode", "Build");
     input.focus();
     assert.equal(r.root.find((e) => e.dataset.role === "status-bar"), bar, "bar element survives the pick");
     assert.equal(barInputOf(r, "mode"), input, "input element survives its own optimistic pick");
@@ -492,7 +472,7 @@ describe("50-04: pending-pick revalidation through the mounted chat", () => {
     chat(r, { sessionOptions: THOUGHT_OPTIONS });
     r.root.find((e) => e.dataset.role === "options-opener")!.click();
     const panel = r.root.find((e) => e.dataset.role === "options-panel")!;
-    chooseIn(panel, "thought", "V2");
+    chooseOption(panel, "thought", "V2");
     assert.deepEqual({ ...r.sent.at(-1) },
       { command: "chat/option-select", chatId: "c", configId: "thought", value: "v2" });
     assert.equal(panelInputOf(r, "thought").value, "V2", "the optimistic pick shows");

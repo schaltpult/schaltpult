@@ -1,10 +1,12 @@
 // "This chat", the second tab of the right column beside Files.
 
-import type { ClientCommand } from "../../wire/clientCommands.js";
 import type { CardSummary } from "../../agentOverview/contract.js";
 import { createChatFeed } from "../../client/chatFeed.js";
-import { chatSidebar, SIDEBAR_COPY, type SidebarTarget } from "../../client/chatSidebar.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
+import {
+  chatSidebar,
+  SIDEBAR_COPY,
+  type SidebarTarget,
+} from "../../client/chatSidebar.js";
 import { fieldsOf } from "../../util/guards.js";
 import { el } from "../../webview/dom.js";
 import { icon } from "../../webview/icons.js";
@@ -12,17 +14,19 @@ import { isImeComposing } from "../../webview/ime.js";
 import { pressed } from "../../webview/shortcuts.js";
 import type { HostMessage } from "../../wire/protocol.js";
 import type { AppearanceStorage } from "../appearance.js";
+import { readFlag, writeFlag } from "../safeStorage.js";
 import { createChatSidebarView } from "../chatSidebarView.js";
-import { isNarrow, type RightTab, type ShellController } from "../shell.js";
+import { isNarrow, viewportWidth } from "../viewport.js";
+import type { RightTab } from "../shell.js";
+import { rightColumnOpensByDefault } from "../shellSplit.js";
 import type { FilesFeature } from "./filesFeature.js";
+import type { ShellSessionPort, HostPort } from "../featurePorts.js";
 
 /** Present while the user keeps the tab open in this browser. */
 export const CHAT_SIDEBAR_STORAGE_KEY = "schaltpult.chatSidebar";
 
-export type ChatSidebarFeatureCtx = {
+type ChatSidebarFeatureCtx = ShellSessionPort & HostPort & {
   readonly signal: AbortSignal;
-  readonly shell: ShellController;
-  readonly session: Pick<ViewSessionState, "currentChatId">;
   readonly files: Pick<FilesFeature, "open" | "refresh" | "openInDrawer" | "leaveTab">;
   readonly storage: AppearanceStorage | undefined;
   card(chatId: string): CardSummary | undefined;
@@ -30,7 +34,6 @@ export type ChatSidebarFeatureCtx = {
   /** Unfold a row of the conversation and go to it; false when it is not shown. */
   goToRow(rowId: string, terminalId?: string): boolean;
   closeDrawer(): void;
-  postToHost(message: ClientCommand): void;
 };
 
 export type ChatSidebarFeature = {
@@ -162,10 +165,7 @@ export function createChatSidebarFeature(ctx: ChatSidebarFeatureCtx): ChatSideba
   }
 
   function remember(isOpen: boolean): void {
-    try {
-      if (isOpen) ctx.storage?.setItem(CHAT_SIDEBAR_STORAGE_KEY, "open");
-      else ctx.storage?.removeItem(CHAT_SIDEBAR_STORAGE_KEY);
-    } catch { /* storage is a hint only */ }
+    writeFlag(ctx.storage, CHAT_SIDEBAR_STORAGE_KEY, isOpen, "open");
   }
 
   function rightChanged(): void {
@@ -191,9 +191,14 @@ export function createChatSidebarFeature(ctx: ChatSidebarFeatureCtx): ChatSideba
     shell.toggleRight("chat");
   }, { signal: ctx.signal });
 
-  let wanted = false;
-  try { wanted = ctx.storage?.getItem(CHAT_SIDEBAR_STORAGE_KEY) === "open"; } catch { /* the default */ }
-  if (wanted && !isNarrow()) {
+  /** The column waits for the first conversation, so a start page opens without an empty panel. */
+  let initialColumnApplied = false;
+  function applyInitialColumn(): void {
+    if (initialColumnApplied) return;
+    initialColumnApplied = true;
+    if (isNarrow() || shell.sizes().filesOpen) return;
+    const storedOpen = readFlag(ctx.storage, CHAT_SIDEBAR_STORAGE_KEY, "open");
+    if (!storedOpen && !rightColumnOpensByDefault(shell.sizes(), viewportWidth())) return;
     shell.setRightTab("chat");
     shell.setFiles(true);
   }
@@ -204,7 +209,9 @@ export function createChatSidebarFeature(ctx: ChatSidebarFeatureCtx): ChatSideba
     noteFrame(frame) {
       const kept = withoutOtherRows(frame as HostMessage);
       if (kept === undefined) return;
-      if (feed.apply(kept).kind !== "none" || kept.t !== "op") refresh();
+      const applied = feed.apply(kept);
+      if (feed.model.session.currentChatId !== undefined) applyInitialColumn();
+      if (applied.kind !== "none" || kept.t !== "op") refresh();
     },
     refresh,
     rightChanged,

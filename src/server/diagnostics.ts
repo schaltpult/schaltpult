@@ -36,9 +36,9 @@ export type DiscoveryDiagnosticInput = DiscoveryScope & DiscoveryBody;
 export type DiscoveryDiagnosticBody = DiscoveryBody;
 export type DiagnosticInput = ChatDiagnosticInput | DiscoveryDiagnosticInput;
 
-export type DiagnosticsLimits = { project: number; chat: number };
+type DiagnosticsLimits = { project: number; chat: number };
 
-export type DiagnosticsSnapshot = {
+type DiagnosticsSnapshot = {
   projectId: string;
   entries: DiagnosticEntry[];
   /** This project's cap and how many entries it dropped (drop-oldest). */
@@ -54,8 +54,8 @@ export type Diagnostics = {
   projects(): number;
 };
 
-export const DEFAULT_PROJECT_LIMIT = 500;
-export const DEFAULT_CHAT_LIMIT = 100;
+const DEFAULT_PROJECT_LIMIT = 500;
+const DEFAULT_CHAT_LIMIT = 100;
 const DEFAULT_TEXT_LIMIT = 2000;
 
 /**

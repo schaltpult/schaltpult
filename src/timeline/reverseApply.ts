@@ -8,7 +8,7 @@
 
 import type { GitPatchFile } from "./gitPatch.js";
 
-export type ReverseApplyResult =
+type ReverseApplyResult =
   | { ok: true; oldText: string }
   | { ok: false; reason: string };
 
@@ -43,9 +43,11 @@ function lastLineOfSide(file: GitPatchFile, side: "old" | "new"): { line?: GitPa
 function endsInLastHunk(file: GitPatchFile, side: "old" | "new", lineCount: number): boolean {
   const lastHunk = file.hunks[file.hunks.length - 1];
   if (lastHunk === undefined) return false;
+  // A zero-count range names the line before the change; its last implicated line is the range start.
+  const lastLine = (start: number, count: number): number => start + (count === 0 ? 0 : count - 1);
   const end = side === "old"
-    ? lastHunk.oldStart + lastHunk.oldCount - 1
-    : lastHunk.newStart + lastHunk.newCount - 1;
+    ? lastLine(lastHunk.oldStart, lastHunk.oldCount)
+    : lastLine(lastHunk.newStart, lastHunk.newCount);
   return end >= lineCount;
 }
 

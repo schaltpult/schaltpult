@@ -5,6 +5,7 @@
 
 import type { AutoContinue } from "./protocol.js";
 import type { AgentLiteralFormValues } from "../discovery/agentConfig.js";
+import type { PartialFormValues } from "../application/partialForms.js";
 import type { MessageActionFields, MessageDismissFields } from "../messages/messageIntents.js";
 import type { PANEL_COMMANDS } from "../protocol/intentSurface.js";
 import type { DisplayModeKind, VisibilityMode } from "./visibilityMode.js";
@@ -78,6 +79,8 @@ export type PanelIntentFields = {
     content?: Record<string, unknown>;
     childId?: string;
   };
+  /** Unsent values of one pending form card, kept in this host's view context. */
+  "chat/partial-form": Chat & { interactionId: string; values: PartialFormValues; childId?: string };
   "chat/auto-approve-toggle": Chat & { enabled: boolean };
   "chat/url-open": Chat & { interactionId: string; childId?: string };
   "chat/option-select": Chat & { configId: string; value: string };
@@ -179,6 +182,7 @@ export const PANEL_COMMAND_SPECS = {
   "chat/auth-sign-out": onChat("chat"),
   "chat/permission-answer": onChat("answer", "interactionId", "optionId", "childId", "remember"),
   "chat/elicitation-answer": onChat("answer", "interactionId", "action", "content", "childId"),
+  "chat/partial-form": onChat("answer", "interactionId", "values", "childId"),
   "chat/auto-approve-toggle": plain("any", "chatId", "enabled"),
   "chat/url-open": onChat("answer", "interactionId", "childId"),
   "chat/option-select": onChat("chat", "configId", "value"),
@@ -205,7 +209,13 @@ export const PANEL_COMMAND_SPECS = {
   "webview/ready": plain("any"),
   "message/dismiss": plain("any", "key", "episode"),
   "message/action": plain("any", "key", "actionId"),
-} satisfies { readonly [C in IntentCommand]: { view: ViewGate; ownsChat: boolean; keys: readonly string[] } };
+} satisfies {
+  readonly [C in IntentCommand]: {
+    view: ViewGate;
+    ownsChat: boolean;
+    keys: readonly (KeysOf<PanelIntentFields[C]> & string)[];
+  };
+};
 
 type Specs = typeof PANEL_COMMAND_SPECS;
 type KeysOf<T> = T extends unknown ? keyof T : never;

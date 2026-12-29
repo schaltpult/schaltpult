@@ -4,6 +4,7 @@
 // and every blocked state names its recovery.
 
 import { canReplay } from "../protocol/peer.js";
+import type { MessageCode } from "../messages/model.js";
 
 /** Why the binding exists — captured so an auth-required failure can retry
  * the SAME establishment operation and never replay an uncertain prompt. */
@@ -28,7 +29,7 @@ export const provisionalBinding = (intent: BindingIntent = { kind: "first-send" 
 
 /** Restoration plan computed from the CURRENT connection's capability
  * record — never a cache, never a sibling's advertisement. */
-export type RestorationPlan =
+type RestorationPlan =
   | { action: "resume"; sessionId: string }
   | { action: "load"; sessionId: string; transcript: "replace" }
   | { action: "none"; reason: "unsupported" };
@@ -46,6 +47,63 @@ export function planRestoration(
   if (caps.sessionResume) return { action: "resume", sessionId };
   if (canReplay(caps)) return { action: "load", sessionId, transcript: "replace" };
   return { action: "none", reason: "unsupported" };
+}
+
+export type RestoreGateMode = "load" | "resume" | "reconnect";
+
+export type RestoreGatePlan = Exclude<RestorationPlan, { action: "none" }>;
+
+/** Whether THIS connection can carry the requested restoration, and which
+ * plan it uses. A refusal names its catalog sentence; no caller builds text. */
+export type RestoreGateResult =
+  | { readonly ok: true; readonly plan: RestoreGatePlan }
+  | { readonly ok: false; readonly messageKey: MessageCode };
+
+export type RestoreGateOptions = {
+  /** Protocol v2: a load refusal names session/resume. */
+  readonly v2?: boolean;
+  /** Reconnect: prefer a staged replay (v2 or the transcript is not held). */
+  readonly preferReplay?: boolean;
+  /** Overrides the mode's default refusal sentence. */
+  readonly refusal?: MessageCode;
+};
+
+type RestorationCapabilities = { readonly loadSession?: boolean; readonly sessionResume?: boolean };
+
+/** The single restore capability gate for openExisting, reconnect and
+ * retryEstablishment. `mode` `"load"`/`"resume"` is an explicit open; `"reconnect"`
+ * chooses via `planRestoration`. */
+export function restoreCapabilityGate(
+  mode: RestoreGateMode,
+  caps: RestorationCapabilities | undefined,
+  sessionId: string,
+  options: RestoreGateOptions = {},
+): RestoreGateResult {
+  if (mode === "load") {
+    if (caps?.loadSession !== true) {
+      return {
+        ok: false,
+        messageKey: options.refusal
+          ?? (options.v2 === true ? "session.reopen-unsupported-v2" : "session.reopen-unsupported-v1"),
+      };
+    }
+    return { ok: true, plan: { action: "load", sessionId, transcript: "replace" } };
+  }
+  if (mode === "resume") {
+    if (caps?.sessionResume !== true) {
+      return { ok: false, messageKey: options.refusal ?? "session.resume-unsupported" };
+    }
+    return { ok: true, plan: { action: "resume", sessionId } };
+  }
+  const plan = planRestoration(
+    { sessionResume: caps?.sessionResume === true, loadSession: caps?.loadSession === true },
+    sessionId,
+    options.preferReplay === true,
+  );
+  if (plan.action === "none") {
+    return { ok: false, messageKey: options.refusal ?? "session.restore-unsupported" };
+  }
+  return { ok: true, plan };
 }
 
 /** The binding states that authorize lazy session creation. Only a

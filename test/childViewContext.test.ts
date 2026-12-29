@@ -6,6 +6,8 @@
 // Pure: no sockets, no timers, no renderer.
 
 import assert from "node:assert/strict";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { randomBytes } from "node:crypto";
 import { createViewContext } from "../src/application/viewContext.js";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
@@ -16,54 +18,25 @@ const tabId = randomBytes(8).toString("hex");
 const ANNOUNCED = "c-child-researcher";
 
 function facts(overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
-  return {
-    lease: () => "active",
+  return authorityFacts({
     tabId: () => tabId,
-    boundProjectId: () => undefined,
-    projectExists: projectId => projectId === "p1",
-    chatExists: (projectId, chatId) => projectId === "p1" && chatId === "c1",
-    generationOf: (projectId, chatId) => (projectId === "p1" && chatId === "c1" ? 3 : undefined),
     turnTokenOf: (projectId, chatId) => (projectId === "p1" && chatId === "c1" ? 7 : undefined),
-    requestOwnerOf: () => "unknown",
-    authRetryable: () => false,
-    authFlowState: () => undefined,
-    restartOfferedChatIds: () => [],
     childIdsByChat: projectId => (projectId === "p1" ? { c1: [ANNOUNCED], c2: ["c-other-announced"] } : {}) as Record<string, readonly string[]>,
     ...overrides,
-  };
+  });
 }
 
 /** A root view state: a switch-away report is accepted while the child is gone. */
 function rootState(): PanelHostState {
-  return {
-    view: "show-chat",
-    chatId: "c1",
-    live: true,
-    crashed: false,
-    openChatIds: ["c1"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
-    pendingInteractions: [],
-  };
+  return panelHostState();
 }
 
 const present = (anchorItemId: string, pinned: boolean) => ({ kind: "present" as const, anchorItemId, pinned });
 const anchor = (id: string, pinned = false) => ({ command: "child/viewport", projectId: "p1", tabId, chatId: "c1", childId: ANNOUNCED, anchorItemId: id, pinned });
 
-/** RED (56-13): the child-id seam does not exist yet; the cast lets the
- * behaviour test compile and fail on its assertions instead of the build. */
-type ChildViewportContext = {
-  viewportOf(chatId: string, childId?: string): { kind: string; anchorItemId?: string; pinned?: boolean };
-  setViewportOf(chatId: string, value: unknown, childId?: string): void;
-};
-const withChildViewport = (): ReturnType<typeof createViewContext> & ChildViewportContext =>
-  createViewContext() as ReturnType<typeof createViewContext> & ChildViewportContext;
-
 describe("child view context (56-13)", () => {
   it("stores independent viewports for the root, each child and the same anchor id", () => {
-    const context = withChildViewport();
+    const context = createViewContext();
     context.setViewportOf("c1", present("root-anchor", true));
     context.setViewportOf("c1", present("shared-anchor", false), ANNOUNCED);
     context.setViewportOf("c1", present("shared-anchor", true), "c-child-silent");
@@ -75,7 +48,7 @@ describe("child view context (56-13)", () => {
   });
 
   it("clears only the named child viewport and keeps the one-argument behaviour exact", () => {
-    const context = withChildViewport();
+    const context = createViewContext();
     context.setViewportOf("c1", present("root-anchor", false));
     context.setViewportOf("c1", present("child-anchor", false), ANNOUNCED);
     context.setViewportOf("c1", { kind: "absent" }, ANNOUNCED);

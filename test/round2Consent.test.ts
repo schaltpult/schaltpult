@@ -4,31 +4,17 @@
 // same chevron.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { Element as FakeElement, loadWebviewModule, minimalContext, textOf } from "./support/fakeDom.js";
+import type { InteractionCapabilities } from "../src/webview/capabilities.js";
+import { disposeChatMounts, type ChatMountViewHarness } from "./support/chatMountHarness.js";
+import { findAll, minimalContext, textOf } from "./support/fakeDom.js";
+import { mountChat as mountChatView } from "./support/webviewHarness.js";
 
-const CHAT_MOUNT = join(__dirname, "..", "src", "webview", "chatMount.js");
+afterEach(disposeChatMounts);
 
-type Mounted = { view: { update(message: unknown): void }; root: FakeElement };
+const mountChat = (capabilities: InteractionCapabilities = {}): ChatMountViewHarness =>
+  mountChatView(minimalContext(), { capabilities });
 
-function mountChat(capabilities: Record<string, unknown> = {}): Mounted {
-  const env = minimalContext();
-  const module = loadWebviewModule(env.context, CHAT_MOUNT);
-  const view = (module.mountChatView as (o: unknown) => { update(message: unknown): void })({
-    root: env.root,
-    bridge: {
-      post: () => undefined,
-      subscribe: () => () => undefined,
-      ready: () => undefined,
-      getState: () => ({}),
-      setState: () => undefined,
-    },
-    capabilities,
-  });
-  return { view, root: env.root };
-}
-
-function pushConsent(view: Mounted["view"]): void {
+function pushConsent(view: ChatMountViewHarness["view"]): void {
   view.update({
     t: "view",
     view: "consent",
@@ -43,36 +29,33 @@ function pushConsent(view: Mounted["view"]): void {
   });
 }
 
-const byClass = (root: FakeElement, name: string): FakeElement | undefined =>
-  root.find(el => el.classList.contains(name));
-
 describe("R2-7 consent card (F8)", () => {
   it("one centred card names the agent, shows the facts and hides the composer", () => {
     const { view, root } = mountChat({});
     pushConsent(view);
 
-    const card = byClass(root, "consent");
+    const card = findAll(root, "consent")[0];
     assert.ok(card, "consent card mounted");
 
-    const title = byClass(root, "consent-title");
+    const title = findAll(root, "consent-title")[0];
     assert.ok(title, "refreshed heading");
     assert.equal(textOf(title!), "Run Demo Agent?");
 
-    const iconSlot = byClass(root, "consent-icon");
+    const iconSlot = findAll(root, "consent-icon")[0];
     assert.ok(iconSlot?.querySelector("svg"), "a warning icon leads the card");
     assert.equal(iconSlot!.querySelector("svg")!.getAttribute("aria-hidden"), "true");
 
-    const warning = byClass(root, "consent-warning");
+    const warning = findAll(root, "consent-warning")[0];
     assert.equal(textOf(warning!), "This agent runs local code on your machine.");
 
-    const facts = byClass(root, "consent-facts");
+    const facts = findAll(root, "consent-facts")[0];
     assert.ok(facts, "command and cwd block");
     assert.match(textOf(facts!), /command: demo-agent/);
     assert.match(textOf(facts!), /working directory: \/ws\/project/);
 
-    const composer = byClass(root, "composer");
+    const composer = findAll(root, "composer")[0];
     assert.equal(composer?.hidden, true, "no composer under an open consent");
-    const hint = byClass(root, "composer-key-hint");
+    const hint = findAll(root, "composer-key-hint")[0];
     assert.ok(hint, "the refreshed key hint mounts under the consent shell");
     assert.equal(hint!.hidden, true, "no key hint under an open consent");
 
@@ -80,11 +63,11 @@ describe("R2-7 consent card (F8)", () => {
     assert.equal(details?.hasAttribute("open"), false, "still collapsed");
     const summary = details!.querySelector("summary")!;
     assert.equal(textOf(summary), "Show launch arguments (1)", "the count text is unchanged");
-    assert.ok(byClass(summary, "consent-argv-chevron")?.querySelector("svg"), "a chevron replaces the native marker");
+    assert.ok(findAll(summary, "consent-argv-chevron")[0]?.querySelector("svg"), "a chevron replaces the native marker");
     assert.ok(!textOf(summary).includes("▶"), "no native disclosure glyph in the text");
 
     view.update({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws/project", draft: null });
-    const restoredHint = byClass(root, "composer-key-hint");
+    const restoredHint = findAll(root, "composer-key-hint")[0];
     assert.ok(restoredHint, "the real composer mounts its own hint");
     assert.equal(restoredHint!.hidden, false, "the hint returns with the composer");
   });
@@ -92,8 +75,8 @@ describe("R2-7 consent card (F8)", () => {
   it("native: no composer under an open consent either; the created chat mounts its own", () => {
     const { view, root } = mountChat();
     pushConsent(view);
-    assert.equal(byClass(root, "composer")?.hidden, true, "text typed under the consent would be lost");
+    assert.equal(findAll(root, "composer")[0]?.hidden, true, "text typed under the consent would be lost");
     view.update({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws/project", draft: null });
-    assert.notEqual(byClass(root, "composer")?.hidden, true);
+    assert.notEqual(findAll(root, "composer")[0]?.hidden, true);
   });
 });

@@ -12,6 +12,11 @@ export type RecordingLog = {
   clear(): void;
 };
 
+/** A Log that forwards every line to `sink` without filtering. */
+export function sinkLog(sink: (line: string) => void): Log {
+  return { error: sink, warn: sink, info: sink, debug: sink };
+}
+
 /** Shared test helper: records each levelled call without filtering. */
 export function createRecordingLog(): RecordingLog {
   const entries: RecordedLogLine[] = [];

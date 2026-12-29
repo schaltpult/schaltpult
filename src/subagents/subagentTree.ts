@@ -4,6 +4,10 @@
 // supplies every non-tree read through the typed ctx. Moved bodies are the
 // pre-extraction text; only closure access became `ctx.*`. No module-scope
 // mutable state anywhere in this family.
+//
+// The debounced child-change notifier lives in childChangeNotifier.ts, the
+// restore staging/rollback in treeStaging.ts and cancellation/settlement in
+// treeCancellation.ts.
 
 import { createReplayLog, type ReplayLog } from "../timeline/replayLog.js";
 import type { GenerationOwner } from "../chat/chatTypes.js";
@@ -12,56 +16,42 @@ import type { TurnWatchdog } from "../host/turnWatchdog.js";
 import type { ProtocolVersion } from "../domain/agentProtocol.js";
 import { KEEP, type NormalizedForegroundState } from "../protocol/normalized.js";
 import { statePatchOfForeground, type SubagentUpdateOps } from "../protocol/subagentWire.js";
+import { createChildNode, type ChildNode } from "./childNode.js";
 import {
-  createChildNode,
-  type ChildNode,
-  type ChildSnapshot,
-  type EffectiveDirs,
-} from "./childNode.js";
-import { matchesRequestOnlyOwner } from "./requestOnlyIdentity.js";
-import {
-  ancestorChain,
   applyAssociation,
   applyChildWorkState,
   bumpDiagnostic,
-  chainsEqual,
-  commitRestoration as commitRestorationState,
   createTreeState,
   REJECTION_MESSAGES,
   retireGeneration,
-  rollbackTreeState,
   type ChildRecord,
   type DiagnosticEntry,
   type DiagnosticKind,
   type TreeState,
 } from "./associations.js";
 import { createDirectedMessageStore, ROOT_CONVERSATION_LABEL } from "./directedMessages.js";
-import {
-  activateChildCancel,
-  isConfirmedCancelled,
-  type ChildInteractionMutationPath,
-  type CancelActivation,
-  type CancelFacts,
-} from "./cancellation.js";
-import { settleChildRequests, type SettleCard } from "./settle.js";
-import { isChildPermittedOperation } from "./restrictedActions.js";
-import { UNCONFIRMED as UNCONFIRMED_VIEW } from "./workState.js";
+import { isConfirmedCancelled, type ChildInteractionMutationPath, type CancelActivation, type CancelFacts } from "./cancellation.js";
 import { projectSubagentTree, type SubagentTreeView } from "../agentOverview/treeProjection.js";
 import { buildChildRowJoins } from "./childRowJoins.js";
 import { renderMarkdown } from "../timeline/markdown.js";
 import type { PendingInteraction } from "../wire/interactionTypes.js";
 import type { Log } from "../util/log.js";
 import { diagnosticLogLevel, type ChatDiagnosticKind } from "./diagnostic.js";
+import { createChildChangeNotifier } from "./childChangeNotifier.js";
+import { createTreeStaging, type ChildStaging } from "./treeStaging.js";
+import { createTreeCancellation } from "./treeCancellation.js";
 
 /** The aggregate's root-directed-message ports and the two tree notification
  * seams; a narrow structural subset of ChatAggregateDeps. */
-export type SubagentTreeDeps = {
+type SubagentTreeDeps = {
   log: Log;
   /** `bulk` marks the explicit re-present transitions
    * (restore rollback, staging commit) — everything else is a facts diff. */
   onSubagentsChange?(change: { rootChatId: string; childId: string; bulk?: true }): void;
   /** A child timeline op — the child reducer's own rev. */
   onChildOp?(env: { rootChatId: string; childId: string; rev: number; op: TimelineOp }): void;
+  /** Run once after `ms`; returns the cancel. Absent = `setTimeout`. */
+  wakeAfter?(ms: number, run: () => void): () => void;
 };
 
 /** Every non-tree aggregate fact the moved bodies read. Reassigned closure
@@ -120,12 +110,6 @@ export type SubagentTree = {
   bumpDiagnostic(kind: DiagnosticKind, message: string): void;
   childCancelCapability(childSessionId: string): boolean;
   childFactsFor(childId: string): { facts?: CancelFacts; node?: ChildNode };
-  settleChildCard(
-    owner: GenerationOwner,
-    card: SettleCard,
-    via: ChildInteractionMutationPath,
-    authoritative?: boolean,
-  ): void;
   cancelChildWork(childId: string): CancelActivation;
   settleCancelledChild(
     owner: GenerationOwner,
@@ -133,19 +117,10 @@ export type SubagentTree = {
     via: ChildInteractionMutationPath,
     authoritative?: boolean,
   ): void;
-  clearChildPendingFlags(sessionIds: Iterable<string>): void;
   subagentTree(): SubagentTreeView;
   /** The session a tool call names, when it is one of this chat's. */
   sessionTarget(sessionId: string): SessionTarget | undefined;
   readonly rootDirected: ReturnType<typeof createDirectedMessageStore>;
-};
-
-type ChildStaging = {
-  tree: TreeState;
-  /** load-mode: a replayed announcement replaces the child's region. */
-  replace: boolean;
-  snapshots: Map<string, ChildSnapshot>;
-  created: Map<string, ChildSnapshot>;
 };
 
 export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
@@ -153,39 +128,54 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
   // swaps — retained identity is a later concern); only the live routing
   // table is generation-owned. No module-scope state anywhere in this family.
   const children = new Map<string, ChildNode>();
+  // First node per child session id, in children insertion order (the same
+  // first-match order sessionTarget's old linear scan produced).
+  const bySession = new Map<string, ChildNode>();
   // Association tree state (child identity/lifetime/diagnostics) —
   // chat-lifetime; the live session table inside it is generation-scoped.
   let tree = createTreeState();
-  // Child-change notification seam — a short trailing
-  // debounce coalesces a wire burst (each frame lands in its own macrotask)
-  // into one emission per (root, child). Payload is host identifiers only;
-  // this is burst coalescing, not polling.
-  const pendingChildChanges = new Set<string>();
-  // A bulk mark must survive coalescing with non-bulk marks
-  // for the same child (a trailing timeline frame must not downgrade it).
-  const pendingChildBulk = new Set<string>();
-  let childChangeTimer: ReturnType<typeof setTimeout> | undefined;
-  function scheduleChildChange(childId: string, opts?: { bulk?: true }): void {
-    if (ctx.deps.onSubagentsChange === undefined) return;
-    pendingChildChanges.add(childId);
-    if (opts?.bulk === true) pendingChildBulk.add(childId);
-    if (childChangeTimer !== undefined) return;
-    childChangeTimer = setTimeout(() => {
-      childChangeTimer = undefined;
-      if (ctx.isDisposed()) return;
-      const ids = [...pendingChildChanges];
-      pendingChildChanges.clear();
-      for (const id of ids) {
-        const bulk = pendingChildBulk.delete(id);
-        ctx.deps.onSubagentsChange?.({
-          rootChatId: ctx.chatId,
-          childId: id,
-          ...(bulk ? { bulk: true as const } : {}),
-        });
-      }
-      ctx.childrenChanged();
-    }, 10);
+  const replayLogs = new Map<string, ReplayLog<ChildNode>>();
+  let childStaging: ChildStaging | undefined;
+  function replayLogOf(childId: string): ReplayLog<ChildNode> {
+    let log = replayLogs.get(childId);
+    if (log === undefined) {
+      log = createReplayLog<ChildNode>();
+      if (childStaging !== undefined) log.begin(); // announced inside the window
+      replayLogs.set(childId, log);
+    }
+    return log;
   }
+  const childChanges = createChildChangeNotifier({
+    chatId: ctx.chatId,
+    deps: ctx.deps,
+    isDisposed: ctx.isDisposed,
+    childrenChanged: ctx.childrenChanged,
+  });
+  const scheduleChildChange = childChanges.schedule;
+  const staging = createTreeStaging({
+    chatId: ctx.chatId,
+    deps: ctx.deps,
+    children,
+    bySession,
+    replayLogs,
+    replayLogOf,
+    tree: () => tree,
+    setTree: (next) => { tree = next; },
+    staging: () => childStaging,
+    setStaging: (next) => { childStaging = next; },
+    scheduleChildChange,
+    current: ctx.current,
+  });
+  const cancellation = createTreeCancellation({
+    children,
+    tree: () => tree,
+    setTree: (next) => { tree = next; },
+    deps: ctx.deps,
+    current: ctx.current,
+    isOwned: ctx.isOwned,
+    cancelCard: ctx.cancelCard,
+    scheduleChildChange,
+  });
   // Directed messages on the ROOT transcript (per-enclosing-session
   // store; children own theirs inside their nodes).
   let dmSeq = 0;
@@ -204,10 +194,8 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
   /** Unlike a name, it outlives the connection: the transcripts stay readable. */
   const sessionTarget = (sessionId: string): SessionTarget | undefined => {
     if (sessionId === ctx.current()?.sessionId) return { label: ROOT_CONVERSATION_LABEL };
-    for (const node of children.values()) {
-      if (node.childSessionId === sessionId) return { label: node.displayTitle(), childId: node.childId };
-    }
-    return undefined;
+    const node = bySession.get(sessionId);
+    return node === undefined ? undefined : { label: node.displayTitle(), childId: node.childId };
   };
   const isKnownParticipant = (sessionId: string): boolean => {
     const owner = ctx.current();
@@ -228,17 +216,19 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     isKnownParticipant,
     displayNameOf: ownerDisplayNameOf,
   });
-  const replayLogs = new Map<string, ReplayLog<ChildNode>>();
-  function replayLogOf(childId: string): ReplayLog<ChildNode> {
-    let log = replayLogs.get(childId);
-    if (log === undefined) {
-      log = createReplayLog<ChildNode>();
-      if (childStaging !== undefined) log.begin(); // announced inside the window
-      replayLogs.set(childId, log);
-    }
-    return log;
+
+  /** Paired owner/tree diagnostic: the owner log (retired-generation redaction)
+   * plus the tree's host-text diagnostic map. */
+  function diagnose(
+    owner: GenerationOwner,
+    kind: ChatDiagnosticKind,
+    text: string,
+    treeKind: DiagnosticKind = "malformed-association",
+    state: TreeState = tree,
+  ): void {
+    ctx.diagnostic(owner, kind, text);
+    bumpDiagnostic(state, treeKind, text);
   }
-  let childStaging: ChildStaging | undefined;
 
   /** V7: a v2 child's own `state_update` maps onto the existing child
    * work-state model (no new labels). Historical while the child's replay is
@@ -265,9 +255,9 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     // association snapshot does — any stop reason clears pending, a cancelled
     // idle settles this child's own requests.
     if (record.workState.kind === "idle") {
-      clearChildPendingFlags([record.childSessionId]);
+      cancellation.clearChildPendingFlags([record.childSessionId]);
       if (isConfirmedCancelled(record.workState)) {
-        settleCancelledChild(owner, record.childId, "cancelled-idle-settle");
+        cancellation.settleCancelledChild(owner, record.childId, "cancelled-idle-settle");
       }
     }
     return true;
@@ -278,8 +268,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
   function handleSubagentAnnouncement(owner: GenerationOwner, enclosing: string, ops: SubagentUpdateOps): void {
     if (!ctx.isOwned(owner)) return;
     if (owner.sessionId === undefined) {
-      ctx.diagnostic(owner, "malformed-association", "subagent_update without a resolvable enclosing session");
-      bumpDiagnostic(tree, "malformed-association", "subagent_update without a resolvable enclosing session");
+      diagnose(owner, "malformed-association", "subagent_update without a resolvable enclosing session");
       return;
     }
     // V7: an announcement carrying a child's replayed history is historical
@@ -306,8 +295,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     if (result.kind === "rejected") {
       // Rejections never mutate the accepted tree; the diagnostic records
       // host-written text only (no wire values).
-      ctx.diagnostic(owner, "malformed-association", REJECTION_MESSAGES[result.reason]);
-      bumpDiagnostic(state, result.diagnostic, REJECTION_MESSAGES[result.reason]);
+      diagnose(owner, "malformed-association", REJECTION_MESSAGES[result.reason], result.diagnostic, state);
       tree = state;
       return;
     }
@@ -327,20 +315,19 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     // interpretation (running/unknown/unconfirmed/metadata-only) never does —
     // wire noise can never manufacture a resend loop.
     if (result.child.workState.kind === "idle" && ctx.isOwned(owner)) {
-      clearChildPendingFlags([result.child.childSessionId]);
+      cancellation.clearChildPendingFlags([result.child.childSessionId]);
       // A descendant reporting CANCELLED idle settles
       // its own applicable pending requests through the shared settle-once
       // routine — scoped to this child only; a repeated announcement is inert
       // (tracker exactly-once). Ordinary idleness alone never settles anything.
       if (isConfirmedCancelled(result.child.workState)) {
-        settleCancelledChild(owner, result.child.childId, "cancelled-idle-settle");
+        cancellation.settleCancelledChild(owner, result.child.childId, "cancelled-idle-settle");
       }
     }
     const record = result.child;
     const parentNode = parentEffectiveFor(owner, enclosing);
     const onInvalidDir = (field: "cwd" | "additionalDirectories") => {
-      ctx.diagnostic(owner, "invalid-directory", `subagent_update reported an invalid ${field} — previous effective value retained`);
-      bumpDiagnostic(tree, "malformed-association", `subagent_update reported an invalid ${field} — previous effective value retained`);
+      diagnose(owner, "invalid-directory", `subagent_update reported an invalid ${field} — previous effective value retained`);
     };
     const node = children.get(record.childId);
     if (node !== undefined) {
@@ -369,10 +356,10 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       // NOT re-announced by the replay keeps its recorded outcome
       // (historical-only), and rollback restores either way.
       if (childStaging?.replace === true && result.kind === "retained-candidate") {
-        const node = children.get(record.childId);
-        const pre = node === undefined ? undefined : childStaging.snapshots.get(record.childId) ?? node.snapshot();
-        const before = node?.snapshot();
-        if (node !== undefined && pre !== undefined) node.restoreSnapshot({ ...pre, items: [] });
+        const staged = children.get(record.childId);
+        const pre = staged === undefined ? undefined : childStaging.snapshots.get(record.childId) ?? staged.snapshot();
+        const before = staged?.snapshot();
+        if (staged !== undefined && pre !== undefined) staged.restoreSnapshot({ ...pre, items: [] });
         replayLogs.get(record.childId)?.forgetMessages();
         // A region that actually changed was replaced
         // host-side with no op — the renderer must re-shell, never append
@@ -382,176 +369,55 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
           scheduleChildChange(record.childId, { bulk: true });
         }
       }
-      const fresh = createChildNode({
-        rootChatId: ctx.chatId,
-        childId: record.childId,
-        childSessionId: effective.childSessionId,
-        lifetime: record.lifetime,
-        ports: {
-          log: ctx.deps.log,
-          budget: ctx.sharedBudget,
-          diagnostic: (kind, message) => {
-            ctx.deps.log[diagnosticLogLevel(kind)](`[chat=${ctx.chatId}] chatAggregate: ${kind}: ${message}`);
-            bumpDiagnostic(tree, "protocol-error", message);
+      // Reuse an existing node for the same childId instead of minting (and
+      // discarding) a fresh reducer and presentation scheduler.
+      let registrationNode = children.get(record.childId);
+      if (registrationNode === undefined) {
+        registrationNode = createChildNode({
+          rootChatId: ctx.chatId,
+          childId: record.childId,
+          childSessionId: effective.childSessionId,
+          lifetime: record.lifetime,
+          ports: {
+            log: ctx.deps.log,
+            budget: ctx.sharedBudget,
+            diagnostic: (kind, message) => {
+              ctx.deps.log[diagnosticLogLevel(kind)](`[chat=${ctx.chatId}] chatAggregate: ${kind}: ${message}`);
+              bumpDiagnostic(tree, "protocol-error", message);
+            },
+            isKnownParticipant: (sessionId) =>
+              owner.router.isAnnounced(sessionId) ||
+              (owner.sessionId !== undefined && sessionId === owner.sessionId),
+            displayNameOf: ownerDisplayNameOf,
+            sessionTarget,
+            onOp: (e) => ctx.deps.onChildOp?.({ rootChatId: ctx.chatId, ...e }),
           },
-          isKnownParticipant: (sessionId) =>
-            owner.router.isAnnounced(sessionId) ||
-            (owner.sessionId !== undefined && sessionId === owner.sessionId),
-          displayNameOf: ownerDisplayNameOf,
-          sessionTarget,
-          onOp: (e) => ctx.deps.onChildOp?.({ rootChatId: ctx.chatId, ...e }),
-        },
-      });
-      if (!children.has(fresh.childId)) {
-        children.set(fresh.childId, fresh);
-        fresh.setAssociationTitle(record.title);
+        });
+        children.set(registrationNode.childId, registrationNode);
+        if (!bySession.has(registrationNode.childSessionId)) bySession.set(registrationNode.childSessionId, registrationNode);
+        registrationNode.setAssociationTitle(record.title);
         // The same invalid-directory diagnostic path as patched nodes —
         // a semantically invalid creation value is diagnosed, never silent.
-        fresh.applyDirectories(record.dirs, parentNode, onInvalidDir);
-        if (childStaging !== undefined) childStaging.created.set(fresh.childId, fresh.snapshot());
+        registrationNode.applyDirectories(record.dirs, parentNode, onInvalidDir);
+        if (childStaging !== undefined) childStaging.created.set(registrationNode.childId, registrationNode.snapshot());
+        // Retain the association work-state on the node —
+        // markHistorical preserves it, so a STORED IDLE outcome still
+        // satisfies grouping evidence after the sweep (groups never dissolve).
+        // A state-less creation/replay pushes nothing: the node's retained
+        // evidence, not a manufactured unconfirmed, is the grouping source.
+        if (effective.state.kind !== "keep") registrationNode.setWorkState(record.workState);
       }
-      // Retain the association work-state on the node —
-      // markHistorical preserves it, so a STORED IDLE outcome still
-      // satisfies grouping evidence after the sweep (groups never dissolve).
-      // A state-less creation/replay pushes nothing: the node's retained
-      // evidence, not a manufactured unconfirmed, is the grouping source.
-      if (effective.state.kind !== "keep") fresh.setWorkState(record.workState);
-      owner.router.registerAnnouncement(effective.childSessionId, children.get(fresh.childId)!);
+      owner.router.registerAnnouncement(effective.childSessionId, registrationNode);
     }
     scheduleChildChange(record.childId);
   }
   function trackChildFrame(node: ChildNode, messageId: string | undefined, replay: (node: ChildNode) => void): void {
     replayLogOf(node.childId).track(messageId, replay);
   }
-  /** Captures every child before the load/resume request, as the restoration
-   * does for the root. */
-  function beginStaging(replace: boolean): void {
-    childStaging = { tree, replace, snapshots: new Map([...children.values()].map((node) => [node.childId, node.snapshot()])), created: new Map() };
-    for (const childId of children.keys()) replayLogOf(childId).begin();
-  }
-  function endStaging(): void {
-    childStaging = undefined;
-    for (const log of replayLogs.values()) log.end();
-  }
-  /** Owned-failure rollback — each staged child returns to
-   * its pre-RPC snapshot; window frames with fresh messageIds (live content)
-   * re-apply, replayed historical chunks never re-append onto retained
-   * content. The pinned request-only context survives. */
-  function rollbackStaging(discardReplay: boolean): void {
-    const staging = childStaging;
-    childStaging = undefined;
-    if (staging === undefined) return;
-    /** Children that got messages the restore did not replay. */
-    const continued: string[] = [];
-    for (const [childId, pre] of [...staging.snapshots, ...staging.created]) {
-      const node = children.get(childId);
-      if (node === undefined) continue;
-      if (!staging.replace) {
-        node.markHistorical();
-        continue;
-      }
-      const pinned = node.requestOnly();
-      node.restoreSnapshot(pre);
-      if (pinned !== undefined) node.setRequestOnly(pinned);
-      const fresh = replayLogOf(childId).rollback(discardReplay);
-      for (const frame of fresh) frame.apply(node);
-      if (fresh.length > 0) continued.push(node.childSessionId);
-    }
-    const stagedTree = tree;
-    const { tree: rolledBackTree, historicalChildIds } = rollbackTreeState({
-      stagingTree: staging.tree,
-      stagedTree,
-      replace: staging.replace,
-      continued,
-      requestOnlyChains: [...children.values()].flatMap((node) => {
-        const requestOnly = node.requestOnly();
-        return requestOnly === undefined ? [] : [requestOnly.ancestorChain];
-      }),
-    });
-    for (const childId of historicalChildIds) children.get(childId)?.markHistorical();
-    tree = rolledBackTree;
-    const owner = ctx.current();
-    if (owner !== undefined) {
-      for (const [sid, node] of owner.router.announced()) {
-        if (!tree.children.has(sid)) {
-          owner.router.unregisterAnnouncement(sid);
-          if (!staging.snapshots.has(node.childId)) {
-            children.delete(node.childId);
-            replayLogs.delete(node.childId);
-          }
-        }
-      }
-    }
-    // H-01: the rollback mutated node state — schedule every staged child so
-    // the webview re-posts the rolled-back view instead of stale frames.
-    // A rollback is a structural re-present (view + snapshot).
-    for (const childId of [...staging.snapshots.keys(), ...staging.created.keys()]) {
-      scheduleChildChange(childId, { bulk: true });
-    }
-  }
-  /** A live child-scoped request on a failed/
-   * cancelled restore's still-usable transport pins a request-only context —
-   * unconfirmed activity, no mutation grants; settles exactly once through
-   * the retirement path; reconciled only by original generation + chain. */
-  function pinRequestOnlyContexts(owner: GenerationOwner): void {
-    if (owner.sessionId === undefined) return;
-    for (const card of owner.interactions) {
-      if (card.child === undefined) continue;
-      const node = children.get(card.child.childId);
-      if (node === undefined || card.child.rootSessionId !== owner.sessionId) continue;
-      const existing = node.requestOnly();
-      if (existing !== undefined && (existing.generation !== owner.identity.generation || existing.rootSessionId !== owner.sessionId)) continue;
-      node.setRequestOnly({
-        generation: owner.identity.generation,
-        rootSessionId: owner.sessionId,
-        ancestorChain: existing?.ancestorChain ?? ancestorChain(tree, node.childSessionId, owner.sessionId),
-        requestIds: owner.interactions.filter((pending) => pending.child?.childId === card.child!.childId && pending.child.rootSessionId === owner.sessionId).map((pending) => pending.wireRequestId ?? pending.requestId),
-      });
-    }
-  }
-  /** Commit the staged restoration on owned success —
-   * every pending candidate's identity commits and its node goes current. */
-  function commitRestoration(owner: GenerationOwner): void {
-    // Reconcile pinned request-only contexts ONLY by
-    // original generation + retained-chain equality (chainsEqual) — never
-    // childId coincidence or focus.
-    if (owner.sessionId !== undefined) {
-      for (const node of children.values()) {
-        const requestOnly = node.requestOnly();
-        if (requestOnly === undefined) continue;
-        if (!matchesRequestOnlyOwner(requestOnly, owner.identity.generation, owner.sessionId)) continue;
-        if (chainsEqual(ancestorChain(tree, node.childSessionId, owner.sessionId), requestOnly.ancestorChain)) {
-          node.clearRequestOnly();
-        }
-      }
-    }
-    endStaging(); // owned success: the staging never rolls back
-    // No early return for an empty record table: committing an empty set is
-    // a no-op, and an early return here would couple the pin reconcile above
-    // to an unrelated condition (a pinned request-only context can coexist
-    // with an empty table after a failed restore).
-    const committedIds: string[] = [];
-    tree = commitRestorationState(tree);
-    for (const record of tree.children.values()) {
-      // A current state report outside the restore window clears `restored`;
-      // its node is current too, not a skipped replay-only candidate.
-      if (record.restored !== "committed" && record.restored !== undefined) continue;
-      const node = children.get(record.childId);
-      if (node !== undefined && node.historical()) {
-        node.markCurrent();
-        committedIds.push(record.childId);
-      }
-    }
-    if (committedIds.length > 0) {
-      ctx.deps.log.debug(`[chat=${ctx.chatId}] chatAggregate: committed ${committedIds.length} restored child candidate(s)`);
-      // The staging commit is a structural re-present.
-      for (const id of committedIds) scheduleChildChange(id, { bulk: true });
-    }
-  }
   /** The root's effective values are the chain root; a
    * child parent contributes its own materialized effective pair. */
   /** Live: a later directory change of the parent reaches inheriting children. */
-  function parentEffectiveFor(owner: GenerationOwner, enclosing: string): () => EffectiveDirs {
+  function parentEffectiveFor(owner: GenerationOwner, enclosing: string): () => import("./childNode.js").EffectiveDirs {
     if (owner.sessionId !== undefined && enclosing === owner.sessionId) {
       // Roots report no directories in the subagent context (v1), so
       // the root's contribution to inheritance is an explicit empty list —
@@ -583,7 +449,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       if (!opts.settleRequestOnly) return;
       for (const node of children.values()) {
         if (node.requestOnly() !== undefined) {
-          settleCancelledChild(owner, node.childId, "tree-retirement", true);
+          cancellation.settleCancelledChild(owner, node.childId, "tree-retirement", true);
         }
       }
       return;
@@ -625,110 +491,11 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       // Review fix: settle against the RETIRING owner — reconnect
       // reserves the new generation before retiring the old one, so
       // `current` already points at the successor here.
-      settleCancelledChild(owner, node.childId, "tree-retirement", true);
+      cancellation.settleCancelledChild(owner, node.childId, "tree-retirement", true);
     }
     // The generation's routing table dies wholesale — no
     // reachable node handle survives the retired generation.
     owner.router.invalidate();
-  }
-  /** Fresh cancel-capability read from the MATERIALIZED child state
-   * — the live association record, never
-   * a cached snapshot. POLICY: a plain object is the grant;
-   * an omitted or null `cancel` is a non-grant, never a grant. */
-  function childCancelCapability(childSessionId: string): boolean {
-    const record = tree.children.get(childSessionId);
-    if (record === undefined) return false;
-    const cancel = record.capabilities?.cancel;
-    return typeof cancel === "object" && cancel !== null;
-  }
-  function childFactsFor(childId: string): { facts?: CancelFacts; node?: ChildNode } {
-    const node = children.get(childId);
-    if (node === undefined) return {};
-    const record = tree.children.get(node.childSessionId);
-    return {
-      node,
-      facts: {
-        member: node !== undefined,
-        ownsGeneration: ctx.isOwned(ctx.current()!) && ctx.current()!.router.isAnnounced(node.childSessionId),
-        restoreCommitted: record?.restored !== "pending",
-        cancelCapability: childCancelCapability(node.childSessionId),
-        workState: record?.workState ?? UNCONFIRMED_VIEW,
-        childSessionId: node.childSessionId,
-      },
-    };
-  }
-  /** Settle one
-   * projected child card through the owning generation's tracker + freeze
-   * machinery — the ONE shared settle path; inert for an already-settled
-   * card. `via` names the enumerated mutation path (cancellation.ts) — an
-   * ancestor cancel never appears here. */
-  function settleChildCard(
-    owner: GenerationOwner,
-    card: SettleCard,
-    via: ChildInteractionMutationPath,
-    authoritative = false,
-  ): void {
-    // `authoritative` marks the retirement path: retire() itself is the
-    // authority even when `disposed` already flipped (teardown sets it before
-    // retiring) — the settle still runs while the tracker is alive.
-    if (!authoritative && !ctx.isOwned(owner)) return;
-    ctx.deps.log.debug(`[chat=${owner.identity.chatId}] settle child card ${card.interactionId} via ${via}`);
-    const pending = owner.interactions.find(
-      (c) => c.interactionId === card.interactionId && c.child?.childId === card.childId,
-    );
-    if (pending === undefined) return; // already settled — inert (exactly once)
-    ctx.cancelCard(owner, pending);
-  }
-  function cancelChildWork(childId: string): CancelActivation {
-    const owner = ctx.current();
-    if (!owner || !ctx.isOwned(owner)) return { kind: "refused", reason: "stale-generation" };
-    const { node, facts } = childFactsFor(childId);
-    if (node === undefined || facts === undefined) return { kind: "refused", reason: "not-a-member" };
-    // Single-source-of-truth operation check (restrictedActions) — the entry
-    // point shares the allowlist the intent validator enforces.
-    if (!isChildPermittedOperation("child/cancel-work")) return { kind: "refused", reason: "capability-withdrawn" };
-    const activation = activateChildCancel({
-      refresh: () => childFactsFor(childId).facts ?? facts,
-      childSessionId: () => node.childSessionId,
-      isPending: () => node.cancelPending(),
-      setPending: (pending) => node.setCancelPending(pending),
-      diagnostic: (message) => bumpDiagnostic(tree, "protocol-error", message),
-      // Exactly-one session/cancel on the ROOT connection (child sessionId).
-      sendCancel: (childSessionId) => {
-        if (!owner.connection) return false;
-        try {
-          const sent = owner.connection.peer.cancel(childSessionId);
-          // Review fix: notify() is async on the SDK transport — an
-          // async rejection must mirror the sync-failure recovery:
-          // clear the pending flag and record a diagnostic, never leave the
-          // flag permanently armed on a dead connection.
-          sent.catch(() => {
-            if (!ctx.isOwned(owner)) return;
-            node.setCancelPending(false);
-            // The failure clear is a strip fact — patch it.
-            scheduleChildChange(childId);
-            bumpDiagnostic(
-              tree,
-              "protocol-error",
-              "session/cancel for a child could not be sent — the cancel did not reach the agent",
-            );
-          });
-          return true;
-        } catch {
-          return false;
-        }
-      },
-    });
-    if (activation.kind === "sent") {
-      // The armed pending flag is a strip fact (the
-      // Cancelling… overlay) — patch it instead of re-presenting the view.
-      scheduleChildChange(childId);
-      // Direct cancellation settles the child's outstanding
-      // requests through the shared settle-once routine (exactly once,
-      // scoped to this child).
-      settleCancelledChild(owner, childId, "direct-cancel-settle");
-    }
-    return activation;
   }
 
   /** childFactsFor-style read-only join of node + ChildRecord per child,
@@ -741,32 +508,8 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       children,
       rootSessionId: current?.sessionId ?? "",
       interactions: current?.interactions ?? [],
-      factsFor: (childId) => childFactsFor(childId).facts,
+      factsFor: (childId) => cancellation.childFactsFor(childId).facts,
     }));
-  }
-
-  /** Direct child cancellation settles the child's outstanding
-   * requests through the shared settle-once routine. */
-  function settleCancelledChild(owner: GenerationOwner, childId: string, via: ChildInteractionMutationPath, authoritative = false): void {
-    if (!owner || (!authoritative && !ctx.isOwned(owner))) return;
-    settleChildRequests({
-      childCards: (targetChildId) => owner.interactions
-        .filter((c): c is Extract<PendingInteraction, { kind: "permission" | "elicitation" }> => c.child?.childId === targetChildId)
-        .map((c) => ({ interactionId: c.interactionId, kind: c.kind, childId: targetChildId })),
-      settleCard: (card) => settleChildCard(owner, card, via, authoritative),
-    }, { childId, childSessionId: children.get(childId)?.childSessionId ?? "" });
-  }
-  /** Pending-flag clearing at the authoritative points —
-   * idle snapshot (any stop reason, via handleSubagentAnnouncement) and
-   * generation retire/loss (retire()). */
-  function clearChildPendingFlags(sessionIds: Iterable<string>): void {
-    for (const sid of sessionIds) {
-      const node = children.get(tree.children.get(sid)?.childId ?? "");
-      if (node === undefined || !node.cancelPending()) continue;
-      node.setCancelPending(false);
-      // The authoritative idle clears a displayed strip fact.
-      scheduleChildChange(node.childId);
-    }
   }
 
   function getTree(): TreeState {
@@ -791,19 +534,17 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     applyChildForegroundState,
     handleSubagentAnnouncement,
     trackChildFrame,
-    beginStaging,
-    endStaging,
-    rollbackStaging,
-    pinRequestOnlyContexts,
-    commitRestoration,
+    beginStaging: staging.beginStaging,
+    endStaging: staging.endStaging,
+    rollbackStaging: staging.rollbackStaging,
+    pinRequestOnlyContexts: staging.pinRequestOnlyContexts,
+    commitRestoration: staging.commitRestoration,
     invalidateForRecovery,
     bumpDiagnostic: recordDiagnostic,
-    childCancelCapability,
-    childFactsFor,
-    settleChildCard,
-    cancelChildWork,
-    settleCancelledChild,
-    clearChildPendingFlags,
+    childCancelCapability: cancellation.childCancelCapability,
+    childFactsFor: cancellation.childFactsFor,
+    cancelChildWork: cancellation.cancelChildWork,
+    settleCancelledChild: cancellation.settleCancelledChild,
     subagentTree,
     sessionTarget,
     rootDirected,

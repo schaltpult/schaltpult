@@ -55,7 +55,7 @@ export function sniffImageMime(bytes: Uint8Array): string | null {
 
 /** `unsupported` = a recognized audio container whose variant we refuse to
  * guess at; `not-audio` = no audio signature at all. */
-export type AudioSniff =
+type AudioSniff =
   | { status: "ok"; mimeType: string }
   | { status: "unsupported" }
   | { status: "not-audio" };

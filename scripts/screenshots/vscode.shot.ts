@@ -3,14 +3,13 @@
 // The current build is packaged as a VSIX and installed into a throwaway
 // profile; the scripted demo agent drives every state.
 // Run: npm run screenshots:vscode (needs `npm run build:vscode`).
-import { expect, type Frame, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "../../test/browser/webapp/support/serverHarness";
-import { syncMarketplace } from "./marketplace.mjs";
-import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, saveShot, scrubText, writeDemoProject, writeManifest, type Scheme, type Shot } from "./shared";
-import { downloadVsCode, frameByTitle, installVsix, launchWorkbench, layoutPanes, packageVsix, runCommand, widenSidebar, writeUserSettings } from "./vscodeHarness";
+import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, capturePage, scrollRowToTop, scrollToLatest, writeDemoProject, writeManifest, type Scheme, type Shot } from "./shared";
+import { collapsePane, frameByTitle, installVsix, launchWorkbench, layoutPanes, openVsCodeFixture, runCommand, waitForQuietMessages, widenSidebar, writeUserSettings, type VsCodeFixture } from "./vscodeHarness";
 
 // Gallery order; the ids number the capture files, not the position.
 const SHOTS: readonly Shot[] = [
@@ -25,39 +24,17 @@ const SHOTS: readonly Shot[] = [
 
 const SIDEBAR_WIDTH = 760;
 
-let vscodeExecutable = "";
-let vsix = "";
-let buildDir = "";
+let fixture: VsCodeFixture;
 
 test.beforeAll(async () => {
   test.setTimeout(600_000);
   await writeManifest("vscode", SHOTS);
-  vscodeExecutable = await downloadVsCode();
-  buildDir = await mkdtemp(join(tmpdir(), "schaltpult-vsix-"));
-  vsix = packageVsix(buildDir);
+  fixture = await openVsCodeFixture({ syncMarketplaceOnDispose: true });
 });
 
 test.afterAll(async () => {
-  if (buildDir) await rm(buildDir, { recursive: true, force: true });
-  const missing = await syncMarketplace();
-  if (missing.length > 0) console.log(`[marketplace] missing generated assets: ${missing.join(", ")}`);
+  await fixture.dispose();
 });
-
-/** Fold a side bar pane (the Agents tree) so the chat gets the height. */
-async function collapsePane(page: Page, title: RegExp): Promise<void> {
-  const header = page.locator(".part.sidebar .pane-header").filter({ hasText: title }).first();
-  if ((await header.getAttribute("aria-expanded")) === "true") await header.click();
-}
-
-/** Wait out the transient "message was accepted" banner so it cannot sit over the composer footer. */
-async function waitForQuietMessages(chat: Frame): Promise<void> {
-  await expect(chat.locator(".mbar-quiet:visible").first()).toBeVisible({ timeout: 20_000 });
-}
-
-/** Scroll the transcript to its newest row (what a user looking at the live turn sees). */
-async function scrollToLatest(chat: Frame): Promise<void> {
-  await chat.locator("[data-role='timeline']").first().evaluate(el => { el.scrollTop = el.scrollHeight; });
-}
 
 /** Focus selectors: `page:` resolves in the workbench, `chat:` in the Schaltpult Chat webview. */
 async function focusLocators(page: Page, id: string): Promise<Locator[]> {
@@ -67,22 +44,7 @@ async function focusLocators(page: Page, id: string): Promise<Locator[]> {
 }
 
 async function capture(page: Page, scheme: Scheme, id: string, root: string): Promise<void> {
-  await page.mouse.move(1700, 950);
-  await scrubText(page, root);
-  for (const frame of page.frames()) {
-    if (frame.url().includes("fake.html")) await scrubText(frame, root).catch(() => {});
-  }
-  await page.waitForTimeout(300);
-  await saveShot(page, "vscode", scheme, id, "screenshots", await focusLocators(page, id));
-}
-
-/** Put a transcript row at the top of the chat's scroller. */
-async function scrollRowToTop(chat: Frame, rowSelector: string): Promise<void> {
-  await chat.locator(rowSelector).first().evaluate(row => {
-    const scroller = row.closest("[data-role='timeline']") as HTMLElement;
-    const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    scroller.scrollTop = Math.max(0, top - 8);
-  });
+  await capturePage(page, "vscode", scheme, id, { root, focus: await focusLocators(page, id) });
 }
 
 for (const scheme of ["dark", "light"] as const) {
@@ -94,8 +56,8 @@ for (const scheme of ["dark", "light"] as const) {
     const extensionsDir = join(root, "extensions");
     await writeDemoProject(project);
     await writeUserSettings(userDataDir, scheme);
-    installVsix(vscodeExecutable, vsix, extensionsDir, userDataDir);
-    const { app, page } = await launchWorkbench(vscodeExecutable, { userDataDir, extensionsDir, folder: project });
+    installVsix(fixture.executable, fixture.vsix, extensionsDir, userDataDir);
+    const { app, page } = await launchWorkbench(fixture.executable, { userDataDir, extensionsDir, folder: project });
     try {
       // The edited file open in the editor, the Schaltpult container in a wide side bar.
       await page.keyboard.press("Control+P");

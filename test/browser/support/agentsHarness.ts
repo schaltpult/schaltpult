@@ -3,17 +3,17 @@
 // same acquireVsCodeApi capture shell as overviewHarness, with a stub
 // VS Code theme-variable stylesheet so computed styles resolve from
 // --vscode-* variables (no real VS Code CSP claim).
-import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { BrowserContext, Page } from "@playwright/test";
 import { AGENTS_STYLES } from "../../../src/webview/agentsStyles.js";
 import type { AgentsRowView, AgentsSnapshot } from "../../../src/agentsView/contract.js";
-import { installVsCodeShim, VSCODE_WEBVIEW_DEFAULT_BODY_STYLE } from "./vscodeShim.js";
+import { bootBundleRenderer } from "./rendererHarness.js";
+import { VSCODE_WEBVIEW_DEFAULT_BODY_STYLE } from "./vscodeShim.js";
 
 export interface AgentsRenderer {
   page: Page;
   pageErrors(): string[];
-  sent(): Record<string, unknown>[];
+  sent(): Promise<Record<string, unknown>[]>;
   receive(msg: Record<string, unknown>): Promise<void>;
   snapshot(snap: AgentsSnapshot): Promise<void>;
 }
@@ -21,7 +21,7 @@ export interface AgentsRenderer {
 const AGENTS_JS = resolve(__dirname, "../../../dist/src/webview/agentsView.js");
 
 // Stub theme variables: every --vscode-* token the stylesheet consumes.
-export const THEME_VARS = `
+const THEME_VARS = `
 :root {
   --vscode-foreground: #cccccc;
   --vscode-descriptionForeground: #9d9d9d;
@@ -38,30 +38,14 @@ export const THEME_VARS = `
 }`;
 
 export async function openAgentsRenderer(context: BrowserContext): Promise<AgentsRenderer> {
-  await installVsCodeShim(context);
-
-  await context.route("http://agents.local/**", async (route) => {
-    const path = new URL(route.request().url()).pathname;
-    if (path === "/agentsView.js") {
-      await route.fulfill({ contentType: "text/javascript", body: readFileSync(AGENTS_JS, "utf8") });
-    } else {
-      await route.fulfill({
-        contentType: "text/html",
-        body: `<!doctype html><html><head><meta charset="utf-8"><style>${VSCODE_WEBVIEW_DEFAULT_BODY_STYLE}</style><style>${THEME_VARS}${AGENTS_STYLES}</style></head><body><div id="app"></div><script src="/agentsView.js"></script></body></html>`,
-      });
-    }
+  const base = await bootBundleRenderer(context, {
+    host: "http://agents.local/",
+    scriptPath: AGENTS_JS,
+    scriptName: "agentsView.js",
+    shellHtml: () => `<!doctype html><html><head><meta charset="utf-8"><style>${VSCODE_WEBVIEW_DEFAULT_BODY_STYLE}</style><style>${THEME_VARS}${AGENTS_STYLES}</style></head><body><div id="app"></div><script src="/agentsView.js"></script></body></html>`,
   });
-
-  const errors: string[] = [];
-  const page = await context.newPage();
-  page.on("pageerror", (err) => errors.push(String(err)));
-  await page.goto("http://agents.local/");
-
-  const sentAll = () => (page.evaluate(() => (window as unknown as { __messages: unknown[] }).__messages)) as Promise<Record<string, unknown>[]>;
-  const receive = (msg: Record<string, unknown>) => page.evaluate((m) => window.postMessage(m, "*"), msg);
-  const snapshot = (snap: AgentsSnapshot) => receive({ t: "agents", snapshot: snap });
-
-  return { page, pageErrors: () => errors, sent: sentAll, receive, snapshot };
+  const snapshot = (snap: AgentsSnapshot) => base.receive({ t: "agents", snapshot: snap });
+  return { ...base, snapshot };
 }
 
 export function makeAgentRow(name: string, extra: Partial<AgentsRowView> = {}): AgentsRowView {

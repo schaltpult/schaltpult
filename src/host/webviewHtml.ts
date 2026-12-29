@@ -8,23 +8,26 @@ import { randomBytes } from "node:crypto";
 import type * as vscode from "vscode";
 import { cspMeta } from "../webview/csp.js";
 
-export type VscodeUriApi = {
+type VscodeUriApi = {
   Uri: { joinPath(uri: vscode.Uri, ...pathSegments: string[]): vscode.Uri };
 };
 
+export type HtmlShellArgs = {
+  webview: vscode.Webview;
+  extensionUri: vscode.Uri;
+  /** Bundled script path segments under the extension root
+   * (e.g. ["dist", "webview.js"] or ["dist", "src", "webview", "agentsView.js"]). */
+  scriptSegments: readonly string[];
+  title: string;
+  styles: string;
+};
+
 export function createHtmlShell(vscodeApi: VscodeUriApi) {
-  return (args: {
-    webview: vscode.Webview;
-    extensionUri: vscode.Uri;
-    /** Bundled script under dist/src/webview (e.g. "agentsView.js"). */
-    scriptFile: string;
-    title: string;
-    styles: string;
-  }): string => {
-    const { webview, extensionUri, scriptFile, title, styles } = args;
+  return (args: HtmlShellArgs): string => {
+    const { webview, extensionUri, scriptSegments, title, styles } = args;
     const nonce = randomBytes(16).toString("hex");
     const scriptUri = webview.asWebviewUri(
-      vscodeApi.Uri.joinPath(extensionUri, "dist", "src", "webview", scriptFile),
+      vscodeApi.Uri.joinPath(extensionUri, ...scriptSegments),
     );
     return `<!DOCTYPE html>
 <html lang="en">
@@ -41,4 +44,18 @@ export function createHtmlShell(vscodeApi: VscodeUriApi) {
 </body>
 </html>`;
   };
+}
+
+/** The sidebar view shown while the chat lives in a tab (a late or racing resolve):
+ * one surface only, so it carries no chat. */
+export function placeholderShell(): string {
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body><p style="padding:8px;font-family:var(--vscode-font-family);color:var(--vscode-descriptionForeground)">The chat is open in an editor tab.</p></body>
+</html>`;
 }

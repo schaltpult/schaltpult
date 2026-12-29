@@ -14,9 +14,9 @@
 import { nextPromptIds, waitingPromptIds } from "../chat/promptQueue.js";
 import type { ChatAggregate } from "../chat/chatTypes.js";
 
-export type StopDraftPolicy = "destructive" | "retained";
+type StopDraftPolicy = "destructive" | "retained";
 
-export type StopTurn =
+type StopTurn =
   | { kind: "absent" }
   | { kind: "present"; phase: "running" | "waiting" | "cancelling"; turnToken: number };
 
@@ -52,12 +52,17 @@ export type StopCaptureInput = {
 
 type StopVerdict =
   | { kind: "safe"; capture: StopCapture }
-  | { kind: "confirmation"; capture: StopCapture }
-  | { kind: "duplicate"; capture: StopCapture }
-  | { kind: "renewed"; capture: StopCapture }
-  | { kind: "confirmed"; capture: StopCapture }
+  | { kind: "confirmation"; capture: StopCapture; question: number }
+  | { kind: "duplicate"; capture: StopCapture; question: number }
+  | { kind: "renewed"; capture: StopCapture; question: number }
+  | { kind: "confirmed"; capture: StopCapture; question: number }
   | { kind: "closing"; capture: StopCapture }
   | { kind: "stale" };
+
+type StopRequestVerdict = Exclude<StopVerdict, { kind: "confirmed" }>;
+type StopConfirmVerdict = Exclude<StopVerdict, { kind: "safe" } | { kind: "confirmation" } | { kind: "duplicate" }>;
+
+type PendingDecision = { capture: StopCapture; question: number };
 
 function lifecycleKind(phase: string): StopCapture["lifecycle"] {
   if (phase === "ready") return "ready";
@@ -91,7 +96,7 @@ export function captureStop(input: StopCaptureInput): StopCapture {
   };
 }
 
-export type ChatStopSource = Pick<
+type ChatStopSource = Pick<
   ChatAggregate,
   "state" | "turnIdentity" | "connectionIdentity" | "pendingInteractions" | "queuedProjection"
 >;
@@ -162,11 +167,12 @@ function hasNoWork(capture: StopCapture): boolean {
 
 export function createStopGuard(options?: { draft?: StopDraftPolicy }) {
   const same = options?.draft === "retained" ? sameSharedConsequences : sameConsequences;
-  const pending = new Map<string, StopCapture>();
+  const pending = new Map<string, PendingDecision>();
   const closing = new Set<string>();
+  let questionSeq = 0;
   return {
     /** Ask for a decision; `safe` means stop immediately with no confirmation. */
-    request(input: StopCapture): StopVerdict {
+    request(input: StopCapture): StopRequestVerdict {
       const capture = normalize(input);
       if (closing.has(capture.chatId)) return { kind: "closing", capture };
       if (hasNoWork(capture)) {
@@ -174,29 +180,35 @@ export function createStopGuard(options?: { draft?: StopDraftPolicy }) {
         return { kind: "safe", capture };
       }
       const current = pending.get(capture.chatId);
-      if (current !== undefined && same(current, capture)) return { kind: "duplicate", capture };
+      if (current !== undefined && same(current.capture, capture)) {
+        return { kind: "duplicate", capture, question: current.question };
+      }
       const renewed = current !== undefined;
-      pending.set(capture.chatId, capture);
-      return { kind: renewed ? "renewed" : "confirmation", capture };
+      const question = ++questionSeq;
+      pending.set(capture.chatId, { capture, question });
+      return { kind: renewed ? "renewed" : "confirmation", capture, question };
     },
     /** Revalidate the LIVE capture against the pending decision. */
-    confirm(input: StopCapture): StopVerdict {
+    confirm(input: StopCapture): StopConfirmVerdict {
       const capture = normalize(input);
       if (closing.has(capture.chatId)) return { kind: "closing", capture };
       const current = pending.get(capture.chatId);
       if (current === undefined) return { kind: "stale" };
-      if (!same(withFinishedBackground(current, capture), capture)) {
-        pending.set(capture.chatId, capture);
-        return { kind: "renewed", capture };
+      if (!same(withFinishedBackground(current.capture, capture), capture)) {
+        const question = ++questionSeq;
+        pending.set(capture.chatId, { capture, question });
+        return { kind: "renewed", capture, question };
       }
+      const question = current.question;
       pending.delete(capture.chatId);
-      return { kind: "confirmed", capture };
+      return { kind: "confirmed", capture, question };
     },
     /** Mark the destructive effect as started; repeats never re-enter. */
     beginClosing(chatId: string): void { closing.add(chatId); },
     cancel(chatId: string): boolean { return pending.delete(chatId); },
     settle(chatId: string): void { pending.delete(chatId); closing.delete(chatId); },
-    pending(chatId: string): StopCapture | undefined { return pending.get(chatId); },
+    pending(chatId: string): StopCapture | undefined { return pending.get(chatId)?.capture; },
+    pendingQuestion(chatId: string): number | undefined { return pending.get(chatId)?.question; },
     isClosing(chatId: string): boolean { return closing.has(chatId); },
   };
 }

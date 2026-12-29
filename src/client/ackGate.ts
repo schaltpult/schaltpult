@@ -2,6 +2,7 @@
 // storage, no transport — the shell measures and this module decides.
 
 import type { ConnectionState } from "./reconnect.js";
+import { chatChildKey } from "../util/chatChildKey.js";
 
 export type ChatDisplay = "live" | "empty" | "launcher" | "consent" | "stopped" | "loading";
 
@@ -68,6 +69,8 @@ export type AckGate = {
    * this gate was observed on (absent = the root). */
   rendered(chatId: string, revision: number, childId?: string): void;
   state(): "closed" | "open";
+  /** Highest revision posted for a (chat, child) pair; -1 when none. */
+  postedFloor(chatId: string, childId: string | undefined): number;
 };
 
 export function createAckGate(post: (ack: Ack) => void): AckGate {
@@ -79,11 +82,10 @@ export function createAckGate(post: (ack: Ack) => void): AckGate {
   // One floor per (chat, child) pair; two children never share
   // a floor and a child floor never blocks the root's.
   const lastPosted = new Map<string, number>();
-  const floorKey = (chatId: string, childId: string | undefined): string => `${chatId}\u0000${childId ?? ""}`;
 
   const postLatest = (): void => {
     if (!open || currentChatId === undefined || lastRendered === undefined) return;
-    const key = floorKey(currentChatId, currentChildId);
+    const key = chatChildKey(currentChatId, currentChildId);
     const posted = lastPosted.get(key);
     if (posted !== undefined && lastRendered <= posted) return;
     lastPosted.set(key, lastRendered);
@@ -117,6 +119,9 @@ export function createAckGate(post: (ack: Ack) => void): AckGate {
     },
     state() {
       return open ? "open" : "closed";
+    },
+    postedFloor(chatId, childId) {
+      return lastPosted.get(chatChildKey(chatId, childId)) ?? -1;
     },
   };
 }

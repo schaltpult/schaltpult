@@ -5,35 +5,28 @@
 // Playwright records the screencast to WebM; captions, pointer and end card
 // are drawn by the video helper.
 // Run: npm run videos:vscode (needs `npm run build:vscode`).
-import { expect, type Frame, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "../../test/browser/webapp/support/serverHarness";
-import { syncMarketplace } from "../screenshots/marketplace.mjs";
-import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, writeDemoProject } from "../screenshots/shared";
-import { downloadVsCode, frameByTitle, installVsix, launchWorkbench, packageVsix, writeUserSettings } from "../screenshots/vscodeHarness";
+import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, scrollRowToTop, scrollToLatest, writeDemoProject } from "../screenshots/shared";
+import { frameByTitle, installVsix, launchWorkbench, openVsCodeFixture, writeUserSettings, type VsCodeFixture } from "../screenshots/vscodeHarness";
 import { installScrubber } from "./scrubber";
-import { startVideo, type Video } from "./video";
+import { withVideo, type Video } from "./video";
 
 const DEMO_PACE_MS = "460";
 const SIDEBAR_WIDTH = 760;
 
-let vscodeExecutable = "";
-let vsix = "";
-let buildDir = "";
+let fixture: VsCodeFixture;
 
 test.beforeAll(async () => {
   test.setTimeout(600_000);
-  vscodeExecutable = await downloadVsCode();
-  buildDir = await mkdtemp(join(tmpdir(), "schaltpult-vsix-"));
-  vsix = packageVsix(buildDir);
+  fixture = await openVsCodeFixture({ syncMarketplaceOnDispose: true });
 });
 
 test.afterAll(async () => {
-  if (buildDir) await rm(buildDir, { recursive: true, force: true });
-  const missing = await syncMarketplace();
-  if (missing.length > 0) console.log(`[marketplace] missing generated assets: ${missing.join(", ")}`);
+  await fixture.dispose();
 });
 
 /** Keep generated paths cosmetic in the workbench and every chat webview. */
@@ -67,23 +60,6 @@ async function layoutPanes(page: Page, video: Video, targets: readonly number[])
   await page.waitForTimeout(200);
 }
 
-async function scrollToLatest(chat: Frame): Promise<void> {
-  await chat.locator("[data-role='timeline']").first().evaluate(async el => {
-    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
-    await new Promise(resolve => setTimeout(resolve, 350));
-  });
-}
-
-async function scrollRowToTop(chat: Frame, rowSelector: string): Promise<void> {
-  await chat.locator(rowSelector).first().evaluate(async row => {
-    const scroller = row.closest("[data-role='timeline']") as HTMLElement | null;
-    if (scroller === null) return;
-    const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    scroller.scrollTo({ top: Math.max(0, top - 8), behavior: "smooth" });
-    await new Promise(resolve => setTimeout(resolve, 450));
-  });
-}
-
 for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`, async () => {
   test.setTimeout(600_000);
   const root = await realpath(await mkdtemp(join(tmpdir(), "schaltpult-vscode-")));
@@ -92,8 +68,8 @@ for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`
   const extensionsDir = join(root, "extensions");
   await writeDemoProject(project);
   await writeUserSettings(userDataDir, scheme, { DEMO_PACE_MS });
-  installVsix(vscodeExecutable, vsix, extensionsDir, userDataDir);
-  const { app, page } = await launchWorkbench(vscodeExecutable, { userDataDir, extensionsDir, folder: project });
+  installVsix(fixture.executable, fixture.vsix, extensionsDir, userDataDir);
+  const { app, page } = await launchWorkbench(fixture.executable, { userDataDir, extensionsDir, folder: project });
   try {
     // The edited file open in the editor before the recording starts.
     await page.keyboard.press("Control+P");
@@ -103,9 +79,7 @@ for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`
     await expect(page.locator(".editor-instance .monaco-editor")).toBeVisible();
 
     await scrubFrames(page, root);
-    const video = await startVideo(page, "vscode", scheme);
-    let stopped = false;
-    try {
+    const { clip: result } = await withVideo(page, "vscode", scheme, async video => {
       // 1 — Activity Bar opens the Schaltpult views; make room for the chat.
       await video.caption("Schaltpult lives in the VS Code Activity Bar.", { side: "right" });
       await video.pause(650);
@@ -137,7 +111,7 @@ for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`
       await composer.press("Enter");
       await expect(chat.getByText("One test still fails", { exact: false })).toBeVisible({ timeout: 30_000 });
       await scrubFrames(page, root);
-      await scrollRowToTop(chat, ".row.user");
+      await scrollRowToTop(chat, ".row.user", { smooth: true });
       await video.pause(850);
 
       // 4 — Review diff opens the native diff editor.
@@ -148,7 +122,7 @@ for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`
       await video.click(edit.locator(".tool-toggle"));
       const review = edit.getByRole("button", { name: "Review diff" });
       await expect(review).toBeVisible();
-      await scrollRowToTop(chat, ".row.tool[data-tool-call-id='demo-edit']");
+      await scrollRowToTop(chat, ".row.tool[data-tool-call-id='demo-edit']", { smooth: true });
       await video.pause(350);
       await video.click(review);
       await expect(page.locator(".monaco-diff-editor").first()).toBeVisible();
@@ -162,7 +136,7 @@ for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`
       await composer.press("Enter");
       await expect(chat.locator(".permission-card").first()).toBeVisible({ timeout: 30_000 });
       await scrubFrames(page, root);
-      await scrollToLatest(chat);
+      await scrollToLatest(chat, { smooth: true });
       await video.pause(1300);
       await video.click(chat.locator(".permission-card button").first());
       await expect(chat.getByText("Updating the test now.", { exact: false })).toBeVisible();
@@ -177,7 +151,7 @@ for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`
       const tab = await frameByTitle(page, "Schaltpult Chat");
       await scrubFrames(page, root);
       await expect(tab.getByText("One test still fails", { exact: false })).toBeVisible({ timeout: 20_000 });
-      await scrollToLatest(tab);
+      await scrollToLatest(tab, { smooth: true });
       await video.pause(700);
 
       // Another turn in the editor tab.
@@ -189,7 +163,7 @@ for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`
       await editorComposer.press("Enter");
       await expect(tab.getByText("All 42 tests pass", { exact: false })).toBeVisible({ timeout: 20_000 });
       await scrubFrames(page, root);
-      await scrollToLatest(tab);
+      await scrollToLatest(tab, { smooth: true });
       await video.pause(900);
 
       // 7 — Switch the chat back to the sidebar via the editor tab title action.
@@ -201,19 +175,15 @@ for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`
       const back = await frameByTitle(page, "Schaltpult Chat");
       await scrubFrames(page, root);
       await expect(back.getByText("All 42 tests pass", { exact: false })).toBeVisible({ timeout: 20_000 });
-      await scrollToLatest(back);
+      await scrollToLatest(back, { smooth: true });
       await video.pause(700);
 
       await video.endCard({
         title: "Schaltpult",
         tagline: "AI coding agents as chat, in VS Code or your browser.",
       }, 3200);
-      const result = await video.stop();
-      stopped = true;
-      console.log(`[videos] vscode/${scheme}: ${result.path} (${Math.round(result.bytes / 1024)} KiB)`);
-    } finally {
-      if (!stopped) await video.stop().catch(() => {});
-    }
+    });
+    console.log(`[videos] vscode/${scheme}: ${result.path} (${Math.round(result.bytes / 1024)} KiB)`);
   } finally {
     await app.close().catch(() => {});
     await rm(root, { recursive: true, force: true });

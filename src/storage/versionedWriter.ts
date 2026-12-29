@@ -18,7 +18,7 @@ export type VersionedWriterPorts = {
  * port stay in flight (flush() still awaits them). There is no un-latch. */
 export type Latchable = { latch(): void };
 
-export type VersionedWriteResult = { ok: true } | { ok: false; error: unknown };
+type VersionedWriteResult = { ok: true } | { ok: false; error: unknown };
 
 export type VersionedWriter = Latchable & {
   /** Enqueue a durable write; never rejects. The payload is cloned at enqueue.

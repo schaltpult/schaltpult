@@ -2,21 +2,15 @@
 // shown, and the one warning for each limit and window.
 
 import assert from "node:assert/strict";
-import { createChatAggregate } from "../src/chat/chatAggregate.js";
-import type { ChatAggregate, ChatHooks } from "../src/chat/chatTypes.js";
 import { mapPeerCapabilities } from "../src/connection/connection.js";
 import { parseQuotaStatus, quotaView } from "../src/connection/quotaStatus.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { mapV2Capabilities } from "../src/protocol/v2/initialize.js";
 import { quotaExceededOf } from "../src/util/errors.js";
-import { noopLog } from "../src/util/log.js";
-import { fakePeer } from "./support/fakePeer.js";
-import { fakeSpawned } from "./support/fakeSpawned.js";
-import { settle } from "./support/ticks.js";
+import { disposeOpenChatAggregates, openChatAggregate } from "./support/openChatAggregate.js";
 
 const NOW = 1_800_000_000_000;
 const HOUR = 3_600_000;
-const settleAll = async (): Promise<void> => { for (let i = 0; i < 6; i++) await settle(); };
 const meter = (usedPercent: number, resetsAt = NOW + HOUR, more: object = {}) =>
   ({ pools: [{ poolId: "plan", label: "Plan usage", meters: [{ meterId: "five_hour", label: "5-hour limit", usedPercent, resetsAt: new Date(resetsAt).toISOString(), ...more }] }] });
 
@@ -58,29 +52,18 @@ describe("usage limits: reading the report", () => {
 });
 
 describe("usage limits on a chat", () => {
-  const open: ChatAggregate[] = [];
-  afterEach(async () => { while (open.length > 0) await open.pop()!.dispose(); });
+  afterEach(disposeOpenChatAggregates);
 
   async function chatWith(quota: boolean, quotaStatus: AcpPeer["quotaStatus"]) {
-    let hooks!: ChatHooks;
     let now = NOW;
-    const peer = fakePeer(1, { quotaStatus }, { quota });
-    const chat = createChatAggregate({
-      agentDefinition: { command: "fake", protocol: "v1" }, cwd: "/ws", chatId: "c1",
-      deps: {
-        spawnAgent: () => fakeSpawned(),
-        createConnection: (_child, h) => { hooks = h; return { peer, close: () => {} }; },
-        initialize: (p) => p.initialize(),
-        isAuthIntent: () => false, isAuthRequired: () => false, log: noopLog,
-        emit: () => {}, onStateChange: () => {}, now: () => now,
-      },
+    const opened = await openChatAggregate({
+      peerCalls: { quotaStatus },
+      capabilities: { quota },
+      now: () => now,
     });
-    open.push(chat);
-    await chat.start();
-    await settleAll();
     return {
-      chat, update: (status: unknown) => hooks.quotaStatusUpdated?.(status), at: (time: number) => { now = time; },
-      warnings: () => chat.snapshot().items.flatMap(item => item.type === "notice" && item.text.includes("usage limit") ? [item.text] : []),
+      chat: opened.chat, update: (status: unknown) => opened.hooks.quotaStatusUpdated?.(status), at: (time: number) => { now = time; },
+      warnings: () => opened.chat.snapshot().items.flatMap(item => item.type === "notice" && item.text.includes("usage limit") ? [item.text] : []),
     };
   }
 

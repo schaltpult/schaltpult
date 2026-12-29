@@ -1,17 +1,14 @@
 // Fork and rewind of one chat: which message rows offer them, by the cursors
 // the agent announces, and the two requests.
 
-import type { ProtocolVersion } from "../domain/agentProtocol.js";
-import type { LifecycleState } from "../connection/lifecycle.js";
-import type { SessionBinding } from "../connection/sessionBinding.js";
-import type { TurnState } from "../domain/turn.js";
 import type { NormalizedUpdate } from "../protocol/normalized.js";
 import { canReplay } from "../protocol/peer.js";
 import type { createTimelineReducer } from "../timeline/reducer.js";
-import type { TimelineOp, UserItem } from "../timeline/types.js";
+import type { UserItem } from "../timeline/types.js";
 import { errorMessage } from "../util/errorMessage.js";
-import type { ChatAggregate, ChatAggregateDeps, GenerationOwner } from "./chatTypes.js";
+import type { ChatAggregate, ChatAggregateDeps, ChatRuntime, GenerationOwner } from "./chatTypes.js";
 import { createForkCursors, type CursorTimeline, type ForkCursors } from "./forkCursors.js";
+import { liveOwner, readyEstablished } from "./ownerFacts.js";
 
 type ForkSessionOutcome = Awaited<ReturnType<ChatAggregate["forkSession"]>>;
 type RewindSessionOutcome = Awaited<ReturnType<ChatAggregate["rewindSession"]>>;
@@ -19,24 +16,27 @@ type RewindSessionOutcome = Awaited<ReturnType<ChatAggregate["rewindSession"]>>;
 /** JSON-RPC "Invalid params": how an agent rejects a cursor it no longer accepts. */
 const INVALID_PARAMS = -32602;
 
-export type ForkRewindCtx = {
-  readonly chatId: string;
-  readonly cwd: string;
+type ForkRewindCtx = Pick<
+  ChatRuntime,
+  | "chatId"
+  | "cwd"
+  | "owns"
+  | "isDisposed"
+  | "current"
+  | "lifecycle"
+  | "turn"
+  | "binding"
+  | "restoreInFlight"
+  | "protocolVersionOf"
+  | "emitOp"
+  | "redactAgentText"
+  | "publishState"
+> & {
   readonly deps: Pick<ChatAggregateDeps, "log">;
   readonly reducer: Pick<
     ReturnType<typeof createTimelineReducer>,
     "rows" | "rowOfEntity" | "firstRowOfEntity" | "lastRowOfEntity" | "rewindTo" | "setRowActions"
   >;
-  owns(owner: GenerationOwner): boolean;
-  current(): GenerationOwner | undefined;
-  lifecycle(): LifecycleState;
-  turn(): TurnState;
-  binding(): SessionBinding;
-  restoreInFlight(): boolean;
-  protocolVersionOf(owner: GenerationOwner): ProtocolVersion | undefined;
-  emitOp(op: TimelineOp): void;
-  redactAgentText(text: string): string;
-  publishState(): void;
   stopTurn(owner: GenerationOwner): void;
   pauseQueue(owner: GenerationOwner): void;
   drainQueue(owner: GenerationOwner): void;
@@ -48,7 +48,7 @@ export type ForkRewindCtx = {
   afterRewind(): void;
 };
 
-export type ForkRewind = Pick<ChatAggregate, "forkSession" | "rewindSession" | "forkOffered"> & {
+type ForkRewind = Pick<ChatAggregate, "forkSession" | "rewindSession" | "forkOffered"> & {
   readonly cursors: ForkCursors;
   /** `session/rewind` is under way: sends queue, and the queue holds. */
   rewinding(): boolean;
@@ -84,13 +84,17 @@ export function createForkRewind(ctx: ForkRewindCtx): ForkRewind {
   let lastRewound: string | undefined;
   function forkSupported(owner: GenerationOwner | undefined): owner is GenerationOwner {
     // Without a replay the new chat could not show the copied history.
-    return owner !== undefined && owns(owner) && owner.capabilities?.sessionFork === true && canReplay(owner.capabilities);
+    return liveOwner(ctx, owner) && owner.capabilities?.sessionFork === true && canReplay(owner.capabilities);
   }
   function forkOffered(): boolean | undefined {
-    const supported = forkSupported(ctx.current());
+    const owner = ctx.current();
+    const supported = forkSupported(owner);
     if (supported) forkSeen = true;
     if (!forkSeen) return undefined;
-    return supported && ctx.lifecycle().phase === "ready" && ctx.binding().state === "established" && ctx.turn().phase === "idle";
+    if (!supported) return false;
+    // The offer is read from lifecycle/binding only; the connection/session
+    // binding is implied by the established binding here.
+    return readyEstablished(ctx, owner, { bound: false }) && ctx.turn().phase === "idle";
   }
   function forkPoints(owner: GenerationOwner): ReturnType<typeof forkCursors.placements> {
     return forkCursors.placements(cursorTimeline(), { promptAfterNeighbour: protocolVersionOf(owner) === 1 });
@@ -127,13 +131,7 @@ export function createForkRewind(ctx: ForkRewindCtx): ForkRewind {
    * placed once, when its session is established. */
   function syncForkActions(replayDone = false): void {
     const owner = ctx.current();
-    const liveOwner = owner !== undefined
-      && owns(owner)
-      && owner.connection !== undefined
-      && owner.sessionId !== undefined
-      && ctx.binding().state === "established"
-      ? owner
-      : undefined;
+    const liveOwner = readyEstablished(ctx, owner, { lifecycleReady: false, connectionAlive: false }) ? owner : undefined;
     if (liveOwner !== undefined && !replayDone && ctx.restoreInFlight()) return;
     const points = liveOwner !== undefined && forkSupported(liveOwner) ? forkPoints(liveOwner) : undefined;
     const rewinds = liveOwner !== undefined ? rewindPoints(liveOwner) : undefined;
@@ -150,7 +148,7 @@ export function createForkRewind(ctx: ForkRewindCtx): ForkRewind {
   }
   async function forkSession(rowId?: string): Promise<ForkSessionOutcome> {
     const owner = ctx.current();
-    if (!forkSupported(owner) || owner.connection === undefined || owner.sessionId === undefined || ctx.binding().state !== "established") {
+    if (!forkSupported(owner) || !readyEstablished(ctx, owner, { lifecycleReady: false, connectionAlive: false })) {
       return { ok: false, reason: "this chat has no live session that can be forked" };
     }
     if (forkInFlight !== undefined && owns(forkInFlight)) return { ok: false, reason: "a fork of this chat is already being created" };
@@ -195,7 +193,7 @@ export function createForkRewind(ctx: ForkRewindCtx): ForkRewind {
   }
   async function rewindSession(rowId: string): Promise<RewindSessionOutcome> {
     const owner = ctx.current();
-    if (owner === undefined || !owns(owner) || owner.connection === undefined || owner.sessionId === undefined || ctx.binding().state !== "established") {
+    if (!readyEstablished(ctx, owner, { lifecycleReady: false, connectionAlive: false })) {
       return { ok: false, reason: "this chat has no live session" };
     }
     if (rewinding()) return { ok: false, reason: "this chat is already going back to an earlier message" };

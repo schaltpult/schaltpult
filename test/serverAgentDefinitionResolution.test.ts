@@ -4,92 +4,49 @@
 // per-connection snapshot.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import WebSocket from "ws";
-import { startStandalone } from "../src/server/server.js";
 import { createAgentDefinitionResolver } from "../src/server/agentDefinitions.js";
 import { createConfigurationStore } from "../src/server/configurationStore.js";
 import { agentDefinitionEntryRevision, resolveEffectiveAgentDefinitions } from "../src/discovery/catalog.js";
 import { noopLog } from "../src/util/log.js";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
+import { connectClient } from "./support/wsClient.js";
+import { tempDirs } from "./support/tempDir.js";
 
-type Frame = Record<string, unknown>;
+const dirs = tempDirs();
+afterEach(() => dirs.cleanup());
 
 const sampleAgentDefinition = { command: "/usr/bin/agent", args: ["--a", ""], env: { K: "V" }, displayName: "Smoke" };
 
 async function boot() {
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-resolution-state-"));
-  const projectDir = await realpath(await mkdtemp(join(tmpdir(), "acp-resolution-project-")));
-  const configPath = join(await mkdtemp(join(tmpdir(), "acp-resolution-home-")), "agents.json");
-  const runtime = await startStandalone({ port: 0, config: { kind: "path", path: configPath }, stateDir });
-  const url = new URL(runtime.url);
-  const origin = url.origin;
-  const session = await fetch(`${origin}/api/session`, {
-    method: "POST",
-    headers: { origin, "content-type": "application/json" },
-    body: JSON.stringify({ token: url.hash.slice(1) }),
-  });
-  const cookie = session.headers.get("set-cookie")!.split(";")[0];
-  const selected = await fetch(`${origin}/api/projects/select`, {
-    method: "POST",
-    headers: { origin, cookie, "content-type": "application/json" },
-    body: JSON.stringify({ directory: projectDir }),
-  });
-  const selection = await selected.json() as { projectId?: string };
-  assert.equal(selected.status, 200);
-  assert.ok(typeof selection.projectId === "string");
-  return { runtime, stateDir, projectDir, configPath, origin, cookie, projectId: selection.projectId };
-}
-
-type Socket = { ws: WebSocket; next(): Promise<Frame> };
-
-function connect(origin: string, cookie: string): Promise<Socket> {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${origin.replace("http:", "ws:")}/api/stream`, { headers: { origin, cookie } });
-    const queue: Frame[] = [];
-    const waiters: ((frame: Frame) => void)[] = [];
-    ws.on("message", data => {
-      const frame = JSON.parse(data.toString()) as Frame;
-      const waiter = waiters.shift();
-      if (waiter !== undefined) waiter(frame);
-      else queue.push(frame);
-    });
-    ws.once("error", reject);
-    ws.once("open", () => resolve({
-      ws,
-      next: () => new Promise<Frame>(done => {
-        const queued = queue.shift();
-        if (queued !== undefined) done(queued);
-        else waiters.push(done);
-      }),
-    }));
-  });
-}
-
-async function until(socket: Socket, type: string): Promise<Frame> {
-  for (;;) {
-    const frame = await socket.next();
-    if (frame.t === type) return frame;
-  }
+  const fixture = await startStandaloneFixture({ port: 0, tmpPrefix: "acp-resolution-" });
+  return {
+    runtime: fixture.runtime,
+    stateDir: fixture.runtime.stateDir,
+    projectDir: fixture.project.canonicalDir,
+    configPath: join(fixture.runtime.root, "agents.json"),
+    origin: fixture.origin,
+    cookie: fixture.cookie,
+    projectId: fixture.projectId,
+  };
 }
 
 describe("effective agent definition resolution", () => {
   it("an authorized socket save lands durably and runtime.catalog() resolves it live with scope project", async () => {
     const booted = await boot();
-    const socket = await connect(booted.origin, booted.cookie);
+    const socket = await connectClient(booted.origin, booted.cookie);
     try {
-      await socket.next(); // session/status
       const before = (await readdir(booted.projectDir)).sort();
-      socket.ws.send(JSON.stringify({
+      socket.send({
         command: "configuration/agent-definition-save",
         projectId: booted.projectId,
         scope: "project",
         name: "smoke",
         agentDefinition: sampleAgentDefinition,
         expectedRevision: null,
-      }));
-      const saved = await until(socket, "configuration/saved");
+      });
+      const saved = await socket.waitFor(frame => frame.t === "configuration/saved", "configuration/saved");
       assert.equal(saved.name, "smoke");
       assert.equal(saved.scope, "project");
       assert.equal(typeof saved.entryRevision, "string");
@@ -174,8 +131,8 @@ describe("layered resolver contract", () => {
 
 describe("resolver stores", () => {
   async function fixture() {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-resolution-state-"));
-    const configPath = join(await mkdtemp(join(tmpdir(), "acp-resolution-home-")), "agents.json");
+    const stateDir = await dirs.dir("acp-resolution-state-");
+    const configPath = join(await dirs.dir("acp-resolution-home-"), "agents.json");
     const configuration = createConfigurationStore({ stateDir, log: noopLog });
     const resolver = createAgentDefinitionResolver({ configPath, configuration, log: noopLog });
     await resolver.load();
@@ -218,18 +175,17 @@ describe("resolver stores", () => {
 
   it("the ordinary catalog route omits env while the management snapshot carries it", async () => {
     const booted = await boot();
-    const socket = await connect(booted.origin, booted.cookie);
+    const socket = await connectClient(booted.origin, booted.cookie);
     try {
-      await socket.next();
-      socket.ws.send(JSON.stringify({
+      socket.send({
         command: "configuration/agent-definition-save",
         projectId: booted.projectId,
         scope: "project",
         name: "smoke",
         agentDefinition: { command: "/bin/smoke", env: { SECRET: "value" } },
         expectedRevision: null,
-      }));
-      await until(socket, "configuration/saved");
+      });
+      await socket.waitFor(frame => frame.t === "configuration/saved", "configuration/saved");
       const response = await fetch(`${booted.origin}/api/projects/${booted.projectId}/catalog`, {
         headers: { origin: booted.origin, cookie: booted.cookie },
       });

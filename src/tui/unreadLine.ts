@@ -4,11 +4,13 @@
 
 import type { HostMessage } from "../wire/protocol.js";
 
-export type UnreadLine = {
+type UnreadLine = {
   /** `away`: the user does not see what comes now. */
   onFrame(frame: HostMessage, away: boolean): void;
   /** The first row the user did not see. */
   row(): string | undefined;
+  /** The user says that all is read. */
+  clear(): void;
 };
 
 export function createUnreadLine(): UnreadLine {
@@ -35,5 +37,6 @@ export function createUnreadLine(): UnreadLine {
       } else if (frame.t === "submission-state" && frame.state === "accepted") row = undefined;
     },
     row: () => row,
+    clear() { row = undefined; seen = true; },
   };
 }

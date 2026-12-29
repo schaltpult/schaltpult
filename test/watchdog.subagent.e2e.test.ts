@@ -4,88 +4,22 @@
 import assert from "node:assert/strict";
 import {
   methods,
-  type PromptRequest,
   type PromptResponse,
   type RequestPermissionRequest,
   type SessionUpdate,
 } from "@agentclientprotocol/sdk/unstable";
-import { makeTreeFixture, waitFor, type TreeFixture } from "./support/sessionTreeHarness.js";
-import { createMockAgent } from "./mocks/agent.js";
-import { manualPorts, settleTick, type ManualTimer } from "./support/manualTimer.js";
+import { waitFor, type TreeFixture } from "./support/sessionTreeHarness.js";
 import {
-  createTurnWatchdog,
-  DEFAULT_INACTIVITY_WARNING_SECONDS,
-  type InactivityPolicy,
-  type ProgressSignal,
-  type TurnHealth,
-  type TurnWatchdog,
-  type WatchdogIdentity,
-  type WatchdogTurnState,
-} from "../src/host/turnWatchdog.js";
-
-const THRESHOLD_MS = DEFAULT_INACTIVITY_WARNING_SECONDS * 1000;
-
-type ProgressRecord = { identity: WatchdogIdentity; signal: ProgressSignal };
-
-/** Forward every member explicitly — the fixture exercises the real watchdog. */
-function watchProxy(wd: TurnWatchdog, onProgress?: (record: ProgressRecord) => void): TurnWatchdog {
-  return {
-    configure: (policy: InactivityPolicy) => wd.configure(policy),
-    turnState: (identity: WatchdogIdentity, turn: WatchdogTurnState) => wd.turnState(identity, turn),
-    progress: (identity: WatchdogIdentity, signal: ProgressSignal) => {
-      onProgress?.({ identity, signal });
-      return wd.progress(identity, signal);
-    },
-    descendantWait: (scope: { generation: number }, waiting: boolean) => wd.descendantWait(scope, waiting),
-    settle: () => wd.settle(),
-    retire: () => wd.retire(),
-    health: () => wd.health(),
-    dispose: () => wd.dispose(),
-  };
-}
-
-type SubagentWatchdogFixture = {
-  f: TreeFixture;
-  ports: ManualTimer;
-  health: TurnHealth[];
-  /** Every signal the aggregate forwarded to the real watchdog. */
-  signals: ProgressRecord[];
-};
-
-type FixtureOptions = {
-  /** Prompt handler override — a deferred one lets a test settle the turn. */
-  prompt?: (params: PromptRequest) => Promise<PromptResponse> | PromptResponse;
-  /** Policy/port hook run once, before the turn starts. */
-  configure?: (watchdog: TurnWatchdog) => void;
-};
-
-function makeSubagentWatchdogFixture(options: FixtureOptions = {}): SubagentWatchdogFixture {
-  const ports = manualPorts();
-  const health: TurnHealth[] = [];
-  const signals: ProgressRecord[] = [];
-  const f = makeTreeFixture(
-    createMockAgent({ prompt: options.prompt ?? ((): Promise<PromptResponse> => new Promise(() => {})) }),
-    "watchdog-subagent",
-    {
-      createWatchdog: ({ onHealthChange }: { onHealthChange(h: TurnHealth): void }) => {
-        const watchdog = createTurnWatchdog(ports, onHealthChange);
-        options.configure?.(watchdog);
-        return watchProxy(watchdog, (record) => signals.push(record));
-      },
-      onTurnHealth: (h: TurnHealth) => health.push(h),
-    },
-  );
-  return { f, ports, health, signals };
-}
-
-const stalledCount = (health: TurnHealth[]): number =>
-  health.filter((h) => h.state === "possibly-stalled").length;
-
-const chunk = (text: string, messageId = "m1"): SessionUpdate =>
-  ({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } }) as SessionUpdate;
-
-/** Dragnet frames (tool/plan/usage/unknown) are not all in the SDK union. */
-const frame = (update: Record<string, unknown>): SessionUpdate => update as unknown as SessionUpdate;
+  announce,
+  announceChild,
+  chunk,
+  flushFrames,
+  frame,
+  makeSubagentWatchdogFixture,
+  stalledCount,
+  startRunning,
+  THRESHOLD_MS,
+} from "./support/watchdogFixture.js";
 
 const itemsOf = (f: TreeFixture, sessionId: string) =>
   f.chat.childNodes().find((c) => c.childSessionId === sessionId)?.snapshot().items ?? [];
@@ -98,33 +32,6 @@ const nodeOf = (f: TreeFixture, sessionId: string) => {
   return node;
 };
 
-/** Several event-loop turns — every in-flight ACP frame reaches the aggregate. */
-async function flushFrames(): Promise<void> {
-  await settleTick();
-  await settleTick();
-  await settleTick();
-}
-
-/** Start a hanging root turn and wait until the aggregate is in `running`. */
-async function startRunning(f: TreeFixture): Promise<void> {
-  await f.chat.start();
-  const sent = f.chat.prompt("root work");
-  void sent.catch(() => {});
-  await flushFrames();
-}
-
-/** Announce one child and wait for its node to be routable. */
-async function announceChild(f: TreeFixture): Promise<void> {
-  f.mock.announceSubagent("s1", "child-1");
-  await waitFor(() => f.chat.childNodes().length === 1, "child node creation");
-}
-
-/** Announce a child (or a grandchild under an announced session). */
-async function announce(f: TreeFixture, enclosing: string, childSessionId: string, expected: number): Promise<void> {
-  f.mock.announceSubagent(enclosing, childSessionId);
-  await waitFor(() => f.chat.childNodes().length === expected, `announcement ${childSessionId}`);
-}
-
 /** Send a child frame and wait until it landed in the child timeline/state. */
 async function sendChildFrame(f: TreeFixture, update: SessionUpdate, marker: string): Promise<void> {
   f.mock.sendChildUpdate("child-1", update);
@@ -132,18 +39,6 @@ async function sendChildFrame(f: TreeFixture, update: SessionUpdate, marker: str
     () => f.chat.childNodes()[0]!.snapshot().items.some((i) => "text" in i && i.text === marker),
     `child frame ${marker}`,
   );
-}
-
-/** Send a child frame and wait until its acceptance is observable. */
-async function sendAccepted(
-  f: TreeFixture,
-  sessionId: string,
-  update: SessionUpdate,
-  when: () => boolean,
-  what: string,
-): Promise<void> {
-  f.mock.sendChildUpdate(sessionId, update);
-  await waitFor(when, what);
 }
 
 describe("watchdog: subagent activity (32-01)", () => {

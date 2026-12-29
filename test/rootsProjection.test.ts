@@ -10,29 +10,8 @@ import {
   successorOf,
   type RootFacts,
 } from "../src/agentOverview/rootsProjection.js";
-import { provisionalBinding } from "../src/connection/sessionBinding.js";
-
-function root(overrides: Partial<RootFacts> = {}): RootFacts {
-  return {
-    chatId: "chat-1",
-    agentName: "demo-agent",
-    agentDisplayName: "Demo Agent",
-    cwd: "/work/one",
-    lifecycle: { phase: "ready" } as RootFacts["lifecycle"],
-    turn: { phase: "idle" } as RootFacts["turn"],
-    binding: provisionalBinding(),
-    creatingSession: false,
-    stopping: false,
-    pendingRequests: [],
-    ordinal: 1,
-    unread: false,
-    hasDraft: false,
-    queued: 0,
-    scheduled: 0,
-    background: 0,
-    ...overrides,
-  };
-}
+import type { PendingRequest } from "../src/agentOverview/projection.js";
+import { root } from "./support/rootFacts.js";
 
 const none = { t: "none" } as const;
 
@@ -155,23 +134,23 @@ describe("rootsProjection (47-04)", () => {
       })],
       selection: none,
     });
-    // Browser-only carrier (Phase 48 strip): absent from the shared contract type until GREEN.
-    const carried = (snapshot.cards[0] as { pendingRequests?: readonly string[] }).pendingRequests;
-    assert.deepEqual(carried, ["permission", "elicitation-url"]);
+    assert.deepEqual(snapshot.cards[0].pendingRequests, ["permission", "elicitation-url"]);
   });
 
   it("serializes kinds only — no payload, prompt or URL text reaches the card", () => {
+    // Runtime payload carried on a request is stripped by the projection; the
+    // request type itself declares only kind/settled.
+    type PayloadBearingRequest = PendingRequest & { payload?: unknown; url?: string };
     const snapshot = buildRootSnapshot({
       roots: [root({
         pendingRequests: [
           { kind: "permission", payload: { command: "rm -rf /" } },
           { kind: "elicitation-url", url: "https://example.test/secret" },
-        ] as unknown as RootFacts["pendingRequests"],
+        ] as PayloadBearingRequest[],
       })],
       selection: none,
     });
-    const carried = (snapshot.cards[0] as { pendingRequests?: readonly unknown[] }).pendingRequests;
-    assert.deepEqual(carried, ["permission", "elicitation-url"]);
+    assert.deepEqual(snapshot.cards[0].pendingRequests, ["permission", "elicitation-url"]);
     assert.equal(JSON.stringify(snapshot.cards[0]).includes("example.test/secret"), false);
     assert.equal(JSON.stringify(snapshot.cards[0]).includes("rm -rf"), false);
   });
@@ -179,13 +158,12 @@ describe("rootsProjection (47-04)", () => {
   it("carries the scheduled message count only when there are some", () => {
     const snapshot = buildRootSnapshot({
       roots: [
-        root({ chatId: "scheduled", ...({ scheduled: 2 } as unknown as Partial<RootFacts>) }),
+        root({ chatId: "scheduled", scheduled: 2 }),
         root({ chatId: "plain", cwd: "/work/two" }),
       ],
       selection: none,
     });
-    const cards = snapshot.cards as unknown as readonly { scheduled?: number }[];
-    assert.equal(cards[0]!.scheduled, 2);
-    assert.equal("scheduled" in cards[1]!, false);
+    assert.equal(snapshot.cards[0]!.scheduled, 2);
+    assert.equal("scheduled" in snapshot.cards[1]!, false);
   });
 });

@@ -4,18 +4,24 @@
 // asserting real side effects (close counts, write ordering, posts).
 
 import assert from "node:assert/strict";
-import type { ChatAggregate, ChatAggregateArgs } from "../src/chat/chatTypes.js";
+import type { ChatAggregate, ChatAggregateArgs, ChatViewState } from "../src/chat/chatTypes.js";
 import { fixturePanelService } from "./support/chatServiceFixture.js";
 import { createRecordingLog } from "./support/recordingLog.js";
+import { createVscodeApi, withCompiledPanelModule } from "./support/vscodeStub.js";
 import { completeChat } from "./support/fakeChat.js";
-import type { ChatRegistry } from "../src/chat/chatRegistry.js";
+import { fakeChatRegistry } from "./support/overviewCoordinatorFakes.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { ConsentStore } from "../src/discovery/consent.js";
 import type { WorkingDirResult } from "../src/util/workingDir.js";
 import type { AgentLiteralFormValues } from "../src/discovery/agentConfig.js";
 import type { RemovalHandle } from "../src/vscode/agentManagementController.js";
 import { createPanelAgentManagement } from "../src/vscode/panelAgentManagement.js";
+import { selectSurvivor } from "../src/agentOverview/overviewNavigation.js";
 import { applyFlowTransition, initialPanelFlow, visibleViewOf, type PanelFlowState } from "../src/wire/panelState.js";
+import { messageText } from "../src/messages/catalog.js";
+import { REMOVE_AGENT_LABEL, removalConfirmText } from "../src/presentation/agentManagement.js";
+import { settle } from "./support/ticks.js";
+import { waitFor } from "./support/waitFor.js";
 
 // --- fakes ---------------------------------------------------------------------
 
@@ -32,15 +38,19 @@ function fakeChat(): FakeChat {
     turnPhase: "idle",
     start: async () => {},
     prompt: async () => {},
-    cancelTurn: async () => {},
+    cancelTurn: async () => false,
     close: async () => {
       chat.closeCalls += 1;
       chat.lifecyclePhase = "closed";
     },
     dispose: async () => {},
-    state: () => ({ background: [],
-      lifecycle: { phase: chat.lifecyclePhase },
-      turn: { phase: chat.turnPhase },
+    state: (): ChatViewState => ({ background: [],
+      lifecycle: { phase: chat.lifecyclePhase as ChatViewState["lifecycle"]["phase"] },
+      turn: { phase: chat.turnPhase } as ChatViewState["turn"],
+      binding: { state: "provisional", intent: { kind: "first-send" } },
+      sendNowOffered: false,
+      sendNowDefault: false,
+      turnIdentity: { status: "absent" },
     }),
     snapshot: () => ({ rev: 0, items: [] }),
     latestUsage: () => undefined,
@@ -52,68 +62,7 @@ function fakeChat(): FakeChat {
 }
 
 function fakeRegistry(events: string[]) {
-  const entries = new Map<
-    string,
-    {
-      chatId: string;
-      agentName: string;
-      cwd: string;
-      chat: FakeChat;
-      onStateChange?: ChatAggregateArgs["deps"]["onStateChange"];
-    }
-  >();
-  let focusedId: string | undefined;
-  let chatSeq = 0;
-  const registry: ChatRegistry = {
-    register(args: ChatAggregateArgs & { agentName: string }) {
-      const chatId = args.chatId ?? `fake-chat-${++chatSeq}`;
-      const chat = fakeChat();
-      entries.set(chatId, {
-        chatId,
-        agentName: args.agentName,
-        cwd: args.cwd,
-        chat,
-        onStateChange: args.deps.onStateChange,
-      });
-      return { chatId, chat };
-    },
-    get: (chatId) => entries.get(chatId),
-    closedRecently: () => false,
-    focus(chatId) {
-      focusedId = chatId;
-      return entries.get(chatId);
-    },
-    focused() {
-      return focusedId === undefined ? undefined : entries.get(focusedId);
-    },
-    async close(chatId) {
-      const entry = entries.get(chatId);
-      entries.delete(chatId);
-      if (focusedId === chatId) focusedId = undefined;
-      events.push(`close:${chatId}`);
-      await entry?.chat.close();
-      // WR-01 repro: a closing chat reports its final closed state, exactly
-      // like the real aggregate's onStateChange seam.
-      entry?.onStateChange?.({
-        lifecycle: { phase: "closed" },
-        turn: { phase: "idle" },
-        creatingSession: false,
-        turnIdentity: { status: "absent" },
-      });
-    },
-    all: () => [...entries.values()],
-    onChatsChange: () => () => undefined,
-    findBySession: () => undefined,
-    reserveBySession: (() => Promise.reject(new Error("not used"))) as never,
-    shutdownAll: async () => {},
-  };
-  return {
-    registry,
-    get(chatId: string) {
-      return entries.get(chatId);
-    },
-    openIds: () => [...entries.keys()],
-  };
+  return fakeChatRegistry(events, fakeChat);
 }
 
 const DEMO_AGENT: CatalogEntry = {
@@ -196,7 +145,6 @@ type Harness = {
   confirms: { message: string; label: string }[];
   receive(msg: Record<string, unknown>): Promise<void>;
   lastView(view: string): Record<string, unknown> | undefined;
-  flush(): Promise<void>;
 };
 
 function loadPanel(
@@ -226,16 +174,14 @@ function loadPanel(
   };
   const view = {
     webview,
+    visible: extra.panelVisible?.() ?? true,
     onDidDispose: () => ({ dispose: () => undefined }),
     onDidChangeVisibility: () => ({ dispose: () => undefined }),
   };
   const providers = new Map<string, { resolveWebviewView(v: unknown): void }>();
-  const vscodeApi = {
-  EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
+  const vscodeApi = createVscodeApi({
     Uri: { joinPath: () => ({ toString: () => "" }) },
     window: {
-      createTreeView: () => ({ dispose: () => undefined, reveal: () => undefined, onDidCollapseElement: () => ({ dispose: () => undefined }), onDidExpandElement: () => ({ dispose: () => undefined }) }),
-      registerWebviewPanelSerializer: () => ({ dispose: () => undefined }),
       registerWebviewViewProvider: (
         id: string,
         provider: { resolveWebviewView(v: unknown): void },
@@ -243,49 +189,20 @@ function loadPanel(
         providers.set(id, provider);
         return { dispose: () => undefined };
       },
-      showWorkspaceFolderPick: async () => undefined,
-      showOpenDialog: async () => undefined,
       showInformationMessage: (text: string) => {
         infos.push(text);
         return undefined;
       },
-      showWarningMessage: async () => undefined,
-      showQuickPick: async () => undefined,
     },
-    commands: {
-      registerCommand: () => ({ dispose: () => undefined }),
-      executeCommand: async () => undefined,
-    },
-  };
+  });
   const context = {
     subscriptions: [] as unknown[],
     extensionUri: {},
     workspaceState: new Map(),
   };
-
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const Module = require("node:module") as {
-    _load: (...args: unknown[]) => unknown;
-  };
-  const origLoad = Module._load;
-  Module._load = function (this: unknown, request: string, ...rest: unknown[]) {
-    if (request === "vscode") return vscodeApi;
-    return origLoad.apply(this, [request, ...rest]);
-  } as typeof Module._load;
-  let panelModule: {
-    createPanel(context: unknown, deps: unknown): PanelHandleForTest;
-  };
-  let handle: PanelHandleForTest;
-  try {
-    const panelPath = require.resolve("../src/vscode/panel.js");
-    delete require.cache[panelPath as keyof typeof require.cache];
-    const panelSurfacePath = require.resolve("../src/vscode/panelSurface.js");
-    delete require.cache[panelSurfacePath as keyof typeof require.cache];
-    const panelCommandsPath = require.resolve("../src/vscode/panelCommands.js");
-    delete require.cache[panelCommandsPath as keyof typeof require.cache];
-    panelModule = require(panelPath);
-    const consentStore = { has: () => true, grant: () => {}, revoke: () => {}, flush: () => Promise.resolve() } as ConsentStore;
-    handle = panelModule.createPanel(context, {
+  const consentStore = { has: () => true, grant: () => {}, revoke: () => {}, flush: () => Promise.resolve() } as ConsentStore;
+  const handle = withCompiledPanelModule<PanelHandleForTest>({ api: vscodeApi }, (panelModule) =>
+    panelModule.createPanel(context, {
       registry: reg.registry,
       ...fixturePanelService({
         registry: reg.registry,
@@ -309,7 +226,6 @@ function loadPanel(
       },
       removeAgent: extra.removeAgent,
       telemetry: extra.telemetry,
-      panelVisible: extra.panelVisible,
       nativeMessages: {
         show: () => false,
         notifyOutsidePanel: (severity: "info" | "error", text: string) => {
@@ -325,18 +241,12 @@ function loadPanel(
           }),
       },
       log: recording.log,
-    });
-  } finally {
-    Module._load = origLoad;
-  }
+    }),
+  );
   const provider = providers.get("schaltpult.chat.view");
   assert.ok(provider, "panel must register its webview view provider");
   provider.resolveWebviewView(view);
 
-  const flush = (): Promise<void> =>
-    new Promise((r) => {
-      setTimeout(r, 0);
-    });
   return {
     panel: handle,
     posts,
@@ -347,14 +257,12 @@ function loadPanel(
     confirms,
     receive: async (msg) => {
       receive(msg);
-      await flush();
-      await flush();
+      await settle();
     },
     lastView(viewName: string) {
       const found = posts.filter((p) => p.t === "view" && p.view === viewName);
       return found[found.length - 1];
     },
-    flush,
   };
 }
 
@@ -393,7 +301,8 @@ describe("agent removal (AGT-03, D-07..D-10)", () => {
     const chatY1 = reg.get(y1)!.chat;
 
     await h.panel.requestRemoveAgent("myagent");
-    await h.flush();
+    await settle();
+    await waitFor(() => h.infos.length > 0, "the native removal notice");
 
     assert.equal(
       chatX1.closeCalls,
@@ -418,7 +327,7 @@ describe("agent removal (AGT-03, D-07..D-10)", () => {
     assert.ok(!("myagent" in removal.settings), "the removed key is gone");
     assert.ok("sibling" in removal.settings, "sibling keys survive the write");
     assert.ok(
-      h.infos.includes('Removed "myagent" from user settings.'),
+      h.infos.includes(messageText("agents.removed", { agent: "myagent", scope: "user settings" })),
       "the hidden panel reports the removal natively",
     );
   });
@@ -438,11 +347,15 @@ describe("agent removal (AGT-03, D-07..D-10)", () => {
 
     await h.panel.requestRemoveAgent("myagent");
     await h.receive({ command: "welcome/remove-confirm", agentName: "myagent" });
-    await h.flush();
+    await settle();
+    await waitFor(() => barMessage(h, "agents.remove-failed") !== undefined, "the removal failure bar");
 
     assert.ok(events.includes(`close:${x2}`), "the second chat closes too");
     assert.deepEqual(removal.writes, [], "the definition stays");
-    assert.equal(barMessage(h, "agents.remove-failed")?.text, 'Removing "myagent" failed: 1 chat did not stop.');
+    assert.equal(
+      barMessage(h, "agents.remove-failed")?.text,
+      messageText("agents.remove-failed", { agent: "myagent", reason: "1 chat did not stop." }),
+    );
     assert.ok(barMessage(h, "chat.stop-close-failed"), "the failed chat is named");
   });
 
@@ -456,11 +369,11 @@ describe("agent removal (AGT-03, D-07..D-10)", () => {
     });
 
     await h.panel.requestRemoveAgent("myagent");
-    await h.flush();
+    await settle();
 
     assert.deepEqual(
       h.confirms,
-      [{ message: "Remove agent myagent?", label: "Remove agent" }],
+      [{ message: removalConfirmText("myagent", 0), label: REMOVE_AGENT_LABEL }],
       "plain unquantified message when no chats are live",
     );
     assert.deepEqual(
@@ -485,7 +398,7 @@ describe("agent removal (AGT-03, D-07..D-10)", () => {
     const chatY = reg.get(y1)!.chat;
 
     await h.panel.requestRemoveAgent("myagent");
-    await h.flush();
+    await settle();
 
     const card = h.posts.find((p) => p.t === "remove/confirm-card") as {
       agentName?: string;
@@ -548,14 +461,14 @@ describe("agent removal (AGT-03, D-07..D-10)", () => {
     await h.receive({ command: "chat/focus", chatId: x1 });
 
     await h.panel.requestRemoveAgent("myagent");
-    await h.flush();
+    await settle();
 
     assert.ok(
       telemetryEvents.includes("agent_removed"),
       "agent_removed telemetry fires",
     );
     assert.ok(
-      h.infos.includes('Removed "myagent" from user settings.'),
+      h.infos.includes(messageText("agents.removed", { agent: "myagent", scope: "user settings" })),
       "the focused-chat removal reports through the hidden panel's notification",
     );
   });
@@ -576,7 +489,7 @@ describe("agent removal (AGT-03, D-07..D-10)", () => {
     yChat.turnPhase = "running";
 
     await h.panel.requestRemoveAgent("myagent");
-    await h.flush();
+    await settle();
 
     assert.equal(
       yChat.closeCalls,
@@ -598,7 +511,7 @@ describe("agent removal (AGT-03, D-07..D-10)", () => {
     // A close that did not go through doClose (e.g. the AuthController seam):
     // closed → onChatState must mirror doClose's survivor focus.
     await reg.registry.close(x1);
-    await h.flush();
+    await settle();
 
     const view = h.lastView("show-chat") as { chatId?: string };
     assert.ok(view, "the view stays on a chat, not welcome");
@@ -643,7 +556,7 @@ describe("edit (D-06)", () => {
     );
     assert.equal(
       barMessage(h, "agents.saved")?.text,
-      'Saved "renamed" to user settings. Env and further fields live under schaltpult.agents in Settings.',
+      messageText("agents.saved", { name: "renamed", scope: "user settings" }),
     );
   });
 });
@@ -690,6 +603,10 @@ describe("panel agent-management removal wiring", () => {
     const post = (frame: Record<string, unknown>) => { posts.push(frame); };
     let refreshes = 0;
     const { mgmt } = createPanelAgentManagement({
+      coordinator: {
+        survivorFor: (closedIds: readonly string[], shownChatId: string) =>
+          selectSurvivor(registry.all().map((entry) => entry.chatId), closedIds, shownChatId),
+      },
       deps: {
         registry,
         catalog: () => [{ name: "agent-x", agentDefinition: { command: "x" } }],
@@ -703,7 +620,7 @@ describe("panel agent-management removal wiring", () => {
         return { failed: [] };
       },
       notices: { notify: () => undefined } as never,
-      getFlow: () => flow,
+      flow: () => flow,
       panelVisible: () => options.panelVisible ?? false,
       applyFlow,
       post: post as never,

@@ -6,14 +6,15 @@
 // forced-high-contrast modes.
 // Linux/Chromium here is not native editor or Windows evidence.
 
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect } from "@playwright/test";
-import { mkdtemp, writeFile, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
 import { launchAgent, openProject } from "./support/openChat";
+import { agentServer } from "./support/agentServer";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
 import { clickHeaderMenu } from "./support/headerMenu";
+import { composer } from "./support/composer";
+import { VERY_SLOW } from "./support/timeouts";
 
 const IMAGE_ITEMS = 500;
 const REMOUNT_RUNS = 20;
@@ -22,21 +23,11 @@ const REMOUNT_RUNS = 20;
 // budget is enforced by test/browser/soakBudgets.spec.ts, which runs alone.
 const IMAGE_SWITCH_P95_MS = 2000;
 
-async function smokeServer(args: string[] = [], env: Record<string, string> = {}) {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-conf-"));
-  const configPath = join(configDir, "agents.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-conf-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SMOKE_AGENT, ...args],
-      displayName: "Smoke Agent",
-      env,
-    },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  return { server, project, dispose: () => server.dispose() };
-}
+const smokeServer = (args: string[] = [], env: Record<string, string> = {}) => agentServer({
+  configPrefix: "acp-conf-",
+  projectPrefix: "acp-conf-project-",
+  agents: [{ key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT, ...args], env }],
+});
 
 async function openChat(page: import("@playwright/test").Page, ctx: { server: { url: string }; project: string }): Promise<void> {
   await openProject(page, ctx.server.url, ctx.project);
@@ -44,7 +35,6 @@ async function openChat(page: import("@playwright/test").Page, ctx: { server: { 
   await expect(page.locator("#app .consent")).toHaveCount(1);
 }
 
-const composer = (page: import("@playwright/test").Page) => page.locator("textarea[data-role='composer-input']");
 
 function p95(samples: number[]): number {
   const sorted = [...samples].sort((a, b) => a - b);
@@ -54,8 +44,6 @@ function p95(samples: number[]): number {
 test("the delivered workflow discloses exact escaped argv under CSP with keyboard focus", async ({ page }) => {
   const args = ["--flag", "value with spaces", 'quote"and\'apostrophe', "unicode-雪"];
   const ctx = await smokeServer(args);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const responses: import("@playwright/test").Response[] = [];
   page.on("response", response => { if (response.request().isNavigationRequest()) responses.push(response); });
   try {
@@ -68,9 +56,9 @@ test("the delivered workflow discloses exact escaped argv under CSP with keyboar
     const disclosed = [SMOKE_AGENT, ...args].map((value, index) => `${index + 1}.${value}`);
     await expect(consent.locator("pre.consent-argv-list .argv-line")).toHaveText(disclosed);
     // CSP is served on the real document and no script/content violation fired.
-    const document = responses[responses.length - 1];
-    expect(document, "document response must be observed").toBeDefined();
-    const csp = document!.headers()["content-security-policy"] ?? "";
+    const docResponse = responses[responses.length - 1];
+    expect(docResponse, "document response must be observed").toBeDefined();
+    const csp = docResponse!.headers()["content-security-policy"] ?? "";
     expect(csp).toContain("default-src 'none'");
     expect(csp).toContain("img-src");
     // The key hint belongs to the real composer, never to the consent card.
@@ -87,7 +75,6 @@ test("the delivered workflow discloses exact escaped argv under CSP with keyboar
     await page.locator("#app .consent .btn-primary").click();
     await expect(composer(page)).toBeVisible();
     await expect(hint).toBeVisible();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -170,10 +157,8 @@ test("every visible shell button uses the body font, not the platform UI font", 
 });
 
 test("phase-sized image workload re-mounts within the load-tolerant p95 ceiling in both contrast modes", async ({ page }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(VERY_SLOW);
   const ctx = await smokeServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChat(page, ctx);
     await page.locator("#app .consent .btn-primary").click();
@@ -211,6 +196,5 @@ test("phase-sized image workload re-mounts within the load-tolerant p95 ceiling 
     await measure("forced-high-contrast");
     // The snapshot is the single live projection: no duplicated rows.
     expect(await page.locator("#app .row.image img.image-frame").count()).toBe(IMAGE_ITEMS);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

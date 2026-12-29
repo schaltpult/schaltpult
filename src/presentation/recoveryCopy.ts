@@ -5,7 +5,7 @@
 import { messageText } from "../messages/catalog.js";
 import type { PromptChoice } from "./promptChoice.js";
 
-export type RecoveryCardCopy = {
+type RecoveryCardCopy = {
   kind: "open-failed" | "restore-failed" | "unsupported" | "gone" | "none";
   agentName: string;
   agentDisplayName: string;
@@ -51,7 +51,7 @@ export function recoveryCopy(c: RecoveryCardCopy): string {
   }
 }
 
-export type RestartCardCopy = { agentName: string; agentDisplayName: string; cwd: string };
+type RestartCardCopy = { agentName: string; agentDisplayName: string; cwd: string };
 
 /** The armed Restart confirmation's headline (the card and the message bar). */
 export function restartCopy(c: RestartCardCopy): string {
@@ -72,6 +72,9 @@ export function recoveryChoices(c: Pick<RecoveryCardCopy, "kind" | "confirmNewSe
   const startNew: PromptChoice = { label: "Start a new session", command: "recovery/new-session" };
   return retry === undefined ? [startNew] : [{ label: retry, command: "recovery/retry" }, startNew];
 }
+
+/** The accessible name of the child shell's recovery banner. */
+export const CHILD_RECOVERY_BANNER_LABEL = "Subagent recovery";
 
 export const RESTART_DETAIL = "Transcript and unsent message are kept; the session is restored when the agent supports it.";
 

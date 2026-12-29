@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Element, loadWebviewModule, minimalContext, renderer, textOf } from "./support/fakeDom.js";
+import { flushMicrotasks } from "./support/ticks.js";
 
 const VIEW_OPTIONS = {
   source: "configOptions",
@@ -61,12 +62,6 @@ const boot = (): Booted => {
   return { dom, tl, pill: pillOf(dom) };
 };
 
-/** Flushes the renderer's microtask-scheduled burst compensation. */
-const tick = async (): Promise<void> => {
-  await Promise.resolve();
-  await Promise.resolve();
-};
-
 describe("jump to latest (UXR-03)", () => {
   it("mounts one hidden control inside .middle after [data-role='timeline']", () => {
     const { pill } = boot();
@@ -98,7 +93,7 @@ describe("jump to latest (UXR-03)", () => {
       t: "op", chatId: "c", rev: 2,
       op: { kind: "append", item: { type: "notice", id: "new", text: "x" } },
     });
-    await tick();
+    await flushMicrotasks();
     assert.equal(tl.scrollTop, 0, "no snap, no follow while detached");
     assert.ok(!pill.hasAttribute("hidden"), "the control stays visible");
   });
@@ -154,7 +149,7 @@ describe("jump to latest (UXR-03)", () => {
       t: "op", chatId: "c", rev: 2,
       op: { kind: "append", item: { type: "notice", id: "r25", text: "newest" } },
     });
-    await tick();
+    await flushMicrotasks();
     pill.dispatch("click");
     const second = dom.rows()[25];
     assert.equal(dom.document.activeElement, second);
@@ -235,7 +230,7 @@ describe("jump to latest (UXR-03)", () => {
       t: "op", chatId: "c", rev: 2,
       op: { kind: "append", item: { type: "notice", id: "new", text: "x" } },
     });
-    await tick();
+    await flushMicrotasks();
     assert.ok(!cue.hasAttribute("hidden"), "growth below sets the cue");
     tl.scrollTop = tl.scrollHeight - tl.clientHeight; // distance 0 → back within the pin edge
     tl.dispatch("scroll");
@@ -252,7 +247,7 @@ describe("jump to latest (UXR-03)", () => {
       t: "op", chatId: "c", rev: 2,
       op: { kind: "append", item: { type: "notice", id: "new", text: "x" } },
     });
-    await tick();
+    await flushMicrotasks();
     assert.ok(!cue.hasAttribute("hidden"));
     pill.dispatch("click");
     assert.ok(cue.hasAttribute("hidden"), "the return clears the cue");
@@ -274,7 +269,7 @@ describe("jump to latest (UXR-03)", () => {
       t: "op", chatId: "c", rev: 2,
       op: { kind: "append", item: { type: "notice", id: "new", text: "x" } },
     });
-    await tick();
+    await flushMicrotasks();
     const pill = pillOf(dom);
     const cue = cueOf(pill);
     assert.ok(!cue.hasAttribute("hidden"), "cue set before the panel opens");
@@ -292,7 +287,7 @@ describe("jump to latest (UXR-03)", () => {
       t: "op", chatId: "c", rev: 3,
       op: { kind: "append", item: { type: "notice", id: "under-panel", text: "x" } },
     });
-    await tick();
+    await flushMicrotasks();
     assert.equal(tl.scrollTop, beforeOpenBurst, "a burst under the open panel never snaps");
     assert.ok(pill.hasAttribute("hidden"), "nor does it render the control");
 

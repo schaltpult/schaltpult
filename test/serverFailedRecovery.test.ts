@@ -7,60 +7,26 @@
 // before rethrowing (AGENTS.md: never leak a child).
 
 import assert from "node:assert/strict";
-import { rm, writeFile } from "node:fs/promises";
 import { failedServer } from "./support/failedServer.js";
-import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
-import { launchViaConsent } from "./support/standaloneApi.js";
-import { delay } from "./support/ticks.js";
+import { connectClient, type WsClient } from "./support/wsClient.js";
+import { bindFresh as bindFreshTab, resumeWith as resumeTab } from "./support/standaloneApi.js";
+import { waitFor } from "./support/waitFor.js";
+import {
+  activate,
+  launch,
+  promptStarts,
+  queueFailedRow,
+  rowsOf,
+} from "./support/failedWorkHarness.js";
 
 
 type Server = Awaited<ReturnType<typeof failedServer>>;
 
-const launch = (client: WsClient, server: Server, name: string): Promise<{ chatId: string }> =>
-  launchViaConsent(client, server.project.projectId, name);
-
-const activate = (client: WsClient, server: Server, chatId: string): void =>
-  client.send({ command: "overview/activate", projectId: server.project.projectId, chatId });
-
-const send = (client: WsClient, server: Server, chatId: string, text: string, actionId?: string): void =>
-  client.send({
-    command: "chat/send",
-    projectId: server.project.projectId,
-    chatId,
-    text,
-    ...(actionId !== undefined ? { actionId } : {}),
-  });
-
-type ResumeReply = { t: "tab/resume"; status: "resumed" | "fresh"; token: string; reason?: string };
-const isResume = (frame: Frame): frame is Frame & ResumeReply => frame.t === "tab/resume";
-
-async function bindFresh(client: WsClient, server: Server): Promise<string> {
-  const from = client.frames.length;
-  client.send({ command: "webview/ready", projectId: server.project.projectId });
-  const reply = await client.waitFor(isResume, "fresh tab/resume", from) as Frame & ResumeReply;
-  assert.equal(reply.status, "fresh");
-  return reply.token;
-}
-
-async function resumeWith(client: WsClient, server: Server, token: string): Promise<void> {
-  const from = client.frames.length;
-  client.send({ command: "webview/ready", projectId: server.project.projectId, resumeToken: token });
-  const reply = await client.waitFor(isResume, "resumed tab/resume", from) as Frame & ResumeReply;
-  assert.equal(reply.status, "resumed");
-  assert.equal(reply.token, token);
-}
+const bindFresh = (client: WsClient, server: Server): Promise<string> => bindFreshTab(client, server.project.projectId);
 
 async function resumePresenting(client: WsClient, server: Server, token: string, chatId: string): Promise<void> {
-  const from = client.frames.length;
-  client.send({ command: "webview/ready", projectId: server.project.projectId, resumeToken: token, mountedChatId: chatId });
-  const reply = await client.waitFor(isResume, "resumed tab/resume", from) as Frame & ResumeReply;
-  assert.equal(reply.status, "resumed");
-  assert.equal(reply.token, token);
+  await resumeTab(client, server.project.projectId, token, { mountedChatId: chatId });
 }
-
-const rowsOf = (frame: Frame): Array<Record<string, unknown>> => (frame.rows as Array<Record<string, unknown>>) ?? [];
-const promptStarts = async (server: Server): Promise<number> =>
-  (await server.markerLines()).filter(line => line.startsWith("prompt-start:")).length;
 
 /** Produce one failed queued row in a live chat presented by A and B. */
 async function failedRowInTwoTabs(server: Server): Promise<{
@@ -72,29 +38,32 @@ async function failedRowInTwoTabs(server: Server): Promise<{
   itemId: string;
 }> {
   const a = await connectClient(server.origin, server.cookie);
-  const b = await connectClient(server.origin, server.cookie);
-  const tokenA = await bindFresh(a, server);
-  const tokenB = await bindFresh(b, server);
-  const root = await launch(a, server, "one");
-  await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
-  await server.waitForChatReady(root.chatId);
-  const presentFrom = b.frames.length;
-  activate(b, server, root.chatId);
-  await b.waitFor(frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === root.chatId, "B presentation", presentFrom);
-  await b.waitFor(frame => frame.t === "failed-work" && frame.chatId === root.chatId, "B tail failed work", presentFrom);
+  let b: WsClient | undefined;
+  try {
+    b = await connectClient(server.origin, server.cookie);
+    const tokenA = await bindFresh(a, server);
+    const tokenB = await bindFresh(b, server);
+    const root = await launch(a, server, "one");
+    await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
+    await server.waitForChatReady(root.chatId);
+    const presentFrom = b.frames.length;
+    activate(b, server, root.chatId);
+    const presented = b;
+    await presented.waitFor(frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === root.chatId, "B presentation", presentFrom);
+    await presented.waitFor(frame => frame.t === "failed-work" && frame.chatId === root.chatId, "B tail failed work", presentFrom);
 
-  send(a, server, root.chatId, "hold one");
-  await server.waitForMarker(lines => lines.includes("prompt-start:hold one"), "gated prompt delivered");
-  const actionId = "submit-refuse-two-1";
-  send(a, server, root.chatId, "refuse two", actionId);
-  await a.waitFor(frame => frame.t === "receipt" && frame.actionId === actionId && frame.outcome === "accepted", "queued accepted");
-  await writeFile(server.releasePath, "");
-  await server.waitForMarker(lines => lines.includes("prompt-start:refuse two"), "queued delivery reached the agent");
-  const failed = await b.waitFor(
-    frame => frame.t === "failed-work" && frame.chatId === root.chatId && rowsOf(frame).length === 1,
-    "B failed row",
-  );
-  return { a, b, tokenA, tokenB, chatId: root.chatId, itemId: rowsOf(failed)[0]!.itemId as string };
+    const { itemId } = await queueFailedRow(server, a, root.chatId, {
+      hold: "hold one",
+      refuse: "refuse two",
+      actionId: "submit-refuse-two-1",
+      presentedIn: presented,
+    });
+    return { a, b: presented, tokenA, tokenB, chatId: root.chatId, itemId };
+  } catch (error) {
+    a.ws.terminate();
+    b?.ws.terminate();
+    throw error;
+  }
 }
 
 const runtimeOf = (server: Server) =>
@@ -109,24 +78,12 @@ async function failAnotherRow(
   refuseText: string,
   actionId: string,
 ): Promise<string> {
-  await rm(server.releasePath, { force: true });
-  send(submitter, server, chatId, holdText);
-  await server.waitForMarker(lines => lines.includes(`prompt-start:${holdText}`), "next gated prompt");
-  const from = submitter.frames.length;
-  send(submitter, server, chatId, refuseText, actionId);
-  await submitter.waitFor(
-    frame => frame.t === "receipt" && frame.actionId === actionId && frame.outcome === "accepted",
-    "next queued accepted",
-    from,
-  );
-  await writeFile(server.releasePath, "");
-  await server.waitForMarker(lines => lines.includes(`prompt-start:${refuseText}`), "next queued delivery");
-  const failed = await submitter.waitFor(
-    frame => frame.t === "failed-work" && frame.chatId === chatId && rowsOf(frame).some(row => row.text === refuseText),
-    "next failed row",
-    from,
-  );
-  return rowsOf(failed).find(row => row.text === refuseText)!.itemId as string;
+  const { itemId } = await queueFailedRow(server, submitter, chatId, {
+    hold: holdText,
+    refuse: refuseText,
+    actionId,
+  });
+  return itemId;
 }
 
 describe("51-05 live recovery and memo (FAIL-02, D-03)", () => {
@@ -141,13 +98,13 @@ describe("51-05 live recovery and memo (FAIL-02, D-03)", () => {
       const setup = await failedRowInTwoTabs(server);
       a = setup.a;
       b = setup.b;
-      const { tokenB, chatId, itemId } = setup;
+      const { tokenA, tokenB, chatId, itemId } = setup;
       const starts = await promptStarts(server);
 
       // The submitting tab leaves before recovery.
       a.ws.terminate();
       a = undefined;
-      await delay(150);
+      await waitFor(() => runtimeOf(server).tabContexts().get(tokenA)?.owner === undefined, "the submitter to disconnect", 5_000);
 
       const fromB = b.frames.length;
       b.send({ command: "failed/recover", projectId: server.project.projectId, chatId, itemId, recoveryId: "rB1" });
@@ -222,7 +179,7 @@ describe("51-05 conflicts and stale choices (FAIL-03, D-05)", () => {
       const { tokenB, chatId, itemId } = setup;
 
       b.send({ command: "chat/draft", projectId: server.project.projectId, chatId, text: "mine" });
-      await delay(100);
+      await b.sync();
 
       const conflictFrom = b.frames.length;
       b.send({ command: "failed/recover", projectId: server.project.projectId, chatId, itemId, recoveryId: "rB1" });
@@ -270,7 +227,7 @@ describe("51-05 conflicts and stale choices (FAIL-03, D-05)", () => {
 
       // The user types again, then a stale Replace arrives for a NEW row.
       c.send({ command: "chat/draft", projectId: server.project.projectId, chatId, text: "newest" });
-      await delay(100);
+      await c.sync();
       const itemId2 = await failAnotherRow(server, a, chatId, "hold three", "refuse four", "submit-four-1");
 
       const staleFrom = c.frames.length;
@@ -443,7 +400,7 @@ describe("51-05 destination authority and malformed envelopes (T-51-15/T-51-16)"
       assert.equal(refused.reason, "not-presented");
       assert.equal(refused.recoveryId, "rNP1");
       assert.equal(runtimeOf(server).failedWorkRows(chatId).length, 1, "nothing was consumed");
-      await delay(200);
+      await b.sync();
       assert.deepEqual(
         b.frames.slice(fromB).filter(frame => frame.t === "failed-work" && frame.chatId === chatId),
         [],
@@ -487,7 +444,8 @@ describe("51-05 destination authority and malformed envelopes (T-51-15/T-51-16)"
       e.send({ command: "failed/recover", projectId: "unknown-project", chatId, itemId, recoveryId: "rX" });
       e.send({ command: "failed/recovery-state", projectId, chatId, recoveryId: "rX", itemId });
 
-      await delay(400);
+      await b.sync();
+      await e.sync();
       assert.deepEqual(
         b.frames.slice(fromB).filter(frame => frame.t === "failed-work-outcome"),
         [],
@@ -600,7 +558,7 @@ describe("51-05 recovery after stop (FAIL-01/02, D-06)", () => {
       const { tokenB, chatId, itemId } = setup;
 
       b.send({ command: "chat/draft", projectId: server.project.projectId, chatId, text: "old" });
-      await delay(100);
+      await b.sync();
       await stopChat(a, server, chatId);
       await b.waitFor(frame => frame.t === "stop/ended" && frame.chatId === chatId, "B saw the stop");
       assert.equal(summariesFor(server, tokenB, chatId).length, 1, "B retained its own pre-stop draft");

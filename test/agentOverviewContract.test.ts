@@ -60,6 +60,7 @@ describe("agentOverviewContract", () => {
         "overview/next-input": { command: "overview/next-input" },
         "overview/rename": { command: "overview/rename", chatId: "chat-1", title: "T" },
         "overview/mark-unread": { command: "overview/mark-unread", chatId: "chat-1" },
+        "overview/mark-all-read": { command: "overview/mark-all-read" },
         "overview/pin": { command: "overview/pin", chatId: "chat-1", pinned: true },
         "overview/cancel-turn": { command: "overview/cancel-turn", chatId: "chat-1" },
         "overview/restart-request": { command: "overview/restart-request", chatId: "chat-1" },
@@ -79,7 +80,7 @@ describe("agentOverviewContract", () => {
         const verdict = validateOverviewIntent(payloads[command], state);
         assert.deepEqual(verdict.accepted, true, `${command} rejected: ${verdict.accepted ? "" : verdict.reason}`);
       }
-      assert.equal(listed.size, 18);
+      assert.equal(listed.size, 19);
     });
 
     it("overview/start accepts an optional prefill chatId — untargeted, never membership-gated (§10.1)", () => {
@@ -92,6 +93,10 @@ describe("agentOverviewContract", () => {
         validateOverviewIntent({ command: "overview/start", chatId: 7 }, state),
         { accepted: false, reason: "invalid chatId" },
       );
+    });
+
+    it("overview/mark-all-read names no chat", () => {
+      assert.equal(validateOverviewIntent({ command: "overview/mark-all-read", chatId: "chat-1" }, state).accepted, false);
     });
 
     it("overview/next-input is untargeted (IN-01, 07-02): absent, member and stale source chatIds pass; non-string rejected", () => {

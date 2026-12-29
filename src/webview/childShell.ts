@@ -6,25 +6,21 @@ import type { EmitCommand } from "../wire/clientCommands.js";
 import { findAction, reviewAction } from "./chatActions.js";
 import type { HostMessage } from "../wire/protocol.js";
 import { h } from "./dom.js";
-import { createQuestionTimeline } from "./questionTimeline.js";
 import type { InteractionCapabilities } from "./capabilities.js";
 import { createInteractionForms } from "./interactionForms.js";
-import { createTimelineView } from "./timelineView.js";
-import { createJumpToLatest } from "./jumpToLatest.js";
-import { createAnchorReporter } from "./anchorReporter.js";
-import { resetForChildShell, timelineAnchorRead, type ChatViewState } from "./chatViewState.js";
+import { resetForChildShell, type ChatViewState } from "./chatViewState.js";
 import type { ChatVisibility } from "./chatVisibility.js";
 import type { ViewPreferences } from "./viewPreferences.js";
 import type { createChildStrip } from "./childStrip.js";
 import { syncScrollbarWidth } from "./scrollbarWidth.js";
 import type { ChatHeaderHandle } from "./chatHeader.js";
-import { mountFindBar, mountReviewPanel, tearDownChatView } from "./chatSurface.js";
+import { mountTranscriptSurface, tearDownChatView } from "./chatSurface.js";
 
 /** Mount-scope state and services the child shell closes over. The per-chat
  * state is the one `ChatViewState` record `mountChatView` also reads and
  * writes (shared by reference with the chat shell); the rest are
  * services. */
-export type ChildShellCtx = {
+type ChildShellCtx = {
   viewState: ChatViewState;
   capabilities: InteractionCapabilities;
   chatVisibility: ChatVisibility;
@@ -32,30 +28,28 @@ export type ChildShellCtx = {
   childStrip: ReturnType<typeof createChildStrip>;
   byId(id: string): HTMLElement | null;
   readonly emit: EmitCommand;
-  disposeComposer(): void;
   header: ChatHeaderHandle;
   formsUpdate(): void;
-  disposeInteractionForms(): void;
   renderSettledCards(): void;
 };
 
-export type ChildShell = {
+type ChildShell = {
   mount(message: Extract<HostMessage, { t: "view"; view: "show-child" }>): void;
 };
 
 export function createChildShell(ctx: ChildShellCtx): ChildShell {
 function childShell(m: Extract<HostMessage, { t: "view"; view: "show-child" }>): void {
+  const app = ctx.byId("app")!;
+  app.textContent = "";
   // Parity: the previous view's mounted components die with the view.
-  ctx.disposeComposer();
-  ctx.disposeInteractionForms();
-  ctx.viewState.session.optionsView?.dispose();
   // Root-owned cards die with the previous view —
   // the restricted child shell ships NOTHING user-selectable beyond its own
   // strip; recovery/restart/stalled cards are show-chat-only surfaces.
+  tearDownChatView(ctx.viewState, {
+    childStrip: ctx.childStrip,
+    disposeChildRecovery: () => ctx.header.disposeChildRecovery(),
+  });
   resetForChildShell(ctx.viewState, m.chatId, m.childId);
-  const app = ctx.byId("app")!;
-  app.textContent = "";
-  tearDownChatView(ctx.viewState, ctx.childStrip, () => ctx.header.disposeChildRecovery()); // The previous child's strip dies with its view
 
   // The strip + footer come from the shared childStrip module
   // so activation and every live `child-facts` patch share one mapping.
@@ -118,54 +112,24 @@ function childShell(m: Extract<HostMessage, { t: "view"; view: "show-child" }>):
     timeline.setAttribute("tabindex", "-1");
     middle.appendChild(timeline);
     app.appendChild(middle);
-    ctx.viewState.interactions.questionTimeline = createQuestionTimeline(timeline);
-    ctx.viewState.handles.timelineView = createTimelineView(timeline, {
-      chatId: () => ctx.viewState.session.currentChatId,
-      scope: () => m.childId,
-      prefs: ctx.viewPrefs,
-      hostConfirmedCopy: ctx.capabilities.hostConfirmedCopy,
-      hostDiffReview: ctx.capabilities.hostDiffReview,
-      copyText: ctx.capabilities.copyText, // 3d.7: code-block chrome
-      visibility: ctx.chatVisibility, // W-03 — the child scope keys its own modes
-      emit: ctx.emit,
+    mountTranscriptSurface(ctx, { app, middle, timeline }, {
+      scope: m.childId,
       onCrashSeen: () => undefined, // Error: recovery stays root-owned
-      onToolsChanged: () => ctx.viewState.handles.reviewPanel?.changed(),
-      onViewport: (state) => {
-        syncScrollbarWidth(app, timeline);
-        ctx.viewState.handles.jumpToLatest?.update(state);
-      },
-    });
-    mountFindBar(ctx, { middle, timeline, restoreFocus: () => timeline.focus() });
-    mountReviewPanel(ctx, {
-      middle, timeline, scope: m.childId, directory: undefined,
       restoreFocus: () => timeline.focus(),
+      includePanels: true,
+      // The browser reports the displayed child's own reading
+      // position as child/viewport. The native mount (no capability) never
+      // creates one, so its output stays byte-unchanged.
+      postAnchor: report => ctx.emit("child/viewport", {
+        chatId: report.chatId,
+        childId: m.childId,
+        ...(report.anchorItemId !== undefined ? { anchorItemId: report.anchorItemId } : {}),
+        pinned: report.pinned,
+      }),
+      // The same control, the same factory — the child
+      // transcript gets the identical deliberate-return affordance.
+      jumpToLatest: true,
     });
-    // The same control, the same factory — the child
-    // transcript gets the identical deliberate-return affordance.
-    const jumpToLatest = createJumpToLatest({
-      onJump: () => ctx.viewState.handles.timelineView?.scrollToBottom(),
-      focusNewest: () => ctx.viewState.handles.timelineView?.focusNewest() ?? false,
-    });
-    ctx.viewState.handles.jumpToLatest = jumpToLatest;
-    middle.appendChild(jumpToLatest.root);
-    // The browser reports the displayed child's own reading
-    // position as child/viewport. The native mount (no capability) never
-    // creates one, so its output stays byte-unchanged.
-    if (ctx.capabilities.viewportReports === true) {
-      ctx.viewState.handles.anchorReporter = createAnchorReporter({
-        read: () => timelineAnchorRead(ctx.viewState),
-        post: report => ctx.emit("child/viewport", {
-          chatId: report.chatId,
-          childId: m.childId,
-          ...(report.anchorItemId !== undefined ? { anchorItemId: report.anchorItemId } : {}),
-          pinned: report.pinned,
-        }),
-        chatId: () => m.chatId,
-      });
-      const listener = (): void => ctx.viewState.handles.anchorReporter?.notifyScroll();
-      timeline.addEventListener("scroll", listener, { passive: true });
-      ctx.viewState.handles.anchorScroll = { element: timeline, listener };
-    }
   }
   // The recovery banner installs between the strip and this
   // middle region, never inside the transcript.

@@ -14,31 +14,27 @@ import {
   type ConsentLaunchTuple,
 } from "../storage/consentIdentity.js";
 import type { ProjectConsentStore } from "./consentStore.js";
-import {
-  createMutationQueue,
-  normalizeStateDir,
-  writeAtomicFile,
-  type StateDirInput,
-} from "./agentDefinitionStoreSupport.js";
+import { normalizeStateDir, writeAtomicFile, type StateDirInput } from "../storage/atomicDocumentFile.js";
+import { createDurableDocument } from "../storage/durableDocument.js";
 import { isPlainObject } from "../util/guards.js";
 import { omitKeys, readVersionedRecordsState, serializeKnownFirst, type VersionedRecordValidation } from "../storage/jsonDocumentCodec.js";
 import { getOwnValue, setOwnValue } from "../storage/dictionary.js";
 
 const FILE_NAME = "consent.json";
 
-export type ConsentErrorKind = "malformed" | "unreadable" | "unsupported-version" | "state-dir";
-export type ConsentError = { kind: ConsentErrorKind; detail: string };
+type ConsentErrorKind = "malformed" | "unreadable" | "unsupported-version" | "state-dir";
+type ConsentError = { kind: ConsentErrorKind; detail: string };
 
 /** One durable grant: the trusted identity plus its audit timestamp. */
-export type StoredGrant = ConsentIdentity & { grantedAt: string };
+type StoredGrant = ConsentIdentity & { grantedAt: string };
 
-export type ConsentSnapshot =
+type ConsentSnapshot =
   | { state: "ready"; version: 1; diagnostics: string[] }
   | { state: "error"; error: ConsentError; diagnostics: string[] };
 
 import type { Log } from "../util/log.js";
 
-export type ConsentFileOptions = {
+type ConsentFileOptions = {
   stateDir: StateDirInput;
   log: Log;
 };
@@ -146,12 +142,10 @@ function serialize(extras: Record<string, unknown>, entries: readonly RecordEntr
 
 export function createConsentFile(options: ConsentFileOptions): ConsentFile {
   const resolved = normalizeStateDir(options.stateDir);
-  let loading: Promise<LoadedState> | undefined;
   /** The committed document; mutated synchronously by grant/revoke. */
   let committed: ReadyState | undefined;
   /** The document's own fatal state; there is no write path out of it. */
   let failure: ConsentError | undefined;
-  const enqueue = createMutationQueue();
   let lastWrite: Promise<void> = Promise.resolve();
   let writeFailed = false;
 
@@ -174,16 +168,14 @@ export function createConsentFile(options: ConsentFileOptions): ConsentFile {
     });
   }
 
-  function loaded(): Promise<LoadedState> {
-    if (loading === undefined) {
-      loading = readState().then(state => {
-        if (state.state === "ready") committed = state;
-        else failure = state.error;
-        return state;
-      });
-    }
-    return loading;
-  }
+  const document = createDurableDocument<LoadedState>({
+    log: options.log,
+    read: readState,
+    adopt(state) {
+      if (state.state === "ready") committed = state;
+      else failure = state.error;
+    },
+  });
 
   function publicSnapshot(state: LoadedState): ConsentSnapshot {
     if (state.state === "error") return { state: "error", error: state.error, diagnostics: [...state.diagnostics] };
@@ -196,15 +188,20 @@ export function createConsentFile(options: ConsentFileOptions): ConsentFile {
    * so `flush()` can never resolve without the mutation in the document.
    */
   function queueWrite(apply?: () => void): Promise<void> {
-    const run = enqueue(async () => {
-      await loaded();
+    const run = document.enqueue(async () => {
+      await document.trackedLoad();
       if (!resolved.ok) throw new Error(`consent store: ${resolved.detail}`);
       if (failure !== undefined) {
         throw new Error(`consent store: consent.json is unusable (${failure.kind}: ${failure.detail})`);
       }
       if (committed === undefined) throw new Error("consent store: mutation before the durable load settled");
       apply?.();
-      await writeAtomicFile(resolved.stateDir, FILE_NAME, serialize(committed.extras, committed.entries));
+      const current = committed;
+      const written = await document.commitAtomic(
+        () => writeAtomicFile(resolved.stateDir, FILE_NAME, serialize(current.extras, current.entries)),
+        { stateDir: resolved.stateDir, fileName: FILE_NAME },
+      );
+      if (!written.ok) throw written.error;
     });
     lastWrite = run;
     // The write is observed through flush(); never an unhandled rejection.
@@ -289,7 +286,7 @@ export function createConsentFile(options: ConsentFileOptions): ConsentFile {
 
   return {
     async load() {
-      return publicSnapshot(await loaded());
+      return publicSnapshot(await document.trackedLoad());
     },
     store,
     settle() {

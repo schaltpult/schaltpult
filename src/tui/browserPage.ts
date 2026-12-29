@@ -3,9 +3,11 @@
 
 import type { Dialog } from "./chatMenu.js";
 import { cleanLine } from "./sanitize.js";
-import { terminalLink } from "./terminalLink.js";
+import { linksShown, terminalLink } from "./terminalLink.js";
 import type { Theme } from "./theme.js";
+import { choice, words } from "./questions.js";
 import type { PromptRow } from "./views/promptPanel.js";
+import { errorMessage } from "../util/errorMessage.js";
 
 export const KEEP_SERVER = "Quit, but keep the server running";
 
@@ -24,10 +26,9 @@ const hostOf = (url: string): string => new URL(url).host;
 export function browserDialog(theme: Theme, link: BrowserLink, host: { copy(text: string): void; close(): void; refresh(): void }): Dialog {
   let urls: readonly string[] | undefined;
   let problem: string | undefined;
-  void link.urls.then(value => { urls = value; }, (error: unknown) => { problem = cleanLine(error instanceof Error ? error.message : String(error)); }).then(host.refresh);
-  const words = (text: string): PromptRow => ({ kind: "text", text });
+  void link.urls.then(value => { urls = value; }, (error: unknown) => { problem = cleanLine(errorMessage(error)); }).then(host.refresh);
   return () => {
-    const close: PromptRow = { kind: "choice", label: "Close", run: host.close };
+    const close = choice("Close", host.close);
     const title = "Continue in the browser";
     if (urls === undefined) return { key: "browser-link:waiting", title, rows: [words(problem === undefined ? "Getting a link…" : theme.error(problem)), close] };
     const several = urls.length > 1;
@@ -35,11 +36,12 @@ export function browserDialog(theme: Theme, link: BrowserLink, host: { copy(text
       key: "browser-link:ready", title,
       rows: [
         ...urls.map(url => words(theme.accent(terminalLink(url, url)))),
+        ...(linksShown() ? [words("Most terminals need Shift or Ctrl with a click on a link, because this client captures the mouse.")] : []),
         words(`${several ? "These links sign" : "The link signs"} one browser in without a password, once and for 5 minutes: do not share ${several ? "them" : "it"}.`),
         ...(link.onlyHere ? [words(several ? "The first works only on the computer where this terminal client runs. Use another on other devices; that connection is not encrypted."
           : "It works only on the computer where this terminal client runs.")] : []),
         ...(link.endsWithClient ? [words(`This client started the server, so the server stops when you quit here, unless you choose "${KEEP_SERVER}" in the menu.`)] : []),
-        ...urls.map((url): PromptRow => ({ kind: "choice", label: several ? `Copy the link for ${hostOf(url)}` : "Copy the link", run: () => { host.close(); host.copy(url); } })),
+        ...urls.map((url): PromptRow => choice(several ? `Copy the link for ${hostOf(url)}` : "Copy the link", () => { host.close(); host.copy(url); })),
         close,
       ],
     };

@@ -1,13 +1,16 @@
 // Run a command with a temporary directory of its own and delete it afterwards:
-//   node scripts/with-tmp.mjs mocha --config config/.mocharc.json
+//   node scripts/with-tmp.mjs mocha --config config/.mocharc.cjs
 // Many tests leave directories behind, and where /tmp is in memory these use up
 // the RAM. The name holds the pid, so the next run can remove what a killed run
 // left. Playwright's compiled files are worth keeping and go to node_modules/.cache.
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { toolInvocation } from "./lib/exec.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Short: a Unix socket path below it has to stay under 108 characters.
 const PREFIX = "acp-run-";
@@ -39,9 +42,10 @@ const directory = mkdtempSync(join(base, `${PREFIX}${process.pid}-`));
 const cache = join(dirname(fileURLToPath(import.meta.url)), "..", "node_modules", ".cache", "playwright-transform");
 mkdirSync(cache, { recursive: true });
 
-const child = spawn(command, args, {
+const invocation = toolInvocation(command, args, { root: ROOT });
+const child = spawn(invocation.command, invocation.args, {
   stdio: "inherit",
-  shell: process.platform === "win32",
+  ...(invocation.shell !== undefined ? { shell: invocation.shell } : {}),
   env: {
     PWTEST_CACHE_DIR: cache, ...process.env, TMPDIR: directory, TMP: directory, TEMP: directory,
     // A server that a test starts without an agents file would use the one of

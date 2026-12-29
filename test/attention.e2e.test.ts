@@ -5,41 +5,29 @@
 // items, resolves with the chosen item or undefined on dismissal).
 
 import assert from "node:assert/strict";
-import type { RequestPermissionResponse } from "@agentclientprotocol/sdk/unstable";
-import { flushTwice, loadHostPanel, startChat, startChatted, waitFor, type HostHarness } from "./support/panelHostHarness.js";
-
-/** Bounded wall-clock wait (the toast pipeline has an ~1 s in-process hop
- * through the vscode window stub; setTimeout(0)-polling starves it). */
-async function waitForToast(shown: readonly unknown[], ms = 5000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (shown.length === 0 && Date.now() < deadline) {
-    await new Promise((r) => setTimeout(r, 100));
-  }
-}
+import { flushTwice, loadHostPanel, startChat, startChatted, type HostHarness, waitUntil, waitForValue } from "./support/panelHostHarness.js";
+import { deferred, type Deferred } from "./support/deferred.js";
+import { untilTime } from "./support/ticks.js";
 
 /** Deterministic public-notification API stub: records argument shape and
  * settles only when the test resolves (deferred native promise). */
 function deferredNotifications() {
   const shown: { message: string; items: string[] }[] = [];
-  const resolvers: ((choice: string | undefined) => void)[] = [];
-  const rejecters: ((error: unknown) => void)[] = [];
+  const pending: Deferred<string | undefined>[] = [];
   return {
     shown,
-    outstanding: () => resolvers.length,
+    outstanding: () => pending.length,
     resolve: (choice: string | undefined) => {
-      const settle = resolvers.shift();
-      if (settle) settle(choice);
+      pending.shift()?.resolve(choice);
     },
     reject: (error: unknown) => {
-      const reject = rejecters.shift();
-      if (reject) reject(error);
+      pending.shift()?.reject(error);
     },
     api: async (message: string, items: readonly string[]) => {
       shown.push({ message, items: [...items] });
-      return new Promise<string | undefined>((resolve, reject) => {
-        resolvers.push(resolve);
-        rejecters.push(reject);
-      });
+      const next = deferred<string | undefined>();
+      pending.push(next);
+      return next.promise;
     },
   };
 }
@@ -72,10 +60,9 @@ function pendingInteractionId(h: HostHarness, chatId: string): string {
   return id;
 }
 
-async function answerPermission(h: HostHarness, chatId: string, tag: string): Promise<void> {
+async function answerPermission(h: HostHarness, chatId: string): Promise<void> {
   const interactionId = h.registry.get(chatId)!.chat.pendingInteractions()[0]!.interactionId;
   await h.receive({ command: "chat/permission-answer", chatId, interactionId, optionId: "allow" });
-  void tag;
 }
 
 describe("attention end-to-end", () => {
@@ -109,7 +96,7 @@ describe("attention end-to-end", () => {
     assert.equal(h.rpcCount(), rpcBefore, "no RPC replay or spawn");
 
     // The user answers in-chat; the request settles through the tracker.
-    await answerPermission(h, a, "t1");
+    await answerPermission(h, a);
     const outcome = (await answer) as { outcome: { outcome: string; optionId: string } };
     assert.equal(outcome.outcome.outcome, "selected");
     assert.equal(outcome.outcome.optionId, "allow");
@@ -148,7 +135,7 @@ describe("attention end-to-end", () => {
         title: "Researcher",
         state: { state: "running" },
       });
-      await waitFor(() => (h.registry.get(a)!.chat.subagentTree().groups[0]?.rows.length ?? 0) > 0);
+      await waitUntil(() => (h.registry.get(a)!.chat.subagentTree().groups[0]?.rows.length ?? 0) > 0);
       await flushTwice();
 
       h.toolsFor(a).mock.requestPermission({
@@ -156,9 +143,9 @@ describe("attention end-to-end", () => {
         toolCall: { toolCallId: "t-child", title: "Run child", kind: "execute", status: "pending" },
         options: OPTIONS,
       });
-      await waitFor(() => h.registry.get(a)!.chat.pendingInteractions().length > 0);
+      await waitUntil(() => h.registry.get(a)!.chat.pendingInteractions().length > 0);
       await flushTwice();
-      await waitForToast(notif.shown);
+      await untilTime(() => notif.shown.length > 0, 5000, "attention toast");
 
       assert.equal(notif.shown.length, 1, "the child card is NOT displayed on the root view");
       assert.match(notif.shown[0]!.message, /1 request/);
@@ -184,7 +171,7 @@ describe("attention end-to-end", () => {
         title: "Researcher",
         state: { state: "running" },
       });
-      await waitFor(() => (h.registry.get(a)!.chat.subagentTree().groups[0]?.rows.length ?? 0) > 0);
+      await waitUntil(() => (h.registry.get(a)!.chat.subagentTree().groups[0]?.rows.length ?? 0) > 0);
       await flushTwice();
 
       const answer = tools.mock.requestPermission({
@@ -193,18 +180,18 @@ describe("attention end-to-end", () => {
         options: OPTIONS,
       });
       answer.catch(() => undefined);
-      await waitFor(() => h.registry.get(a)!.chat.pendingInteractions().length > 0);
+      await waitUntil(() => h.registry.get(a)!.chat.pendingInteractions().length > 0);
       let settled: unknown;
       answer.then((r) => { settled = r; }, (e) => { settled = e; });
       // The presenter records and rejects (correctly-intentful voice; the
       // plan's Row 1 contract: the presenter rejects — a presenter failure is
       // never a dismissal, so the unreachable decision cancels the hidden id.
-      await waitForToast(notif.shown);
+      await untilTime(() => notif.shown.length > 0, 5000, "attention toast");
       notif.reject(new Error("presenter rejected"));
 
       // Wait for the hidden child card to settle cancelled via the
       // unreachable reachability decision.
-      await waitFor(() => h.registry.get(a)!.chat.pendingInteractions().length === 0, 2000).catch(() => undefined);
+      await waitUntil(() => h.registry.get(a)!.chat.pendingInteractions().length === 0, "pending interactions to clear", 2000);
       assert.equal(h.registry.get(a)!.chat.pendingInteractions().length, 0, "the hidden child card is cancelled");
       const audits = h.registry.get(a)!.chat.answeredPermissions();
       assert.equal(audits.filter((r) => r.outcome === "cancelled" && r.child?.childId !== undefined).length, 1,
@@ -228,7 +215,7 @@ describe("attention end-to-end", () => {
         title: "Researcher",
         state: { state: "running" },
       });
-      const childId = await waitFor(() => h.panel.overview.childIdsByChat()[a]?.[0]);
+      const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[a]?.[0]);
       await h.receive({ command: "child/select", chatId: a, childId });
       await flushTwice();
 
@@ -238,7 +225,7 @@ describe("attention end-to-end", () => {
         options: OPTIONS,
       });
       answer.catch(() => undefined);
-      await waitFor(() => h.registry.get(a)!.chat.pendingInteractions().length > 0);
+      await waitUntil(() => h.registry.get(a)!.chat.pendingInteractions().length > 0);
       await flushTwice();
 
       assert.equal(h.infoMessages.length, 0, "a displayed child card offers no toast");
@@ -261,7 +248,7 @@ describe("attention end-to-end", () => {
         title: "Researcher",
         state: { state: "running" },
       });
-      const childId = await waitFor(() => h.panel.overview.childIdsByChat()[a]?.[0]);
+      const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[a]?.[0]);
       await h.receive({ command: "child/select", chatId: a, childId });
       await flushTwice();
 
@@ -271,12 +258,12 @@ describe("attention end-to-end", () => {
         options: OPTIONS,
       });
       answer.catch(() => undefined);
-      await waitFor(() => h.registry.get(a)!.chat.pendingInteractions().length > 0);
-      await waitForToast(notif.shown);
+      await waitUntil(() => h.registry.get(a)!.chat.pendingInteractions().length > 0);
+      await untilTime(() => notif.shown.length > 0, 5000, "attention toast");
       assert.equal(notif.shown.length, 1, "the root card is hidden behind the child view");
       notif.reject(new Error("presenter rejected")); // unreachable decision cancels the hidden id
 
-      await waitFor(() => h.registry.get(a)!.chat.pendingInteractions().length === 0, 2000).catch(() => undefined);
+      await waitUntil(() => h.registry.get(a)!.chat.pendingInteractions().length === 0, "pending interactions to clear", 2000);
       assert.equal(h.registry.get(a)!.chat.pendingInteractions().length, 0, "the hidden root card is cancelled");
       assert.equal(notif.shown.length, 1, "exactly one toast for the hidden root card");
     } finally {

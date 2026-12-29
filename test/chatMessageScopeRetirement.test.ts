@@ -3,30 +3,25 @@
 // registered keeps them and app-scoped stop outcomes stay visible.
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  flushTwice,
-  loadHostPanel,
-  startChat,
-  waitFor,
-  type HostHarness,
-} from "./support/panelHostHarness.js";
+import { flushTwice, loadHostPanel, startChat, type HostHarness, waitUntil } from "./support/panelHostHarness.js";
 import {
   optionFailure,
   optionFailureKey,
   raiseFieldFailure,
 } from "../src/messages/optionFailures.js";
 import { attachmentNotAddedKey } from "../src/messages/refusalMessages.js";
+import { messageText } from "../src/messages/catalog.js";
 import {
   hostStatusSink,
   raiseStopCloseFailed,
   raiseStopStopped,
 } from "../src/messages/deliveryMessages.js";
-import { startStandalone } from "../src/server/server.js";
+import { startIsolatedStandalone } from "./support/isolatedServer.js";
 import type { ChatAggregateDeps } from "../src/chat/chatTypes.js";
 import { noopLog } from "../src/util/log.js";
+import { peerCapabilities } from "./support/fakePeer.js";
 
 const seedChatMessages = (h: HostHarness, chatId: string): void => {
   raiseFieldFailure(h.panel.messages, optionFailure(chatId, "model", "Model", "refused"));
@@ -55,7 +50,7 @@ describe("chat message scope retirement — VS Code panel host", () => {
       const chatId = await startChat(h);
       seedChatMessages(h, chatId);
       h.panel.overviewActions.closeRequest(chatId);
-      await waitFor(() => (h.registry.get(chatId) === undefined ? true : undefined));
+      await waitUntil(() => h.registry.get(chatId) === undefined ? true : undefined);
       await flushTwice();
       assertChatMessagesCleared(h, chatId);
       assert.equal(h.panel.messages.get("stop:panel")?.code, "stop.successor-launcher", "stop outcome stays visible");
@@ -71,11 +66,11 @@ describe("chat message scope retirement — VS Code panel host", () => {
       h.panel.overviewActions.rename(chatId, "My Conversation");
       await flushTwice();
       h.panel.overviewActions.closeRequest(chatId);
-      await waitFor(() => (h.registry.get(chatId) === undefined ? true : undefined));
+      await waitUntil(() => h.registry.get(chatId) === undefined ? true : undefined);
       await flushTwice();
       assert.equal(
         h.panel.messages.get("stop:panel")?.text,
-        "Stopped My Conversation. No other conversation is open; showing the new-conversation launcher.",
+        messageText("stop.successor-launcher", { title: "My Conversation" }),
         "the stop sentence uses the user's title, not the fallback after retire",
       );
     } finally {
@@ -93,7 +88,7 @@ describe("chat message scope retirement — VS Code panel host", () => {
       h.panel.messages.raise("turn.stalled", { kind: "chat", chatId: "other" }, { secondsSinceProgress: 450, thresholdSeconds: 300 }, { key: "sibling:key", episode: 1 });
       await h.panel.requestRemoveAgent("demo-agent");
       await h.receive({ command: "welcome/remove-confirm", agentName: "demo-agent" });
-      await waitFor(() => (h.registry.get(chatId) === undefined ? true : undefined));
+      await waitUntil(() => h.registry.get(chatId) === undefined ? true : undefined);
       await flushTwice();
       assertChatMessagesCleared(h, chatId);
       assert.ok(h.panel.messages.get("sibling:key"), "another chat's message stays");
@@ -110,7 +105,7 @@ describe("chat message scope retirement — VS Code panel host", () => {
       const entry = h.registry.get(chatId);
       assert.ok(entry);
       await entry.chat.close();
-      await waitFor(() => (h.registry.get(chatId) === undefined ? true : undefined));
+      await waitUntil(() => h.registry.get(chatId) === undefined ? true : undefined);
       await flushTwice();
       assertChatMessagesCleared(h, chatId);
     } finally {
@@ -130,7 +125,7 @@ describe("chat message scope retirement — VS Code panel host", () => {
       const chatId = await startChat(h);
       seedChatMessages(h, chatId);
       h.panel.overviewActions.closeRequest(chatId);
-      await waitFor(() => (h.panel.messages.get(`chat.stop-close-failed:chat:${chatId}`) ? true : undefined));
+      await waitUntil(() => h.panel.messages.get(`chat.stop-close-failed:chat:${chatId}`) ? true : undefined);
       await flushTwice();
       assert.equal(h.panel.messages.get(optionFailureKey(chatId)), undefined, "option failure cleared");
       assert.equal(
@@ -163,31 +158,27 @@ describe("chat message scope retirement — VS Code panel host", () => {
 
 describe("chat message scope retirement — standalone server host", () => {
   it("clears a chat's scope when it leaves the registry and keeps app messages, stop outcomes and teardown warnings", async () => {
-    const root = await mkdtemp(join(tmpdir(), "acp-chat-scope-"));
-    const stateDir = join(root, "state");
-    const projectDir = await realpath(await mkdtemp(join(root, "project-")));
-    const configPath = join(root, "agents.json");
-    await mkdir(stateDir);
-    await writeFile(configPath, "{}");
-    const runtime = await startStandalone({
+    const runtime = await startIsolatedStandalone({
       port: 0,
-      config: { kind: "path", path: configPath },
-      stateDir,
+      tmpPrefix: "acp-chat-scope-",
+      prepare: async (paths) => { await writeFile(join(paths.root, "agents.json"), "{}"); },
+      config: (paths) => ({ kind: "path", path: join(paths.root, "agents.json") }),
     });
     try {
+      const projectDir = await runtime.projectDir();
       const selected = await runtime.server.projects.select(projectDir);
       assert.equal(selected.ok, true);
       if (!selected.ok) return;
       const project = runtime.server.projects.get(selected.projectId);
       assert.ok(project);
       const stubDeps: ChatAggregateDeps = {
-        spawnAgent: (() => {
+        spawnAgent: () => {
           throw new Error("spawn not expected");
-        }) as never,
-        createConnection: (() => {
+        },
+        createConnection: () => {
           throw new Error("connection not expected");
-        }) as never,
-        initialize: () => Promise.resolve({ protocolVersion: 1 } as never),
+        },
+        initialize: () => Promise.resolve({ protocolVersion: 1, capabilities: peerCapabilities(), authMethods: [] }),
         isAuthIntent: () => false,
         isAuthRequired: () => false,
         log: noopLog,
@@ -248,9 +239,7 @@ describe("chat message scope retirement — standalone server host", () => {
         "the failed-teardown warning stays visible",
       );
     } finally {
-      await runtime.server.shutdown().catch(() => undefined);
       await runtime.dispose();
-      await rm(root, { recursive: true, force: true });
     }
   });
 });

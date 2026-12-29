@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { createModelFavoritesStore, type ModelFavoritesState } from "../src/server/modelFavoritesStore.js";
 import { getOwnValue } from "../src/storage/dictionary.js";
 import { noopLog, type Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 const documentPath = (stateDir: string): string => join(stateDir, "model-favorites.json");
 
@@ -141,7 +141,7 @@ describe("server model favorites store — defensive reads", () => {
       ],
     };
     await writeDocument(stateDir, `${JSON.stringify(original, null, 2)}\n`);
-    const store = createModelFavoritesStore({ stateDir, log: collectLog(line => logs.push(line)) });
+    const store = createModelFavoritesStore({ stateDir, log: sinkLog(line => logs.push(line)) });
 
     await store.load();
 

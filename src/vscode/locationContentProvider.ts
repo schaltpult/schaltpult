@@ -6,7 +6,7 @@ export const ACP_LOCATION_SCHEME = "acp-location";
 
 
 export type LocationUri = { scheme: string; path: string; query: string };
-export type LocationServiceEnv = {
+type LocationServiceEnv = {
   capture(path: string): Promise<{ text: string; languageId: string; label: string }>;
   registerContentProvider(scheme: string, provider: {
     provideTextDocumentContent(uri: LocationUri): string | undefined;

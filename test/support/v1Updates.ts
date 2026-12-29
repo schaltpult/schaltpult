@@ -37,6 +37,14 @@ export const subagentOps = (fields: object) => defined(adaptSubagentUpdate({ ...
 export const messageOps = (fields: object) => defined(adaptSessionMessage({ ...fields, sessionUpdate: "session_message" }));
 export const messageChunkOps = (fields: object) => defined(adaptSessionMessageChunk({ ...fields, sessionUpdate: "session_message_chunk" }));
 
+/** The concatenated text blocks of a prompt or content-block list. */
+export function promptTextOf(blocks: readonly { type: string; text?: string }[]): string {
+  return blocks
+    .filter((block) => block.type === "text")
+    .map((block) => block.text ?? "")
+    .join("");
+}
+
 export type V1TimelineReducer = Omit<TimelineReducer, "apply"> & { apply(update: unknown): Envelope | null };
 
 /** The timeline reducer, fed with v1 wire updates. */
@@ -58,4 +66,14 @@ export type V1ChildNode = Omit<ChildNode, "apply"> & { apply(update: unknown): b
 export function createV1ChildNode(...args: Parameters<typeof createChildNode>): V1ChildNode {
   const node = createChildNode(...args);
   return { ...node, apply: (update) => normalizedOf(update).map((item) => node.apply(item)).some(Boolean) };
+}
+
+/** Pinned host clock for deterministic timeline stamps. */
+export const FIXED_NOW = 1_760_000_000_000;
+
+/** A v1 timeline reducer pinned to `FIXED_NOW`; `over` overrides defaults. */
+export function pinnedReducer(
+  over: Parameters<typeof createV1TimelineReducer>[1] = {},
+): V1TimelineReducer {
+  return createV1TimelineReducer("c", { now: () => FIXED_NOW, ...over });
 }

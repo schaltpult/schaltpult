@@ -10,6 +10,7 @@ import { mountDiffRow } from "./toolDiff.js";
 import type { ToolRowEnv, ToolRowItem } from "./toolRowTypes.js";
 import { insertNotesLabel, REVIEW_NOTE_COPY, reviewNotesText, type ReviewNotes } from "../presentation/reviewNotes.js";
 import { createReviewComments } from "./reviewComments.js";
+import { createOverlayPanel, type OverlayPanel } from "./overlayPanel.js";
 import { createWaitingBanner, type WaitingBanner } from "./waitingBanner.js";
 
 /** More files than this start folded. */
@@ -47,34 +48,41 @@ export type ReviewPanel = {
 };
 
 type Section = { root: HTMLElement; signature: string; isOpen(): boolean };
+type ReviewRefs = { summary: HTMLElement; banner: WaitingBanner; list: HTMLElement; failed: HTMLElement; insert: HTMLElement; problem: HTMLElement };
 
 export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): ReviewPanel {
-  let root: HTMLElement | undefined;
+  let panel!: OverlayPanel<ReviewRefs>;
   let waiting = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let refs: { summary: HTMLElement; banner: WaitingBanner; list: HTMLElement; failed: HTMLElement; insert: HTMLElement; problem: HTMLElement } | undefined;
   /** What the user chose, by file; it outlives closing the panel. */
   const choices = new Map<string, boolean>();
   let sections = new Map<string, Section>();
-  const comments = env.comments === undefined ? undefined : createReviewComments(env.comments.notes, syncComments);
+  const comments = env.comments === undefined ? undefined : createReviewComments(env.comments.notes, notesChanged);
 
   function syncComments(): void {
+    const refs = panel.refs;
     if (refs === undefined) return;
     const count = env.comments?.notes.list().length ?? 0;
     refs.insert.hidden = count === 0;
     refs.insert.textContent = insertNotesLabel(count);
-    refs.problem.hidden = true;
+  }
+
+  function notesChanged(): void {
+    if (panel.refs !== undefined) panel.refs.problem.hidden = true;
+    syncComments();
   }
 
   function insertComments(): void {
+    const refs = panel.refs;
     if (env.comments === undefined || refs === undefined) return;
+    refs.problem.hidden = true;
     const { notes, insert } = env.comments;
     if (!insert(reviewNotesText(notes.list()))) {
       refs.problem.hidden = false;
       return;
     }
     notes.clear();
-    close();
+    panel.close();
   }
 
   /** Hidden without a counted line: a deleted or binary file has no kept diff. */
@@ -168,6 +176,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
 
   /** Files that did not change keep their nodes, and so scroll and focus. */
   function render(): void {
+    const refs = panel.refs;
     if (refs === undefined) return;
     const review = reviewChanges(env.toolItems(), env.directory);
     refs.summary.textContent = review.files.length === 0 ? "" : reviewSummary(review);
@@ -197,7 +206,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     syncComments();
   }
 
-  function build(): HTMLElement {
+  function build(close: () => void): { root: HTMLElement; refs: ReviewRefs } {
     const el = h("div", "review-panel");
     el.dataset.role = "review-panel";
     el.setAttribute("role", "region");
@@ -231,53 +240,39 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     const scroller = h("div", "review-scroll");
     scroller.append(scope, failed, empty, list);
     el.append(head, banner.el, problem, scroller);
-    el.addEventListener("keydown", (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation(); // not also the shell's Escape
-      close();
-    });
-    refs = { summary, banner, list, failed, insert, problem };
-    return el;
+    return { root: el, refs: { summary, banner, list, failed, insert, problem } };
   }
+
+  panel = createOverlayPanel<ReviewRefs>({
+    container,
+    inert: env.transcript,
+    build,
+    onOpen: () => render(),
+    onUnmount: () => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = undefined;
+      sections = new Map();
+    },
+    restoreFocus: env.restoreFocus,
+  });
 
   function open(): void {
-    if (root === undefined) {
-      root = build();
-      render();
-      container.append(root);
-      env.transcript.setAttribute("inert", "");
-    }
-    root.querySelector<HTMLElement>("[data-role='review-back']")?.focus();
-  }
-
-  function unmount(): void {
-    if (timer !== undefined) clearTimeout(timer);
-    timer = undefined;
-    root?.remove();
-    root = undefined;
-    refs = undefined;
-    sections = new Map();
-    env.transcript.removeAttribute("inert");
-  }
-
-  function close(): void {
-    if (root === undefined) return;
-    unmount();
-    env.restoreFocus();
+    panel.open();
+    panel.element?.querySelector<HTMLElement>("[data-role='review-back']")?.focus();
   }
 
   return {
-    open, close,
-    isOpen: () => root !== undefined,
+    open,
+    close: panel.close,
+    isOpen: panel.isOpen,
     changed() {
-      if (root === undefined || timer !== undefined) return;
+      if (!panel.isOpen() || timer !== undefined) return;
       timer = setTimeout(() => { timer = undefined; render(); }, REFRESH_MS);
     },
     setWaiting(next) {
       waiting = next;
-      refs?.banner.setWaiting(waiting);
+      panel.refs?.banner.setWaiting(waiting);
     },
-    dispose: unmount,
+    dispose: panel.dispose,
   };
 }

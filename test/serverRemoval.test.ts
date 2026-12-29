@@ -5,13 +5,10 @@
 
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import type { ChildProcess } from "node:child_process";
-import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { client, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
-import WebSocket from "ws";
-import { waitForFrame } from "./support/wsClient.js";
+import { connectClient } from "./support/wsClient.js";
 import { createRuntimeAuthorization } from "../src/server/auth.js";
 import { createViewChannel, sameAgentRemovalPlan } from "../src/server/channel.js";
 import type { ViewChannelDeps } from "../src/server/channelDeps.js";
@@ -26,13 +23,17 @@ import { createConsentFile, type ConsentFile } from "../src/server/consentFile.j
 import { registerAgentRequestHandlers } from "../src/connection/connection.js";
 import { registerSessionUpdateListener } from "../src/protocol/sessionUpdateListener.js";
 import { isAuthIntent, isAuthRequired } from "../src/util/errors.js";
-import { settle } from "./support/serverWaits.js";
-import type { SpawnedAgent } from "../src/connection/spawnTypes.js";
+import { settleTicks } from "./support/ticks.js";
 import type { HostAggregateDeps } from "../src/application/chatService.js";
 import { createMockAgent } from "./mocks/agent.js";
-import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
+import { testV1Connection } from "./support/testInitialize.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { noopLog } from "../src/util/log.js";
+import { tempDirs } from "./support/tempDir.js";
+
+const dirs = tempDirs();
+afterEach(() => dirs.cleanup());
 
 type Fixture = {
   stateDir: string;
@@ -55,66 +56,77 @@ async function fixture(global: Record<string, unknown> = {
   shared: { command: "mock", args: ["--global"] },
   other: { command: "mock", args: ["--other"] },
 }, overrides: { removeAgentDefinition?: ViewChannelDeps["removeAgentDefinition"] } = {}): Promise<Fixture> {
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-removal-state-"));
-  const configPath = join(stateDir, "agents.json");
-  await writeFile(configPath, JSON.stringify(global, null, 2), "utf8");
-  const configuration = createConfigurationStore({ stateDir, log: noopLog });
-  const agentDefinitions = createAgentDefinitionResolver({ configPath, configuration, log: noopLog });
-  const consent = createConsentFile({ stateDir, log: noopLog });
-  await Promise.all([agentDefinitions.load(), consent.load()]);
-  const projects = createProjectRuntimes(createProjectCatalog({ stateDir, log: noopLog }), {
-    catalogFor: projectId => agentDefinitions.forSpawn(projectId),
-    consent: projectId => consent.store(projectId),
-  });
-  const basePorts = createStandalonePorts({ log: noopLog, clientVersion: "0.0.0-test" });
-  const auth = createRuntimeAuthorization();
-  const cookie = `schaltpult_session=${auth.redeem(auth.bootstrapToken)!}`;
-  const server = createServer();
-  const channel = createViewChannel(server, auth, {
-    projects,
-    ports: { ...basePorts, createHostDeps: () => makeHostDeps() },
-    runtimeId: "removal-runtime",
-    catalogFor: projectId => agentDefinitions.forSpawn(projectId),
-    saveAgentDefinition: request => agentDefinitions.save(request),
-    removeAgentDefinition: overrides.removeAgentDefinition ?? (request => agentDefinitions.remove(request)),
-    snapshotFor: projectId => agentDefinitions.snapshot(projectId),
-    projectEvents: createProjectEvents(),
-    log: noopLog,
-  });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  return {
-    stateDir,
-    configPath,
-    projects,
-    agentDefinitions,
-    consent,
-    origin,
-    cookie,
-    dispose: async () => {
-      channel.dispose();
+  const stateDir = await dirs.dir("acp-removal-state-");
+  let server: ReturnType<typeof createServer> | undefined;
+  let channel: ReturnType<typeof createViewChannel> | undefined;
+  try {
+    const configPath = join(stateDir, "agents.json");
+    await writeFile(configPath, JSON.stringify(global, null, 2), "utf8");
+    const configuration = createConfigurationStore({ stateDir, log: noopLog });
+    const agentDefinitions = createAgentDefinitionResolver({ configPath, configuration, log: noopLog });
+    const consent = createConsentFile({ stateDir, log: noopLog });
+    await Promise.all([agentDefinitions.load(), consent.load()]);
+    const projects = createProjectRuntimes(createProjectCatalog({ stateDir, log: noopLog }), {
+      catalogFor: projectId => agentDefinitions.forSpawn(projectId),
+      consent: projectId => consent.store(projectId),
+    });
+    const basePorts = createStandalonePorts({ log: noopLog, clientVersion: "0.0.0-test" });
+    const auth = createRuntimeAuthorization();
+    const cookie = `schaltpult_session=${auth.redeem(auth.bootstrapToken)!}`;
+    server = createServer();
+    const activeServer = server;
+    channel = createViewChannel(activeServer, auth, {
+      projects,
+      ports: { ...basePorts, createHostDeps: () => makeHostDeps() },
+      runtimeId: "removal-runtime",
+      catalogFor: projectId => agentDefinitions.forSpawn(projectId),
+      saveAgentDefinition: request => agentDefinitions.save(request),
+      removeAgentDefinition: overrides.removeAgentDefinition ?? (request => agentDefinitions.remove(request)),
+      snapshotFor: projectId => agentDefinitions.snapshot(projectId),
+      projectEvents: createProjectEvents(),
+      log: noopLog,
+    });
+    await new Promise<void>((resolve, reject) => {
+      activeServer.once("error", reject);
+      activeServer.listen(0, "127.0.0.1", () => { activeServer.off("error", reject); resolve(); });
+    });
+    const channelInstance = channel;
+    const origin = `http://127.0.0.1:${(activeServer.address() as { port: number }).port}`;
+    return {
+      stateDir,
+      configPath,
+      projects,
+      agentDefinitions,
+      consent,
+      origin,
+      cookie,
+      dispose: async () => {
+        channelInstance.dispose();
+        activeServer.closeAllConnections();
+        await new Promise<void>(resolve => activeServer.close(() => resolve()));
+        // Consent grants queue durable writes asynchronously; settle them before
+        // the temp root cleanup runs.
+        await consent.settle();
+      },
+    };
+  } catch (error) {
+    channel?.dispose();
+    if (server !== undefined) {
       server.closeAllConnections();
-      await new Promise<void>(resolve => server.close(() => resolve()));
-    },
-  };
+      if (server.listening) await new Promise<void>(resolve => server!.close(() => resolve()));
+    }
+    throw error;
+  }
 }
 
 function makeHostDeps(): HostAggregateDeps {
   const ports = createStandalonePorts({ log: noopLog, clientVersion: "0.0.0-test" });
   const profile = ports.browserClientProfile();
   return {
-    spawnAgent: (() => ({
-      child: {} as ChildProcess,
-      mechanism: "posix" as const,
-      exited: new Promise<never>(() => {}),
-      kill: async () => {},
-      forceKill() {},
-      onStderrLine: () => {},
-      onCrash: () => {},
-    } satisfies SpawnedAgent)),
+    spawnAgent: () => fakeSpawned(),
     createConnection: (_child: unknown, hooks: Parameters<typeof registerAgentRequestHandlers>[1]) => {
       const agent = createMockAgent();
-      const settled = settleUnsupportedBrowserElicitations(hooks as never, noopLog);
+      const settled = settleUnsupportedBrowserElicitations(hooks, noopLog);
       const app = registerAgentRequestHandlers(registerSessionUpdateListener(client({ name: "removal-test" }), settled), settled);
       const conn: ClientConnection = app.connect(agent.app);
       return testV1Connection(conn, profile);
@@ -127,7 +139,7 @@ function makeHostDeps(): HostAggregateDeps {
 }
 
 async function addProject(fx: Fixture): Promise<string> {
-  const selected = await fx.projects.select(await realpath(await mkdtemp(join(tmpdir(), "acp-removal-project-"))));
+  const selected = await fx.projects.select(await realpath(await dirs.dir("acp-removal-project-")));
   if (!selected.ok) throw new Error(selected.reason);
   return selected.projectId;
 }
@@ -143,19 +155,13 @@ async function startChat(fx: Fixture, projectId: string, name: string): Promise<
   return outcome.chatId;
 }
 
-function openView(fx: Fixture): Promise<View> {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`${fx.origin.replace("http:", "ws:")}/api/stream`, { headers: { origin: fx.origin, cookie: fx.cookie } });
-    const frames: Record<string, unknown>[] = [];
-    ws.on("message", data => { try { frames.push(JSON.parse(data.toString()) as Record<string, unknown>); } catch { /* ignore */ } });
-    ws.on("unexpected-response", (_req, res) => { res.resume(); reject(new Error(`upgrade refused: ${res.statusCode}`)); });
-    ws.on("error", reject);
-    ws.on("open", () => resolve({
-      send: message => ws.send(JSON.stringify(message)),
-      waitFor(predicate) { return waitForFrame(ws, frames, predicate); },
-      close: () => ws.close(),
-    }));
-  });
+async function openView(fx: Fixture): Promise<View> {
+  const client = await connectClient(fx.origin, fx.cookie);
+  return {
+    send: message => client.send(message),
+    waitFor: predicate => client.waitFor(predicate, "the expected frame"),
+    close: () => client.close(),
+  };
 }
 
 async function setOverride(fx: Fixture, projectId: string, name: string, agentDefinition: { command: string; args?: string[] }): Promise<string> {
@@ -410,7 +416,7 @@ describe("scoped agent removal (CONF-04)", () => {
       } finally {
         view.close();
       }
-      await settle();
+      await settleTicks();
     } finally {
       await fx.dispose();
     }

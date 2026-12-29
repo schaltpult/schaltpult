@@ -18,6 +18,8 @@ export function buildSettledPermissionCard(
   options: { openLocation?: boolean } = {},
 ): HTMLElement {
   const card = h("div", "permission-card frozen");
+  card.dataset.role = "permission-card";
+  card.dataset.frozen = "true";
   card.dataset.interactionId = c.interactionId;
   // The settled card is a one-line receipt; the frozen option
   // buttons and their chosen state stay in the tree (visually hidden).
@@ -45,6 +47,8 @@ export function buildSettledPermissionCard(
 
 export function buildSettledElicitationCard(c: SettledElicitationCard): HTMLElement {
   const card = h("div", "elicitation-card frozen");
+  card.dataset.role = "elicitation-card";
+  card.dataset.frozen = "true";
   card.dataset.interactionId = c.interactionId;
   if (c.mode === "url" && c.url !== undefined) {
     const heading = h("div", "card-title");

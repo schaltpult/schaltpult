@@ -14,29 +14,13 @@ import { spawnAgent } from "../src/connection/spawn.js";
 import type { CrashInfo, SpawnedAgent } from "../src/connection/spawnTypes.js";
 import type { InitializeResult } from "../src/connection/initializeTypes.js";
 import { renderer, type Element } from "./support/fakeDom.js";
+import { killGroup } from "./support/pids.js";
 import { settle } from "./support/ticks.js";
+import { waitFor } from "./support/waitFor.js";
 import { noopLog } from "../src/util/log.js";
 
 // --- Fixture: real spawnAgent child wired through the real aggregate ---
 
-
-/** Emergency group kill for a detached fixture; ESRCH is already gone. */
-function killGroup(child: ChildProcess): void {
-  if (child.pid === undefined) return;
-  try {
-    process.kill(-child.pid, "SIGKILL");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-  }
-}
-
-async function waitFor(pred: () => boolean, ms = 2000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!pred()) {
-    if (Date.now() > deadline) throw new Error("waitFor timeout");
-    await new Promise(r => setTimeout(r, 10));
-  }
-}
 
 type Fixture = {
   phase: () => string;
@@ -48,6 +32,8 @@ type Fixture = {
   envelopes: OutEnvelope[];
   rows(): Element[];
   inject(buf: Buffer): void;
+  /** Resolves once the spawned agent's completion callbacks have run. */
+  completed: Promise<void>;
   dispose(): Promise<void>;
 };
 
@@ -118,6 +104,7 @@ async function startReal(script: string): Promise<Fixture> {
     const dom = renderer();
     spawned.onStderrLine(l => { events.push(`line:${l}`); lines.push(l); });
     spawned.onCrash(info => { events.push(`crash:${info.code}:${info.signal}`); crashes.push(info); });
+    const completed = new Promise<void>((resolve) => spawned.onExitComplete?.(() => resolve()));
     const chat = createChatAggregate({ agentDefinition: { command: "real" }, cwd: "/ws", chatId: "c", deps: {
       spawnAgent: () => spawned,
       createConnection: () => ({ peer: testV1Peer({} as never), close() {} }),
@@ -132,7 +119,7 @@ async function startReal(script: string): Promise<Fixture> {
     wired = chat;
     await chat.start();
     return {
-      spawned, readiness, events, lines, crashes, envelopes,
+      spawned, readiness, events, lines, crashes, envelopes, completed,
       rows: () => dom.rows(),
       phase: () => chat.state().lifecycle.phase,
       inject: (buf: Buffer) => spawned.child.stderr?.emit("data", buf),
@@ -274,7 +261,7 @@ describe("stderr lifecycle", () => {
     try {
       driveExit(clean, 0, null);
       await clean.spawned.exited;
-      await new Promise(r => setTimeout(r, 50));
+      await clean.completed;
       assert.equal(clean.crashes.length, 0);
       const row = clean.rows().find(r => r.dataset.id.startsWith("crash-"));
       assert.ok(row, "the dead connection is recoverable");
@@ -292,7 +279,7 @@ describe("stderr lifecycle", () => {
     try {
       await f.spawned.kill();
       await f.spawned.exited;
-      await new Promise(r => setTimeout(r, 50));
+      await f.completed;
       assert.equal(f.crashes.length, 0, "intentional kill (signal exit) is not a crash");
       await f.spawned.kill(); // repeated kill stays crash-free and resolves
       assert.ok(!f.rows().some(r => r.dataset.id.startsWith("crash-")));
@@ -307,7 +294,7 @@ describe("stderr lifecycle", () => {
       const info = await g.spawned.exited;
       assert.strictEqual(info.code, 3);
       assert.strictEqual(info.signal, null);
-      await new Promise(r => setTimeout(r, 50));
+      await g.completed;
       assert.equal(g.crashes.length, 0, "intentional kill (numeric exit) is not a crash");
     } finally {
       await g.spawned.kill().catch(() => { /* already retired */ });
@@ -325,7 +312,7 @@ describe("stderr lifecycle", () => {
       const info = await g.spawned.exited;
       assert.strictEqual(info.signal, "SIGKILL");
       assert.strictEqual(info.code, null);
-      await new Promise(r => setTimeout(r, 50));
+      await g.completed;
       assert.equal(g.crashes.length, 0, "intentional force (signal exit) is not a crash");
       assert.ok(!g.rows().some(r => r.dataset.id.startsWith("crash-")), "no crash row on force");
       g.spawned.forceKill(); // repeated force after settlement stays inert and crash-free
@@ -363,8 +350,8 @@ describe("stderr lifecycle", () => {
     ].join(" ");
     const spawned = spawnAgent({ command: process.execPath, args: ["-e", script] }, process.cwd(), { baseEnv: process.env });
     const crashes: CrashInfo[] = [];
-    spawned.onCrash(info => crashes.push(info));
     try {
+      spawned.onCrash(info => crashes.push(info));
       const info = await spawned.exited;
       assert.strictEqual(info.code, 1);
       const stub = sinon.stub(process, "kill").callsFake(((_pid: number, signal: NodeJS.Signals | 0) => {

@@ -1,6 +1,9 @@
 // Per-command allowed keys for the overview validator (beyond the
 // always-allowed `command`). Kept beside the validator for readability.
-export const OVERVIEW_ALLOWED_KEYS: Record<string, readonly string[]> = {
+// Exhaustive over the command union: a new command cannot compile unlisted.
+import type { OverviewIntentCommand } from "./contract.js";
+
+export const OVERVIEW_ALLOWED_KEYS: Record<OverviewIntentCommand, readonly string[]> = {
   "overview/ready": [],
   "overview/local-ui": ["open"],
   "overview/activate": ["chatId"],
@@ -10,6 +13,7 @@ export const OVERVIEW_ALLOWED_KEYS: Record<string, readonly string[]> = {
   "overview/rename": ["chatId", "title"],
   "overview/pin": ["chatId", "pinned"],
   "overview/mark-unread": ["chatId"],
+  "overview/mark-all-read": [],
   "overview/cancel-turn": ["chatId"],
   "overview/restart-request": ["chatId"],
   "overview/close-request": ["chatId"],

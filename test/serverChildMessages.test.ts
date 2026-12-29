@@ -16,15 +16,15 @@ import { AUTHORITY_COMMANDS } from "../src/protocol/commandTable.js";
 import { messageText } from "../src/messages/catalog.js";
 import {
   navigationMarkerLines,
-  startReadyChild,
+  noticeFrames,
+  promptAndAwaitMarker,
+  selectRootIn,
+  useChildSession,
+  waitForOverviewRow,
   type ChildClient,
   type ChildFrame,
-  type ChildServer,
-  overviewRows as sharedOverviewRows,
-  waitForOverviewRow,
 } from "./support/childServerHarness.js";
-import { delay } from "./support/ticks.js";
-
+import { waitFor } from "./support/waitFor.js";
 
 /** The fixture's raw child session ids (host mints its own opaque childIds). */
 const GHOST_SESSION = "smoke-child-ghost";
@@ -80,24 +80,6 @@ function appendsFor(client: ChildClient, messageId: string, from = 0): number {
     .filter(op => op.kind === "append" && op.item?.messageId === messageId).length;
 }
 
-/** The latest overview snapshot's rows for one root (empty before the first
- *  publish; the latest non-empty card is the answer). */
-const overviewRows = (client: ChildClient, chatId: string, from = 0): Row[] => sharedOverviewRows<Row>(client, chatId, from);
-
-const waitForRow = (
-  client: ChildClient,
-  chatId: string,
-  title: string,
-  predicate: (row: Row) => boolean,
-  label: string,
-  from = 0,
-  timeoutMs = 30_000,
-): Promise<Row> => waitForOverviewRow<Row>(client, chatId, title, predicate, label, from, timeoutMs);
-
-function noticeFrames(client: ChildClient, from = 0): ChildFrame[] {
-  return client.frames.filter((frame, index) => index >= from && frame.t === "notice");
-}
-
 function viewFrames(client: ChildClient, from = 0): ChildFrame[] {
   return client.frames.filter((frame, index) => index >= from && frame.t === "view" && frame.view === "show-child");
 }
@@ -111,72 +93,54 @@ function lastFrameOf(client: ChildClient, type: string, from = 0): ChildFrame | 
 }
 
 describe("phase 56 child messages and forbidden intents (real server, real agent)", () => {
-  let server: ChildServer | undefined;
-  let client: ChildClient | undefined;
-  let chatId = "";
+  const session = useChildSession(180_000);
 
   const send = (command: string, extra: Record<string, unknown> = {}): void => {
-    assert.ok(server !== undefined && client !== undefined);
-    client.send({ command, projectId: server.project.projectId, chatId, ...extra });
+    session.client.send({ command, projectId: session.server.project.projectId, chatId: session.chatId, ...extra });
   };
 
-  const markers = async (): Promise<string[]> => {
-    assert.ok(server !== undefined);
-    return server.childMarkerLines();
-  };
+  const markers = async (): Promise<string[]> => session.server.childMarkerLines();
 
   /** Send one prompt and wait for the marker it must produce (only lines
    * appended AFTER the send count — the fixture log is shared by the file). */
   const prompt = async (text: string, marker: string): Promise<void> => {
-    assert.ok(server !== undefined && client !== undefined);
     const before = (await markers()).length;
-    send("chat/send", { text, actionId: `action-${marker}-${before}` });
-    await server.waitForChildMarker(
-      lines => lines.length > before && lines.slice(before).includes(marker),
-      marker,
+    const actionId = `action-${marker.replace(/[^A-Za-z0-9_-]/g, "-")}-${before}`;
+    await promptAndAwaitMarker(
+      session.server, session.client,
+      (command, extra) => send(command, { ...extra, actionId }),
+      text, marker, false,
     );
   };
 
   /** A local root selection: harmless when already root, and the recovery step
    *  between tests that each start from the root transcript. */
   const backToRoot = async (): Promise<void> => {
-    const from = client?.frames.length ?? 0;
-    send("child/select");
-    await client?.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "the root view", from, 20_000);
+    await selectRootIn(session.client, session.server.project.projectId, session.chatId);
   };
 
   const announcedChild = async (title: string, from = 0): Promise<string> => {
-    assert.ok(client !== undefined);
-    const row = await waitForRow(client, chatId, title, () => true, `the ${title} row`, from);
+    const row = await waitForOverviewRow<Row>(session.client, session.chatId, title, () => true, `the ${title} row`, from);
     return row.childId;
   };
 
   // One server and one agent per test: the process-leak guard drains after
   // every test, so nothing may outlive it (56-07 precedent).
-  beforeEach(async function () {
-    this.timeout(180_000);
-    ({ server, client, chatId } = await startReadyChild());
-  });
-
-  afterEach(async () => {
-    const activeClient = client;
-    const activeServer = server;
-    client = undefined;
-    server = undefined;
-    activeClient?.ws.close();
-    await activeServer?.dispose();
-  });
-
   it("renders directed reports as host-labeled rows: one upsert replaces, a chunk appends, links only where references and membership hold", async function () {
     this.timeout(120_000);
-    assert.ok(client !== undefined);
-    const from = client.frames.length;
+    assert.equal(session.client.ws.readyState, session.client.ws.OPEN, "the client socket is open");
+    const from = session.client.frames.length;
     await prompt("child:message", "child-message:done");
-    await delay(300);
+    const messageIds = ["smoke-dm-1", "smoke-dm-conflict", "smoke-dm-unknown", "smoke-dm-peer"];
+    await waitFor(
+      () => messageIds.every(id => directedItem(session.client, id, from) !== undefined),
+      "all child directed messages",
+      20_000,
+    );
 
     // One append per message id: the same-id upsert and the chunk patch it.
-    assert.equal(appendsFor(client, "smoke-dm-1", from), 1, "one row per directed message id");
-    const report = directedItem(client, "smoke-dm-1", from);
+    assert.equal(appendsFor(session.client, "smoke-dm-1", from), 1, "one row per directed message id");
+    const report = directedItem(session.client, "smoke-dm-1", from);
     assert.ok(report !== undefined, "the directed report is on the root transcript");
     assert.equal(report.content, "Researcher report v2 (appended)");
     assert.equal(report.label, "From Researcher", "the host builds the participant words");
@@ -185,14 +149,14 @@ describe("phase 56 child messages and forbidden intents (real server, real agent
     assert.equal(report.participants?.recipient, "smoke-root");
 
     // Equal sender/recipient references never establish a link.
-    const conflict = directedItem(client, "smoke-dm-conflict", from);
+    const conflict = directedItem(session.client, "smoke-dm-conflict", from);
     assert.ok(conflict !== undefined);
     assert.equal(conflict.references?.state, "unlinked");
     assert.equal(conflict.link?.linkable, false);
     assert.equal(conflict.content, "Conflicting references");
 
     // An unannounced participant keeps its content and loses the link.
-    const unknown = directedItem(client, "smoke-dm-unknown", from);
+    const unknown = directedItem(session.client, "smoke-dm-unknown", from);
     assert.ok(unknown !== undefined);
     assert.equal(unknown.references?.state, "disabled");
     assert.equal(unknown.link?.linkable, false);
@@ -200,7 +164,7 @@ describe("phase 56 child messages and forbidden intents (real server, real agent
     assert.equal(unknown.label, `From ${GHOST_SESSION}`, "an unannounced peer renders as its raw id, never a roster name");
 
     // A child↔child exchange on the root store is anchored to neither side.
-    const peer = directedItem(client, "smoke-dm-peer", from);
+    const peer = directedItem(session.client, "smoke-dm-peer", from);
     assert.ok(peer !== undefined);
     assert.equal(peer.link?.linkable, false);
     assert.equal(peer.label, "Inter-session message");
@@ -208,10 +172,15 @@ describe("phase 56 child messages and forbidden intents (real server, real agent
 
   it("revalidates counterpart navigation at click time and is inert for every unresolvable case", async function () {
     this.timeout(120_000);
-    assert.ok(client !== undefined);
+    assert.equal(session.client.ws.readyState, session.client.ws.OPEN, "the client socket is open");
     await prompt("child:message", "child-message:done");
-    await delay(300);
-    const from = client.frames.length;
+    await waitFor(
+      () => ["smoke-dm-1", "smoke-dm-conflict", "smoke-dm-unknown", "smoke-dm-peer"]
+        .every(id => directedItem(session.client, id, 0) !== undefined),
+      "the child directed messages",
+      20_000,
+    );
+    const from = session.client.frames.length;
     const markerBaseline = navigationMarkerLines(await markers());
 
     // Every inert case runs from the root view: no frame, no navigation.
@@ -221,13 +190,13 @@ describe("phase 56 child messages and forbidden intents (real server, real agent
     send("directed/open", { messageId: "smoke-dm-conflict" });
     send("directed/open", { messageId: "smoke-dm-unknown" });
     send("directed/open", { messageId: "smoke-dm-peer" });
-    await delay(500);
-    assert.equal(viewFrames(client, from).length, 0, "no inert id presents a child frame");
+    await session.client.sync();
+    assert.equal(viewFrames(session.client, from).length, 0, "no inert id presents a child frame");
     assert.deepEqual(navigationMarkerLines(await markers()), markerBaseline, "navigation makes zero ACP calls");
 
     // The announced counterpart is presented from the host's own lookup.
     send("directed/open", { messageId: "smoke-dm-1" });
-    const view = await client.waitFor(
+    const view = await session.client.waitFor(
       frame => frame.t === "view" && frame.view === "show-child",
       "the presented counterpart",
       from,
@@ -238,43 +207,48 @@ describe("phase 56 child messages and forbidden intents (real server, real agent
     assert.deepEqual(navigationMarkerLines(await markers()), markerBaseline, "the presentation is selection only");
 
     // From the child view the root-only intent is refused with no view change.
-    const childViewFrom = client.frames.length;
+    const childViewFrom = session.client.frames.length;
     send("directed/open", { messageId: "smoke-dm-1" });
-    await delay(400);
-    assert.equal(viewFrames(client, childViewFrom).length, 0, "a child-view directed/open presents nothing");
+    await waitFor(
+      () => noticeFrames(session.client, childViewFrom).some(frame => frame.text === messageText("child.target-refused")),
+      "the child-view refusal sentence",
+      20_000,
+    );
+    assert.equal(viewFrames(session.client, childViewFrom).length, 0, "a child-view directed/open presents nothing");
     assert.ok(
-      noticeFrames(client, childViewFrom).some(frame => frame.text === messageText("child.target-refused")),
+      noticeFrames(session.client, childViewFrom).some(frame => frame.text === messageText("child.target-refused")),
       "the refusal shows the host sentence",
     );
 
     // Returning to the root is a local selection, still at zero RPCs.
-    const rootFrom = client.frames.length;
+    const rootFrom = session.client.frames.length;
     send("child/select");
-    await client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "the root view", rootFrom, 20_000);
+    await session.client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "the root view", rootFrom, 20_000);
     assert.deepEqual(navigationMarkerLines(await markers()), markerBaseline, "the return is selection only");
   });
 
   it("refuses every authority command that names a child with the host sentence and zero effect", async function () {
     this.timeout(180_000);
-    assert.ok(client !== undefined);
+    assert.equal(session.client.ws.readyState, session.client.ws.OPEN, "the client socket is open");
+    const sweepClient = session.client;
     // A root draft that must survive the whole sweep untouched.
     send("chat/draft", { text: "kept draft" });
     await prompt("child:announce", "child-announced:Researcher");
     const childId = await announcedChild("Researcher");
-    const childFrom = client.frames.length;
+    const childFrom = session.client.frames.length;
     send("child/select", { childId });
-    await client.waitFor(
+    await session.client.waitFor(
       frame => frame.t === "view" && frame.view === "show-child" && frame.childId === childId,
       "the child view",
       childFrom,
       20_000,
     );
 
-    const sweepFrom = client.frames.length;
+    const sweepFrom = session.client.frames.length;
     const markerBaseline = navigationMarkerLines(await markers());
-    const queueBefore = lastFrameOf(client, "queued-prompts", 0);
-    const turnBefore = lastFrameOf(client, "turn", 0);
-    const overviewBefore = lastFrameOf(client, "overview", 0);
+    const queueBefore = lastFrameOf(session.client, "queued-prompts", 0);
+    const turnBefore = lastFrameOf(session.client, "turn", 0);
+    const overviewBefore = lastFrameOf(session.client, "overview", 0);
     const childCardBefore = JSON.stringify(overviewBefore?.snapshot);
 
     // The authority's own predicate is the single classification: the overview
@@ -289,11 +263,13 @@ describe("phase 56 child messages and forbidden intents (real server, real agent
       send(command, { childId });
     }
 
-    const started = Date.now();
-    while (noticeFrames(client, sweepFrom).length < forbidden.length && Date.now() - started < 30_000) {
-      await delay(50);
-    }
-    const refused = noticeFrames(client, sweepFrom).filter(frame => frame.text === messageText("child.target-refused"));
+    await waitFor(
+      () => noticeFrames(sweepClient, sweepFrom)
+        .filter(frame => frame.text === messageText("child.target-refused")).length >= forbidden.length,
+      "one notice per refused command",
+      30_000,
+    );
+    const refused = noticeFrames(session.client, sweepFrom).filter(frame => frame.text === messageText("child.target-refused"));
     assert.equal(refused.length, forbidden.length, "exactly one child-target notice per refused command");
     assert.ok(
       refused.every(frame => frame.tone === "warning"),
@@ -302,32 +278,32 @@ describe("phase 56 child messages and forbidden intents (real server, real agent
 
     // No protocol frame, no root-tree frame, no turn or queue change.
     assert.deepEqual(navigationMarkerLines(await markers()), markerBaseline, "no refusal reached the agent");
-    assert.deepEqual(lastFrameOf(client, "queued-prompts", 0), queueBefore, "the queue is untouched");
-    assert.deepEqual(lastFrameOf(client, "turn", 0), turnBefore, "the turn lifecycle is untouched");
-    assert.deepEqual(lastFrameOf(client, "overview", 0), overviewBefore, "the overview (title and rows) is untouched");
+    assert.deepEqual(lastFrameOf(session.client, "queued-prompts", 0), queueBefore, "the queue is untouched");
+    assert.deepEqual(lastFrameOf(session.client, "turn", 0), turnBefore, "the turn lifecycle is untouched");
+    assert.deepEqual(lastFrameOf(session.client, "overview", 0), overviewBefore, "the overview (title and rows) is untouched");
     assert.equal(
-      JSON.stringify(lastFrameOf(client, "overview", 0)?.snapshot),
+      JSON.stringify(lastFrameOf(session.client, "overview", 0)?.snapshot),
       childCardBefore,
       "the root card is byte-identical",
     );
 
     // The root draft survived the displayed-child detour.
-    const rootFrom = client.frames.length;
+    const rootFrom = session.client.frames.length;
     send("child/select");
-    const root = await client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "the root view", rootFrom, 20_000);
+    const root = await session.client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "the root view", rootFrom, 20_000);
     assert.equal(root.draft, "kept draft");
   });
 
   it("refuses root-shaped commands while a child is displayed with the same sentence and no effect", async function () {
     this.timeout(120_000);
-    assert.ok(client !== undefined);
+    assert.equal(session.client.ws.readyState, session.client.ws.OPEN, "the client socket is open");
     await backToRoot();
     send("chat/draft", { text: "kept draft" });
     await prompt("child:announce", "child-announced:Researcher");
     const childId = await announcedChild("Researcher");
-    const childFrom = client.frames.length;
+    const childFrom = session.client.frames.length;
     send("child/select", { childId });
-    await client.waitFor(
+    await session.client.waitFor(
       frame => frame.t === "view" && frame.view === "show-child" && frame.childId === childId,
       "the child view",
       childFrom,
@@ -342,11 +318,11 @@ describe("phase 56 child messages and forbidden intents (real server, real agent
       ["chat/stop", {}],
     ];
     for (const [command, extra] of rootOnly) {
-      const stepFrom = client.frames.length;
+      const stepClient = session.client;
+      const stepFrom = stepClient.frames.length;
       send(command, extra);
-      const started = Date.now();
-      while (noticeFrames(client, stepFrom).length === 0 && Date.now() - started < 5_000) await delay(25);
-      const notices = noticeFrames(client, stepFrom);
+      await waitFor(() => noticeFrames(stepClient, stepFrom).length > 0, `${command} to be refused`, 5_000);
+      const notices = noticeFrames(session.client, stepFrom);
       assert.equal(notices.length, 1, `${command} answers with exactly one sentence`);
       assert.equal(notices[0]?.text, messageText("child.target-refused"), command);
       assert.equal(notices[0]?.childId, childId, `${command} lands in the displayed child's row`);
@@ -354,15 +330,15 @@ describe("phase 56 child messages and forbidden intents (real server, real agent
     assert.deepEqual(navigationMarkerLines(await markers()), markerBaseline, "no root-shaped refusal reached the agent");
 
     // The refused draft never reached the host and the root draft is intact.
-    const rootFrom = client.frames.length;
+    const rootFrom = session.client.frames.length;
     send("child/select");
-    const root = await client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "the root view", rootFrom, 20_000);
+    const root = await session.client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "the root view", rootFrom, 20_000);
     assert.equal(root.draft, "kept draft");
   });
 
   it("renders every work-state discriminator as its own host label and never infers one", async function () {
     this.timeout(180_000);
-    assert.ok(client !== undefined);
+    assert.equal(session.client.ws.readyState, session.client.ws.OPEN, "the client socket is open");
     await backToRoot();
     const labels: { step: string; label: string; tag: string; error?: boolean }[] = [
       { step: "child-states:1:requires_action", label: "Needs input", tag: "needs-input" },
@@ -379,16 +355,16 @@ describe("phase 56 child messages and forbidden intents (real server, real agent
     ];
 
     await prompt("child:states", "child-states:0:running");
-    const running = await waitForRow(client, chatId, "Researcher", row => row.stateLabel === "Running", "the running row");
+    const running = await waitForOverviewRow<Row>(session.client, session.chatId, "Researcher", row => row.stateLabel === "Running", "the running row");
     assert.equal(running.workStateTag, "running");
 
     for (const expected of labels) {
-      assert.ok(client !== undefined);
-      const from = client.frames.length;
+      assert.equal(session.client.ws.readyState, session.client.ws.OPEN, "the client socket is open");
+      const from = session.client.frames.length;
       await prompt("child:step", expected.step);
-      const row = await waitForRow(
-        client,
-        chatId,
+      const row = await waitForOverviewRow<Row>(
+        session.client,
+        session.chatId,
         "Researcher",
         candidate => candidate.stateLabel === expected.label && candidate.workStateTag === expected.tag,
         `the ${expected.label} label`,

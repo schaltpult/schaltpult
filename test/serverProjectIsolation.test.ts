@@ -6,20 +6,16 @@
 // authority.
 
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import {writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startIsolatedStandalone } from "./support/isolatedServer.js";
-import { createWaitForMarker, createMarkerReader } from "./support/serverWaits.js";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
-import { apiCall, waitForChatReady } from "./support/standaloneApi.js";
-import { delay } from "./support/ticks.js";
-import { SMOKE_AGENT } from "./support/smokeAgents.js";
-
+import { apiCall, launchViaConsent, waitForDiagnosticsReady } from "./support/standaloneApi.js";
+import { SMOKE_AGENT, smokeAgentDefinition } from "./support/smokeAgents.js";
 
 type Client = WsClient & {
   seen(predicate: (frame: Frame) => boolean): Frame | undefined;
 };
-
 
 async function connect(origin: string, cookie: string): Promise<Client> {
   const client = await connectClient(origin, cookie, { timeoutMs: 10_000 });
@@ -27,11 +23,8 @@ async function connect(origin: string, cookie: string): Promise<Client> {
 }
 
 async function startChat(client: Client, projectId: string): Promise<{ chatId: string; cwd: string }> {
-  client.send({ command: "welcome/click", projectId, name: "smoke" });
-  const consent = await client.waitFor(frame => frame.t === "view" && frame.view === "consent", "consent card");
-  client.send({ command: "consent/accept", projectId, chatId: consent.chatId });
-  const chat = await client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "show-chat");
-  return { chatId: chat.chatId as string, cwd: chat.cwd as string };
+  const { chatId, showChat } = await launchViaConsent(client, projectId, "smoke");
+  return { chatId, cwd: showChat.cwd as string };
 }
 
 /**
@@ -42,42 +35,32 @@ async function startChat(client: Client, projectId: string): Promise<{ chatId: s
 async function isolationServer() {
   let dirA = "";
   let dirB = "";
-  let markerPath = "";
-  const runtime = await startIsolatedStandalone({
+  const server = await startStandaloneFixture({
     port: 0,
-    config: ({ root }) => ({ kind: "path", path: join(root, "agents.json") }),
-    prepare: async ({ root, projectDir }) => {
-      dirA = await projectDir("a-");
-      dirB = await projectDir("b-");
-      markerPath = join(root, "smoke-marker.log");
-      await writeFile(join(root, "agents.json"), JSON.stringify({
-        smoke: {
-          command: process.execPath,
-          args: [SMOKE_AGENT],
-          displayName: "Smoke Agent",
-          env: { SMOKE_MARKER: markerPath },
-        },
-      }));
+    markerTimeoutMs: 5_000,
+    selectProject: false,
+    prepare: async paths => {
+      dirA = await paths.projectDir("a-");
+      dirB = await paths.projectDir("b-");
     },
+    agents: (_paths, markerPath) => ({
+      smoke: smokeAgentDefinition({ script: SMOKE_AGENT, displayName: "Smoke Agent", env: { SMOKE_MARKER: markerPath } }),
+    }),
   });
-  try {
-    const url = new URL(runtime.url);
-    const origin = url.origin;
-    const session = await fetch(`${origin}/api/session`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
-    });
-    assert.equal(session.status, 200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
-    const call = <T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> => apiCall<T>(origin, cookie, path, init);
-    const markerLines = createMarkerReader(markerPath);
-    const waitForMarker = createWaitForMarker(markerLines, 5_000);
-    return { runtime, origin, cookie, dirA, dirB, markerPath, call, markerLines, waitForMarker, dispose: runtime.dispose };
-  } catch (error) {
-    await runtime.dispose().catch(() => {});
-    throw error;
-  }
+  const call = <T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<T> =>
+    apiCall<T>(server.origin, server.cookie, path, init);
+  return {
+    runtime: server.runtime,
+    origin: server.origin,
+    cookie: server.cookie,
+    dirA,
+    dirB,
+    markerPath: server.markerPath,
+    call,
+    markerLines: server.markerLines,
+    waitForMarker: server.waitForMarker,
+    dispose: server.dispose,
+  };
 }
 
 type SelectBody = { projectId: string; canonicalDir: string };
@@ -114,8 +97,8 @@ describe("two-project WebSocket isolation (41-04)", () => {
       // The smoke fixture returns the same raw `smoke-session` id for every
       // spawn; the host chat ids stay distinct and project-scoped.
       assert.notEqual(chatA.cwd, chatB.cwd);
-      await waitForChatReady(clientA, selectedA.projectId);
-      await waitForChatReady(clientB, selectedB.projectId);
+      await waitForDiagnosticsReady(clientA, selectedA.projectId);
+      await waitForDiagnosticsReady(clientB, selectedB.projectId);
 
       const before = await server.call<Listing>("/api/projects");
       const liveBefore = before.projects.find(row => row.id === selectedB.projectId)!.liveChats;
@@ -124,7 +107,7 @@ describe("two-project WebSocket isolation (41-04)", () => {
 
       // Fully valid-looking envelope: B's real project and a real B chat id.
       clientA.send({ command: "chat/send", projectId: selectedB.projectId, chatId: chatB.chatId, text: "corpus:cross-project" });
-      await delay(400);
+      await clientA.sync();
       const markerAfter = await server.markerLines();
       assert.deepEqual(
         markerAfter.filter(line => line.includes("cross-project")),
@@ -169,11 +152,10 @@ describe("two-project WebSocket isolation (41-04)", () => {
         const chatA = await startChat(clientA, selectedA.projectId);
         // Distinct host chat ids keep the leak assertion meaningful; the raw
         // `smoke-session` id still coincides across both agents.
-        await delay(5);
         const chatB = await startChat(clientB, selectedB.projectId);
         assert.notEqual(chatA.chatId, chatB.chatId);
-        await waitForChatReady(clientA, selectedA.projectId);
-        await waitForChatReady(clientB, selectedB.projectId);
+        await waitForDiagnosticsReady(clientA, selectedA.projectId);
+        await waitForDiagnosticsReady(clientB, selectedB.projectId);
 
         // Interleaved live events: each socket sees only its own chat ids.
         const eventsA = clientA.frames.length;
@@ -181,7 +163,8 @@ describe("two-project WebSocket isolation (41-04)", () => {
         clientA.send({ command: "chat/send", projectId: selectedA.projectId, chatId: chatA.chatId, text: "corpus:event-A" });
         clientB.send({ command: "chat/send", projectId: selectedB.projectId, chatId: chatB.chatId, text: "corpus:event-B" });
         await server.waitForMarker(lines => lines.some(line => line.includes("event-A")) && lines.some(line => line.includes("event-B")), "both prompts started");
-        await delay(400);
+        await clientA.sync();
+        await clientB.sync();
         assert.deepEqual(foreignChatIds(clientA.frames.slice(eventsA), chatA.chatId), [], "socket A received no B chat id");
         assert.deepEqual(foreignChatIds(clientB.frames.slice(eventsB), chatB.chatId), [], "socket B received no A chat id");
         assert.ok(clientA.frames.slice(eventsA).some(frame => frame.t === "op" && frame.chatId === chatA.chatId), "A received its own events");
@@ -190,7 +173,7 @@ describe("two-project WebSocket isolation (41-04)", () => {
         // A cross-project restore is refused and never rebinds/presents B.
         const restoreA = clientA.frames.length;
         clientA.send({ command: "webview/ready", projectId: selectedB.projectId, restoreChatId: chatB.chatId });
-        await delay(250);
+        await clientA.sync();
         const restored = clientA.frames.slice(restoreA);
         assert.equal(restored.filter(frame => frame.view === "show-chat").length, 0, "no cross-project presentation");
         assert.deepEqual(foreignChatIds(restored, chatA.chatId), [], "no B chat id reached socket A");
@@ -200,8 +183,12 @@ describe("two-project WebSocket isolation (41-04)", () => {
         // projection stays readable.
         const diagnosticsA = clientA.frames.length;
         clientA.send({ command: "diagnostics/read", projectId: selectedB.projectId });
-        await delay(250);
-        const crossDiagnostics = clientA.frames.slice(diagnosticsA).filter(frame => frame.t === "diagnostics");
+        await clientA.waitFor(
+          frame => frame.t === "diagnostics" && frame.projectId === selectedB.projectId,
+          "the cross-project diagnostics refusal",
+          diagnosticsA,
+        );
+        const crossDiagnostics = clientA.frames.slice(diagnosticsA).filter(frame => frame.t === "diagnostics" && frame.projectId === selectedB.projectId);
         assert.equal(crossDiagnostics.length, 1, "a cross-project diagnostics read is answered");
         assert.equal(crossDiagnostics[0].refused, true);
         assert.deepEqual(crossDiagnostics[0].entries, [], "the refusal carries no B data");
@@ -216,7 +203,8 @@ describe("two-project WebSocket isolation (41-04)", () => {
         const stopsB = clientB.frames.length;
         clientA.send({ command: "consent/accept", projectId: selectedB.projectId, chatId: chatB.chatId });
         clientA.send({ command: "chat/close-stop", projectId: selectedB.projectId, chatId: chatB.chatId });
-        await delay(300);
+        await clientA.sync();
+        await clientB.sync();
         assert.equal(await liveChats(server, selectedB.projectId), 1, "B's chat registry is unchanged");
         assert.equal(clientB.frames.slice(stopsB).filter(frame => frame.t === "stop/stopped" || frame.t === "stop/decision").length, 0);
         // B's own consent grant is intact: a valid B command still works.
@@ -228,7 +216,7 @@ describe("two-project WebSocket isolation (41-04)", () => {
         // Retain B's work, refuse A's cross-project recover/discard, then prove
         // the record is intact by recovering it from its owning socket.
         clientB.send({ command: "chat/draft", projectId: selectedB.projectId, chatId: chatB.chatId, text: "retained-B" });
-        await delay(50);
+        await clientB.sync();
         clientB.send({ command: "chat/stop", projectId: selectedB.projectId, chatId: chatB.chatId });
         const first = await clientB.waitFor(frame => frame.t === "stop/decision" || frame.t === "stop/stopped", "stop response");
         let stoppedFrame: Frame = first;
@@ -242,7 +230,7 @@ describe("two-project WebSocket isolation (41-04)", () => {
         const retainedA = clientA.frames.length;
         clientA.send({ command: "stop/recover", projectId: selectedB.projectId, recordId });
         clientA.send({ command: "stop/discard", projectId: selectedB.projectId, recordId });
-        await delay(300);
+        await clientA.sync();
         assert.equal(
           clientA.frames.slice(retainedA).filter(frame => typeof frame.t === "string" && frame.t.startsWith("stop/")).length,
           0,
@@ -312,7 +300,7 @@ describe("two-project WebSocket isolation (41-04)", () => {
         // 3. Bound project after initialize: own facts + last agentInfo.
         const chatA = await startChat(bound, selectedA.projectId);
         assert.ok(chatA.chatId.length > 0);
-        await waitForChatReady(bound, selectedA.projectId);
+        await waitForDiagnosticsReady(bound, selectedA.projectId);
         bound.send({ command: "report/read", projectId: selectedA.projectId });
         const own = await bound.waitFor(
           frame => frame.t === "report"
@@ -359,10 +347,10 @@ describe("two-project WebSocket isolation (41-04)", () => {
         // 4. A foreign claim on a connection bound to another project: one
         // refusal frame with server facts and no project data.
         await startChat(other, selectedB.projectId);
-        await waitForChatReady(other, selectedB.projectId);
+        await waitForDiagnosticsReady(other, selectedB.projectId);
         const foreignFrom = other.frames.length;
         other.send({ command: "report/read", projectId: selectedA.projectId });
-        await delay(250);
+        await other.waitFor(frame => frame.t === "report", "the foreign report refusal", foreignFrom);
         const foreign = other.frames.slice(foreignFrom).filter(frame => frame.t === "report");
         assert.equal(foreign.length, 1, "a foreign report claim is answered exactly once");
         assert.equal(foreign[0].refused, true);
@@ -373,7 +361,7 @@ describe("two-project WebSocket isolation (41-04)", () => {
         // never dropped by the authority.
         const forgedFrom = bound.frames.length;
         bound.send({ command: "report/read", projectId: "ghost-project" });
-        await delay(250);
+        await bound.waitFor(frame => frame.t === "report", "the forged report refusal", forgedFrom);
         const forged = bound.frames.slice(forgedFrom).filter(frame => frame.t === "report");
         assert.equal(forged.length, 1, "a forged report claim is answered exactly once");
         assert.equal(forged[0].refused, true);
@@ -382,7 +370,7 @@ describe("two-project WebSocket isolation (41-04)", () => {
         // Unknown keys are still refused by the authority (no response frame).
         const badKeysFrom = bound.frames.length;
         bound.send({ command: "report/read", projectId: selectedA.projectId, secret: "value" });
-        await delay(150);
+        await bound.sync();
         assert.equal(bound.frames.slice(badKeysFrom).filter(frame => frame.t === "report").length, 0);
       } finally {
         bound.ws.terminate();

@@ -18,17 +18,10 @@
 // child-kill backstop is needed.
 
 import assert from "node:assert/strict";
-import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
+import type { LoadSessionResponse, SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import { makeTreeFixture, waitFor } from "./support/sessionTreeHarness.js";
 import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
-import {
-  loadHostPanel,
-  startChat,
-  flushTwice,
-  waitFor as waitForHost,
-  type HostHarness,
-  type SpawnedTools,
-} from "./support/panelHostHarness.js";
+import { loadHostPanel, startChat, flushTwice, chatOf, waitForBinding, type HostHarness, type SpawnedTools, waitUntil, waitForValue } from "./support/panelHostHarness.js";
 import {
   createHistoryRecorder,
   createHistoryStore,
@@ -84,9 +77,9 @@ describe("recovery accounting e2e (23-07, RCVY-01)", () => {
       const chatId = await startChat(h);
       const tools = h.toolsFor(chatId);
       await h.receive({ command: "chat/send", chatId, text: "root turn" });
-      await waitForHost(() => tools.mock.received.prompt.length === 1);
+      await waitForValue(() => tools.mock.received.prompt.length === 1);
       tools.mock.announceSubagent("s1", "child-1", { title: "Researcher", state: { state: "running" } });
-      const childId = await waitForHost(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
+      const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
       tools.mock.sendChildUpdate("child-1", childText("child retained work"));
       tools.mock.sendChildUpdate("child-1", childUsage(7, 9));
       // The child settles idle BEFORE the loss — a stored outcome keeps the
@@ -95,11 +88,9 @@ describe("recovery accounting e2e (23-07, RCVY-01)", () => {
       tools.mock.announceSubagent("s1", "child-1", { state: { state: "idle", stopReason: "end_turn" } });
       // Wait for the usage frame to reduce BEFORE displaying (notify order
       // is async — the live view must be asserted with the record present).
-      await waitForHost(() => {
-        const rec = (h.registry.get(chatId)!.chat as never as {
-          childNodes(): { childId: string; usageRecord(): { reported: boolean } }[];
-        }).childNodes().find((n) => n.childId === childId)?.usageRecord();
-        return rec?.reported === true ? true : undefined;
+      await waitUntil(() => {
+        const rec = chatOf(h, chatId).childNodes().find((n) => n.childId === childId)?.usageRecord();
+        return rec?.reported === true;
       });
       h.panel.overview.activateChild(chatId, childId);
       await flushTwice();
@@ -112,17 +103,12 @@ describe("recovery accounting e2e (23-07, RCVY-01)", () => {
       // historical — the banner/usage/cost facts can now come only from the
       // host snapshot. (The retired row emits no live re-push: the wire
       // table was invalidated wholesale; presentation is pull-side.)
-      const chat = h.registry.get(chatId)!.chat as unknown as { reconnect(): Promise<void> };
-      await chat.reconnect();
-      await waitForHost(() =>
-        (h.registry.get(chatId)!.chat as never as { state(): { binding: { state: string } } })
-          .state().binding.state === "failed-open" ? true : undefined);
+      await chatOf(h, chatId).reconnect();
+      await waitForBinding(h, chatId, "failed-open");
       // The child's retained transcript is intact pre-reload.
       const nodeSnapshot = () =>
-        (h.registry.get(chatId)!.chat as never as {
-          childNodes(): { childId: string; snapshot(): { rev: number; items: { text?: string }[] } }[];
-        }).childNodes().find((n) => n.childId === childId)!.snapshot();
-      assert.ok(nodeSnapshot().items.some((i) => i.text === "child retained work"));
+        chatOf(h, chatId).childNodes().find((n) => n.childId === childId)!.snapshot();
+      assert.ok(nodeSnapshot().items.some((i) => "text" in i && i.text === "child retained work"));
 
       // (a) Reload/recreation: re-resolve the provider (a fresh webview
       // instance — the replayCurrentView path).
@@ -159,8 +145,8 @@ describe("recovery accounting e2e (23-07, RCVY-01)", () => {
         "visibility replay sends ZERO RPCs",
       );
     } finally {
-      // No real child process is spawned by this fixture; the harness tears
-      // its mocks down with the registry.
+      // No real child process is spawned; the tracked host teardown disposes
+      // the registry chats and subscriptions after the test.
     }
   });
 
@@ -185,27 +171,25 @@ describe("recovery accounting e2e (23-07, RCVY-01)", () => {
       const a = await startChat(h);
       const toolsA = h.toolsFor(a);
       await h.receive({ command: "chat/send", chatId: a, text: "root turn a" });
-      await waitForHost(() => toolsA.mock.received.prompt.length === 1);
+      await waitUntil(() => toolsA.mock.received.prompt.length === 1);
       toolsA.mock.announceSubagent("root-1", "child-1", { title: "Researcher" });
-      await waitForHost(() => (h.panel.overview.childIdsByChat()[a] ?? []).length === 1);
+      await waitUntil(() => (h.panel.overview.childIdsByChat()[a] ?? []).length === 1);
       toolsA.mock.sendChildUpdate("child-1", childText("child secret transcript text"));
       toolsA.mock.sendChildUpdate("child-1", childUsage(7, 9));
-      await waitForHost(() => {
-        const node = (h.registry.get(a)!.chat as never as {
-          childNodes(): { snapshot(): { items: unknown[] } }[];
-        }).childNodes()[0];
+      await waitForValue(() => {
+        const node = chatOf(h, a).childNodes()[0];
         return node !== undefined && node.snapshot().items.length > 0 ? node : undefined;
       });
       // Chat B: root-only (the residue baseline).
       const b = await startChat(h);
       await h.receive({ command: "chat/send", chatId: b, text: "root turn b" });
-      await waitForHost(() => h.toolsFor(b).mock.received.prompt.length === 1);
+      await waitUntil(() => h.toolsFor(b).mock.received.prompt.length === 1);
       // Teardown both through the one close path.
       h.panel.overviewActions.closeRequest(a);
       h.panel.overviewActions.closeRequest(b);
       await flushTwice();
       await flushTwice();
-      await waitForHost(() => h.registry.all().every((e) => e.chatId !== a && e.chatId !== b));
+      await waitUntil(() => h.registry.all().every((e) => e.chatId !== a && e.chatId !== b));
       await store.dispose(); // flush every debounced write
       // THE STORE: exactly the metadata key, nothing else.
       assert.deepEqual([...stateMap.keys()], [HISTORY_STORAGE_KEY], "no persistence key beyond the history store");
@@ -243,13 +227,13 @@ describe("idempotent restore replay e2e (23-07, RCVY-05)", () => {
     // SECOND full restore replays the SAME frames — the final state must be
     // identical (replace-not-duplicate, idempotent end-to-end).
     const pending: Array<() => void> = [];
-    const loadSession = () =>
+    const loadSession = (): Promise<LoadSessionResponse> =>
       new Promise<void>((resolve) => { pending.push(resolve); }).then(() => ({}));
     const release = () => pending.shift()!();
     const mock = createMockAgent({
       initialize: { ...DEFAULT_INITIALIZE_RESPONSE, agentCapabilities: { loadSession: true } },
       auth: { methods: [{ id: "mock-login", name: "Mock login" }], gated: ["session/load"] },
-      loadSession: loadSession as never,
+      loadSession,
     });
     const f = makeTreeFixture(mock, "ra-idempotent");
     try {
@@ -299,7 +283,7 @@ describe("idempotent restore replay e2e (23-07, RCVY-05)", () => {
       const projection = (items: { type: string; text?: string; html?: string }[]) =>
         items.map((i) => ({ type: i.type, text: i.text, html: i.html }));
       assert.equal(node().snapshot().items.length, itemsBefore.length, "no item added or removed");
-      assert.deepEqual(projection(node().snapshot().items as never), projection(itemsBefore as never), "items unchanged by the duplicate replay");
+      assert.deepEqual(projection(node().snapshot().items), projection(itemsBefore), "items unchanged by the duplicate replay");
       const usageAfter = node().usageRecord();
       if (!usageBefore.reported || !usageAfter.reported) throw new Error("usage must stay reported");
       assert.equal(usageAfter.usage?.used, usageBefore.usage?.used, "usage counter unchanged (latest replaces, never accumulates)");

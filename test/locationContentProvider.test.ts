@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { ACP_LOCATION_SCHEME, createLocationService, type LocationUri } from "../src/vscode/locationContentProvider.js";
 import { MAX_CONTENT_ENTRIES } from "../src/vscode/boundedContentStore.js";
-import { detectPathFamily, resolveAgentPath, resolveAgentPath as resolveLocationPath } from "../src/util/pathFamily.js";
 
 function fixture(capture = async (_path: string) => ({ text: "unsaved buffer\nsecond", languageId: "typescript", label: "source.ts" })) {
   let provider!: { provideTextDocumentContent(uri: LocationUri): string | undefined };
@@ -77,82 +76,3 @@ describe("captured location content provider", () => {
   });
 });
 
-describe("resolveLocationPath (pure host-side path resolver)", () => {
-
-  it("joins a relative agent path onto the session cwd with POSIX normalize semantics", () => {
-    assert.equal(resolveLocationPath("src/a.ts", "/repo"), "/repo/src/a.ts");
-    assert.equal(resolveLocationPath("a/../b.ts", "/repo"), "/repo/b.ts");
-    assert.equal(resolveLocationPath("./a.ts", "/repo/"), "/repo/a.ts");
-    assert.equal(resolveLocationPath("a//b.ts", "/repo"), "/repo/a/b.ts");
-  });
-
-  it("joins onto Windows drive and UNC cwd forms, splitting either separator — WR-02", () => {
-    assert.equal(resolveLocationPath("src\\rel.ts", "C:\\ws\\"), "C:\\ws\\src\\rel.ts", "backslash cwd suffix stripped");
-    assert.equal(resolveLocationPath("src/rel.ts", "C:\\ws\\"), "C:\\ws\\src\\rel.ts", "mixed separators");
-    assert.equal(resolveLocationPath("src\\rel.ts", "/repo/"), "/repo/src/rel.ts", "backslash relative split on a POSIX cwd");
-    assert.equal(resolveLocationPath("a\\..\\b.ts", "C:\\ws"), "C:\\ws\\b.ts", "dot-dot resolved");
-    assert.equal(resolveLocationPath("src\\rel.ts", "C:\\"), "C:\\src\\rel.ts", "drive-root cwd keeps its separator");
-    assert.equal(resolveLocationPath("src\\rel.ts", "\\\\srv\\share\\"), "\\\\srv\\share\\src\\rel.ts", "UNC cwd anchor");
-  });
-
-  it("passes absolute paths through unchanged (POSIX and Windows drive forms)", () => {
-    assert.equal(resolveLocationPath("/abs/x.ts", "/anywhere"), "/abs/x.ts");
-    assert.equal(resolveLocationPath("C:\\dev\\x.ts", "/anywhere"), "C:\\dev\\x.ts");
-    assert.equal(resolveLocationPath("\\\\srv\\share\\x.ts", "/anywhere"), "\\\\srv\\share\\x.ts", "UNC absolute");
-  });
-
-  it("dot-dot never escapes above an absolute root (no literal /.. segments) — IN-01", () => {
-    assert.equal(resolveLocationPath("/a/../../x", "/repo"), "/x");
-    assert.equal(resolveLocationPath("/repo/a/../../..", "/w"), "/");
-    assert.equal(resolveLocationPath("../esc.ts", "/repo"), "/esc.ts");
-    assert.equal(resolveLocationPath("..\\esc.ts", "C:\\ws"), "C:\\esc.ts");
-    assert.equal(resolveLocationPath("../../esc.ts", "\\\\srv\\share"), "\\\\srv\\share\\esc.ts");
-  });
-
-  it("returns undefined for unusable input instead of throwing", () => {
-    assert.equal(resolveLocationPath("", "/repo"), undefined);
-    assert.equal(resolveLocationPath("a.ts", ""), undefined);
-  });
-
-  it("B14 matrix: several dot-dots and attempts above the share root stop at server/share", () => {
-    assert.equal(resolveLocationPath("..\\..\\x.ts", "\\\\srv\\share\\a\\b"), "\\\\srv\\share\\x.ts");
-    assert.equal(resolveLocationPath("..\\..\\..\\..\\x.ts", "\\\\srv\\share\\a"), "\\\\srv\\share\\x.ts");
-    assert.equal(resolveLocationPath("..\\x.ts", "\\\\srv\\share"), "\\\\srv\\share\\x.ts");
-    assert.equal(resolveAgentPath("..\\..\\x", "\\\\srv\\share"), "\\\\srv\\share\\x");
-  });
-
-  it("B14 matrix: mixed separators, dot segments and trailing cwd separators in the UNC family", () => {
-    assert.equal(resolveLocationPath("..\\./other.txt", "\\\\srv\\share\\sub"), "\\\\srv\\share\\other.txt");
-    assert.equal(resolveLocationPath("..//other.txt", "\\\\srv\\share\\sub"), "\\\\srv\\share\\other.txt");
-    assert.equal(resolveLocationPath("..\\other.txt", "\\\\srv\\share\\sub\\"), "\\\\srv\\share\\other.txt");
-    assert.equal(resolveLocationPath("a\\b\\..\\c.ts", "\\\\srv\\share"), "\\\\srv\\share\\a\\c.ts");
-  });
-
-  it("B14 matrix: drive roots, POSIX roots and absolute UNC inputs clamp at their family root", () => {
-    assert.equal(resolveLocationPath("..\\x.ts", "C:\\"), "C:\\x.ts");
-    assert.equal(resolveLocationPath("..\\..\\x.ts", "C:\\ws"), "C:\\x.ts");
-    assert.equal(resolveLocationPath("../y.ts", "/"), "/y.ts");
-    assert.equal(resolveLocationPath("../../y.ts", "/repo"), "/y.ts");
-    assert.equal(resolveLocationPath("..\\other.txt", "\\\\srv\\share\\..\\sub"), "\\\\srv\\share\\other.txt", "cwd above share floors first");
-    assert.equal(resolveLocationPath("\\\\srv\\share\\sub\\..\\other.txt", "/anywhere"), "\\\\srv\\share\\other.txt", "absolute UNC with dot-dot");
-    assert.equal(resolveLocationPath("\\\\srv\\share\\..\\..\\x", "/anywhere"), "\\\\srv\\share\\x", "absolute UNC above share clamps");
-    assert.equal(resolveAgentPath("C:/a/../../x.ts", "/anywhere"), "C:/x.ts");
-  });
-
-  it("path family is selected from the string form, never the running platform", () => {
-    assert.equal(detectPathFamily("\\\\srv\\share"), "windows");
-    assert.equal(detectPathFamily("C:\\ws"), "windows");
-    assert.equal(detectPathFamily("C:"), "windows");
-    assert.equal(detectPathFamily("/repo"), "posix");
-    assert.equal(detectPathFamily("rel/path"), "posix");
-  });
-
-  it("B12: tilde expansion follows the home path family and both separators work", () => {
-    assert.equal(resolveAgentPath("~/docs/a.txt", "C:\\proj", "C:\\Users\\me"), "C:\\Users\\me\\docs\\a.txt");
-    assert.equal(resolveAgentPath("~\\docs\\a.txt", "C:\\proj", "C:\\Users\\me"), "C:\\Users\\me\\docs\\a.txt");
-    assert.equal(resolveAgentPath("~", "C:\\proj", "C:\\Users\\me"), "C:\\Users\\me");
-    assert.equal(resolveAgentPath("~/../x", "C:\\proj", "C:\\Users\\me"), "C:\\Users\\x");
-    assert.equal(resolveAgentPath("~\\docs\\a.txt", "\\\\srv\\share", "\\\\srv\\share\\users\\me"), "\\\\srv\\share\\users\\me\\docs\\a.txt");
-    assert.equal(resolveAgentPath("~/docs/a.txt", "/proj", "/home/me"), "/home/me/docs/a.txt", "POSIX unchanged");
-  });
-});

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createFailedWorkStore } from "../src/application/failedWork.js";
 import type { AttachmentDescriptor } from "../src/application/submissionAcceptance.js";
+import { failedWorkStoreSeed } from "./support/failedWorkViewHarness.js";
 
 const d1: AttachmentDescriptor = { id: "d1", name: "one.txt", kind: "text/plain", size: 3 };
 const d2: AttachmentDescriptor = { id: "d2", name: "two.txt", kind: "text/plain", size: 4 };
@@ -10,18 +11,7 @@ function capture(
   store: ReturnType<typeof createFailedWorkStore>,
   overrides: Partial<Parameters<ReturnType<typeof createFailedWorkStore>["add"]>[0]> = {},
 ) {
-  return store.add({
-    projectId: "p",
-    chatId: "c",
-    actionId: "a1",
-    agentName: "Smoke",
-    text: "hello",
-    attachments: [],
-    outcome: "failed",
-    via: "queued",
-    reason: "agent refused",
-    ...overrides,
-  });
+  return store.add(failedWorkStoreSeed(overrides));
 }
 
 function itemIdOf(added: ReturnType<ReturnType<typeof createFailedWorkStore>["add"]>): string {
@@ -349,5 +339,71 @@ describe("51 failed work store — races, scope and lifetime", () => {
     assert.deepEqual(store.rows("c1"), []);
     assert.deepEqual(store.rows("c2"), []);
     assert.equal(store.size(), 0);
+  });
+});
+
+describe("51 failed work store — intent-scoped memo", () => {
+  it("recover refuses a recovery id remembered by discard and keeps the row", () => {
+    const store = createFailedWorkStore();
+    const discardedId = itemIdOf(capture(store, { actionId: "a1" }));
+    assert.equal(store.discard({ tabId: "t", chatId: "c", itemId: discardedId, recoveryId: "r-shared" }).kind, "discarded");
+    const keptId = itemIdOf(capture(store, { actionId: "a2" }));
+    let commits = 0;
+    const outcome = store.recover({
+      tabId: "t",
+      chatId: "c",
+      itemId: keptId,
+      recoveryId: "r-shared",
+      destination: emptyDestination,
+      commit: () => { commits++; },
+    });
+    assert.deepEqual(outcome, { kind: "unknown", recoveryId: "r-shared" });
+    assert.equal(commits, 0);
+    assert.equal(store.rows("c").length, 1);
+  });
+
+  it("discard refuses a recovery id remembered by recover and keeps another row", () => {
+    const store = createFailedWorkStore();
+    const recoveredId = itemIdOf(capture(store, { actionId: "a1" }));
+    assert.equal(
+      store.recover({ tabId: "t", chatId: "c", itemId: recoveredId, recoveryId: "r-shared", destination: emptyDestination, commit: () => {} }).kind,
+      "recovered",
+    );
+    const keptId = itemIdOf(capture(store, { actionId: "a2" }));
+    assert.deepEqual(
+      store.discard({ tabId: "t", chatId: "c", itemId: keptId, recoveryId: "r-shared" }),
+      { kind: "unknown", recoveryId: "r-shared" },
+    );
+    assert.equal(store.rows("c").length, 1);
+  });
+
+  it("retry refuses a recovery id remembered by recover and names the refused row", () => {
+    const store = createFailedWorkStore();
+    const recoveredId = itemIdOf(capture(store, { actionId: "a1" }));
+    assert.equal(
+      store.recover({ tabId: "t", chatId: "c", itemId: recoveredId, recoveryId: "r-shared", destination: emptyDestination, commit: () => {} }).kind,
+      "recovered",
+    );
+    const keptId = itemIdOf(capture(store, { actionId: "a2" }));
+    assert.deepEqual(
+      store.retry({ tabId: "t", chatId: "c", itemId: keptId, recoveryId: "r-shared" }),
+      { kind: "unknown", recoveryId: "r-shared", itemId: keptId },
+    );
+    assert.equal(store.rows("c").length, 1);
+  });
+
+  it("replays same-intent discard and retry outcomes and forgetTab clears every intent", () => {
+    const store = createFailedWorkStore();
+    const discardId = itemIdOf(capture(store, { actionId: "a1" }));
+    const discarded = store.discard({ tabId: "t", chatId: "c", itemId: discardId, recoveryId: "r-d" });
+    assert.deepEqual(store.discard({ tabId: "t", chatId: "c", itemId: discardId, recoveryId: "r-d" }), discarded);
+    const retryId = itemIdOf(capture(store, { actionId: "a2" }));
+    const retried = store.retry({ tabId: "t", chatId: "c", itemId: retryId, recoveryId: "r-r" });
+    assert.deepEqual(store.retry({ tabId: "t", chatId: "c", itemId: retryId, recoveryId: "r-r" }), retried);
+    assert.equal(store.outcomeOf("t", "r-d").kind, "discarded");
+    assert.equal(store.outcomeOf("t", "r-r").kind, "retried");
+    store.forgetTab("t");
+    assert.deepEqual(store.outcomeOf("t", "r-d"), { kind: "unknown", recoveryId: "r-d" });
+    assert.deepEqual(store.outcomeOf("t", "r-r"), { kind: "unknown", recoveryId: "r-r" });
   });
 });

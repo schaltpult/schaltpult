@@ -4,18 +4,13 @@
 
 import type { ChatAggregate } from "../chat/chatTypes.js";
 import type { TimelineItem, ToolItem } from "../timeline/types.js";
-import type { HostMessage } from "../wire/protocol.js";
-import type { PanelDeps } from "./panelTypes.js";
+import type { PanelDeps, PanelHost } from "./panelTypes.js";
+import { childNodeOf } from "../subagents/childNode.js";
 import { createToolActions } from "../host/toolActions.js";
 import { resolveAgentPath as resolveLocationPath } from "../util/pathFamily.js";
 
-export type PanelToolGluePort = {
+type PanelToolGluePort = Pick<PanelHost, "post" | "displayedTarget"> & {
   readonly deps: Pick<PanelDeps, "homeDir" | "pathExists" | "openLocation" | "openDiff" | "copyText" | "log">;
-  post(frame: HostMessage): void;
-  displayedTarget():
-    | { chatId: string; childId: string; kind: "child" }
-    | { chatId: string; kind: "root" }
-    | undefined;
 };
 
 export function createPanelToolGlue(port: PanelToolGluePort) {
@@ -32,7 +27,7 @@ export function createPanelToolGlue(port: PanelToolGluePort) {
     // the displayed child node's snapshot; chat view reads the chat snapshot.
     const displayed = displayedTarget();
     if (displayed?.kind === "child") {
-      const childNode = chat?.childNodes().find((n) => n.childId === displayed.childId);
+      const childNode = childNodeOf(chat, displayed.childId);
       return inItems(childNode?.snapshot().items ?? []);
     }
     return inItems(chat?.snapshot().items ?? []);

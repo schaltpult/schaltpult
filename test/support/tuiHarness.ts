@@ -11,13 +11,40 @@ import type { Target } from "../../src/tui/options.js";
 import type { AuthCredential } from "../../src/server/authFile.js";
 import { readLocalServer } from "../../src/util/localServer.js";
 import { startIsolatedStandalone, type IsolatedServer } from "./isolatedServer.js";
-import { launchViaConsent, selectProjectId } from "./standaloneApi.js";
-import { createVirtualTerminal, type VirtualTerminal } from "./virtualTerminal.js";
-import { connectClient, type WsClient } from "./wsClient.js";
+import { launchViaConsent, openHostSession } from "./standaloneApi.js";
+import { createVirtualTerminal, KEYS, type VirtualTerminal } from "./virtualTerminal.js";
+import type { WsClient } from "./wsClient.js";
+import { disposable } from "./dispose.js";
+import { delay } from "./ticks.js";
+import { GUARD_MS } from "../../src/tui/views/promptPanel.js";
 
 const ECHO_AGENT = join(process.cwd(), "dist-test/test/support/echoAgent.js");
 const SMOKE_AGENT = join(process.cwd(), "dist-test/test/support/installedSmokeAgent.js");
 const V2_AGENT = join(process.cwd(), "dist-test/test/support/v2Agent.js");
+const HISTORY_AGENT = join(process.cwd(), "dist-test/test/support/historyAgent.js");
+
+/** The exact UI copy the terminal suites act on; keep one definition. */
+export const CONNECTED = "Connected";
+export const READY = "Ready |";
+export const ALLOW_AND_START = "Allow and start";
+export const MENU_FILTER = "Letters: filter";
+/** The prompt panel guard plus a scheduling margin: waits past `GUARD_MS`. */
+export const PAST_GUARD_MS = GUARD_MS + 50;
+
+/** The agent entries `startTuiServer` writes into agents.json. */
+export const ECHO_AGENT_DEF = {
+  command: process.execPath,
+  args: [ECHO_AGENT],
+  displayName: "Echo",
+  protocol: "v2",
+  env: { ECHO_AGENT_DELAY_MS: "5" },
+};
+export const HISTORY_AGENT_DEF = {
+  command: process.execPath,
+  args: [HISTORY_AGENT],
+  displayName: "History",
+  env: { HISTORY_SESSIONS: "2" },
+};
 
 export type TuiServer = {
   runtime: IsolatedServer;
@@ -48,7 +75,7 @@ export async function startTuiServer(credential?: AuthCredential, agentEnv: Reco
     prepare: async ({ root, projectDir: make }) => {
       projectDir = await make();
       await writeFile(join(root, "agents.json"), JSON.stringify({
-        echo: { command: process.execPath, args: [ECHO_AGENT], displayName: "Echo", protocol: "v2", env: { ECHO_AGENT_DELAY_MS: "5" } },
+        echo: ECHO_AGENT_DEF,
         scripted: { command: process.execPath, args: [V2_AGENT, "--flag=two words"], displayName: "Scripted", protocol: "v2", env: { ACP_V2_AGENT_CHILD: "1", ...agentEnv } },
         smoke: { command: process.execPath, args: [SMOKE_AGENT], displayName: "Smoke", env: agentEnv },
         ...moreAgents,
@@ -56,17 +83,13 @@ export async function startTuiServer(credential?: AuthCredential, agentEnv: Reco
     },
   });
   try {
-    const url = new URL(runtime.url);
-    const session = await fetch(`${url.origin}/api/session`, {
-      method: "POST", headers: { origin: url.origin, "content-type": "application/json" }, body: JSON.stringify({ token: url.hash.slice(1) }),
-    });
-    const cookie = session.headers.get("set-cookie")!.split(";")[0]!;
-    const projectId = await selectProjectId(url.origin, cookie, projectDir);
-    const browser = await connectClient(url.origin, cookie);
+    const host = await openHostSession(runtime);
+    const projectId = (await host.selectProject(projectDir)).projectId;
+    const browser = await host.connect();
     sockets.clear(); // what comes now is not the browser
     const send = (chatId: string, text: string): void => browser.send({ command: "chat/send", projectId, chatId, text });
     return {
-      runtime, origin: url.origin, cookie, projectDir, projectId, browser, send,
+      runtime, origin: host.origin, cookie: host.cookie, projectDir, projectId, browser, send,
       async startChat(prompt) {
         const { chatId } = await launchViaConsent(browser, projectId, "echo", { fromPresentedChat: true });
         await runtime.waitForChatReady(chatId);
@@ -77,17 +100,62 @@ export async function startTuiServer(credential?: AuthCredential, agentEnv: Reco
         for (const socket of sockets) socket.destroy();
         sockets.clear();
       },
-      async dispose() {
+      dispose: disposable(async () => {
         unsubscribe("net.server.socket", track);
         browser.ws.terminate();
         await runtime.dispose();
-      },
+      }),
     };
   } catch (error) {
     unsubscribe("net.server.socket", track);
     await runtime.dispose();
     throw error;
   }
+}
+
+const tornDown = new WeakSet<object>();
+
+/** Quit the terminal and dispose the server even when `quit()` rejects, and
+ *  never throw from teardown (a teardown error must not mask the test's). */
+export async function disposeTui(
+  server: TuiServer | undefined,
+  tui: RunningTui | undefined,
+): Promise<void> {
+  if (tui !== undefined && !tornDown.has(tui)) {
+    tornDown.add(tui);
+    try {
+      await tui.quit();
+    } catch {
+      /* keep tearing down */
+    }
+  }
+  if (server !== undefined && !tornDown.has(server)) {
+    tornDown.add(server);
+    try {
+      await server.dispose();
+    } catch {
+      /* teardown must not mask a failure */
+    }
+  }
+}
+
+/** Start the replacement server first and dispose the old one only after it
+ *  succeeded, so a failed restart never leaves the suite with no server to
+ *  clean up. A failed old-server disposal is swallowed. */
+export async function replaceTuiServer(
+  previous: TuiServer | undefined,
+  start: () => Promise<TuiServer>,
+): Promise<TuiServer> {
+  const next = await start();
+  if (previous !== undefined && !tornDown.has(previous)) {
+    tornDown.add(previous);
+    try {
+      await previous.dispose();
+    } catch {
+      /* the new server is the one that matters now */
+    }
+  }
+  return next;
 }
 
 /** A client on the server's own computer, which needs no sign-in. */
@@ -112,4 +180,79 @@ export function startTui(target: Target, options: Partial<AppOptions> & { column
   });
   app.start();
   return { terminal, quit: () => app.quit(), ended: () => ended };
+}
+
+/** Wait the consent picker's guard before answering it. */
+export const pastGuard = (): Promise<void> => delay(PAST_GUARD_MS);
+
+/** Join the server's own computer and wait for the terminal to connect. */
+export async function openTui(
+  server: TuiServer,
+  options: Parameters<typeof joinTui>[1] = {},
+): Promise<RunningTui> {
+  const tui = joinTui(server, options);
+  await tui.terminal.waitForText(CONNECTED);
+  return tui;
+}
+
+export type TuiAgentName = "Echo" | "Scripted" | "Smoke";
+
+export type StartChatOptions = {
+  /** How to answer the consent screen; "none" for an agent already consented. */
+  consent?: "press" | "click" | "none";
+  /** How to drive the picker; defaults to the consent style. */
+  picker?: "keys" | "click";
+};
+
+const AGENT_ORDER: readonly TuiAgentName[] = ["Echo", "Scripted", "Smoke"];
+
+/** Start a chat through the F4 picker and consent screen, then wait for Ready. */
+export async function startChatFromMenu(
+  terminal: VirtualTerminal,
+  agent: TuiAgentName,
+  options: StartChatOptions = {},
+): Promise<void> {
+  const consent = options.consent ?? "press";
+  const picker = options.picker ?? (consent === "click" ? "click" : "keys");
+  if (picker === "click") {
+    await terminal.click("F4 new");
+    await terminal.waitForText(/Start a new chat with[\s\S]*Echo/);
+    await terminal.click(agent);
+  } else {
+    terminal.press(KEYS.f4);
+    await terminal.waitForText(/Start a new chat with[\s\S]*Echo/);
+    for (let i = AGENT_ORDER.indexOf(agent); i > 0; i -= 1) terminal.press(KEYS.down);
+    terminal.press(KEYS.enter);
+  }
+  if (consent !== "none") {
+    await terminal.waitForText(ALLOW_AND_START);
+    await pastGuard();
+    if (consent === "click") await terminal.click(ALLOW_AND_START);
+    else terminal.press(KEYS.enter);
+  }
+  await terminal.waitForText(READY);
+}
+
+/** Type a message into the composer and send it. */
+export function typeAndSend(terminal: VirtualTerminal, text: string): void {
+  terminal.type(text);
+  terminal.press(KEYS.enter);
+}
+
+/** Open the F5 menu by click and follow `path` through menu entries/panels. */
+export async function openTuiMenu(terminal: VirtualTerminal, ...path: string[]): Promise<void> {
+  await terminal.click("F5 menu");
+  for (const entry of path) {
+    await terminal.waitForText(entry);
+    await terminal.click(entry);
+  }
+}
+
+/** Open the F5 menu, type a filter, and choose the first match. */
+export async function filterMenu(terminal: VirtualTerminal, filter: string): Promise<void> {
+  terminal.press(KEYS.f5);
+  await terminal.waitForText(MENU_FILTER);
+  terminal.type(filter);
+  await terminal.waitForText(`Filter: ${filter}`);
+  terminal.press(KEYS.enter);
 }

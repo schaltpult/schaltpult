@@ -2,10 +2,12 @@
 // form/URL elicitations over the real stdio transport and records the answer
 // markers the Chromium spec asserts on. Markers are best-effort file appends.
 import { Readable, Writable } from 'node:stream';
-import { appendFileSync } from 'node:fs';
 import { agent, methods, ndJsonStream, type AgentConnection } from '@agentclientprotocol/sdk/unstable';
+import { installTransportLifetime } from "../../../support/fixtureLifetime.ts";
+import { markerMark } from "../../../support/smokeAgentKit.ts";
 
-const mark = (line: string) => { if (process.env.SMOKE_MARKER) { try { appendFileSync(process.env.SMOKE_MARKER, `${line}\n`); } catch { /* best-effort evidence */ } } };
+const mark = markerMark("SMOKE_MARKER");
+installTransportLifetime(mark);
 
 let connection: AgentConnection;
 const URL_TARGET = process.env.SMOKE_URL ?? 'https://example.com/elicitation-target';

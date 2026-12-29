@@ -5,6 +5,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
+import { createVscodeStub, loadCompiledExtension as loadCompiledExtensionModule } from "./support/vscodeStub.js";
 
 const pkg = JSON.parse(
   readFileSync(path.join(__dirname, "..", "..", "package.json"), "utf8"),
@@ -157,91 +158,7 @@ describe("package command contract (CROSS-01)", () => {
   });
 });
 
-// --- self-contained VS Code stub + compiled-extension loader ----------------
-
-function createVscodeStub(behavior?: {
-  warningAnswer?: string;
-  openDialogResult?: { fsPath: string }[] | undefined;
-  /** 57-03: the clipboard write rejects (denied permission). */
-  copyRejects?: boolean;
-}) {
-  const commands = new Map<string, (...args: unknown[]) => unknown>();
-  const warnings: { message: string; buttons: string[] }[] = [];
-  const infos: string[] = [];
-  const errors: string[] = [];
-  const executedCommands: { command: string; args: unknown[] }[] = [];
-  const store = new Map<string, unknown>();
-  const vscodeApi: Record<string, unknown> = {
-  EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
-    ConfigurationTarget: { Global: 1 },
-    languages: { registerCodeActionsProvider: () => ({ dispose() {} }) },
-    CodeActionKind: { QuickFix: "quickfix" },
-    workspace: {
-      registerFileSystemProvider: () => ({ dispose: () => undefined }),
-      onDidCloseTextDocument: () => ({ dispose: () => undefined }),
-      registerTextDocumentContentProvider: () => ({ dispose: () => undefined }),
-      isTrusted: true,
-      workspaceFolders: undefined,
-      getConfiguration: () => ({
-        get: () => undefined,
-        update: async () => undefined,
-      }),
-      onDidChangeConfiguration: () => ({ dispose: () => undefined }),
-      onDidChangeWorkspaceFolders: () => ({ dispose: () => undefined }),
-    },
-    env: {
-      createTelemetryLogger: () => ({ logUsage: () => undefined, logError: () => undefined }),
-      clipboard: {
-        writeText: async () => {
-          if (behavior?.copyRejects === true) throw new Error("clipboard denied");
-        },
-      },
-    },
-    window: {
-      createOutputChannel: () => ({
-        appendLine: () => undefined,
-        show: () => undefined,
-        dispose: () => undefined,
-      }),
-      showWarningMessage: async (message: string, ...buttons: string[]) => {
-        warnings.push({ message, buttons });
-        return behavior?.warningAnswer;
-      },
-      showInformationMessage: async (message: string) => {
-        infos.push(message);
-        return undefined;
-      },
-      showErrorMessage: async (message: string) => {
-        errors.push(message);
-        return undefined;
-      },
-      showWorkspaceFolderPick: async () => undefined,
-      showOpenDialog: async () => behavior?.openDialogResult,
-      onDidCloseTerminal: () => ({ dispose: () => undefined }),
-      registerWebviewPanelSerializer: () => ({ dispose: () => undefined }),
-      registerWebviewViewProvider: () => ({ dispose: () => undefined }),
-      createTreeView: () => ({ dispose: () => undefined, reveal: () => undefined, onDidCollapseElement: () => ({ dispose: () => undefined }), onDidExpandElement: () => ({ dispose: () => undefined }) }),
-    },
-    commands: {
-      registerCommand: (id: string, cb: (...args: unknown[]) => unknown) => {
-        commands.set(id, cb);
-        return { dispose: () => undefined };
-      },
-      executeCommand: async (command: string, ...args: unknown[]) => {
-        executedCommands.push({ command, args });
-      },
-    },
-  };
-  const context = {
-    subscriptions: [] as unknown[],
-    extension: { id: "schaltpult-dev.schaltpult", packageJSON: { version: "0.0.0-test" } },
-    workspaceState: {
-      get: (key: string) => store.get(key),
-      update: async (key: string, value: unknown) => void store.set(key, value),
-    },
-  };
-  return { vscodeApi, context, commands, warnings, infos, errors, executedCommands, store };
-}
+// --- compiled-extension loader over the shared VS Code stub ---------------
 
 type ExtensionModule = { activate(context: unknown): void; deactivate?(): unknown };
 
@@ -251,28 +168,8 @@ function loadCompiledExtension(
 ) {
   const stub = createVscodeStub(behavior);
   if (preState) for (const [k, v] of Object.entries(preState)) stub.store.set(k, v);
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const Module = require("node:module") as { _load: (...args: unknown[]) => unknown };
-  const origLoad = Module._load;
-  Module._load = function (this: unknown, request: string, ...rest: unknown[]) {
-    if (request === "vscode") return stub.vscodeApi;
-    return origLoad.apply(this, [request, ...rest]);
-  } as typeof Module._load;
-  try {
-    const extPath = require.resolve("../src/extension.js");
-    const panelPath = require.resolve("../src/vscode/panel.js");
-    delete require.cache[extPath as keyof typeof require.cache];
-    delete require.cache[panelPath as keyof typeof require.cache];
-    const panelSurfacePath = require.resolve("../src/vscode/panelSurface.js");
-    delete require.cache[panelSurfacePath as keyof typeof require.cache];
-    const panelCommandsPath = require.resolve("../src/vscode/panelCommands.js");
-    delete require.cache[panelCommandsPath as keyof typeof require.cache];
-    const ext = require(extPath) as ExtensionModule;
-    ext.activate(stub.context);
-    return { ...stub, ext };
-  } finally {
-    Module._load = origLoad;
-  }
+  const ext = loadCompiledExtensionModule<ExtensionModule>({ api: stub.api, context: stub.context });
+  return { ...stub, vscodeApi: stub.api, ext };
 }
 
 describe("command registration contract (CROSS-01)", () => {

@@ -4,7 +4,6 @@
 // sequence counter arrive as ports; the aggregate keeps ONE `seq`.
 
 import type { OpenRequestOptions, PermissionOptionView, RegisterPendingInteraction } from "../connection/agentRequestTypes.js";
-import type { TurnState } from "../domain/turn.js";
 import type { createTimelineReducer } from "../timeline/reducer.js";
 import type { TurnWatchdog } from "../host/turnWatchdog.js";
 import type { SubagentTree } from "../subagents/subagentTree.js";
@@ -18,7 +17,7 @@ import { chatDebug } from "./chatDebug.js";
 import { describeDraft } from "./permissionRules.js";
 import { scopeName } from "./permissionScope.js";
 import { createRequestTracker, type Resolution, type TrackedRequest } from "./requestTracker.js";
-import type { ChatAggregateDeps, GenerationOwner } from "./chatTypes.js";
+import type { ChatRuntime, GenerationOwner } from "./chatTypes.js";
 
 /** The one "allow once" answer a rule may give; undefined unless it is certain
  * which one that is. */
@@ -30,22 +29,24 @@ function onceOption(options: readonly PermissionOptionView[]): PermissionOptionV
 }
 
 /** Every aggregate fact the moved bodies read. */
-export type ChatInteractionsCtx = {
-  readonly chatId: string;
-  readonly cwd: string;
+type ChatInteractionsCtx = Pick<
+  ChatRuntime,
+  | "chatId"
+  | "cwd"
+  | "deps"
+  | "owns"
+  | "current"
+  | "turn"
+  | "turnToken"
+  | "applyTurn"
+> & {
   /** The definition the running agent was launched with. */
   agentDefinition(): AgentDefinition;
-  readonly deps: ChatAggregateDeps;
   readonly reducer: Pick<ReturnType<typeof createTimelineReducer>, "boundary" | "snapshot">;
   readonly subagents: Pick<SubagentTree, "child">;
   readonly watchdog: TurnWatchdog | null;
-  owns(owner: GenerationOwner): boolean;
-  current(): GenerationOwner | undefined;
   /** The aggregate's shared sequence counter (`nextRowId`, `nextQueueId`, interaction order). */
   nextSeq(): number;
-  turn(): TurnState;
-  turnToken(): number;
-  applyTurn(owner: GenerationOwner, event: { type: "requestPending" | "requestResolved" }): boolean;
 };
 
 /** How a request ended, as its audit card shows it. */

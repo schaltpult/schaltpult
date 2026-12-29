@@ -1,17 +1,14 @@
 // 8E1: configuration handlers out of attachView, including the 8C
 // removal plan/confirm/cancel flow. The moved bodies are the pre-extraction
 // text; only closure access became `ctx.*`. `computeRemovalPlan`,
-// `executeRemoval` and `sortedAffected` move with their only callers;
-// `sameAgentRemovalPlan` stays in channel (test/serverRemoval.test.ts imports
-// it from there) and is reached through ctx. No module-scope mutable state.
+// `executeRemoval`, `sortedAffected` and `sameAgentRemovalPlan` live beside the
+// plan they compare; channel re-exports the last for existing importers. No
+// module-scope mutable state.
 
-import type { AgentRemovalPlan, ServerFrame, ServerFrameOf } from "../../wire/standaloneFrames.js";
-import type { AgentDefinitionRemoveRequest, AgentDefinitionSaveRequest, AgentDefinitionStoreStatus } from "../agentDefinitions.js";
+import type { AgentRemovalPlan, ServerFrameOf } from "../../wire/standaloneFrames.js";
 import type { MutationResult } from "../agentDefinitionStoreSupport.js";
 import type { AuthorizedOf } from "../authority/types.js";
 import type { ConfigLayer } from "../../wire/browserCommands.js";
-import type { EffectiveAgentDefinition } from "../../discovery/catalog.js";
-import type { ProjectConsentStore } from "../consentStore.js";
 import {
   armRemovalPlan,
   beginRemoval,
@@ -24,11 +21,10 @@ import {
 } from "../confirmationState.js";
 import { configurationSnapshotRevision } from "../projectEvents.js";
 import { advertisedOptionsField } from "../advertisedOptions.js";
-import type { ProjectRuntimes } from "../projects.js";
-import type { ConnectionState } from "../connectionState.js";
-import type { ConnectionAccess } from "../connectionAccess.js";
+import { launchTupleOf } from "../../storage/consentIdentity.js";
+import type { ViewChannelDeps, ViewPort } from "../channelDeps.js";
 
-import type { Log } from "../../util/log.js";
+import { errorMessage } from "../../util/errorMessage.js";
 export const CONFIGURATION_COMMANDS = [
   "configuration/read",
   "configuration/agent-definition-save",
@@ -38,28 +34,19 @@ export const CONFIGURATION_COMMANDS = [
   "configuration/agent-remove-cancel",
 ] as const;
 
-export type ConfigurationCommand = (typeof CONFIGURATION_COMMANDS)[number];
+type ConfigurationCommand = (typeof CONFIGURATION_COMMANDS)[number];
 type ConfigurationAuthorized = AuthorizedOf<ConfigurationCommand>;
 
 /** The connection facts and broadcasts this family reads. The reassigned connection
  * facts are the shared `state` record (N-2), so a read is always the live value. */
 export type ConfigurationHandlersCtx = {
-  readonly deps: {
-    readonly projects: ProjectRuntimes;
-    snapshotFor(projectId: string | undefined): Promise<EffectiveAgentDefinition[]>;
-    statusFor?(projectId: string | undefined): Promise<AgentDefinitionStoreStatus>;
-    saveAgentDefinition(request: AgentDefinitionSaveRequest): Promise<MutationResult>;
-    removeAgentDefinition(request: AgentDefinitionRemoveRequest): Promise<MutationResult>;
-    allProjectIds?(): string[];
-    consentFor?(projectId: string): ProjectConsentStore | undefined;
-  };
-  readonly send: (message: ServerFrame) => void;
-  readonly log: Log;
-  publishEffective(projectId: string, changed: string[]): void;
-  publishEffectiveEverywhere(changed: string[]): void;
+  readonly deps: Pick<
+    ViewChannelDeps,
+    "projects" | "snapshotFor" | "statusFor" | "saveAgentDefinition" | "removeAgentDefinition" | "allProjectIds" | "consentFor"
+  >;
   sameAgentRemovalPlan(a: AgentRemovalPlan, b: AgentRemovalPlan): boolean;
-  readonly state: Pick<ConnectionState, "boundProjectId">;
-} & Pick<ConnectionAccess, "runSafely">;
+  readonly state: Pick<ViewPort["state"], "boundProjectId">;
+} & Pick<ViewPort, "send" | "log" | "publishEffective" | "publishEffectiveEverywhere" | "runSafely">;
 
 export type ConfigurationHandlers = {
   handle(authorized: ConfigurationAuthorized): void;
@@ -74,9 +61,47 @@ export function sortedAffected(affected: AgentRemovalPlan["affected"]): AgentRem
     .sort((a, b) => a.projectId.localeCompare(b.projectId));
 }
 
+/** Ordering edge: the renewal comparison is over sorted captures, so a
+ * reordered-but-equal set is unchanged; a changed scope, entry revision,
+ * revealed layer or chat id is renewed. */
+export function sameAgentRemovalPlan(a: AgentRemovalPlan, b: AgentRemovalPlan): boolean {
+  return a.name === b.name
+    && a.scope === b.scope
+    && a.projectId === b.projectId
+    && a.entryRevision === b.entryRevision
+    && a.reveals === b.reveals
+    && JSON.stringify(sortedAffected(a.affected)) === JSON.stringify(sortedAffected(b.affected));
+}
+
+/** The refused frame shared by both agent-definition write commands. */
+function configurationRejected(
+  operation: "save" | "remove",
+  name: string,
+  result: Extract<MutationResult, { ok: false }>,
+): ServerFrameOf<"configuration/rejected"> {
+  return {
+    t: "configuration/rejected",
+    operation,
+    name,
+    reason: result.reason,
+    scope: result.scope,
+    entryRevision: result.entryRevision,
+    revision: result.revision,
+    current: result.current,
+    ...(result.diagnostic !== undefined ? { diagnostic: result.diagnostic } : {}),
+  };
+}
+
 export function createConfigurationHandlers(ctx: ConfigurationHandlersCtx): ConfigurationHandlers {
   /** The scoped agent-removal plan and its in-flight write. */
   let removalState: RemovalState = noRemoval();
+
+  /** The broadcast rule for agent-definition writes: a global change reaches
+   * every bound project, a project change only its own. */
+  function publishMutation(scope: ConfigLayer, projectId: string | null, changed: string[]): void {
+    if (scope === "global") ctx.publishEffectiveEverywhere(changed);
+    else if (projectId !== null) ctx.publishEffective(projectId, changed);
+  }
   /**
    * Compute the defining scope, the exact affected set and
    * what the removal reveals. The affected set is always intersected with the
@@ -122,11 +147,7 @@ export function createConfigurationHandlers(ctx: ConfigurationHandlersCtx): Conf
           affected: sortedAffected(affected),
           reveals,
         },
-        tuple: {
-          command: layer.agentDefinition.command,
-          args: [...(layer.agentDefinition.args ?? [])],
-          ...(layer.agentDefinition.env !== undefined ? { env: { ...layer.agentDefinition.env } } : {}),
-        },
+        tuple: launchTupleOf(layer.agentDefinition),
       },
     };
   }
@@ -197,7 +218,7 @@ export function createConfigurationHandlers(ctx: ConfigurationHandlersCtx): Conf
         await consent.flush();
         revoked.push(projectId);
       } catch (error) {
-        revokeFailures.push({ projectId, reason: error instanceof Error ? error.message : String(error) });
+        revokeFailures.push({ projectId, reason: errorMessage(error) });
       }
     }
     for (const group of plan.affected) ctx.publishEffective(group.projectId, [plan.name]);
@@ -267,20 +288,9 @@ export function createConfigurationHandlers(ctx: ConfigurationHandlersCtx): Conf
             // Every tab bound to this project learns the new facts;
             // the requesting tab receives the snapshot too (harmless, and it
             // proves the broadcast revision).
-            if (payload.scope === "global") ctx.publishEffectiveEverywhere([payload.name]);
-            else if (target.projectId !== null) ctx.publishEffective(target.projectId, [payload.name]);
+            publishMutation(payload.scope, target.projectId, [payload.name]);
           } else {
-            ctx.send({
-              t: "configuration/rejected",
-              operation: "save",
-              name: payload.name,
-              reason: result.reason,
-              scope: result.scope,
-              entryRevision: result.entryRevision,
-              revision: result.revision,
-              current: result.current,
-              ...(result.diagnostic !== undefined ? { diagnostic: result.diagnostic } : {}),
-            });
+            ctx.send(configurationRejected("save", payload.name, result));
           }
         }));
         return;
@@ -301,17 +311,7 @@ export function createConfigurationHandlers(ctx: ConfigurationHandlersCtx): Conf
             expectedRevision: payload.expectedRevision,
           });
           if (!result.ok) {
-            ctx.send({
-              t: "configuration/rejected",
-              operation: "remove",
-              name: payload.name,
-              reason: result.reason,
-              scope: result.scope,
-              entryRevision: result.entryRevision,
-              revision: result.revision,
-              current: result.current,
-              ...(result.diagnostic !== undefined ? { diagnostic: result.diagnostic } : {}),
-            });
+            ctx.send(configurationRejected("remove", payload.name, result));
             return;
           }
           const runtime = target.projectId === null ? undefined : ctx.deps.projects.get(target.projectId);
@@ -321,7 +321,7 @@ export function createConfigurationHandlers(ctx: ConfigurationHandlersCtx): Conf
             try {
               await runtime.consent.flush();
             } catch (error) {
-              const reason = error instanceof Error ? error.message : String(error);
+              const reason = errorMessage(error);
               ctx.log.error(`channel: override removal revoked in memory but not durably (${reason})`);
               revokeFailures.push({ projectId: target.projectId!, reason });
             }
@@ -336,7 +336,7 @@ export function createConfigurationHandlers(ctx: ConfigurationHandlersCtx): Conf
             grantsRevoked: revokeFailures.length === 0,
             ...(revokeFailures.length > 0 ? { revokeFailures } : {}),
           });
-          ctx.publishEffective(target.projectId!, [payload.name]);
+          publishMutation(payload.scope, target.projectId, [payload.name]);
         })());
         return;
       }

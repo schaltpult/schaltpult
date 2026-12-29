@@ -23,7 +23,7 @@ export function contextIsFull(usage: UsageView | null): boolean {
   return (share(usage) ?? 0) >= NOTICE_AT;
 }
 
-export function compactCommand(commands: readonly SlashCommandLite[] | null): string | undefined {
+function compactCommand(commands: readonly SlashCommandLite[] | null): string | undefined {
   return ["compact", "compress"].find(name => commands?.some(command => command.name === name));
 }
 

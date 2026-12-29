@@ -22,7 +22,7 @@ export function ownValue(values: Record<string, unknown> | undefined, name: stri
   return values !== undefined && Object.hasOwn(values, name) ? values[name] : undefined;
 }
 
-export type InteractionFormCardsPort = {
+type InteractionFormCardsPort = {
   readonly opts: {
     onFormChange?(interactionId: string, values: PartialFormValues): void;
   };
@@ -52,6 +52,31 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
   } = port;
 
   type FieldElements = { err: HTMLElement; input: HTMLElement | undefined };
+
+  /** The shared card shell: Escape ownership, interaction id, optional title and message. */
+  function cardFrame(
+    c: PendingElicitationCard,
+    opts: { title?: string; message?: boolean } = {},
+  ): { card: HTMLElement; actions: HTMLElement } {
+    const card = h("div", "elicitation-card");
+    card.dataset.role = "elicitation-card";
+    consumeEscape(card);
+    card.dataset.interactionId = c.interactionId;
+    if (opts.title !== undefined) {
+      const heading = h("div", "card-title");
+      heading.textContent = opts.title;
+      card.appendChild(heading);
+    }
+    if (opts.message !== false) mountCardMessage(card, c.messageHtml, c.message);
+    return { card, actions: h("div", "opts") };
+  }
+
+  /** Mark answered once; optionally freeze the action buttons after answering. */
+  function finishCard(c: PendingElicitationCard, actions?: HTMLElement): boolean {
+    if (!finishAnswer(c.interactionId)) return false;
+    actions?.querySelectorAll<HTMLButtonElement>("button").forEach((button) => { button.disabled = true; });
+    return true;
+  }
 
   /** The agent's own words about a field, tied to its control. */
   function appendHelp(parent: HTMLElement, c: PendingElicitationCard, f: ElicitationFieldView, control: HTMLElement): void {
@@ -281,21 +306,8 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
     const fields = c.fields ?? [];
     const fieldElements = new Map<string, FieldElements>();
     const st = formStateFor(c);
-    const card = h("div", "elicitation-card");
-    consumeEscape(card);
-    card.dataset.interactionId = c.interactionId;
-    const heading = h("div", "card-title");
-    heading.textContent = "Agent asks";
-    card.appendChild(heading);
-    mountCardMessage(card, c.messageHtml, c.message);
-
-    const actions = h("div", "opts");
-    const finish = (): boolean => {
-      if (answered.has(c.interactionId)) return false;
-      answered.add(c.interactionId);
-      actions.querySelectorAll("button").forEach((b) => { b.disabled = true; });
-      return true;
-    };
+    const { card, actions } = cardFrame(c, { title: "Agent asks" });
+    const finish = (): boolean => finishCard(c, actions);
     const acceptContent = (): Record<string, unknown> | undefined => {
       const content = formValues(c);
       return Object.keys(content).length > 0 ? content : undefined;
@@ -399,13 +411,7 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
 
 
   function buildUrlCard(c: PendingElicitationCard): HTMLElement {
-    const card = h("div", "elicitation-card");
-    consumeEscape(card);
-    card.dataset.interactionId = c.interactionId;
-    const heading = h("div", "card-title");
-    heading.textContent = "Agent wants to open a website";
-    card.appendChild(heading);
-    mountCardMessage(card, c.messageHtml, c.message);
+    const { card, actions } = cardFrame(c, { title: "Agent wants to open a website" });
     appendUrlText(card, c.url ?? "", c.urlHost);
 
     const warnings = c.urlWarnings ?? [];
@@ -421,12 +427,7 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
       card.appendChild(block);
     }
 
-    const actions = h("div", "opts");
-    const finish = (): boolean => {
-      if (answered.has(c.interactionId)) return false;
-      answered.add(c.interactionId);
-      return true;
-    };
+    const finish = (): boolean => finishCard(c);
     const open = h("button", "opt opt-allow");
     open.textContent = "Open in browser";
     if (c.urlOpenable !== true) {
@@ -465,20 +466,14 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
   }
 
   function buildUnknownModeCard(c: PendingElicitationCard): HTMLElement {
-    const card = h("div", "elicitation-card");
-    consumeEscape(card);
-    card.dataset.interactionId = c.interactionId;
+    const { card, actions } = cardFrame(c, { message: false });
     const text = h("div");
     text.textContent = `This agent asked an unsupported question type (${c.mode}).`;
     card.appendChild(text);
-    const actions = h("div", "opts");
     const cancel = h("button", "btn-secondary");
     cancel.textContent = "Cancel";
     cancel.addEventListener("click", () => {
-      if (cancel.disabled || answered.has(c.interactionId)) return;
-      answered.add(c.interactionId);
-      cancel.disabled = true;
-      intents.elicitationAnswer(c.interactionId, "cancel");
+      if (finishCard(c, actions)) intents.elicitationAnswer(c.interactionId, "cancel");
     });
     actions.appendChild(cancel);
     card.appendChild(actions);
@@ -489,25 +484,18 @@ export function createInteractionFormCards(port: InteractionFormCardsPort) {
    * auto-cancelled — it stays pending with an explicit reason and the two
    * refusal actions. */
   function buildUnconstructableCard(c: PendingElicitationCard): HTMLElement {
-    const card = h("div", "elicitation-card");
-    consumeEscape(card);
-    card.dataset.interactionId = c.interactionId;
-    const heading = h("div", "card-title");
-    heading.textContent = "Agent asks";
-    card.appendChild(heading);
-    mountCardMessage(card, c.messageHtml, c.message);
+    const { card, actions } = cardFrame(c, { title: "Agent asks" });
     const reason = h("div", "meta form-unconstructable");
     reason.textContent = c.unconstructable === "malformed-schema"
       ? "This question's schema could not be read, so it cannot be answered."
       : "This question has no fields this client can display, so it cannot be answered.";
     card.appendChild(reason);
-    const actions = h("div", "opts");
     const decline = h("button", "btn-secondary");
     decline.textContent = "Decline";
-    decline.addEventListener("click", () => { if (finishAnswer(c.interactionId)) intents.elicitationAnswer(c.interactionId, "decline"); });
+    decline.addEventListener("click", () => { if (finishCard(c)) intents.elicitationAnswer(c.interactionId, "decline"); });
     const cancel = h("button", "btn-secondary");
     cancel.textContent = "Cancel";
-    cancel.addEventListener("click", () => { if (finishAnswer(c.interactionId)) intents.elicitationAnswer(c.interactionId, "cancel"); });
+    cancel.addEventListener("click", () => { if (finishCard(c)) intents.elicitationAnswer(c.interactionId, "cancel"); });
     actions.append(decline, cancel);
     card.appendChild(actions);
     return card;

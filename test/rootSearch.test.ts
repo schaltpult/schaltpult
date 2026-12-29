@@ -3,23 +3,8 @@
 // a stable creation-order tiebreak, and never a mutation of the input.
 
 import assert from "node:assert/strict";
-import type { CardSummary } from "../src/agentOverview/contract.js";
 import { matchesRoot, searchRoots } from "../src/agentOverview/search.js";
-
-function card(overrides: Partial<CardSummary> & { chatId: string }): CardSummary {
-  return {
-    title: "Conversation",
-    agentDisplayName: "smoke",
-    agentKey: "smoke",
-    directoryLabel: "project",
-    directoryFull: "/work/project",
-    primary: "ready",
-    unread: false,
-    draft: false,
-    permittedActions: [],
-    ...overrides,
-  };
-}
+import { card } from "./support/overviewFixtures.js";
 
 describe("search: matchesRoot", () => {
   it("matches title, agent display name and directory label case-insensitively", () => {

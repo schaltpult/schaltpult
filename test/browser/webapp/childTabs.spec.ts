@@ -6,12 +6,18 @@
 // silently and no value reaches storage or the URL.
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { sentFrames } from "./support/frames";
-import { dismissLauncher, openChat as openChatShared, openProject } from "./support/openChat";
+import { joinChatTab } from "./support/openChat";
 import { startServerWith, test } from "./support/serverHarness";
 import { startSubagentServer } from "./support/subagentServer";
-import { card, designation, rowByTitle, selectChildRow } from "./support/childPage";
+import { designation, openRoot, rowByTitle, selectChildRow } from "./support/childPage";
 import { CHILD_TIMELINE, rowOffsetFromTop, scrollRowToTop } from "./support/timelineScroll";
 import { collectErrors } from "./support/pageErrors";
+import { typePrompt } from "./support/composer";
+import { SLOW } from "./support/timeouts";
+import { nextFrames } from "../support/waits.js";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SLOW });
 
 /** UI-SPEC §13.3: the one partial-invalidated sentence. */
 const PARTIAL_INVALIDATED_COPY = "This request was answered in another tab. The form here is no longer valid.";
@@ -25,18 +31,18 @@ type Ctx = {
   dispose: () => Promise<void>;
 };
 
-async function childServer(env: Record<string, string> = {}): Promise<Ctx> {
+function childServer(env: Record<string, string> = {}) {
   return startSubagentServer({ prefix: "acp-child-tabs", env });
 }
 
-const originOf = (url: string): string => new URL(url).origin;
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 const breadcrumb = (page: Page) => page.locator("[data-role='child-breadcrumb']");
 const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent conversation']");
-const pendingForm = (page: Page) => page.locator("#app .elicitation-card:not(.frozen)").filter({ hasText: "Child form" }).first();
-const frozenForm = (page: Page) => page.locator("#app .elicitation-card.frozen").filter({ hasText: "Child form" }).first();
+const pendingForm = (page: Page) =>
+  page.locator("#app [data-role='elicitation-card']:not([data-frozen='true'])").filter({ hasText: "Child form" }).first();
+const frozenForm = (page: Page) =>
+  page.locator("#app [data-role='elicitation-card'][data-frozen='true']").filter({ hasText: "Child form" }).first();
 const noticeRow = (page: Page, text: string) =>
-  page.locator("[data-role='timeline'] .row.notice").filter({ hasText: text });
+  page.locator("[data-role='timeline'] [data-role='row-notice']").filter({ hasText: text });
 
 /** Every command this page sent; a client frame outside the known set fails. */
 const KNOWN_COMMANDS = new Set([
@@ -49,18 +55,9 @@ const KNOWN_COMMANDS = new Set([
   "chat/popup-state", "tool/open-location", "captured/body", "chat/attach-paste-image",
 ]);
 
-async function send(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
-
-async function openRoot(page: Page, ctx: Ctx): Promise<void> {
-  await openChatShared(page, ctx.server.url, ctx.project);
-  await expect(card(page).locator(".card-state")).toHaveText("Ready", { timeout: 30_000 });
-}
 
 async function backToRoot(page: Page): Promise<void> {
-  await breadcrumb(page).locator(".crumb").first().click();
+  await breadcrumb(page).locator("[data-role='crumb']").first().click();
   await expect(page.locator("#chat-region")).toHaveAttribute("data-display", "live");
   await expect(childTimeline(page)).toHaveCount(0);
 }
@@ -82,23 +79,11 @@ const firstVisibleChildId = (page: Page): Promise<string | null> =>
 
 const childRowOffsetFromTop = (page: Page, id: string): Promise<number | null> => rowOffsetFromTop(page, CHILD_TIMELINE, id);
 
-async function secondTab(context: BrowserContext, ctx: Ctx, errors: { pageErrors: string[]; consoleErrors: string[] }): Promise<Page> {
-  const second = await context.newPage();
-  second.on("pageerror", error => errors.pageErrors.push(error.message));
-  second.on("console", message => { if (message.type() === "error") errors.consoleErrors.push(message.text()); });
-  await second.goto(`${originOf(ctx.server.url)}/`);
-  await openProject(second, ctx.server.url, ctx.project);
-  if (await second.locator("#shell-drawer").isVisible()) await second.locator("#shell-drawer-close").click();
-  await second.locator("#new-conversation").click();
-  await expect(second.locator("#running-region .card")).toHaveCount(1, { timeout: 30_000 });
-  await second.locator("#running-region .card").first().locator(".card-main").click();
-  await dismissLauncher(second);
-  await expect(composer(second)).toBeVisible({ timeout: 20_000 });
-  return second;
+async function secondTab(context: BrowserContext, ctx: Ctx, errors: { pageErrors: string[]; consoleErrors: string[] }, sent?: WireFrame[]): Promise<Page> {
+  return joinChatTab(context, ctx, { consoleErrors: errors.consoleErrors, closeDrawer: true, sentFrames: sent });
 }
 
 test("two tabs keep independent child forms and reading positions across a refresh and a re-presentation", async ({ page, context }) => {
-  test.setTimeout(240_000);
   const ctx = await childServer();
   const errors = collectErrors(page);
   const sent = sentFrames<WireFrame>(page);
@@ -106,7 +91,7 @@ test("two tabs keep independent child forms and reading positions across a refre
   try {
     await page.setViewportSize({ width: 1000, height: 320 });
     await openRoot(page, ctx);
-    await send(page, "child:forms");
+    await typePrompt(page, "child:forms");
     await expect(rowByTitle(page, "Researcher")).toHaveCount(1, { timeout: 60_000 });
     await expect(rowByTitle(page, "Silent")).toHaveCount(1, { timeout: 60_000 });
 
@@ -116,28 +101,32 @@ test("two tabs keep independent child forms and reading positions across a refre
     await pendingForm(page).locator("input[data-field-name='note']").fill("a-x");
     await expect.poll(() => sent.filter(frame => frame.command === "chat/partial-form").length).toBeGreaterThan(0);
     await expect.poll(() => childTimeline(page).evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    const viewportBefore = sent.filter(frame => frame.command === "child/viewport").length;
     await scrollChildRowToTop(page, 6);
-    await page.waitForTimeout(400);
+    await expect.poll(() => sent.filter(frame => frame.command === "child/viewport").length).toBeGreaterThan(viewportBefore);
     const viewportReports = sent.filter(frame => frame.command === "child/viewport");
     expect(viewportReports.length).toBeGreaterThan(0);
     expect(typeof viewportReports.at(-1)?.childId).toBe("string");
     expect(typeof viewportReports.at(-1)?.childId).toBe("string");
 
     // Tab B displays child Y with its own value and position.
-    second = await secondTab(context, ctx, errors);
+    const sentB: WireFrame[] = [];
+    second = await secondTab(context, ctx, errors, sentB);
     await selectChildRow(second, "Silent");
     await expect(pendingForm(second)).toBeVisible({ timeout: 30_000 });
     await pendingForm(second).locator("input[data-field-name='note']").fill("b-y");
     await expect.poll(() => second!.locator("[data-role='timeline'][aria-label='Subagent conversation']").evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    const bViewportBefore = sentB.filter(frame => frame.command === "child/viewport").length;
     await scrollChildRowToTop(second, 5);
+    await expect.poll(() => sentB.filter(frame => frame.command === "child/viewport").length).toBeGreaterThan(bViewportBefore);
     const bAnchor = await firstVisibleChildId(second);
     expect(bAnchor).not.toBeNull();
-    await second.waitForTimeout(400);
 
     // Settle A's reading position after every install/focus side effect, then
     // take the reporter's own anchor as the expected restored row.
+    const aViewportBefore = sent.filter(frame => frame.command === "child/viewport").length;
     await scrollChildRowToTop(page, 4);
-    await page.waitForTimeout(400);
+    await expect.poll(() => sent.filter(frame => frame.command === "child/viewport").length).toBeGreaterThan(aViewportBefore);
     const lastReport = sent.filter(frame => frame.command === "child/viewport").at(-1);
     const aAnchor = lastReport?.anchorItemId as string;
     expect(typeof aAnchor).toBe("string");
@@ -167,7 +156,7 @@ test("two tabs keep independent child forms and reading positions across a refre
     // The restored view fits 240/320/480 without horizontal overflow.
     for (const width of [240, 320, 480]) {
       await page.setViewportSize({ width, height: 900 });
-      await page.waitForTimeout(120);
+      await nextFrames(page, 2);
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       expect(overflow).toBeLessThanOrEqual(1);
     }
@@ -196,24 +185,23 @@ test("two tabs keep independent child forms and reading positions across a refre
 });
 
 test("an answer in another tab invalidates A's partial once with no focus move and leaves its other child untouched", async ({ page, context }) => {
-  test.setTimeout(240_000);
   const ctx = await childServer();
   const errors = collectErrors(page);
   let second: Page | undefined;
   try {
     await openRoot(page, ctx);
-    await send(page, "child:forms");
+    await typePrompt(page, "child:forms");
     await expect(rowByTitle(page, "Researcher")).toHaveCount(1, { timeout: 60_000 });
     await expect(rowByTitle(page, "Silent")).toHaveCount(1, { timeout: 60_000 });
 
     // A holds values for BOTH children and displays X.
     await selectChildRow(page, "Researcher");
     await pendingForm(page).locator("input[data-field-name='note']").fill("stale-x");
-    await page.waitForTimeout(250);
+    await expect(pendingForm(page).locator("input[data-field-name='note']")).toHaveValue("stale-x");
     await backToRoot(page);
     await selectChildRow(page, "Silent");
     await pendingForm(page).locator("input[data-field-name='note']").fill("keep-y");
-    await page.waitForTimeout(250);
+    await expect(pendingForm(page).locator("input[data-field-name='note']")).toHaveValue("keep-y");
     await backToRoot(page);
     await selectChildRow(page, "Researcher");
 
@@ -243,7 +231,7 @@ test("an answer in another tab invalidates A's partial once with no focus move a
     expect(focusLog.some(entry => entry.includes("notice") || entry.includes("frozen"))).toBe(false);
     // The settle itself never moves focus into the produced card (no focusin
     // on the notice or the frozen audit above); no keyed writer grabs it.
-    expect(await page.evaluate(() => document.activeElement?.dataset.role ?? "")).not.toBe("interaction-slot");
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.role ?? "")).not.toBe("interaction-slot");
 
     // A's other child keeps its value.
     await backToRoot(page);

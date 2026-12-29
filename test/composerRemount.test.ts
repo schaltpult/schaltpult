@@ -2,34 +2,24 @@
 // latest keystrokes could reach the host, so the rebuild must not drop them.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { Element, loadWebviewModule, minimalContext } from "./support/fakeDom.js";
+import { disposeChatMounts, mountChatViewHarness } from "./support/chatMountHarness.js";
+import { type Element } from "./support/fakeDom.js";
 
 type Composer = Element & { selectionStart?: number; selectionEnd?: number };
 
+afterEach(disposeChatMounts);
+
 function mountChat(sharedQueue = false) {
-  const env = minimalContext();
-  const module = loadWebviewModule(env.context, join(__dirname, "..", "src", "webview", "chatMount.js"));
-  const mount = module.mountChatView as (options: unknown) => { update(message: unknown): void };
-  const sent: Record<string, unknown>[] = [];
-  const view = mount({
-    root: env.root,
-    bridge: {
-      post: (message: unknown) => sent.push(JSON.parse(JSON.stringify(message)) as Record<string, unknown>),
-      subscribe: () => () => undefined,
-      ready: () => undefined,
-    },
-    capabilities: { sharedQueue },
-  });
+  const harness = mountChatViewHarness({ capabilities: { sharedQueue } });
   const show = (chatId: string, draft: string | null = null): void =>
-    view.update({ t: "view", view: "show-chat", chatId, cwd: "/ws", draft });
-  const input = (): Composer => env.root.querySelector("[data-role='composer-input']") as Composer;
+    harness.view.update({ t: "view", view: "show-chat", chatId, cwd: "/ws", draft });
+  const input = (): Composer => harness.root.querySelector("[data-role='composer-input']") as Composer;
   const type = (text: string): void => {
     input().focus();
     input().value = text;
     input().dispatch("input");
   };
-  return { sent, show, input, type, update: view.update, document: env.document };
+  return { sent: harness.sent, show, input, type, update: harness.update, document: harness.document };
 }
 
 describe("composer across a same-chat view rebuild", () => {

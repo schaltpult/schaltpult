@@ -3,12 +3,13 @@
 
 import { h } from "../dom.js";
 import { icon } from "../icons.js";
-import type { Item, RowHandle } from "../timelineView.js";
+import type { Item, RowHandle } from "../timelineTypes.js";
+import { rowId } from "../timelineTypes.js";
 
 export function buildToolFailureRow(item: Item): RowHandle {
   // Constant prefix + host title verbatim, via textContent only.
   const row = h("div", "row tool-failure");
-  row.dataset.id = typeof item.id === "string" ? item.id : "";
+  row.dataset.id = rowId(item);
   // 3b.4: the icon carries the failure in colour; the glyph stays in the DOM
   // as the forced-colors cue, hidden visually while the icon shows.
   const glyph = h("span", "tool-failure-glyph sr-only");

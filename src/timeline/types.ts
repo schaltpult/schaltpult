@@ -9,7 +9,7 @@ export type ToolRowStatus = "running" | "paused" | "done" | "failed" | "cancelle
 
 /** Host stamp assigned once at accept; optional so legacy
  * snapshots and hand-written fixtures restore without re-stamping. */
-export interface TimelineStamp {
+interface TimelineStamp {
   createdAt?: number;
   createdAtLabel?: string;
   /** On the last row of a turn this host saw from its prompt to its end: how
@@ -94,8 +94,8 @@ export interface ToolItem extends TimelineStamp {
   cancelAdvertised?: boolean;
 }
 /** Collapsed stderr marker. */
-export interface StderrItem extends TimelineStamp { type: "stderr"; id: string; text: string; }
-export interface CrashItem extends TimelineStamp {
+interface StderrItem extends TimelineStamp { type: "stderr"; id: string; text: string; }
+interface CrashItem extends TimelineStamp {
   type: "crash"; id: string; text: string;
   /** The host raised the bar message for this row (messages refactor 4A): the client adapter derives none. */
   raised?: true;
@@ -218,7 +218,7 @@ export interface ToolDiffChangeView {
   oldPath?: string;
   fileType?: string;
 }
-export interface ToolPatchHunkView {
+interface ToolPatchHunkView {
   header: string;
   lines: Array<{ op: " " | "+" | "-"; text: string; oldNo?: number; newNo?: number }>;
 }

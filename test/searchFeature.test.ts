@@ -4,8 +4,14 @@
 // render and the pending-strip projection are real behaviour.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { Element, loadWebviewModule, minimalContext, type MinimalContext } from "./support/fakeDom.js";
+import { Element, minimalContext, type MinimalContext } from "./support/fakeDom.js";
+import {
+  createEscapeStack,
+  createShellStub,
+  loadFeature,
+  type EscapeStack,
+} from "./support/featureHarness.js";
+import { card as overviewCard } from "./support/overviewFixtures.js";
 
 type Search = {
   mount(): void;
@@ -20,7 +26,7 @@ type Setup = {
   env: MinimalContext;
   search: Search;
   regions: Record<string, Element>;
-  stack: Set<string>;
+  stack: EscapeStack;
 };
 
 function make(env: MinimalContext, tag: string, id = ""): Element {
@@ -33,7 +39,7 @@ function make(env: MinimalContext, tag: string, id = ""): Element {
 
 function setup(snapshot?: unknown): Setup {
   const env = minimalContext();
-  const stack = new Set<string>();
+  const stack = createEscapeStack();
   const regions = {
     runningSearch: make(env, "button", "running-search"),
     searchRow: make(env, "div", "running-search-row"),
@@ -50,19 +56,10 @@ function setup(snapshot?: unknown): Setup {
     pendingRequestsOverflow: make(env, "p", "pending-requests-overflow"),
     pendingRequestsStatus: make(env, "p", "pending-requests-status"),
   };
-  const shell = { regions };
-  const escapeStack = {
-    open: (surface: string) => { stack.add(surface); },
-    close: (surface: string) => { stack.delete(surface); },
-    isOpen: (surface: string) => stack.has(surface),
-  };
-  const module = loadWebviewModule(
-    env.context,
-    join(__dirname, "..", "src", "webapp", "features", "searchFeature.js"),
-  ) as { createSearchFeature(ctx: Record<string, unknown>): Search };
-  const search = module.createSearchFeature({
+  const shell = createShellStub(regions);
+  const search = loadFeature<Search>("search", env, {
     shell,
-    escapeStack,
+    escapeStack: stack,
     lastOverviewSnapshot: () => snapshot,
     connectionState: () => "connecting" as const,
     connectionIsLive: () => false,
@@ -83,12 +80,12 @@ describe("search feature (compiled module via shared fakeDom)", () => {
     regions.runningSearch.dispatch("click");
     assert.equal(regions.searchRow.hidden, false);
     assert.equal(regions.runningSearch.getAttribute("aria-expanded"), "true");
-    assert.equal(stack.has("search"), true);
+    assert.equal(stack.isOpen("search"), true);
     assert.equal(env.document.activeElement, regions.searchInput, "opening focuses the query field");
     regions.runningSearch.dispatch("click");
     assert.equal(regions.searchRow.hidden, true);
     assert.equal(regions.runningSearch.getAttribute("aria-expanded"), "false");
-    assert.equal(stack.has("search"), false);
+    assert.equal(stack.isOpen("search"), false);
     assert.equal(env.document.activeElement, regions.runningSearch, "closing restores the toggle");
   });
 
@@ -108,19 +105,7 @@ describe("search feature (compiled module via shared fakeDom)", () => {
   });
 
   it("search badges render N queued from the host count and omit the badge at 0", () => {
-    const card = (chatId: string, queued: number) => ({
-      chatId,
-      title: `match ${chatId}`,
-      agentDisplayName: "demo-agent",
-      agentKey: "demo-agent",
-      directoryLabel: "ws",
-      directoryFull: "/ws",
-      primary: "working",
-      unread: false,
-      draft: false,
-      queued,
-      permittedActions: [],
-    });
+    const card = (chatId: string, queued: number) => overviewCard({ chatId, title: `match ${chatId}`, directoryLabel: "ws", directoryFull: "/ws", primary: "working", queued });
     const { search, regions } = setup({
       overviewRev: 1,
       selection: { t: "none" },
@@ -142,10 +127,7 @@ describe("search feature (compiled module via shared fakeDom)", () => {
   });
 
   it("keeps the focus in the results when a snapshot draws them again", () => {
-    const card = (chatId: string) => ({
-      chatId, title: `match ${chatId}`, agentDisplayName: "demo-agent", agentKey: "demo-agent", directoryLabel: "ws", directoryFull: "/ws",
-      primary: "working", unread: false, draft: false, queued: 0, permittedActions: [],
-    });
+    const card = (chatId: string) => overviewCard({ chatId, title: `match ${chatId}`, directoryLabel: "ws", directoryFull: "/ws", primary: "working", queued: 0 });
     const { search, regions, env } = setup({ overviewRev: 1, selection: { t: "none" }, cards: [card("a"), card("b")], counts: { open: 2 } });
     search.mount();
     search.open();

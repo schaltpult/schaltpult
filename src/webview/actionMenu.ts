@@ -3,7 +3,7 @@
 // no vscode, no node imports.
 
 import { h } from "./dom.js";
-import { stepIndex } from "./keyNav.js";
+import { createMenuController, restoreMenuFocus } from "./menuController.js";
 
 export interface ActionMenuItem {
   label: string;
@@ -12,7 +12,7 @@ export interface ActionMenuItem {
   icon?(): Node;
 }
 
-export interface ActionMenuOptions {
+interface ActionMenuOptions {
   opener: HTMLElement;
   host: HTMLElement;
   items: readonly ActionMenuItem[];
@@ -40,11 +40,13 @@ export function createActionMenu(opts: ActionMenuOptions): ActionMenu {
     position, outsideClickHost, canFocus, restoreFocusOnOutsideClick = true, onClose,
   } = opts;
   const menu = h("div", className);
+  menu.dataset.role = className;
   menu.setAttribute("role", "menu");
   if (menuFor !== undefined) menu.dataset.menuFor = menuFor;
 
   const buttons = items.map((item) => {
     const button = h("button", itemClassName) as HTMLButtonElement;
+    button.dataset.role = itemClassName;
     button.type = "button";
     button.setAttribute("role", "menuitem");
     button.setAttribute("tabindex", "-1");
@@ -67,50 +69,34 @@ export function createActionMenu(opts: ActionMenuOptions): ActionMenu {
     return button;
   });
 
-  menu.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      close();
-      return;
-    }
-    if (buttons.length === 0) return;
-    const active = document.activeElement;
-    const at = buttons.findIndex((button) => button === active || button.contains(active));
-    if (event.key === "Enter" || event.key === " ") {
-      const target = buttons[at < 0 ? 0 : at];
-      event.preventDefault();
-      target?.click();
-      return;
-    }
-    const next = stepIndex(event.key, at, buttons.length, { wrap: true });
-    if (next !== undefined) {
-      event.preventDefault();
-      buttons[next]!.focus();
-    }
-  });
-
-  const outsideClick = (event: Event): void => {
-    const target = event.target as Node | null;
-    if (target !== null && menu.contains(target)) return;
-    close(restoreFocusOnOutsideClick);
-  };
-
   let closed = false;
   function close(restoreFocus = true): void {
     if (closed) return;
     closed = true;
-    outsideClickHost?.removeEventListener("click", outsideClick);
+    controller.dispose();
     menu.remove();
     if (opener.hasAttribute("aria-haspopup")) opener.setAttribute("aria-expanded", "false");
-    if (restoreFocus && opener.isConnected && (canFocus?.() ?? true)) opener.focus();
+    restoreMenuFocus(restoreFocus, () => opener, canFocus);
     onClose?.();
   }
+
+  const controller = createMenuController({
+    menu,
+    items: () => buttons,
+    close,
+    closeOnTab: true,
+    outside: {
+      host: () => outsideClickHost,
+      event: "click",
+      inside: (target) => menu.contains(target),
+      restoreFocus: restoreFocusOnOutsideClick,
+    },
+  });
 
   host.appendChild(menu);
   position?.(menu);
   if (opener.hasAttribute("aria-haspopup")) opener.setAttribute("aria-expanded", "true");
-  outsideClickHost?.addEventListener("click", outsideClick);
+  controller.attachOutside();
   buttons[0]?.focus();
 
   return { close, element: menu, contains: (node) => menu.contains(node) };

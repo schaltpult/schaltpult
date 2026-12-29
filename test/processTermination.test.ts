@@ -11,7 +11,8 @@ import { launchPosix } from "../src/processTree/posix.js";
 import { spawnAgent } from "../src/connection/spawn.js";
 import type { OwnedProcess, SpawnedAgent } from "../src/connection/spawnTypes.js";
 import { RetirementUnconfirmedError } from "../src/processTree/retirement.js";
-import { readReadyTree } from "./support/processTreeFixture.js";
+import { emergency, groupPresent, memberAlive, readyTree } from "./support/processTreeFixture.js";
+import { settle, untilTime } from "./support/ticks.js";
 
 const FIXTURE = resolve("dist-test/test/fixtures/processTreeChild.js");
 const HOST = resolve("dist-test/test/fixtures/processRetirementHost.js");
@@ -25,25 +26,6 @@ function tree(role: string): OwnedProcess {
   return launchPosix({ command: process.execPath, args: [FIXTURE, role] }, process.cwd(), process.env);
 }
 
-function groupPresent(pid: number | undefined): boolean {
-  if (pid === undefined) return false;
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
-}
-
-function memberAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
-}
-
 function assertUnconfirmed(error: unknown, detail: string): true {
   assert.ok(
     error instanceof RetirementUnconfirmedError,
@@ -53,17 +35,8 @@ function assertUnconfirmed(error: unknown, detail: string): true {
   return true;
 }
 
-function emergency(agent: OwnedProcess): void {
-  if (agent.child.pid === undefined) return;
-  try {
-    process.kill(-agent.child.pid, "SIGKILL");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-  }
-}
-
 /** Reads the fixture's one-line readiness JSON, rejecting on early exit/deadline. */
-const readTree = (agent: OwnedProcess): Promise<{ pid: number; grandchild: number }> => readReadyTree(agent);
+const readTree = (agent: OwnedProcess): Promise<{ pid: number; grandchild: number }> => readyTree(agent);
 
 type Signal = NodeJS.Signals | 0;
 type KillCall = { pid: number; signal: Signal };
@@ -137,7 +110,7 @@ describe("POSIX process termination (FIX-14)", () => {
       this.timeout(15000);
       const agent = owned(tree("cooperative"));
       const info = await readTree(agent);
-      await new Promise((r) => setTimeout(r, 100));
+      await untilTime(() => memberAlive(info.grandchild), 2000, "grandchild executing");
       assert.equal(memberAlive(info.grandchild), true, "descendants are still executing before force");
       const started = Date.now();
       agent.forceKill();
@@ -449,7 +422,7 @@ describe("POSIX process termination (FIX-14)", () => {
       process.on("unhandledRejection", onUnhandled);
       try {
         agent.forceKill();
-        await new Promise((r) => setImmediate(r));
+        await settle();
         assert.deepEqual(unhandled, [], "void force cannot leak an unobserved rejection");
         await assert.rejects(agent.kill(), (error) => assertUnconfirmed(error, "permission denied"));
       } finally {
@@ -497,11 +470,11 @@ describe("POSIX process termination (FIX-14)", () => {
       const retirement = agent.kill();
       assert.equal(retired, 0, "observation is attached at initiation, not fired eagerly");
       await retirement;
-      await new Promise((r) => setImmediate(r));
+      await settle();
       assert.equal(retired, 1);
       await agent.kill();
       agent.forceKill();
-      await new Promise((r) => setImmediate(r));
+      await settle();
       assert.equal(retired, 1, "repeated kill and force stay single-shot");
     });
 
@@ -515,10 +488,10 @@ describe("POSIX process termination (FIX-14)", () => {
       await assert.rejects(retirement, (error) =>
         error instanceof RetirementUnconfirmedError
         && error.message.includes("permission denied"));
-      await new Promise((r) => setImmediate(r));
+      await settle();
       assert.equal(retired, 0, "an unproven rejection must not release ownership");
       agent.forceKill();
-      await new Promise((r) => setImmediate(r));
+      await settle();
       assert.equal(retired, 0);
     });
 
@@ -537,7 +510,7 @@ describe("POSIX process termination (FIX-14)", () => {
       }) as typeof process.kill);
       agent.forceKill();
       await assert.rejects(agent.kill(), /unconfirmed force settlement/);
-      await new Promise((resolve) => setImmediate(resolve));
+      await settle();
       assert.equal(retired, 0, "an unconfirmed live group must remain acquired");
     });
 
@@ -550,7 +523,7 @@ describe("POSIX process termination (FIX-14)", () => {
       );
       cleanups.push(() => emergency(agent));
       await agent.exited;
-      await new Promise((r) => setTimeout(r, 100));
+      await settle();
       assert.equal(retired, 0, "root exit alone is not owned retirement");
     });
 
@@ -562,7 +535,7 @@ describe("POSIX process termination (FIX-14)", () => {
         const agent = spawnReal(() => { throw new Error("observer failure"); });
         const retirement = agent.kill();
         await retirement;
-        await new Promise((r) => setImmediate(r));
+        await settle();
         assert.deepEqual(unhandled, [], "observer errors are contained");
         assert.strictEqual(agent.kill(), retirement, "returned owner identity is unchanged");
       } finally {
@@ -576,7 +549,7 @@ describe("POSIX process termination (FIX-14)", () => {
       agent.forceKill();
       assert.equal(retired, 0, "force attaches observation before settlement");
       await agent.kill();
-      await new Promise((r) => setImmediate(r));
+      await settle();
       assert.equal(retired, 1);
     });
   });

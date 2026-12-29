@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import type { ContentBlock } from "@agentclientprotocol/sdk/unstable";
 import { DEFAULT_MAX_MESSAGE_BYTES, ndJsonStream } from "@agentclientprotocol/sdk/unstable";
 import { MAX_PROMPT_FRAME_BYTES, PROMPT_SESSION_ID_RESERVE_BYTES, promptFrameBytes } from "../src/attachments/promptBudget.js";
-import { attachFiles, takesFiles, loadHostPanel, startChat, flushTwice, waitFor } from "./support/panelHostHarness.js";
+import { attachFiles, takesFiles, loadHostPanel, startChat, flushTwice, lastAttachments, waitForValue, waitUntil } from "./support/panelHostHarness.js";
 
 const textBlock = (text: string): ContentBlock => ({ type: "text", text });
 
@@ -17,11 +17,6 @@ const errorNoticePosts = (posts: Record<string, unknown>[]): { text: string; ton
       const item = (p.op as { item: { text: string; tone?: string } }).item;
       return { text: item.text, ...(item.tone !== undefined ? { tone: item.tone } : {}) };
     });
-
-const lastAttachments = (posts: Record<string, unknown>[], chatId: string) =>
-  (posts.filter((p) => p.t === "chat-attachments") as { chatId?: string; attachments: { id: string; error?: string }[] }[])
-    .filter((p) => p.chatId === chatId)
-    .pop();
 
 describe("promptFrameBytes measures the exact serialized frame (FIX-19)", () => {
 
@@ -43,7 +38,7 @@ describe("aggregate gate: exact boundary and no wire side effect (FIX-19)", () =
     });
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text });
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+    await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     assert.equal(h.toolsFor(chatId).mock.received.prompt.length, 1, "the exact-limit frame is sent");
     await flushTwice();
   });
@@ -54,7 +49,7 @@ describe("aggregate gate: exact boundary and no wire side effect (FIX-19)", () =
     });
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text });
-    await waitFor(() => [...h.posts].reverse().find((p) => p.t === "prompt-error"));
+    await waitForValue(() => [...h.posts].reverse().find((p) => p.t === "prompt-error"));
     await flushTwice();
     const mock = h.toolsFor(chatId).mock;
     assert.equal(mock.received.sessionNew.length, 0, "no session was created");
@@ -78,7 +73,7 @@ describe("aggregate gate: exact boundary and no wire side effect (FIX-19)", () =
     assert.equal(before.length, 1, "one chip is present before the send");
 
     await h.receive({ command: "chat/send", chatId, text: "keep me", attachmentIds: before });
-    await waitFor(() => [...h.posts].reverse().find((p) => p.t === "prompt-error"));
+    await waitForValue(() => [...h.posts].reverse().find((p) => p.t === "prompt-error"));
     await flushTwice();
 
     const mock = h.toolsFor(chatId).mock;
@@ -106,7 +101,7 @@ describe("aggregate gate: exact boundary and no wire side effect (FIX-19)", () =
     );
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text });
-    await waitFor(() => [...h.posts].reverse().find((p) => p.t === "prompt-error"));
+    await waitForValue(() => [...h.posts].reverse().find((p) => p.t === "prompt-error"));
     await flushTwice();
 
     const mock = h.toolsFor(chatId).mock;
@@ -137,7 +132,7 @@ describe("aggregate gate: exact boundary and no wire side effect (FIX-19)", () =
     const chatId = await startChat(h);
     // The first turn stays in flight, so the next send is queued.
     await h.receive({ command: "chat/send", chatId, text: "hello" });
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.length === 1);
+    await waitUntil(() => h.toolsFor(chatId).mock.received.prompt.length === 1);
 
     await attachFiles(h, chatId, "notes.txt");
     const chips = lastAttachments(h.posts, chatId)!.attachments.map((a) => a.id);
@@ -145,18 +140,16 @@ describe("aggregate gate: exact boundary and no wire side effect (FIX-19)", () =
 
     const big = "x".repeat(4000);
     await h.receive({ command: "chat/send", chatId, text: big, attachmentIds: chips });
-    await waitFor(() =>
-      h.posts.some((p) => p.t === "queued-prompts" && (p as { count?: number }).count === 1),
-    );
+    await waitUntil(() =>
+      h.posts.some((p) => p.t === "queued-prompts" && (p as { count?: number }).count === 1));
     assert.equal(lastAttachments(h.posts, chatId)!.attachments.length, 0, "chips were consumed at accept");
 
     // Settle the running turn: the queued delivery is measured and rejected.
     pending[0]!({ stopReason: "end_turn" });
-    await waitFor(() =>
+    await waitForValue(() =>
       [...h.posts].reverse().find(
         (p) => p.t === "prompt-error" && (p as { chatId?: string }).chatId === chatId,
-      ),
-    );
+      ));
     await flushTwice();
 
     const mock = h.toolsFor(chatId).mock;

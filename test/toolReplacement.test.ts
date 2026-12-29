@@ -4,10 +4,10 @@
 
 import assert from "node:assert/strict";
 import { deliverV1, createV1TimelineReducer } from "./support/v1Updates.js";
-import type { ChildProcess } from "node:child_process";
 import { client, methods, type SessionUpdate } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate";
 import type { OutEnvelope } from "../src/chat/chatTypes.js";
+import type { ToolItem } from "../src/timeline/types.js";
 import { renderMarkdown } from "../src/timeline/markdown";
 import { createMockAgent } from "./mocks/agent";
 import { TOOL_TEXT_CAP } from "../src/timeline/toolContent";
@@ -16,20 +16,32 @@ import { renderer, type Element } from "./support/fakeDom.js";
 import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { settle } from "./support/ticks.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
 import { noopLog } from "../src/util/log.js";
+import {
+  toolCall as rawToolCall,
+  toolCallUpdate as rawToolCallUpdate,
+  toolTextContent,
+} from "./support/toolFixtures.js";
 
 
 /** ToolCallContent text wrapper: {type:"content",content:{type:"text",...}}. */
-const toolContent = (t: string) => ({ type: "content", content: { type: "text", text: t } });
-const toolCall = (toolCallId: string, content?: unknown[]): SessionUpdate => ({
-  sessionUpdate: "tool_call", toolCallId, title: "T", kind: "execute", status: "pending",
-  ...{ content },
-} as SessionUpdate);
-const toolUpdate = (toolCallId: string, content?: unknown[], status?: string): SessionUpdate => ({
-  sessionUpdate: "tool_call_update", toolCallId,
-  ...(content === undefined ? {} : { content }),
-  ...(status === undefined ? {} : { status }),
-} as SessionUpdate);
+const toolContent = toolTextContent;
+const toolCall = (toolCallId: string, content?: unknown[]): SessionUpdate =>
+  rawToolCall({ toolCallId, kind: "execute", status: "pending", content });
+const toolUpdate = (toolCallId: string, content?: unknown[], status?: string): SessionUpdate =>
+  rawToolCallUpdate({
+    toolCallId,
+    ...(content === undefined ? {} : { content }),
+    ...(status === undefined ? {} : { status }),
+  });
+
+/** The single tool row in a reducer snapshot. */
+function toolRow(r: ReturnType<typeof createV1TimelineReducer>): ToolItem {
+  const item = r.snapshot().find((i): i is ToolItem => i.type === "tool");
+  if (item === undefined) throw new Error("expected a tool row");
+  return item;
+}
 
 function fixture(turns: SessionUpdate[][]) {
   const dom = renderer();
@@ -43,8 +55,7 @@ function fixture(turns: SessionUpdate[][]) {
     },
   });
   const chat = createChatAggregate({ agentDefinition: { command: "mock" }, cwd: "/ws", chatId: "c", deps: {
-    spawnAgent: () => ({ child: {} as ChildProcess, mechanism: "posix" as const, exited: new Promise(() => {}),
-      onStderrLine() {}, onCrash() {}, async kill() {}, forceKill() {} }),
+    spawnAgent: () => fakeSpawned(),
     createConnection: (_: unknown, hooks: { onUpdate(p: unknown): void }) => {
       const conn = client({ name: "tool-replacement-test" }).onNotification(methods.client.session.update, ctx => {
         deliverV1(hooks, ctx.params);
@@ -85,12 +96,11 @@ describe("tool replacement", () => {
     r.apply(toolCall("t1"));
     r.apply(toolUpdate("t1", [toolContent("A")]));
     r.apply(toolUpdate("t1", [toolContent("AB")]));
-    const tool = () => r.snapshot().find(i => i.type === "tool") as unknown as { content: string; html: string };
-    assert.equal(tool().content, "AB");
-    assert.equal(tool().html, renderMarkdown("AB"));
+    assert.equal(toolRow(r).content, "AB");
+    assert.equal(toolRow(r).html, renderMarkdown("AB"));
     r.apply(toolUpdate("t1", []));
-    assert.equal(tool().content, "");
-    assert.equal(tool().html, "");
+    assert.equal(toolRow(r).content, "");
+    assert.equal(toolRow(r).html, "");
   });
 
   it("SDK→aggregate→actual renderer: A then AB→[] keeps one row with AB then empty content and empty host HTML", async () => {
@@ -150,55 +160,51 @@ describe("tool replacement", () => {
     const r = createV1TimelineReducer("c");
     r.apply(toolCall("t1"));
     r.apply(toolUpdate("t1", [toolContent("AB")]));
-    const tool = () => r.snapshot().find(i => i.type === "tool") as unknown as
-      { content: string; html: string; title: string; kind: string; status: string };
     // omitted content: status-only update must not touch content
     r.apply(toolUpdate("t1", undefined, "in_progress"));
-    assert.equal(tool().content, "AB");
+    assert.equal(toolRow(r).content, "AB");
     // explicit null content (SDK nullable field) also retains
-    r.apply({ ...toolUpdate("t1", [toolContent("ignored")]), content: null } as unknown as SessionUpdate);
-    assert.equal(tool().content, "AB");
+    r.apply({ ...toolUpdate("t1", [toolContent("ignored")]), content: null });
+    assert.equal(toolRow(r).content, "AB");
     // null title/kind/status cannot corrupt the string/status vocabulary
-    r.apply({ ...toolUpdate("t1"), title: null, kind: null, status: null } as unknown as SessionUpdate);
-    assert.equal(tool().title, "T"); assert.equal(tool().kind, "execute");
-    assert.equal(tool().status, "running");
+    r.apply({ ...toolUpdate("t1"), title: null, kind: null, status: null });
+    assert.equal(toolRow(r).title, "T"); assert.equal(toolRow(r).kind, "execute");
+    assert.equal(toolRow(r).status, "running");
     // [] clears
     r.apply(toolUpdate("t1", []));
-    assert.equal(tool().content, ""); assert.equal(tool().html, "");
+    assert.equal(toolRow(r).content, ""); assert.equal(toolRow(r).html, "");
     // a later nonempty array restores
     r.apply(toolUpdate("t1", [toolContent("back")]));
-    assert.equal(tool().content, "back"); assert.equal(tool().html, renderMarkdown("back"));
+    assert.equal(toolRow(r).content, "back"); assert.equal(toolRow(r).html, renderMarkdown("back"));
   });
 
   it("cap semantics: cap-1 stays, cap truncates, cap+1 truncates, and a short snapshot after saturation replaces cleanly", () => {
     const r = createV1TimelineReducer("c");
     r.apply(toolCall("t1"));
     r.apply(toolUpdate("t1", [toolContent("x".repeat(TOOL_TEXT_CAP - 1))]));
-    const tool = () => r.snapshot().find(i => i.type === "tool") as unknown as { content: string };
-    assert.equal(tool().content.length, TOOL_TEXT_CAP - 1);
+    assert.equal(toolRow(r).content.length, TOOL_TEXT_CAP - 1);
     r.apply(toolUpdate("t1", [toolContent("y".repeat(TOOL_TEXT_CAP))]));
-    assert.equal(tool().content, "y".repeat(TOOL_TEXT_CAP));
+    assert.equal(toolRow(r).content, "y".repeat(TOOL_TEXT_CAP));
     r.apply(toolUpdate("t1", [toolContent("z".repeat(TOOL_TEXT_CAP + 1))]));
-    assert.equal(tool().content, "z".repeat(TOOL_TEXT_CAP));
+    assert.equal(toolRow(r).content, "z".repeat(TOOL_TEXT_CAP));
     r.apply(toolUpdate("t1", [toolContent("short")]));
-    assert.equal(tool().content, "short");
+    assert.equal(toolRow(r).content, "short");
   });
 
   it("identical repeated snapshots are semantically idempotent; empty text block and multiple text blocks flatten to one snapshot", () => {
     const r = createV1TimelineReducer("c");
     r.apply(toolCall("t1"));
-    const tool = () => r.snapshot().find(i => i.type === "tool") as unknown as { content: string; html: string };
     r.apply(toolUpdate("t1", [toolContent("AB")]));
     r.apply(toolUpdate("t1", [toolContent("AB")]));
     r.apply(toolUpdate("t1", [toolContent("AB")]));
-    assert.equal(tool().content, "AB");
+    assert.equal(toolRow(r).content, "AB");
     // multiple text blocks inside one snapshot concatenate within that snapshot
     r.apply(toolUpdate("t1", [toolContent("a"), toolContent("b")]));
-    assert.equal(tool().content, "ab");
-    assert.equal(tool().html, renderMarkdown("ab"));
+    assert.equal(toolRow(r).content, "ab");
+    assert.equal(toolRow(r).html, renderMarkdown("ab"));
     // an empty text block is a concrete clear
     r.apply(toolUpdate("t1", [toolContent("")]));
-    assert.equal(tool().content, ""); assert.equal(tool().html, "");
+    assert.equal(toolRow(r).content, ""); assert.equal(toolRow(r).html, "");
   });
 
   it("unknown tool IDs never create rows; emitted patches replay to an independent expected row", () => {
@@ -219,7 +225,7 @@ describe("tool replacement", () => {
     }
     assert.equal(expected.content, "AB");
     assert.equal(expected.html, renderMarkdown("AB"));
-    const tool = r.snapshot().find(i => i.type === "tool") as unknown as { content: string; html: string };
+    const tool = toolRow(r);
     assert.deepEqual({ content: tool.content, html: tool.html }, { content: "AB", html: renderMarkdown("AB") });
   });
 

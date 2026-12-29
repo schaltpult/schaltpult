@@ -4,55 +4,36 @@
 // captured before any await; late receipts never clear newer input; busy
 // submissions queue in acceptance order and drain one per settlement; page
 // close never kills the live chat.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect } from "@playwright/test";
-import { mkdtemp, writeFile, readFile, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { openChat as openChatShared } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
+import { openChat } from "./support/openChat";
+import { agentServer } from "./support/agentServer";
+import { test } from "./support/serverHarness";
 import { statusText } from "../support/messageBar";
 import { receiptServer as sharedReceiptServer } from "./support/receiptAgentServer";
-import { createMarkerReader } from "../../support/serverWaits.js";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
-
+import { composer, typePrompt, composerButton } from "./support/composer";
+import { MEDIUM, LONG } from "./support/timeouts";
 
 /** 51-10: the receipt agent definition with a controllable `hold` release gate. */
 const receiptServer = () => sharedReceiptServer({ configPrefix: "acp-chat-receipt-", projectPrefix: "acp-project-" });
 
-async function smokeServer(opts: { args?: string[]; env?: Record<string, string> } = {}) {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-chat-"));
-  const configPath = join(configDir, "agents.json");
-  const markerPath = join(configDir, "smoke-marker.log");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SMOKE_AGENT, ...(opts.args ?? [])],
-      displayName: "Smoke Agent",
-      env: { SMOKE_MARKER: markerPath, ...(opts.env ?? {}) },
-    },
-  }));
-  const markerLines = createMarkerReader(markerPath);
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  return { server, project, markerLines, dispose: () => server.dispose() };
-}
-
-async function openChat(page: import("@playwright/test").Page, ctx: { server: { url: string }; project: string }): Promise<void> {
-  await openChatShared(page, ctx.server.url, ctx.project);
-}
-
-const composer = (page: import("@playwright/test").Page) => page.locator("textarea[data-role='composer-input']");
-const send = async (page: import("@playwright/test").Page, text: string) => {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-};
+const smokeServer = (opts: { args?: string[]; env?: Record<string, string> } = {}) => agentServer({
+  configPrefix: "acp-chat-",
+  projectPrefix: "acp-project-",
+  marker: { fileName: "smoke-marker.log", envName: "SMOKE_MARKER" },
+  agents: [{
+    key: "smoke",
+    displayName: SMOKE_AGENT_NAME,
+    args: [SMOKE_AGENT, ...(opts.args ?? [])],
+    env: opts.env,
+  }],
+});
 
 test("first send streams the real semantic output through exactly one lazy session", async ({ page }) => {
   const ctx = await smokeServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     // 50-01: the cluster is mounted as soon as the bar exists. This agent
     // advertises no options before its first session response; once the
     // session is ready the refreshed bar renders no pending note (R2-1, F4),
@@ -60,58 +41,54 @@ test("first send streams the real semantic output through exactly one lazy sessi
     // authoritative response advertises options.
     await expect(page.locator("#app [data-role='status-bar']")).toHaveCount(1);
     await expect(page.locator("#app [data-role='ctx-footer']")).toHaveCount(1);
-    await expect(page.locator("#app .status-controls")).toHaveCount(1);
+    await expect(page.locator("#app [data-role='status-controls']")).toHaveCount(1);
     await expect(composer(page)).toBeEnabled();
-    await expect(page.locator("#app .status-controls .pending-note")).toHaveCount(0);
+    await expect(page.locator("#app [data-role='status-controls'] [data-role='pending-note']")).toHaveCount(0);
     await expect(page.locator("#app [data-role='options-opener']")).toHaveCount(0);
     expect((await ctx.markerLines()).filter(l => l === "session-new")).toHaveLength(0);
-    await send(page, "hello agent");
+    await typePrompt(page, "hello agent");
     // incremental semantic stream: both chunks render as real message rows
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 1." })).toHaveCount(1);
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 2." })).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1." })).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 2." })).toHaveCount(1);
     // the accepted send consumed the draft (verbatim echo row + empty composer)
-    await expect(page.locator("#app .row.user", { hasText: "hello agent" })).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-user']", { hasText: "hello agent" })).toHaveCount(1);
     await expect(composer(page)).toHaveValue("");
     // exactly one lazy session/new
     await expect(async () => {
       expect((await ctx.markerLines()).filter(l => l === "session-new")).toHaveLength(1);
     }).toPass();
     // a second turn reuses the session — no second session/new, no duplicate
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled();
-    await send(page, "second turn");
-    await expect(page.locator("#app .row.user", { hasText: "second turn" })).toHaveCount(1);
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 1." })).toHaveCount(2);
+    await expect(composerButton(page)).toBeEnabled();
+    await typePrompt(page, "second turn");
+    await expect(page.locator("#app [data-role='row-user']", { hasText: "second turn" })).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1." })).toHaveCount(2);
     await expect(async () => {
       expect((await ctx.markerLines()).filter(l => l === "session-new")).toHaveLength(1);
     }).toPass();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("a receipt arriving after newer typing never clears the newer draft", async ({ page }) => {
   const ctx = await smokeServer({ env: { SMOKE_DELAY_NEW_MS: "1500" } });
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
-    await send(page, "slow first send");
+    await openChat(page, ctx.server.url, ctx.project);
+    await typePrompt(page, "slow first send");
     // newer typing while session/new is still in flight
     await composer(page).fill("newer draft content");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 2." })).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 2." })).toHaveCount(1);
     await expect(async () => {
       expect((await ctx.markerLines()).filter(l => l === "session-new")).toHaveLength(1);
     }).toPass();
     // the newer text survived the late receipt — nothing re-injected it
     await expect(composer(page)).toHaveValue("newer draft content");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("page close before the session/new response keeps the live chat running", async ({ page }) => {
   const ctx = await smokeServer({ env: { SMOKE_DELAY_NEW_MS: "4000" } });
   try {
-    await openChat(page, ctx);
-    await send(page, "orphaned send");
+    await openChat(page, ctx.server.url, ctx.project);
+    await typePrompt(page, "orphaned send");
     await composer(page).blur();
     await page.close(); // drops only the browser connection
     await expect(async () => {
@@ -124,30 +101,28 @@ test("page close before the session/new response keeps the live chat running", a
 
 test("busy submissions queue in acceptance order and drain one per settlement", async ({ page }) => {
   const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const queueItems = page.locator("[data-role='queue-preview'] .queue-item");
   const chip = page.locator(".composer-pending-chip");
   const queueLive = page.locator("[data-role='queue-live']");
   const promptStarts = async (): Promise<string[]> =>
     (await ctx.markerLines()).filter(line => line.startsWith("prompt-start:"));
   try {
-    await openChat(page, ctx);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
+    await openChat(page, ctx.server.url, ctx.project);
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
 
     // The first prompt is held by the agent, so the turn stays running.
-    await send(page, "hold first");
+    await typePrompt(page, "hold first");
     await expect.poll(async () => promptStarts()).toEqual(["prompt-start:hold first"]);
     await expect(composer(page)).toHaveValue(""); // cleared only on acceptance
 
     // Busy sends are accepted and queued by the host, never refused.
-    await send(page, "second");
+    await typePrompt(page, "second");
     await expect(composer(page)).toHaveValue("");
     await expect(queueItems).toHaveCount(1);
     await expect(chip).toHaveText("1 queued");
     await expect(queueLive).toHaveText("Added to the queue. 1 queued.");
 
-    await send(page, "third");
+    await typePrompt(page, "third");
     await expect(composer(page)).toHaveValue("");
     await expect(queueItems).toHaveCount(2);
     await expect(page.locator("[data-role='queue-preview'] .queue-text")).toHaveText(["second", "third"]);
@@ -164,15 +139,12 @@ test("busy submissions queue in acceptance order and drain one per settlement", 
     await expect(page.locator("#app [data-role='timeline']")).toContainText("Receipt smoke stream.");
     await expect(queueItems).toHaveCount(0);
     await expect(chip).toBeHidden();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("a long queued prompt stays a bounded 2-line preview and expands on demand", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(MEDIUM);
   const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const tail = "TAIL-END-OF-LONG-QUEUED-PROMPT";
   const longPrompt = `first line ${"alpha beta ".repeat(30)}\nsecond line ${"gamma delta ".repeat(20)}\n${tail}`;
   const strip = page.locator("[data-role='queue-preview']");
@@ -183,13 +155,15 @@ test("a long queued prompt stays a bounded 2-line preview and expands on demand"
     (await ctx.markerLines()).filter(line => line.startsWith("prompt-start:"));
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await openChat(page, ctx);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    await send(page, "hold first");
+    await openChat(page, ctx.server.url, ctx.project);
+    // A wide window opens the chat sidebar; this spec reads the strip above the composer.
+    await page.keyboard.press("Alt+i");
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
+    await typePrompt(page, "hold first");
     await expect.poll(promptStarts).toEqual(["prompt-start:hold first"]);
     expect(longPrompt.length).toBeGreaterThan(600);
 
-    await send(page, longPrompt);
+    await typePrompt(page, longPrompt);
     await expect(strip.locator(".queue-item")).toHaveCount(1);
     expect(await text.evaluate(el => el.textContent ?? "")).not.toContain(tail);
 
@@ -238,7 +212,6 @@ test("a long queued prompt stays a bounded 2-line preview and expands on demand"
     expect(collapsed.stripHeight, "the strip returns to its 96px cap").toBeLessThanOrEqual(96);
 
     await ctx.release();
-    expect(errors).toEqual([]);
   } finally {
     await ctx.release().catch(() => {});
     await ctx.dispose();
@@ -247,28 +220,26 @@ test("a long queued prompt stays a bounded 2-line preview and expands on demand"
 
 test("the shared semantic corpus streams in exact order and survives a snapshot reload", async ({ page }) => {
   const ctx = await smokeServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     // host-fact composer precedence: a plain running turn has no composer
     // line — the chat head's state chip already names it
     await composer(page).fill("corpus: run 🎉");
     await composer(page).press("Enter");
-    await expect(page.locator("[data-role='composer-btn']")).toHaveAttribute("data-action", "stop");
+    await expect(composerButton(page)).toHaveAttribute("data-action", "stop");
     await expect(page.locator(".composer-reason")).toBeHidden();
     // verbatim unicode echo, thought, plan, fenced markdown, tool, tail
-    await expect(page.locator("#app .row.user", { hasText: "corpus: run 🎉" })).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-user']", { hasText: "corpus: run 🎉" })).toHaveCount(1);
     await expect(page.locator("#app .row.thought", { hasText: "Thinking 🤔 début" })).toHaveCount(1);
     const plan = page.locator("#app .row.plan");
     await expect(plan).toHaveCount(1);
     await expect(plan.locator(".plan-entry").nth(0)).toContainText("run-a --flag é");
     await expect(plan.locator(".plan-entry")).toHaveCount(2);
-    await expect(page.locator("#app .row.md pre code", { hasText: 'const x = "fenced 🎉";' })).toHaveCount(1);
-    await expect(page.locator("#app .row.md", { hasText: "plain tail ¹²³" })).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-md'] pre code", { hasText: 'const x = "fenced 🎉";' })).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "plain tail ¹²³" })).toHaveCount(1);
     // UI refresh 3d: the user turn is a right-aligned bubble, and the agent's
     // fenced block carries the Copy chrome (the browser-only presentation).
-    const userRow = page.locator("#app .row.user", { hasText: "corpus: run 🎉" });
+    const userRow = page.locator("#app [data-role='row-user']", { hasText: "corpus: run 🎉" });
     const timeline = page.locator("#app [data-role='timeline']");
     const userBox = await userRow.boundingBox();
     const timelineBox = await timeline.boundingBox();
@@ -282,12 +253,12 @@ test("the shared semantic corpus streams in exact order and survives a snapshot 
       userBox!.x - timelineBox!.x,
       "a short message never spans the transcript",
     ).toBeGreaterThan(timelineBox!.width / 3);
-    const codeCopy = page.locator("#app .row.md .code-block .code-copy");
+    const codeCopy = page.locator("#app [data-role='row-md'] .code-block .code-copy");
     await expect(codeCopy).toHaveCount(1);
     await expect(codeCopy).toHaveText("Copy");
     await expect(page.locator("#app [data-tool-call-id='smoke-tool']")).toHaveCount(1);
     await expect(page.locator("#app [data-tool-call-id='smoke-tool']")).toContainText("Smoke tool");
-    await expect(page.locator("#app .row.md", { hasText: "after tool" })).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "after tool" })).toHaveCount(1);
     // exact semantic order: user → thought → plan → md → tool → md tail
     const tokens = await page.locator("#app .row").evaluateAll(rows =>
       rows.map(r => Array.from((r as HTMLElement).classList)));
@@ -311,7 +282,6 @@ test("the shared semantic corpus streams in exact order and survives a snapshot 
     await expect(page.locator("#app .row.thought", { hasText: "Thinking 🤔 début" })).toHaveCount(1);
     const reloadedRows = await page.locator("#app .row").allTextContents();
     expect(reloadedRows).toEqual(liveRows);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -320,26 +290,23 @@ test("a refreshed tab restores its project authority and can send again", async 
   // hint — otherwise every command (send, stop, answer, diagnostics) is
   // silently refused by the host authority.
   const ctx = await smokeServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
-    await send(page, "before reload");
-    await expect(page.locator("#app .row.user", { hasText: "before reload" })).toHaveCount(1);
+    await openChat(page, ctx.server.url, ctx.project);
+    await typePrompt(page, "before reload");
+    await expect(page.locator("#app [data-role='row-user']", { hasText: "before reload" })).toHaveCount(1);
     await page.reload();
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     await expect(page.locator("#app [data-role='timeline']")).toHaveCount(1);
     await expect(page.locator("#stop-chat")).toBeVisible();
     // Wait for the first turn to settle: a busy send is refused by design.
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled();
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 1." })).toHaveCount(1);
+    await expect(composerButton(page)).toBeEnabled();
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1." })).toHaveCount(1);
     await expect(page.locator(".composer-reason")).toHaveText("");
-    await send(page, "after reload");
-    await expect(page.locator("#app .row.user", { hasText: "after reload" })).toHaveCount(1);
+    await typePrompt(page, "after reload");
+    await expect(page.locator("#app [data-role='row-user']", { hasText: "after reload" })).toHaveCount(1);
     await expect(async () => {
       expect((await ctx.markerLines()).filter(l => l.startsWith("prompt-start:after reload"))).toHaveLength(1);
     }).toPass();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -374,16 +341,14 @@ async function loseAcceptance(page: import("@playwright/test").Page): Promise<Ac
 }
 
 test("acceptance backstop: a lost acceptance never duplicates the prompt and stays honest", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(LONG);
   const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const state = await loseAcceptance(page);
   const promptStarts = async (): Promise<string[]> =>
     (await ctx.markerLines()).filter(line => line.startsWith("prompt-start:"));
   try {
-    await openChat(page, ctx);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
+    await openChat(page, ctx.server.url, ctx.project);
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
     // Record every status write: the unconfirmed sentence is one event that the
     // reconnect announcement later replaces on the same line.
     await page.evaluate(() => {
@@ -391,11 +356,11 @@ test("acceptance backstop: a lost acceptance never duplicates the prompt and sta
       const seen: string[] = [];
       (window as unknown as { __statuses: string[] }).__statuses = seen;
       new MutationObserver(() => {
-        seen.push(bar.querySelector(".mbar-line .mbar-text:not(.mbar-quiet)")?.textContent ?? "");
+        seen.push(bar.querySelector("[data-role='mbar-line'] [data-role='mbar-text']:not([data-role='mbar-quiet'])")?.textContent ?? "");
       }).observe(bar, { childList: true, characterData: true, subtree: true });
     });
 
-    await send(page, "accepted but dropped");
+    await typePrompt(page, "accepted but dropped");
     await expect.poll(() => state.dropped, { timeout: 15_000 }).toBe(true);
 
     // The round trip has no verdict: the text stays and the sentence is honest.
@@ -422,6 +387,5 @@ test("acceptance backstop: a lost acceptance never duplicates the prompt and sta
     // Never a duplicate prompt: the agent saw this text at most once.
     const starts = (await promptStarts()).filter(line => line === "prompt-start:accepted but dropped");
     expect(starts.length).toBeLessThanOrEqual(1);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

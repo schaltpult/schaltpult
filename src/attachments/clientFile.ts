@@ -6,7 +6,6 @@
 // retained. Rejections are visible returned strings, never silent drops.
 
 import {
-  heldByteTotal,
   mintAttachmentId,
   sanitizeBasename,
   type AttachmentDraft,
@@ -14,7 +13,8 @@ import {
 import { canonicalMime, sniffAudioMime, sniffImageMime } from "./sniff.js";
 import type { AttachmentKind } from "./attachmentDraft.js";
 import { attachmentKind } from "./blockBuilder.js";
-import { MAX_ATTACHMENTS_PER_CHAT, MAX_CLIENT_FILE_BYTES, MAX_CLIENT_IMAGE_BYTES, MAX_CLIENT_FILE_TOTAL_BYTES } from "./limits.js";
+import { admitAttachment, extensionOf, perFileByteCap } from "./admission.js";
+import { MAX_ATTACHMENTS_PER_CHAT, MAX_CLIENT_FILE_TOTAL_BYTES } from "./limits.js";
 
 
 /** The bytes path can only accept magic-byte-sniffable images
@@ -25,7 +25,7 @@ const SNIFFABLE_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/gif", "i
 
 export function resolveClientFileKind(name: string, declared?: string): AttachmentKind {
   const declaredMime = declared === undefined ? undefined : canonicalMime(declared);
-  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  const ext = extensionOf(name);
   const sniffable =
     SNIFFABLE_IMAGE_EXT.has(ext) ||
     (declaredMime !== undefined && SNIFFABLE_IMAGE_MIME.has(declaredMime)) ||
@@ -42,31 +42,24 @@ export function appendClientFile(
   existing: readonly AttachmentDraft[],
   input: { bytes: Uint8Array; fileName?: string; declaredMime?: string },
 ): { list: AttachmentDraft[]; accepted?: AttachmentDraft; rejection?: string } {
-  if (existing.length >= MAX_ATTACHMENTS_PER_CHAT) {
-    return {
-      list: [...existing],
-      rejection: `Only ${MAX_ATTACHMENTS_PER_CHAT} attachments per chat — the file was not added.`,
-    };
-  }
   const name = sanitizeBasename(input.fileName ?? "");
   // Amendment: the per-kind cap applies POST-kind-resolution — kind is
   // derived from the sanitized name + declared mime (untrusted hint).
   const kind = resolveClientFileKind(name, input.declaredMime);
   // Size is recomputed from the decoded byte length — declared size
   // is never read (there is none on the intent).
-  const perFileCap = kind === "image" ? MAX_CLIENT_IMAGE_BYTES : MAX_CLIENT_FILE_BYTES;
-  if (input.bytes.byteLength > perFileCap) {
-    return {
-      list: [...existing],
-      rejection: kind === "image"
-        ? "The file is larger than 8 MB and was not added."
-        : "The file is larger than 2 MB and was not added.",
-    };
-  }
-  const total = heldByteTotal(existing);
-  if (total + input.bytes.byteLength > MAX_CLIENT_FILE_TOTAL_BYTES) {
-    return { list: [...existing], rejection: "Attachments exceed the total budget for this chat — the file was not added." };
-  }
+  const admitted = admitAttachment(existing, input.bytes.byteLength, {
+    maxCount: MAX_ATTACHMENTS_PER_CHAT,
+    perFileCap: perFileByteCap(kind),
+    totalCap: MAX_CLIENT_FILE_TOTAL_BYTES,
+  }, {
+    count: `Only ${MAX_ATTACHMENTS_PER_CHAT} attachments per chat — the file was not added.`,
+    perFile: kind === "image"
+      ? "The file is larger than 8 MB and was not added."
+      : "The file is larger than 2 MB and was not added.",
+    total: "Attachments exceed the total budget for this chat — the file was not added.",
+  });
+  if (!admitted.ok) return { list: [...existing], rejection: admitted.rejection };
   let mimeType: string | undefined;
   if (kind === "image") {
     // The sniffed magic bytes decide — declared mime is discarded.

@@ -8,8 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startUploadServer, type UploadClient, type UploadServer } from "./support/uploadServerHarness.js";
 import { delay } from "./support/ticks.js";
+import { waitFor } from "./support/waitFor.js";
 
-const AGENT_SCRIPT = join(process.cwd(), "test/support/historyAgent.ts");
+import { HISTORY_AGENT as AGENT_SCRIPT } from "./support/smokeAgents.js";
 
 describe("serverUnsent: unsent messages survive a restart", function () {
   this.timeout(180_000);
@@ -66,7 +67,7 @@ describe("serverUnsent: unsent messages survive a restart", function () {
     const view = await again.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "show-chat");
     assert.equal(view.draft, "half a thought");
     const reopened = view.chatId as string;
-    await until(() => queueOf(again, reopened) !== undefined);
+    await waitFor(() => queueOf(again, reopened) !== undefined, "the reopened queue");
     const queue = queueOf(again, reopened)! as unknown as { paused?: boolean; items: { preview: string; held?: string; sendAt?: number }[] };
     assert.equal(queue.paused, true);
     assert.deepEqual(queue.items.map(({ preview, held, sendAt: time }) => [preview, held, time]), [["queued one", undefined, undefined], ["tomorrow", "restart", sendAt]]);
@@ -75,11 +76,4 @@ describe("serverUnsent: unsent messages survive a restart", function () {
     assert.doesNotMatch(marks, /prompt-text/, "nothing was sent");
   });
 
-  async function until(condition: () => boolean): Promise<void> {
-    const end = Date.now() + 20_000;
-    while (!condition()) {
-      if (Date.now() > end) throw new Error("timed out");
-      await delay(25);
-    }
-  }
 });

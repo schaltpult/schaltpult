@@ -6,14 +6,11 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { LATTE, MOCHA } from "../src/presentation/themes.js";
 import { PAIRS } from "../src/webview/standalone/tokens.js";
-
-interface ContrastApi {
-  contrastRatio(a: string, b: string): number;
-}
+import type * as ContrastApi from "../scripts/contrast.mjs";
 
 // scripts/contrast.mjs stays plain ESM outside the TypeScript build so future
 // tooling can reuse it; Node 24 loads it through require(esm).
-const { contrastRatio } = createRequire(__filename)("../../scripts/contrast.mjs") as ContrastApi;
+const { contrastRatio } = createRequire(__filename)("../../scripts/contrast.mjs") as typeof ContrastApi;
 
 const schemes = [
   ["MOCHA", MOCHA],

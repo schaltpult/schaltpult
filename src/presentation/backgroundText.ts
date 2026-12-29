@@ -10,17 +10,19 @@ import { getOwnValue } from "../storage/dictionary.js";
  * currency-code fallback when ambiguous/unsupported. */
 const CURRENCY_SYMBOLS: Record<string, string> = { USD: "$", EUR: "€", GBP: "£" };
 
-/** The agent-reported amount renders verbatim, never locale-reformatted. */
+/** The agent-reported amount, rounded to at most three decimals (agents sum
+ * floats: 3.0297972999999994), never locale-reformatted. */
 export function costString(cost: { amount: number; currency: string }): string {
   const symbol = getOwnValue(CURRENCY_SYMBOLS, cost.currency);
+  const amount = String(Number(cost.amount.toFixed(3)));
   return symbol !== undefined
-    ? `${symbol}${String(cost.amount)}`
-    : `${cost.currency} ${String(cost.amount)}`;
+    ? `${symbol}${amount}`
+    : `${cost.currency} ${amount}`;
 }
 
 /** The child footer cost line — the ONE cost formatter
  * (costString above) remains the single formatter; a child's cost renders
- * verbatim, and a reported-without-cost record renders the host-built
+ * through it, and a reported-without-cost record renders the host-built
  * "unknown" label — never a synthesized numeric. */
 const CHILD_COST_UNKNOWN_LABEL = "Cost: unknown";
 

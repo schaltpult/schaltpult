@@ -1,11 +1,13 @@
 // Round 3 item 18: the ≤600px phone layout — a fixed bottom tab bar instead
 // of the left strip, one-row chat head behind an overflow menu, one-row
 // composer actions, a legible bell badge and no horizontal page overflow.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";
 import { agentServer } from "./support/agentServer";
 import { openChat } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { composer } from "./support/composer";
 
 const mobileServer = () => agentServer({
   configPrefix: "acp-mobile-layout-",
@@ -13,7 +15,7 @@ const mobileServer = () => agentServer({
   cleanup: false,
   agents: [{
     key: "smoke",
-    displayName: "Smoke Agent",
+    displayName: SMOKE_AGENT_NAME,
     args: [SMOKE_AGENT],
     env: { SMOKE_OPTIONS: "1" },
   }],
@@ -21,7 +23,6 @@ const mobileServer = () => agentServer({
 
 type Ctx = Awaited<ReturnType<typeof mobileServer>>;
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 
 async function openMobileChat(page: Page, ctx: Ctx): Promise<void> {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -29,14 +30,12 @@ async function openMobileChat(page: Page, ctx: Ctx): Promise<void> {
   await expect(composer(page)).toBeEnabled({ timeout: 30_000 });
   await composer(page).fill("hello phone layout");
   await composer(page).press("Enter");
-  await expect(page.locator("#app .row.md", { hasText: "Smoke stream" }).first()).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream" }).first()).toBeVisible({ timeout: 30_000 });
   await expect(page.locator("[data-role='options-opener']")).toBeVisible({ timeout: 20_000 });
 }
 
 test("at 390 the bottom tab bar replaces the rail and the chat owns the viewport width", async ({ page }) => {
   const ctx = await mobileServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openMobileChat(page, ctx);
     const geometry = await page.evaluate(() => {
@@ -99,14 +98,11 @@ test("at 390 the bottom tab bar replaces the rail and the chat owns the viewport
     await expect(page.locator("#shell-drawer")).toHaveAttribute("aria-label", "Settings");
     await page.locator("#shell-drawer-close").click();
     await expect(page.locator("#shell-drawer")).toBeHidden();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("at 390 the chat head is one row behind one chat-actions menu", async ({ page }) => {
   const ctx = await mobileServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openMobileChat(page, ctx);
     const head = await page.locator("#chat-region-head").boundingBox();
@@ -158,14 +154,11 @@ test("at 390 the chat head is one row behind one chat-actions menu", async ({ pa
     await more.click();
     await menu.getByRole("menuitem", { name: "New", exact: true }).click();
     await expect(page.locator("[data-role='launcher']")).toBeVisible();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("at 390 attach, options and send share one row; the bell badge stays legible", async ({ page }) => {
   const ctx = await mobileServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openMobileChat(page, ctx);
     const layout = await page.evaluate(() => {
@@ -201,7 +194,7 @@ test("at 390 attach, options and send share one row; the bell badge stays legibl
     // fully inside the header band.
     await composer(page).fill("please permission");
     await composer(page).press("Enter");
-    const card = page.locator("#app .permission-card").filter({ hasText: "Smoke permission" }).first();
+    const card = page.locator("#app [data-role='permission-card']").filter({ hasText: "Smoke permission" }).first();
     await expect(card).toBeVisible({ timeout: 30_000 });
     const badge = page.locator("#attention .acp-chip");
     await expect(badge).toHaveText("1");
@@ -223,6 +216,5 @@ test("at 390 attach, options and send share one row; the bell badge stays legibl
     expect(measured.width).toBeGreaterThanOrEqual(16);
     expect(measured.fontSize).toBeGreaterThanOrEqual(11);
     expect(measured.insideHeader).toBe(true);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

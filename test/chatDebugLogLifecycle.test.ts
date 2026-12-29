@@ -13,7 +13,7 @@ import { createMockAgent } from "./mocks/agent.js";
 import { connectMockAgent } from "./support/agentFixtures.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { createRecordingLog } from "./support/recordingLog.js";
-import { settle, until } from "./support/ticks.js";
+import { settle, settleTicks, until } from "./support/ticks.js";
 
 function fixture() {
   const rec = createRecordingLog();
@@ -58,7 +58,7 @@ describe("chat debug logging: turn resets and settles", () => {
     await f.chat.close();
     f.releases[0]!({ stopReason: "end_turn" });
     await turn;
-    for (let i = 0; i < 5; i += 1) await settle();
+    await settleTicks(5);
     assert.equal(f.ended().length, 1, f.debug().join("\n"));
     assert.match(f.ended()[0]!, /generation=1\].*outcome=chat-closed\) after \d+ms/);
   });
@@ -69,7 +69,7 @@ describe("chat debug logging: turn resets and settles", () => {
     await f.chat.reconnect();
     f.releases[0]!({ stopReason: "end_turn" });
     await turn;
-    for (let i = 0; i < 5; i += 1) await settle();
+    await settleTicks(5);
     assert.equal(f.ended().length, 1, f.debug().join("\n"));
     assert.match(f.ended()[0]!, /generation=1\].*outcome=reconnect\)/);
     await f.chat.close();
@@ -79,10 +79,10 @@ describe("chat debug logging: turn resets and settles", () => {
     const f = fixture();
     const { turn } = await startTurn(f);
     f.spawns[0]!.emitCrash({ code: 1, signal: null, stderr: "boom" });
-    for (let i = 0; i < 10; i += 1) await settle();
+    await settleTicks(10);
     f.releases[0]!({ stopReason: "end_turn" });
     await turn;
-    for (let i = 0; i < 5; i += 1) await settle();
+    await settleTicks(5);
     assert.ok(f.debug().some((line) => /lifecycle \S+ -> crashed/.test(line)), f.debug().join("\n"));
     assert.equal(f.ended().length, 1, f.debug().join("\n"));
     assert.match(f.ended()[0]!, /outcome=process-exited/);

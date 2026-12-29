@@ -2,15 +2,11 @@
 // The moved bodies are the pre-extraction text; only closure access became `ctx.*`.
 
 import type { FamilyHandlers } from "./types.js";
-import type { HostMessage } from "../../wire/protocol.js";
-import type { PanelFlowState } from "../../wire/panelState.js";
-import type { PanelUiState } from "../panelTypes.js";
+import type { PanelHost, PanelUiState } from "../panelTypes.js";
 import { WEBVIEW_COMMANDS } from "./families.js";
 import { revealTargetOf } from "../../wire/panelState.js";
 
-export type WebviewHandlerCtx = {
-  readonly flow: PanelFlowState;
-  post(frame: HostMessage): void;
+export type WebviewHandlerCtx = Pick<PanelHost, "flow" | "post"> & {
   replayCurrentView(): void;
   readonly uiState: PanelUiState;
 };
@@ -30,7 +26,7 @@ export function createWebviewHandlers(ctx: WebviewHandlerCtx): FamilyHandlers<ty
         ctx.replayCurrentView();
         if (ctx.uiState.revealPending) {
           ctx.uiState.revealPending = false;
-          const target = revealTargetOf(ctx.flow.flow, true);
+          const target = revealTargetOf(ctx.flow().flow, true);
           if (target !== null) ctx.post({ t: "reveal", ...target });
         }
         return;

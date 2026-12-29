@@ -4,107 +4,11 @@
 // against fake ports (no vscode, no aggregates).
 
 import assert from "node:assert/strict";
-import {
-  createAttentionController,
-  OPEN_ACTION,
-  type AttentionController,
-  type ChatAttention,
-} from "../src/host/attentionController.js";
-import { noopLog } from "../src/util/log.js";
+import { OPEN_ACTION } from "../src/host/attentionController.js";
+import { attentionWorld } from "./support/attentionWorld.js";
 import { tick } from "./support/ticks.js";
 
-type World = {
-  chats: Map<string, ChatAttention>;
-  members: Set<string>;
-  shown: { message: string; actions: string[] }[];
-  errors: { chatId: string; error: unknown }[];
-  opened: string[];
-  openResult: (chatId: string) => boolean;
-  set(chatId: string, patch: Partial<ChatAttention>): void;
-  /** Observation for an id that is NOT a registry member (discovery target). */
-  observeOnly(chatId: string, patch: Partial<ChatAttention>): void;
-  drop(chatId: string): void;
-  mode: { presenter: "ok" | "throw" | "reject" };
-  resolve(choice: string | undefined): void;
-  outstanding(): number;
-  ctl: AttentionController;
-};
-
-function makeWorld(member = true): World {
-  const chats = new Map<string, ChatAttention>();
-  const members = new Set<string>();
-  const shown: { message: string; actions: string[] }[] = [];
-  const errors: { chatId: string; error: unknown }[] = [];
-  const opened: string[] = [];
-  const resolvers: ((choice: string | undefined) => void)[] = [];
-  const mode = { presenter: "ok" as "ok" | "throw" | "reject" };
-  const world: World = {
-    chats,
-    members,
-    shown,
-    errors,
-    opened,
-    openResult: () => true,
-    mode,
-    set(chatId, patch) {
-      members.add(chatId);
-      chats.set(chatId, {
-        chatId,
-        generation: 1,
-        requests: 0,
-        signIn: false,
-        displayed: false,
-        displayedInteractionIds: [],
-        interactionIds: [],
-        ...chats.get(chatId),
-        ...patch,
-      } as ChatAttention);
-    },
-    observeOnly(chatId, patch) {
-      chats.set(chatId, {
-        chatId, generation: 1, requests: 0, signIn: false, displayed: false, displayedInteractionIds: [] as string[], interactionIds: [],
-        ...chats.get(chatId),
-        ...patch,
-      } as ChatAttention);
-    },
-    drop(chatId) {
-      members.delete(chatId);
-      chats.delete(chatId);
-    },
-    resolve(choice) {
-      const settle = resolvers.shift();
-      if (settle) settle(choice);
-    },
-    outstanding: () => resolvers.length,
-    ctl: undefined as never,
-  };
-  const ctl = createAttentionController({
-    chatIds: () => (member ? [...members] : []),
-    observe: (chatId) => chats.get(chatId),
-    show: (message, actions) => {
-      if (mode.presenter === "throw") throw new Error("presenter unavailable");
-      shown.push({ message, actions: [...actions] });
-      return mode.presenter === "reject"
-        ? Promise.reject(new Error("presenter rejected"))
-        : new Promise<string | undefined>((resolve) => {
-            resolvers.push(resolve);
-          });
-    },
-    open: (chatId) => {
-      if (!world.openResult(chatId)) return false;
-      opened.push(chatId);
-      return true;
-    },
-    titleOf: (chatId) => `Conversation ${chatId}`,
-    chatAccess: () => "available",
-    cancelInteraction: () => false,
-    onPresenterError: (error, chatId) => errors.push({ chatId, error }),
-    log: noopLog,
-  });
-  world.ctl = ctl;
-  return world;
-}
-
+const makeWorld = () => attentionWorld();
 
 describe("attention controller", () => {
   it("bursts never replace or stack a pending toast; the count is a snapshot in the copy", async () => {
@@ -276,7 +180,6 @@ describe("attention controller", () => {
     w.observeOnly("discovery-target", { requests: 1 }); // observed id, never a registry member
     w.ctl.evaluate();
     assert.equal(w.shown.length, 1);
-    void w;
   });
 
   it("dispose makes every continuation inert", async () => {

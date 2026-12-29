@@ -5,7 +5,6 @@
 
 import type { OverviewIntent } from "../agentOverview/contract.js";
 import type { AgentsIntent } from "../agentsView/contract.js";
-import type { PartialFormValues } from "../application/partialForms.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
 import type { SettingsKey } from "../domain/settingsCatalog.js";
 import { COMMAND_TABLE, type AuthorityCommand } from "../protocol/commandTable.js";
@@ -31,8 +30,6 @@ export type BrowserCommandFields = {
     interactionId: string; childId?: string; generation: number;
     outcome: "opened" | "blocked" | "failed"; reason?: string;
   };
-  /** This tab's unsent answers in a form card. */
-  "chat/partial-form": Chat & { interactionId: string; values: PartialFormValues; childId?: string };
   "chat/auth-retry": Chat;
   "chat/auth-dismiss": Chat;
   "chat/auth-open": Chat;
@@ -84,7 +81,6 @@ export type BrowserCommandFields = {
 const BROWSER_COMMAND_KEYS = {
   "child/viewport": ["chatId", "childId", "anchorItemId", "pinned"],
   "chat/url-open-result": ["chatId", "childId", "interactionId", "generation", "outcome", "reason"],
-  "chat/partial-form": ["chatId", "childId", "interactionId", "values"],
   "chat/auth-retry": ["chatId"],
   "chat/auth-dismiss": ["chatId"],
   "chat/auth-open": ["chatId"],
@@ -136,6 +132,14 @@ type KeysMissing = {
 }[BrowserCommand];
 const everyFieldHasKey: [KeysMissing] extends [never] ? true : KeysMissing = true;
 void everyFieldHasKey;
+
+/** The commands whose key list carries a key their fields do not declare: must stay empty. */
+type KeysExtra = {
+  [C in BrowserCommand]:
+    Exclude<(typeof BROWSER_COMMAND_KEYS)[C][number], keyof BrowserCommandFields[C]> extends never ? never : C;
+}[BrowserCommand];
+const everyKeyHasField: [KeysExtra] extends [never] ? true : KeysExtra = true;
+void everyKeyHasField;
 
 /** The keys a browser may send with a command: its own, the tab's id, and the
  * claimed project unless the command belongs to the connection. */

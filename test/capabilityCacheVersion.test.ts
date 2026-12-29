@@ -8,17 +8,15 @@ import {
   CAPABILITY_CACHE_VERSION,
   createCapabilityCache,
 } from "../src/discovery/capabilityCache.js";
-import type { WorkspaceStateLike } from "../src/discovery/consent.js";
+import { memoryState } from "./support/memoryState.js";
 
-function seeded(value: unknown): WorkspaceStateLike & { written(): unknown } {
-  const store = new Map<string, unknown>();
-  store.set(CAPABILITY_CACHE_STORAGE_KEY, structuredClone(value));
+/** A store pre-seeded with `value`; `written` is the latest write for the key. */
+function seeded(value: unknown) {
+  const state = memoryState({ clone: true });
+  state.update(CAPABILITY_CACHE_STORAGE_KEY, value);
   return {
-    get: (key) => store.get(key),
-    update: (key, next) => {
-      store.set(key, structuredClone(next));
-    },
-    written: () => store.get(CAPABILITY_CACHE_STORAGE_KEY),
+    state,
+    written: () => state.writes.at(-1)?.value,
   };
 }
 
@@ -30,26 +28,26 @@ const V1 = {
 describe("capabilityCache format v2 (V8)", () => {
 
   it("upgrades a version 1 payload on the next write, keeping the agent record", () => {
-    const state = seeded(V1);
-    const cache = createCapabilityCache(state);
+    const seed = seeded(V1);
+    const cache = createCapabilityCache(seed.state);
     cache.recordNegotiatedVersion("demo-agent", "fp", { version: 2, fellBackFromV2: false });
-    const written = state.written() as { version: number; agents: unknown; protocols: unknown };
+    const written = seed.written() as { version: number; agents: unknown; protocols: unknown };
     assert.equal(written.version, CAPABILITY_CACHE_VERSION);
     assert.deepEqual(written.agents, V1.agents);
     assert.deepEqual(written.protocols, { "demo-agent": { fingerprint: "fp", version: 2, fellBackFromV2: false } });
   });
 
   it("round-trips a version 2 payload through a fresh instance", () => {
-    const state = seeded(V1);
-    const first = createCapabilityCache(state);
+    const seed = seeded(V1);
+    const first = createCapabilityCache(seed.state);
     first.recordNegotiatedVersion("demo-agent", "fp", { version: 1, fellBackFromV2: true });
-    const second = createCapabilityCache(state);
+    const second = createCapabilityCache(seed.state);
     assert.deepEqual(second.negotiatedVersion("demo-agent", "fp"), { version: 1, fellBackFromV2: true });
     assert.equal(second.negotiatedVersion("demo-agent", "other"), undefined, "fingerprint mismatch is a miss");
   });
 
   it("drops a malformed protocol entry alone; capability records still read", () => {
-    const state = seeded({
+    const seed = seeded({
       version: 2,
       agents: {
         good: { sessionList: true, loadSession: false, sessionResume: true },
@@ -62,7 +60,7 @@ describe("capabilityCache format v2 (V8)", () => {
         badFallback: { fingerprint: "fp", version: 2, fellBackFromV2: "yes" },
       },
     });
-    const cache = createCapabilityCache(state);
+    const cache = createCapabilityCache(seed.state);
     assert.deepEqual(cache.get("good"), { sessionList: true, loadSession: false, sessionResume: true });
     assert.equal(cache.get("bad"), undefined, "a garbage agent entry is dropped");
     assert.deepEqual(cache.negotiatedVersion("good", "fp"), { version: 2, fellBackFromV2: false });
@@ -79,8 +77,8 @@ describe("capabilityCache format v2 (V8)", () => {
       { version: 2, agents: "nope", protocols: {} },
       { version: 2, agents: {}, protocols: "nope" },
     ]) {
-      const state = seeded(garbage);
-      const cache = createCapabilityCache(state);
+      const seed = seeded(garbage);
+      const cache = createCapabilityCache(seed.state);
       assert.equal(cache.get("demo-agent"), undefined, `discarded: ${JSON.stringify(garbage)}`);
       assert.equal(cache.negotiatedVersion("demo-agent", "fp"), undefined);
       cache.update("demo-agent", { sessionList: true, loadSession: false, sessionResume: false });
@@ -89,9 +87,9 @@ describe("capabilityCache format v2 (V8)", () => {
   });
 
   it("a malformed protocol write is ignored, never persisted", () => {
-    const state = seeded(V1);
-    const cache = createCapabilityCache(state);
+    const seed = seeded(V1);
+    const cache = createCapabilityCache(seed.state);
     cache.recordNegotiatedVersion("demo-agent", "fp", { version: 7 as unknown as 1, fellBackFromV2: false });
-    assert.deepEqual(state.written(), V1, "no write and no bogus entry");
+    assert.deepEqual(seed.written(), V1, "no write and no bogus entry");
   });
 });

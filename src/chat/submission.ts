@@ -7,9 +7,12 @@ export type SubmissionOutcome = "sent" | "failed" | "uncertain" | "dropped";
 
 /** Who answers for a message that waits. With an owner, the chat itself says
  * nothing about a failure: no row, and no draft that comes back. */
+/** The typed failure classes a settled submission may carry (mirrors the acceptance store's union). */
+export type SubmissionFailureKind = "agent-refused" | "auth-required" | "session-gone" | "pre-delivery" | "busy";
+
 export type SubmissionOwner = {
   /** Called exactly once. */
-  settled(outcome: SubmissionOutcome, detail?: { reason?: string; failureKind?: string }): void;
+  settled(outcome: SubmissionOutcome, detail?: { reason?: string; failureKind?: SubmissionFailureKind }): void;
   /** The user changed the text of the scheduled message. */
   edited?(text: string): void;
 };

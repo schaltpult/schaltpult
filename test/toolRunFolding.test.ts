@@ -2,30 +2,29 @@
 // in Auto-collapse / Collapsed, keeping the original row elements.
 
 import assert from "node:assert/strict";
-import { findAll, renderer, textOf, type Element } from "./support/fakeDom.js";
+import { asHTMLElement, findAll, renderer, textOf, type Element } from "./support/fakeDom.js";
+import { toolItemFixture } from "./support/toolFixtures.js";
 import { resolveAnchorRow } from "../src/webview/toolRun.js";
+import type { ToolItem } from "../src/timeline/types.js";
 
-function tool(id: string, over: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    type: "tool",
+function tool(id: string, over: Record<string, unknown> = {}): ToolItem {
+  return toolItemFixture({
     id,
     toolCallId: `tc-${id}`,
     title: `Tool ${id}`,
-    kind: "edit",
-    status: "done",
     html: `<p>${id}</p>`,
     ...over,
-  };
+  } as Partial<ToolItem> & Record<string, unknown>);
 }
 
-function diffTool(id: string, over: Record<string, unknown> = {}): Record<string, unknown> {
+function diffTool(id: string, over: Record<string, unknown> = {}): ToolItem {
   return tool(id, {
     diffs: [{ path: "/ws/a.ts", oldText: "old\n", newText: "new\n" }],
     ...over,
   });
 }
 
-function append(r: ReturnType<typeof renderer>, item: Record<string, unknown>): void {
+function append(r: ReturnType<typeof renderer>, item: unknown): void {
   r.receive({ t: "op", chatId: "c", rev: (r.sent.length + 1), op: { kind: "append", item } });
 }
 
@@ -184,11 +183,11 @@ describe("tool-run folding (UI round 3 item 2b)", () => {
     const r = renderer();
     append(r, diffTool("t1"));
     append(r, diffTool("t2"));
-    const tl = timeline(r) as unknown as HTMLElement;
-    const group = r.root.find((e) => e.classList.contains("tool-run")) as unknown as HTMLElement;
+    const tl = asHTMLElement(timeline(r));
+    const group = asHTMLElement(r.root.find((e) => e.classList.contains("tool-run"))!);
     assert.equal(resolveAnchorRow(tl, "t2"), group, "collapsed member anchors on the summary container");
     (summary(r) as Element).click();
-    const t2 = row(r, "t2") as unknown as HTMLElement;
+    const t2 = asHTMLElement(row(r, "t2")!);
     assert.equal(resolveAnchorRow(tl, "t2"), t2, "expanded member anchors on the row itself");
   });
 
@@ -259,6 +258,53 @@ describe("tool-run folding (UI round 3 item 2b)", () => {
     assert.equal(r.document.activeElement, input, "focus outside the timeline is not stolen");
   });
 
+  it("anchors an open run summary as the run and a visible member as itself", () => {
+    const r = renderer();
+    const items = [diffTool("t1"), diffTool("t2"), diffTool("t3")];
+    const view = (chatId: string): void => r.receive({ t: "view", view: "show-chat", chatId, cwd: "/ws" });
+    const topOf = (tl: Element, node: Element): number =>
+      node.getBoundingClientRect().top - tl.getBoundingClientRect().top + tl.scrollTop;
+    view("c");
+    r.receive({ t: "snapshot", chatId: "c", rev: 1, items });
+    summary(r)!.click();
+    timeline(r).scrollTop = 0;
+    view("c2");
+    const runAnchor = r.sent.filter(m => m.command === "chat/anchor" && m.chatId === "c").at(-1)?.anchorItemId;
+    assert.ok(runAnchor !== undefined && runAnchor !== "t1", "the open summary anchors the run container, not the first member");
+
+    view("c");
+    r.receive({ t: "snapshot", chatId: "c", rev: 2, items, anchorItemId: runAnchor });
+    let tl = timeline(r);
+    const container = r.root.find((e) => e.classList.contains("tool-run"))!;
+    assert.equal(tl.scrollTop, topOf(tl, container), "restoring the run anchor lands on the summary top");
+    assert.notEqual(tl.scrollTop, topOf(tl, row(r, "t1")!), "not on the first member row");
+
+    // A member genuinely at the top still anchors itself, and the stored
+    // plain first-member id keeps resolving to that row.
+    tl.scrollTop = topOf(tl, row(r, "t1")!);
+    view("c2");
+    const memberAnchor = r.sent.filter(m => m.command === "chat/anchor" && m.chatId === "c").at(-1)?.anchorItemId;
+    assert.equal(memberAnchor, "t1", "a member row at the top anchors as itself");
+    view("c");
+    r.receive({ t: "snapshot", chatId: "c", rev: 3, items, anchorItemId: "t1" });
+    tl = timeline(r);
+    assert.equal(resolveAnchorRow(asHTMLElement(tl), "t1"), asHTMLElement(row(r, "t1")!));
+    assert.equal(tl.scrollTop, topOf(tl, row(r, "t1")!), "the stored plain anchor still lands on the member row");
+  });
+
+  it("scrolls a first-unseen row inside an expanded run to the run container", () => {
+    const r = renderer(false);
+    r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", showUnseenMarker: true });
+    const items = [{ type: "user", id: "u0", text: "hi" }, diffTool("t1"), diffTool("t2"), diffTool("t3")];
+    r.receive({ t: "snapshot", chatId: "c", rev: 1, items });
+    summary(r)!.click();
+    r.receive({ t: "snapshot", chatId: "c", rev: 2, items, firstUnseenItemId: "t2" });
+    const tl = timeline(r);
+    const container = r.root.find((e) => e.classList.contains("tool-run"))!;
+    const top = container.getBoundingClientRect().top - tl.getBoundingClientRect().top + tl.scrollTop;
+    assert.equal(tl.scrollTop, top, "the marker precedes the run container, so its top is the target");
+  });
+
   it("restores a folded anchor on the summary row and reports the summary as the viewport anchor", () => {
     const r = renderer();
     const items = [{ type: "user", id: "u0", text: "hi" }, diffTool("t1"), diffTool("t2"), diffTool("t3")];
@@ -267,7 +313,7 @@ describe("tool-run folding (UI round 3 item 2b)", () => {
     const group = r.root.find((e) => e.classList.contains("tool-run"))!;
     // Fake-DOM geometry: the first row is a user row (height 20) and the
     // folded member t2 would sit at 60 if resolved to its hidden row.
-    const tlTop = tl as unknown as HTMLElement;
+    const tlTop = asHTMLElement(tl);
     assert.equal(group.parentElement, tl);
     assert.equal(tl.scrollTop, 20, "the folded anchor lands on the summary container top, not the hidden row");
     assert.ok(tlTop);

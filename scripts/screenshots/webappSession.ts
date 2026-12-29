@@ -6,20 +6,30 @@ import { expect, type Browser, type BrowserContext, type Cookie, type Locator, t
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import { startServerWith } from "../../test/browser/webapp/support/serverHarness";
 import { launchAgent, openProject } from "../../test/browser/webapp/support/openChat";
-import { DEMO_AGENT, OTHER_PROJECT_NAME, PROJECT_NAME, OTHER_PROMPT, writeDemoProject, type Scheme, type Viewport } from "./shared";
+import {
+  OTHER_PROJECT_NAME,
+  OTHER_PROMPT,
+  PROJECT_NAME,
+  SHOTS_CLOCK,
+  SHOTS_CLOCK_PAUSED,
+  demoAgents,
+  fixedClockHref,
+  projectEntry,
+  writeDemoProject,
+  type Scheme,
+  type Viewport,
+} from "./shared";
 
-/** Shifts the server's wall clock to CLOCK_START (see fixedClock.mjs). */
-const FIXED_CLOCK = pathToFileURL(join(process.cwd(), "scripts/screenshots/fixedClock.mjs")).href;
+/** Shifts the server's wall clock to SHOTS_CLOCK (see fixedClock.mjs). */
+const FIXED_CLOCK = fixedClockHref();
 
 const THEME: Record<Scheme, string> = { dark: "mocha", light: "latte" };
 /** Frozen browser clock: relative labels ("6m ago") render the same every run. */
-const CLOCK_START = new Date("2026-12-01T12:00:00.000Z");
+const CLOCK_START = SHOTS_CLOCK;
 /** The pause lands one minute later so `pauseAt` always moves forward. */
-const CLOCK_PAUSED = new Date("2026-12-01T12:01:00.000Z");
-const OPENED_AT = "2026-12-01T11:55:00.000Z";
+const CLOCK_PAUSED = SHOTS_CLOCK_PAUSED;
 
 export type WebappGalleryOptions = {
   scheme: Scheme;
@@ -128,16 +138,12 @@ export async function openWebappGallery(browser: Browser, options: WebappGallery
   const project = join(root, PROJECT_NAME);
   await writeDemoProject(project);
   const configPath = join(root, "agents.json");
-  await writeFile(configPath, JSON.stringify({
-    demo: { command: process.execPath, args: [DEMO_AGENT], displayName: "Demo Agent", env: { NODE_NO_WARNINGS: "1", ...options.demoEnv }, hiddenOptions: ["busy_prompt"] },
-    // Generic second agent so gallery captures show more than one entry.
-    "demo-agent": { command: "demo-agent", args: ["--acp"], displayName: "ACP Agent", hiddenOptions: ["busy_prompt"] },
-  }));
+  await writeFile(configPath, JSON.stringify(demoAgents(options.demoEnv)));
   const stateDir = join(root, "state");
   await mkdir(stateDir);
   await writeFile(join(stateDir, "projects.json"), JSON.stringify({
     version: 1,
-    projects: [{ id: PROJECT_NAME, displayName: PROJECT_NAME, chosenPath: project, canonicalDir: project, createdAt: OPENED_AT, lastOpenedAt: OPENED_AT }],
+    projects: [projectEntry(project)],
   }));
   const server = await startServerWith({
     env: { SCHALTPULT_CONFIG: configPath, SCHALTPULT_SHOTS_CLOCK: CLOCK_START.toISOString(), NODE_OPTIONS: `--import=${FIXED_CLOCK}` },

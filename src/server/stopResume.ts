@@ -8,7 +8,7 @@ import type { ServerFrame } from "../wire/standaloneFrames.js";
 import type { ProjectRuntime, ActivationPorts } from "./projectTypes.js";
 import type { StandalonePorts } from "./standalonePorts.js";
 import type { StopCapture } from "../application/stopGuard.js";
-import type { CatalogEntry } from "../discovery/catalog.js";
+import { entryFor, type CatalogEntry } from "../discovery/catalog.js";
 import type { HostMessage } from "../wire/protocol.js";
 import type { ConsentPending } from "./handlers/launchConsent.js";
 import type { ConsentLaunchTuple } from "../storage/consentIdentity.js";
@@ -27,7 +27,8 @@ import {
   stopStatusKey,
   tabStatusKey,
 } from "../messages/deliveryMessages.js";
-import { flattenSubagentRows } from "../agentOverview/treeProjection.js";
+import { childRowOf } from "../agentOverview/treeProjection.js";
+import { childNodeOf } from "../subagents/childNode.js";
 import { composeChildRecovery } from "../host/childRecoveryCopy.js";
 import { finishStop, stopNeedsConfirmation, stopOrderOf } from "./stopFlowState.js";
 
@@ -79,8 +80,8 @@ export function createStopResume(ctx: StopResumeCtx) {
     const entry = application.registry.get(chatId);
     if (entry === undefined) return;
     const tree = entry.chat.subagentTree();
-    const row = tree === undefined ? undefined : flattenSubagentRows(tree).find(candidate => candidate.childId === childId);
-    const node = entry.chat.childNodes().find(candidate => candidate.childId === childId);
+    const row = childRowOf(tree, childId);
+    const node = childNodeOf(entry.chat, childId);
     if (row !== undefined && node !== undefined) {
       presentChild(runtime, application, chatId, childId, "defer", true);
     } else {
@@ -137,7 +138,7 @@ export function createStopResume(ctx: StopResumeCtx) {
       const pending = consentPending();
       const current = pending === undefined
         ? undefined
-        : deps.catalogFor(runtime.projectId).find(candidate => candidate.name === pending.agentName);
+        : entryFor(deps.catalogFor(runtime.projectId), pending.agentName);
       // Still valid and unresolved elsewhere → the same card again.
       if (pending !== undefined && current !== undefined && sameLaunchTuple(current, pending.agentDefinition) && !runtime.consent.has(current.name, current.agentDefinition)) {
         cover("consent");

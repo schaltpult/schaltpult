@@ -16,7 +16,8 @@ import {
   type ConfigurationHandlersCtx,
 } from "../src/server/handlers/configuration.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
+import { createWorkQueue } from "./support/workQueue.js";
 
 const ENTRY: EffectiveAgentDefinition = {
   name: "agent",
@@ -32,6 +33,7 @@ type Fixture = {
   logs: string[];
   publishes: string[];
   state(): RemovalState;
+  flush(): Promise<void>;
 };
 
 function fixture(options: {
@@ -42,6 +44,7 @@ function fixture(options: {
   const frames: unknown[] = [];
   const logs: string[] = [];
   const publishes: string[] = [];
+  const queue = createWorkQueue();
   const project = createFakeProject("p1", [{ chatId: "chat-1" }]);
   const ctx: ConfigurationHandlersCtx = {
     deps: {
@@ -63,22 +66,22 @@ function fixture(options: {
       },
     },
     send: message => { frames.push(message); },
-    log: collectLog((line) => { logs.push(line); }),
-    runSafely: (_label, work) => { void work; },
+    log: sinkLog((line) => { logs.push(line); }),
+    runSafely: queue.runSafely,
     publishEffective: (projectId, changed) => { publishes.push(`${projectId}:${changed.join(",")}`); },
     publishEffectiveEverywhere: changed => { publishes.push(`all:${changed.join(",")}`); },
     sameAgentRemovalPlan,
     state: { boundProjectId: "p1" },
   };
   const handlers = createConfigurationHandlers(ctx);
-  return { handlers, frames, logs, publishes, state: () => handlers.removalState() };
+  return { handlers, frames, logs, publishes, state: () => handlers.removalState(), flush: queue.flush };
 }
 
 describe("8E1 configuration handlers", () => {
   it("answers configuration/read with the management snapshot", async () => {
     const fx = fixture();
     fx.handlers.handle({ command: "configuration/read", target: { kind: "configuration", projectId: "p1" } });
-    await new Promise(resolve => setImmediate(resolve));
+    await fx.flush();
     const frame = fx.frames[0] as { t?: unknown; entries?: unknown; revision?: unknown };
     assert.equal(frame.t, "configuration/management");
     assert.deepEqual(frame.entries, [ENTRY]);
@@ -92,7 +95,7 @@ describe("8E1 configuration handlers", () => {
       target: { kind: "configuration", projectId: "p1" },
       payload: { scope: "project", name: "agent", agentDefinition: { command: "agent", args: [] }, expectedRevision: null },
     });
-    await new Promise(resolve => setImmediate(resolve));
+    await ok.flush();
     assert.equal((ok.frames[0] as { t?: unknown }).t, "configuration/saved");
     assert.deepEqual(ok.publishes, ["p1:agent"]);
 
@@ -109,7 +112,7 @@ describe("8E1 configuration handlers", () => {
       target: { kind: "configuration", projectId: "p1" },
       payload: { scope: "project", name: "agent", agentDefinition: { command: "agent", args: [] }, expectedRevision: "rev-1" },
     });
-    await new Promise(resolve => setImmediate(resolve));
+    await rejected.flush();
     assert.equal((rejected.frames[0] as { t?: unknown }).t, "configuration/rejected");
   });
 
@@ -127,7 +130,7 @@ describe("8E1 configuration handlers", () => {
       target: { kind: "configuration", projectId: "p1" },
       payload: { scope: "project", name: "agent", expectedRevision: "rev-1" },
     });
-    await new Promise(resolve => setImmediate(resolve));
+    await fx.flush();
     assert.equal((fx.frames[0] as { t?: unknown }).t, "configuration/rejected");
     assert.equal((fx.frames[0] as { operation?: unknown }).operation, "remove");
   });
@@ -147,7 +150,7 @@ describe("8E1 configuration handlers", () => {
       target: { kind: "configuration", projectId: "p1" },
       payload: { scope: "project", name: "agent", agentDefinition: { command: "agent", args: [] }, expectedRevision: null },
     });
-    await new Promise(resolve => setImmediate(resolve));
+    await fx.flush();
     const rejected = fx.frames[0] as { t?: unknown; reason?: unknown; diagnostic?: unknown };
     assert.equal(rejected.t, "configuration/rejected");
     assert.equal(rejected.reason, "config-error");
@@ -161,7 +164,7 @@ describe("8E1 configuration handlers", () => {
       target: { kind: "configuration", projectId: "p1" },
       payload: { name: "agent", scope: "project" },
     });
-    await new Promise(resolve => setImmediate(resolve));
+    await fx.flush();
     assert.equal((fx.frames[0] as { t?: unknown }).t, "configuration/removal-refused");
     assert.deepEqual(fx.state(), { phase: "none" });
   });
@@ -173,7 +176,7 @@ describe("8E1 configuration handlers", () => {
       target: { kind: "configuration", projectId: "p1" },
       payload: { name: "agent", scope: "project" },
     });
-    await new Promise(resolve => setImmediate(resolve));
+    await fx.flush();
     assert.equal((fx.frames[0] as { t?: unknown }).t, "configuration/removal-plan");
     assert.equal(fx.state().phase, "planned");
 
@@ -182,7 +185,7 @@ describe("8E1 configuration handlers", () => {
       target: { kind: "configuration", projectId: "p1" },
       payload: { name: "agent" },
     });
-    await new Promise(resolve => setImmediate(resolve));
+    await fx.flush();
     assert.equal((fx.frames[1] as { t?: unknown }).t, "configuration/removal-complete");
     assert.deepEqual(fx.publishes, ["p1:agent"]);
     assert.deepEqual(fx.state(), { phase: "none" });
@@ -205,7 +208,7 @@ describe("8E1 configuration handlers", () => {
       target: { kind: "configuration", projectId: "p1" },
       payload: { name: "agent", scope: "project" },
     });
-    await new Promise(resolve => setImmediate(resolve));
+    await fx.flush();
     fx.handlers.handle({
       command: "configuration/agent-remove-cancel",
       target: { kind: "configuration", projectId: "p1" },

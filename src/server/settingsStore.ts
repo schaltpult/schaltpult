@@ -13,33 +13,35 @@ import {
   validateSettingValue,
   type SettingsKey,
 } from "./settings.js";
+import { documentRevision } from "./agentDefinitionStoreSupport.js";
 import {
-  casDecision,
-  commitAtomicWrite,
-  createMutationQueue,
-  documentRevision,
+  mutateSetting,
   settingsMutationRejected,
-  storedSetting,
-  writeAtomicFile,
-} from "./agentDefinitionStoreSupport.js";
+  type SettingsMutationResult,
+} from "./settingsMutation.js";
 import { createPublishedView, type ConfigFileChange } from "./configFileWatch.js";
+import { writeAtomicFile } from "../storage/atomicDocumentFile.js";
+import { createDurableDocument } from "../storage/durableDocument.js";
+import { cloneOwnKeys } from "../storage/dictionary.js";
 import type { Log } from "../util/log.js";
 import { isPlainObject } from "../util/guards.js";
 import { omitKeys, readJsonDocument, serializeKnownFirst } from "../storage/jsonDocumentCodec.js";
+
+export type { SettingsMutationAccepted, SettingsMutationRejected, SettingsMutationResult } from "./settingsMutation.js";
 
 /** settings.json lives beside the configured agents.json, not in the state dir. */
 export function settingsPathFor(configPath: string): string {
   return resolve(dirname(configPath), "settings.json");
 }
 
-export type SettingsErrorKind = "malformed" | "unreadable" | "unsupported-version" | "config-dir";
-export type SettingsError = { kind: SettingsErrorKind; detail: string };
+type SettingsErrorKind = "malformed" | "unreadable" | "unsupported-version" | "config-dir";
+type SettingsError = { kind: SettingsErrorKind; detail: string };
 
-export type SettingsSnapshot =
+type SettingsSnapshot =
   | { state: "ready"; version: 1; settings: Readonly<Record<string, unknown>>; diagnostics: string[] }
   | { state: "error"; error: SettingsError; diagnostics: string[] };
 
-export type SettingsStoreOptions = {
+type SettingsStoreOptions = {
   /** Resolved config directory — the store never resolves env or paths itself. */
   configDir: string;
   log: Log;
@@ -49,38 +51,17 @@ export type SettingsStoreOptions = {
   onRefreshDiagnostics?: (diagnostics: string[]) => void;
 };
 
-export type SettingsSaveInput = {
+type SettingsSaveInput = {
   key: SettingsKey;
   value: unknown;
   /** null = the key must not exist yet (creation). */
   expectedRevision: string | null;
 };
 
-export type SettingsRemoveInput = {
+type SettingsRemoveInput = {
   key: SettingsKey;
   expectedRevision: string | null;
 };
-
-export type SettingsMutationAccepted = {
-  ok: true;
-  /** Content hash of the stored entry; null after a remove. */
-  entryRevision: string | null;
-  /** Document revision after the committed write. */
-  revision: string;
-  created: boolean;
-};
-
-export type SettingsMutationRejected = {
-  ok: false;
-  reason: "stale" | "not-found" | "invalid" | "write-failed" | "config-error";
-  entryRevision: string | null;
-  revision: string | null;
-  /** The stored raw value (invalid values included); null when absent. */
-  current: unknown;
-  diagnostic?: string;
-};
-
-export type SettingsMutationResult = SettingsMutationAccepted | SettingsMutationRejected;
 
 export type SettingsStore = {
   /** The committed snapshot; loads once. Never creates a file or directory. */
@@ -108,16 +89,6 @@ function normalizeConfigDir(input: string): { ok: true; configDir: string } | { 
     : { ok: false, detail: "settings config directory must be an absolute path" };
 }
 
-/** Own-key-safe clone: `__proto__` stays an own data property, never a prototype. */
-function cloneSettings(settings: Readonly<Record<string, unknown>>): Record<string, unknown> {
-  const next: Record<string, unknown> = {};
-  for (const key of Object.keys(settings)) {
-    // Plain assignment would hit the __proto__ setter for a hand-edited key.
-    Object.defineProperty(next, key, { value: settings[key], enumerable: true, writable: true, configurable: true });
-  }
-  return next;
-}
-
 function settingsRevision(settings: Readonly<Record<string, unknown>>): string {
   // Separate from the configuration document revision: settings and
   // agent definition broadcast families must never alias.
@@ -131,14 +102,10 @@ function serialize(extras: Record<string, unknown>, settings: Readonly<Record<st
 
 export function createSettingsStore(options: SettingsStoreOptions): SettingsStore {
   const resolved = normalizeConfigDir(options.configDir);
-  let loading: Promise<LoadedState> | undefined;
-  let resolvedState: LoadedState | undefined;
   /** The values in use: those of the last readable file. */
   let inUse: ReadyState = { state: "ready", settings: {}, extras: {}, diagnostics: [] };
   const published = createPublishedView();
-  let loadLogged = false;
   const loggedDiagnostics = new Set<string>();
-  const enqueue = createMutationQueue();
 
   function newDiagnostics(diagnostics: readonly string[]): string[] {
     const fresh: string[] = [];
@@ -188,7 +155,7 @@ export function createSettingsStore(options: SettingsStoreOptions): SettingsStor
     const path = join(resolved.configDir, "settings.json");
     const read = await readJsonDocument(path, { versions: [1], label: "settings" });
     if (read.status === "empty") {
-      return { state: "ready", settings: cloneSettings({}), extras: {}, diagnostics: [] };
+      return { state: "ready", settings: cloneOwnKeys({}), extras: {}, diagnostics: [] };
     }
     if (read.status === "error") {
       return { state: "error", error: { kind: read.kind, detail: read.detail }, diagnostics: [read.detail] };
@@ -197,43 +164,31 @@ export function createSettingsStore(options: SettingsStoreOptions): SettingsStor
       const detail = `${path} must carry a settings object`;
       return { state: "error", error: { kind: "malformed", detail }, diagnostics: [detail] };
     }
-    const settings = cloneSettings(read.document.settings);
+    const settings = cloneOwnKeys(read.document.settings);
     return { state: "ready", settings, extras: omitKeys(read.document, ["version", "settings"]), diagnostics: diagnose(settings, path) };
-  }
-
-  function loaded(): Promise<LoadedState> {
-    if (loading === undefined) loading = readState();
-    return loading;
-  }
-
-  function trackedLoad(): Promise<LoadedState> {
-    return loaded().then((state) => {
-      // A mutation may already have replaced the startup snapshot.
-      if (resolvedState === undefined) adopt(state);
-      if (!loadLogged) {
-        loadLogged = true;
-        logDiagnostics(state.diagnostics);
-      }
-      return state;
-    });
-  }
-
-  function adopt(state: LoadedState): void {
-    resolvedState = state;
-    if (state.state === "ready") inUse = state;
-    published.start(revisionsInUse(), state.diagnostics);
   }
 
   function revisionsInUse(): Map<string, string> {
     return new Map(Object.keys(inUse.settings).map(key => [key, settingsEntryRevision(key, inUse.settings[key])]));
   }
 
-  /** Re-read inside the FIFO so a hand edit is never overwritten. */
-  async function refreshState(): Promise<LoadedState> {
-    const state = await readState();
-    emitDiagnostics(state.diagnostics);
-    adopt(state);
-    return state;
+  const document = createDurableDocument<LoadedState>({
+    log: options.log,
+    read: readState,
+    adopt(state) {
+      if (state.state === "ready") inUse = state;
+      published.start(revisionsInUse(), state.diagnostics);
+    },
+    onFirstLoad(state) {
+      logDiagnostics(state.diagnostics);
+    },
+    onRefresh(state) {
+      emitDiagnostics(state.diagnostics);
+    },
+  });
+
+  function refreshState(): Promise<LoadedState> {
+    return document.refresh();
   }
 
   const reject = settingsMutationRejected;
@@ -245,42 +200,21 @@ export function createSettingsStore(options: SettingsStoreOptions): SettingsStor
       return reject("config-error", null, null, null, state.error.detail);
     }
     if (!resolved.ok) return reject("config-error", null, null, null, resolved.detail);
-    if (!isSettingsKey(input.key)) {
-      return reject("invalid", null, null, settingsRevision(state.settings), `unknown settings key ${JSON.stringify(input.key)}`);
-    }
-    const { present, current, entryRevision } = storedSetting(state.settings, input.key);
-    const revision = settingsRevision(state.settings);
-
-    if (kind === "remove") {
-      const decision = casDecision<unknown>({
-        kind,
-        present,
-        current,
-        entryRevision,
-        expectedRevision: input.expectedRevision,
-        clone: (value) => value,
-      });
-      if (!decision.ok) return reject(decision.reason, decision.current, decision.entryRevision, revision);
-      const next = cloneSettings(state.settings);
-      delete next[input.key];
-      return commit(resolved.configDir, state, next, input.key, undefined, false);
-    }
-
-    const save = input as SettingsSaveInput;
-    const check = validateSettingValue(save.key, save.value);
-    if (!check.ok) return reject("invalid", current, entryRevision, revision, check.diagnostic);
-    const decision = casDecision<unknown>({
-      kind: "save",
-      present,
-      current,
-      entryRevision,
-      expectedRevision: save.expectedRevision,
-      clone: (value) => value,
+    return mutateSetting({
+      kind,
+      key: input.key,
+      ...(kind === "save" ? { value: (input as SettingsSaveInput).value } : {}),
+      expectedRevision: input.expectedRevision,
+      revision: settingsRevision(state.settings),
+      reject,
+      prepare: () => ({
+        ok: true,
+        settings: state.settings,
+        clone: cloneOwnKeys,
+        commit: ({ next, stored, present, kind: planned }) =>
+          commit(resolved.configDir, state, next, input.key, stored, planned === "save" && !present),
+      }),
     });
-    if (!decision.ok) return reject(decision.reason, decision.current, decision.entryRevision, revision);
-    const next = cloneSettings(state.settings);
-    next[save.key] = check.value;
-    return commit(resolved.configDir, state, next, save.key, check.value, !present);
   }
 
   async function commit(
@@ -291,13 +225,11 @@ export function createSettingsStore(options: SettingsStoreOptions): SettingsStor
     stored: unknown,
     created: boolean,
   ): Promise<SettingsMutationResult> {
-    const written = await commitAtomicWrite(
+    const written = await document.commitAtomic(
       () => writeAtomicFile(directory, "settings.json", serialize(state.extras, next)),
-      options.log,
-      "settings store: write failed",
-      (diagnostic) => reject("write-failed", null, null, null, diagnostic),
+      { stateDir: directory, fileName: "settings.json", failureLabel: "settings store: write failed" },
     );
-    if (written !== null) return written;
+    if (!written.ok) return reject("write-failed", null, null, null, written.diagnostic);
     state.settings = next;
     published.saved(key, stored === undefined ? undefined : settingsEntryRevision(key, stored));
     return {
@@ -310,24 +242,24 @@ export function createSettingsStore(options: SettingsStoreOptions): SettingsStor
 
   return {
     async load() {
-      const state = resolvedState ?? await trackedLoad();
+      const state = document.resolved() ?? await document.trackedLoad();
       if (state.state === "error") {
         return { state: "error", error: state.error, diagnostics: [...state.diagnostics] };
       }
-      return { state: "ready", version: 1, settings: cloneSettings(state.settings), diagnostics: [...state.diagnostics] };
+      return { state: "ready", version: 1, settings: cloneOwnKeys(state.settings), diagnostics: [...state.diagnostics] };
     },
     current() {
-      return cloneSettings(inUse.settings);
+      return cloneOwnKeys(inUse.settings);
     },
     save(input) {
-      return enqueue(() => mutate(input, "save"));
+      return document.enqueue(() => mutate(input, "save"));
     },
     remove(input) {
-      return enqueue(() => mutate(input, "remove"));
+      return document.enqueue(() => mutate(input, "remove"));
     },
     reread() {
-      return enqueue(async () => {
-        await trackedLoad();
+      return document.enqueue(async () => {
+        await document.trackedLoad();
         const state = await refreshState();
         return published.take(revisionsInUse(), state.diagnostics);
       });

@@ -10,7 +10,7 @@ export type DuplicateHandle = {
   close(): void;
 };
 
-export type DuplicateEnv = {
+type DuplicateEnv = {
   openWindow(url: string, target: string): DuplicateHandle | null;
   send(command: { command: "tab/duplicate" }): boolean;
   /** The bar's local message sink and the one key this controller owns (4C). */
@@ -27,7 +27,7 @@ export type DuplicateEnv = {
  * frame must not leave the action busy forever with a blank tab open. */
 const RESPONSE_TIMEOUT_MS = 15_000;
 
-export type DuplicateAction = {
+type DuplicateAction = {
   activate(): void;
   setAvailable(available: boolean): void;
   onTicket(ticket: string): void;

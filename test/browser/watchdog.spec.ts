@@ -2,23 +2,22 @@
 // health detail (turn truth unchanged), honest uncertainty copy, working
 // Cancel (existing idempotent operation) and confirmed Restart (08-02 lease),
 // per-chat keying, and zero renderer-initiated effects from expiry itself.
-import { test, expect } from "@playwright/test";
-import { openRenderer } from "./support/rendererHarness.js";
+import { expect, test } from "./support/fixtures.js";
+import type { Renderer } from "./support/rendererHarness.js";
 import {
   noErrors,
   openBackgroundHost,
   startBrowserChat,
-  type BackgroundHost,
 } from "./support/backgroundHostHarness.js";
 import { manualPorts } from "../support/manualTimer";
 
 const CHAT = { chatId: "c1", cwd: "/workspace/repo" };
 
-async function turnRunning(r: Awaited<ReturnType<typeof openRenderer>>, chatId = "c1") {
+async function turnRunning(r: Renderer, chatId = "c1") {
   await r.receive({ t: "turn", chatId, phase: "running", ready: true });
 }
 
-async function stall(r: Awaited<ReturnType<typeof openRenderer>>, chatId = "c1", dismissed = false) {
+async function stall(r: Renderer, chatId = "c1", dismissed = false) {
   await r.receive({
     t: "turn-health",
     chatId,
@@ -27,8 +26,7 @@ async function stall(r: Awaited<ReturnType<typeof openRenderer>>, chatId = "c1",
   });
 }
 
-test("warning renders honest copy with Cancel turn and Restart while turn truth stays unchanged", async ({ context }) => {
-  const r = await openRenderer(context);
+test("warning renders honest copy with Cancel turn and Restart while turn truth stays unchanged", async ({ renderer: r }) => {
   await r.showChat({ ...CHAT });
   await turnRunning(r);
   await stall(r);
@@ -52,8 +50,7 @@ test("warning renders honest copy with Cancel turn and Restart while turn truth 
   expect(r.pageErrors()).toEqual([]);
 });
 
-test("Restart routes through the host-confirmed lease and is keyboard operable", async ({ context }) => {
-  const r = await openRenderer(context);
+test("Restart routes through the host-confirmed lease and is keyboard operable", async ({ renderer: r }) => {
   await r.showChat({ ...CHAT });
   await turnRunning(r);
   await stall(r);
@@ -83,8 +80,7 @@ test("Restart routes through the host-confirmed lease and is keyboard operable",
   expect(r.pageErrors()).toEqual([]);
 });
 
-test("the warning's settings link asks the host to open the inactivity setting", async ({ context }) => {
-  const r = await openRenderer(context);
+test("the warning's settings link asks the host to open the inactivity setting", async ({ renderer: r }) => {
   await r.showChat({ ...CHAT });
   await turnRunning(r);
   await stall(r);
@@ -97,8 +93,7 @@ test("the warning's settings link asks the host to open the inactivity setting",
   expect(r.pageErrors()).toEqual([]);
 });
 
-test("dismiss asks the host, hides optimistically and a fresh stall shows it again", async ({ context }) => {
-  const r = await openRenderer(context);
+test("dismiss asks the host, hides optimistically and a fresh stall shows it again", async ({ renderer: r }) => {
   await r.showChat({ ...CHAT });
   await turnRunning(r);
   await stall(r);
@@ -119,8 +114,7 @@ test("dismiss asks the host, hides optimistically and a fresh stall shows it aga
   expect(r.pageErrors()).toEqual([]);
 });
 
-test("progress clears the warning; stale UI events after clearance emit nothing", async ({ context }) => {
-  const r = await openRenderer(context);
+test("progress clears the warning; stale UI events after clearance emit nothing", async ({ renderer: r }) => {
   await r.showChat({ ...CHAT });
   await turnRunning(r);
   await stall(r);
@@ -140,8 +134,7 @@ test("progress clears the warning; stale UI events after clearance emit nothing"
   expect(r.pageErrors()).toEqual([]);
 });
 
-test("a warning for another chat never renders in this one", async ({ context }) => {
-  const r = await openRenderer(context);
+test("a warning for another chat never renders in this one", async ({ renderer: r }) => {
   await r.showChat({ ...CHAT });
   await turnRunning(r);
   // Chat c2 stalls while c1 is displayed — c1 shows nothing.
@@ -201,7 +194,7 @@ test("simultaneous hidden permission+form coalesce to one Open-only toast; pendi
       requestedSchema: { properties: {} },
     } as never);
     await host.settle();
-    expect(calls.length).toBe(1, "one toast for the simultaneous hidden attention");
+    expect(calls.length, "one toast for the simultaneous hidden attention").toBe(1);
     // The snapshot count is whatever had arrived at offer time (public toasts
     // are immutable; live counts stay in the overview) — 1 or 2 here.
     expect(calls[0]!.message).toMatch(/request(s)? needs? your answer/);
@@ -226,7 +219,7 @@ test("simultaneous hidden permission+form coalesce to one Open-only toast; pendi
     await host.chat.page.getByRole("button", { name: /^allow$/i }).first().click();
     await host.settle();
     // Answer the form: submit the pending question card.
-    await host.chat.page.locator(".elicitation-card").getByRole("button", { name: /send|submit|answer/i }).first().click();
+    await host.chat.page.locator("[data-role='elicitation-card']").getByRole("button", { name: /send|submit|answer/i }).first().click();
     await host.settle();
 
     // A NEW hidden episode while the old toast promise still pends: no stack.
@@ -237,7 +230,7 @@ test("simultaneous hidden permission+form coalesce to one Open-only toast; pendi
       options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
     } as never);
     await host.settle();
-    expect(calls.length).toBe(1, "the pending old toast blocks a new one");
+    expect(calls.length, "the pending old toast blocks a new one").toBe(1);
 
     // Stale Open after the episode settled: zero authority — the selection
     // stays wherever the user left it, nothing activates.
@@ -251,11 +244,10 @@ test("simultaneous hidden permission+form coalesce to one Open-only toast; pendi
     expect(calls.length).toBe(2);
     settleToast[1]!(undefined); // native dismissal of the new toast
     await host.settle();
-    expect(calls.length).toBe(2, "dismissing the offered episode does not reissue");
+    expect(calls.length, "dismissing the offered episode does not reissue").toBe(2);
     await noErrors(host);
   } finally {
-    await host.contexts[0].close();
-    await host.contexts[1].close();
+    await host.close();
   }
 });
 
@@ -279,7 +271,7 @@ test("fake-clock stall, form exclusion, unacknowledged cancel and confirmed Rest
     ports.advance(DEFAULT_INACTIVITY_WARNING_SECONDS * 1000 + 500);
     await host.settle();
     await expect(host.chat.page.locator("[data-role=stalled-card]")).toBeVisible();
-    const card = host.overview.page.locator(`.card[data-chat-id='${a}']`);
+    const card = host.overview.page.locator(`[data-role='running-card'][data-chat-id='${a}']`);
     await expect(card).toContainText("Possibly stalled");
 
     // Pending user input (form) excludes the wait and clears the warning.
@@ -317,7 +309,7 @@ test("fake-clock stall, form exclusion, unacknowledged cancel and confirmed Rest
 
     // Confirmed Restart from the REAL overview card menu (named target):
     // arms the shared lease, reveals the Chat confirmation.
-    await host.overview.page.locator(`.card[data-chat-id='${a}'] .card-menu`).click();
+    await host.overview.page.locator(`[data-role='running-card'][data-chat-id='${a}'] [data-role='card-menu']`).click();
     await host.overview.page.getByRole("menuitem", { name: "Restart conversation…" }).click();
     await host.settle();
     const confirm = host.chat.page.locator("[data-role=restart-card]");
@@ -325,10 +317,10 @@ test("fake-clock stall, form exclusion, unacknowledged cancel and confirmed Rest
     await confirm.getByRole("button", { name: "Restart now" }).click();
     await host.settle();
     await host.settle();
-    expect(tools.mock.received.initialize.length).toBe(inits + 1, "exactly one reconnect");
-    expect(tools.mock.received.prompt.length).toBe(1, "never a prompt replay");
+    expect(tools.mock.received.initialize.length, "exactly one reconnect").toBe(inits + 1);
+    expect(tools.mock.received.prompt.length, "never a prompt replay").toBe(1);
     await expect(host.chat.page.locator("[data-role=stalled-card]")).toHaveCount(0);
-    await expect(host.overview.page.locator(`.card[data-chat-id='${a}']`)).not.toContainText("Possibly stalled");
+    await expect(host.overview.page.locator(`[data-role='running-card'][data-chat-id='${a}']`)).not.toContainText("Possibly stalled");
 
     // The retired generation's stale timer is inert even when forced.
     ports.fire();
@@ -336,13 +328,11 @@ test("fake-clock stall, form exclusion, unacknowledged cancel and confirmed Rest
     await expect(host.chat.page.locator("[data-role=stalled-card]")).toHaveCount(0);
     await noErrors(host);
   } finally {
-    await host.contexts[0].close();
-    await host.contexts[1].close();
+    await host.close();
   }
 });
 
-test("expiry itself never emits controls — only the user's clicks do", async ({ context }) => {
-  const r = await openRenderer(context);
+test("expiry itself never emits controls — only the user's clicks do", async ({ renderer: r }) => {
   await r.showChat({ ...CHAT });
   await turnRunning(r);
   const before = (await r.sent()).length;
@@ -370,9 +360,9 @@ test("the native card X is host-relayed: it hides both surfaces, survives a re-p
     ports.advance(DEFAULT_INACTIVITY_WARNING_SECONDS * 1000 + 500);
     await host.settle();
     const card = host.chat.page.locator("[data-role=stalled-card]");
-    const overviewCard = host.overview.page.locator(`.card[data-chat-id='${a}']`);
-    const overviewHealth = overviewCard.locator(".card-health");
-    const overviewMain = overviewCard.locator(".card-main");
+    const overviewCard = host.overview.page.locator(`[data-role='running-card'][data-chat-id='${a}']`);
+    const overviewHealth = overviewCard.locator("[data-role='card-health']");
+    const overviewMain = overviewCard.locator("[data-role='card-main']");
     await expect(card).toBeVisible();
     await expect(overviewHealth).toBeVisible();
 
@@ -405,7 +395,6 @@ test("the native card X is host-relayed: it hides both surfaces, survives a re-p
     await expect(overviewHealth).toBeVisible();
     await noErrors(host);
   } finally {
-    await host.contexts[0].close();
-    await host.contexts[1].close();
+    await host.close();
   }
 });

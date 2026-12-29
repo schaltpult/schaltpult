@@ -3,15 +3,11 @@
 // became `ctx.*`. No module-scope mutable state; the edge listener is private
 // to the factory and dies with it.
 
-import type { ShellController } from "../shell.js";
 import { isObjectLike } from "../../util/guards.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
-export type ChatHeadFeatureCtx = {
-  readonly shell: ShellController;
-  readonly session: Pick<ViewSessionState, "currentChatId">;
-};
+import type { ShellSessionPort } from "../featurePorts.js";
+type ChatHeadFeatureCtx = ShellSessionPort;
 
-export type ChatHeadFeature = {
+type ChatHeadFeature = {
   noteFrame(data: Record<string, unknown>): void;
   syncControls(data: Record<string, unknown>): void;
   bindTranscriptEdge(): void;

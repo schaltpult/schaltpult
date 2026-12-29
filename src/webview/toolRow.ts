@@ -6,7 +6,7 @@
 // state lives in ViewPreferences keyed by chat/item/kind (per-chat,
 // view-only, never persisted).
 
-import type { DisclosureKey } from "./viewPreferences.js";
+import { disclosureKey, resolveDisclosureOpen } from "./viewPreferences.js";
 import { allocateDomId } from "./domId.js";
 import { createDisclosureGlyph } from "./disclosureGlyph.js";
 import { applyDisclosureOpen } from "./disclosure.js";
@@ -22,6 +22,7 @@ import { createHtmlBody } from "./htmlBody.js";
 import { diffTotals } from "../presentation/diffView.js";
 import { diffAt, mountDiffRow } from "./toolDiff.js";
 import type { ToolRowItem, ToolRowEnv, ToolRowHandle } from "./toolRowTypes.js";
+import { rowId } from "./timelineTypes.js";
 
 
 
@@ -107,18 +108,20 @@ function dynSignature(item: ToolRowItem): string {
 }
 
 export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle {
-  const id = typeof item.id === "string" ? item.id : "";
-  const toolKey = (): DisclosureKey => ({ chatId: env.chatId(), scope: env.scope(), itemId: id, kind: "tool" });
+  const id = rowId(item);
+  const toolKey = () => disclosureKey(env, id, "tool");
   const toolMode = (): VisibilityMode =>
     env.visibility?.toolMode({ chatId: env.chatId(), scope: env.scope() }) ?? "auto";
   const toolCallId = (): string => String(item.toolCallId ?? "");
 
   const root = h("div", "row tool");
+  root.dataset.role = "row-tool";
   root.dataset.id = id;
   root.dataset.toolCallId = String(item.toolCallId ?? "");
 
   const bodyId = allocateDomId("tool-body");
   const toggle = h("button", "tool-toggle");
+  toggle.dataset.role = "tool-toggle";
   toggle.setAttribute("aria-label", "Toggle tool output");
   toggle.setAttribute("aria-controls", bodyId);
   const glyph = createDisclosureGlyph(12);
@@ -139,6 +142,7 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
   diffStat.append(diffStatAdd, diffStatDel);
   toggle.append(glyph.el, kindEl, title, kindSpan, diffStat, statusEl);
   const body = h("div", "tool-body");
+  body.dataset.role = "tool-body";
   body.id = bodyId;
   const content = h("div", "content");
   const showContent = createHtmlBody(content);
@@ -154,11 +158,7 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
     // everything, `auto` keeps the row's own default (folded, a failure
     // opened once). `hide` is the timeline's mount filter and never
     // reaches a mounted row.
-    if (env.prefs.hasExplicitChoice(toolKey())) return env.prefs.isOpen(toolKey());
-    const mode = toolMode();
-    if (mode === "show") return true;
-    if (mode === "collapsed") return false;
-    return env.prefs.isOpen(toolKey());
+    return resolveDisclosureOpen(env.prefs, toolKey(), toolMode(), env.prefs.isOpen(toolKey()));
   };
   const chooseOpen = (open: boolean): void => {
     env.prefs.setExplicit(toolKey(), open);
@@ -190,7 +190,7 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
       return null;
     }
     if (current === null) {
-      const key: DisclosureKey = { chatId: env.chatId(), scope: env.scope(), itemId: id, kind };
+      const key = disclosureKey(env, id, kind);
       const copyField = kind === "raw-input" ? "input" : "output";
       const disc = mountDisclosure(
         `Details — raw ${copyField}`, html, key, env, copyField, toolCallId,
@@ -425,7 +425,7 @@ export function createToolRowHost(env: ToolRowEnv): {
   return {
     build(item) {
       const handle = mountToolRow(item, env);
-      const id = typeof item.id === "string" ? item.id : "";
+      const id = rowId(item);
       handles.get(id)?.dispose();
       if (id !== "") handles.set(id, handle);
       return handle.root;

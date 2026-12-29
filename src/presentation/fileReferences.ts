@@ -57,7 +57,8 @@ export function createFileMatcher(listFiles: (directory: string) => Promise<read
 export function applyFileMatch(text: string, cursor: number, typed: string, match: FileMatch): { text: string; cursor: number } {
   const start = cursor - typed.length - 1;
   const inserted = match.directory ? match.value : `${match.value} `;
-  return { text: text.slice(0, start) + inserted + text.slice(cursor).replace(/^ /, ""), cursor: start + inserted.length };
+  const rest = match.directory ? text.slice(cursor) : text.slice(cursor).replace(/^ /, "");
+  return { text: text.slice(0, start) + inserted + rest, cursor: start + inserted.length };
 }
 
 export type LineRange = { readonly first: number; readonly last: number };

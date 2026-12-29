@@ -5,17 +5,17 @@
 
 import { provisionalBinding, type BindingIntent, type SessionBinding } from "../connection/sessionBinding.js";
 import type { SessionOptionsView, SlashCommandView } from "../domain/acpProjection.js";
-import type { ProtocolVersion } from "../domain/agentProtocol.js";
 import { messageText } from "../messages/catalog.js";
 import type { SubagentTree } from "../subagents/subagentTree.js";
 import type { createTimelineReducer } from "../timeline/reducer.js";
 import type { ReplayLog } from "../timeline/replayLog.js";
-import type { SessionMetaOp, TimelineItem, TimelineOp, UsageInfo } from "../timeline/types.js";
+import type { UsageInfo } from "../timeline/types.js";
 import { isSessionGone, isUserCancellation } from "../util/errors.js";
 import { chatDebug, chatLog, chatNow } from "./chatDebug.js";
-import type { ChatAggregateDeps, GenerationOwner } from "./chatTypes.js";
+import type { ChatRuntime, GenerationOwner } from "./chatTypes.js";
 import type { ForkCursors } from "./forkCursors.js";
 import type { SessionOptionsCache } from "./sessionOptionsCache.js";
+import { errorMessage } from "../util/errorMessage.js";
 
 /** The aggregate-level session facts a failed restoration rolls back. */
 export type SessionMeta = {
@@ -26,7 +26,7 @@ export type SessionMeta = {
 
 type RestoreIntent = Extract<BindingIntent, { kind: "historical-open" | "reconnect-restore" }>;
 
-export type RestoreRequest = {
+type RestoreRequest = {
   readonly mode: "load" | "resume";
   readonly sessionId: string;
   readonly intent: RestoreIntent;
@@ -40,9 +40,19 @@ export type RestoreOutcome =
   /** The chat already shows it; for the caller that has to report it too. */
   | { readonly kind: "failed"; readonly error: unknown };
 
-export type ChatRestorationCtx = {
-  readonly cwd: string;
-  readonly deps: ChatAggregateDeps;
+export type ChatRestorationCtx = Pick<
+  ChatRuntime,
+  | "cwd"
+  | "deps"
+  | "owns"
+  | "protocolVersionOf"
+  | "nextRowId"
+  | "emitOp"
+  | "emitHostRow"
+  | "redactAgentText"
+  | "drainPending"
+  | "routeAuthError"
+> & {
   readonly reducer: Pick<ReturnType<typeof createTimelineReducer>, "boundary" | "snapshot" | "closeOpenRuns" | "restore">;
   readonly subagents: Pick<
     SubagentTree,
@@ -57,23 +67,15 @@ export type ChatRestorationCtx = {
   readonly replayCompletedSessions: Set<string>;
   readonly rootReplay: ReplayLog;
   readonly cursors: Pick<ForkCursors, "beginReplay" | "rollbackReplay">;
-  owns(owner: GenerationOwner): boolean;
-  protocolVersionOf(owner: GenerationOwner): ProtocolVersion | undefined;
   setBinding(next: SessionBinding): void;
-  nextRowId(prefix: string): string;
-  emitOp(op: TimelineOp | SessionMetaOp): void;
-  emitHostRow(item: TimelineItem): void;
-  redactAgentText(text: string): string;
   /** The reason part of an error-level log line. */
   failureReason(error: unknown): string;
-  drainPending(owner: GenerationOwner): void;
-  routeAuthError(owner: GenerationOwner, error: unknown): void;
   /** The aggregate's title/usage/updatedAt. */
   sessionMeta(): SessionMeta;
   restoreSessionMeta(meta: SessionMeta): void;
 };
 
-export type ChatRestoration = {
+type ChatRestoration = {
   restore(owner: GenerationOwner, request: RestoreRequest): Promise<RestoreOutcome>;
   /** Ends the attempt that belongs to `owner` at once and puts the old state
    * back: before the generation's crash row, or before a newer generation.
@@ -219,7 +221,7 @@ export function createChatRestoration(ctx: ChatRestorationCtx): ChatRestoration 
       setBinding({ state: "failed-open", sessionId, reason: "gone", intent });
       notice(messageText(opening ? "session.gone-open" : "session.gone-restore"), { tone: "error" });
     } else {
-      const reason = ctx.redactAgentText(error instanceof Error ? error.message : String(error));
+      const reason = ctx.redactAgentText(errorMessage(error));
       setBinding({ state: "failed-open", sessionId, reason: "error", intent });
       notice(messageText(opening ? "session.open-failed" : "session.restore-failed", { reason }), { tone: "error" });
     }

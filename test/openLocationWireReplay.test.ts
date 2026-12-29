@@ -4,7 +4,7 @@ import type { ToolItem } from "../src/timeline/types";
 import { createToolActions, type OpenLocationOutcome } from "../src/host/toolActions";
 import { resolveAgentPath } from "../src/util/pathFamily";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 
 // Verbatim agent->client session/update frame captured from the failing
@@ -31,7 +31,7 @@ function harness(overrides?: {
     openLocation: async (path, line, reported) => {
       opened.push({ path, line, reported });
     },
-    log: collectLog((line) => logged.push(line)),
+    log: sinkLog((line) => logged.push(line)),
   });
   return { actions, opened, logged };
 }

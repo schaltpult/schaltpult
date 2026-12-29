@@ -4,14 +4,9 @@
 // (VS Code chat header and the restricted child strip). Leaf module: no
 // vscode, no node imports.
 
-import { stepIndex } from "./keyNav.js";
+import { createMenuController, restoreMenuFocus } from "./menuController.js";
 
-export type ViewMenuDocument = {
-  addEventListener?(type: string, listener: (event: Event) => void, capture?: boolean): void;
-  removeEventListener?(type: string, listener: (event: Event) => void, capture?: boolean): void;
-};
-
-export type ViewMenuOptions = {
+type ViewMenuOptions = {
   toggle: HTMLElement;
   menu: HTMLElement;
   /** The menu's inner container; its buttons are the roving focus chain. */
@@ -22,7 +17,7 @@ export type ViewMenuOptions = {
   /** Where Escape / closing returns focus; the toggle unless a host swaps it. */
   restoreFocusTo?(): HTMLElement | undefined;
   canFocus?(): boolean;
-  outsideClickHost?: ViewMenuDocument;
+  outsideClickHost?: EventTarget;
 };
 
 export type ViewMenu = {
@@ -40,50 +35,14 @@ function itemsOf(body: HTMLElement): HTMLElement[] {
 export function createViewMenu(opts: ViewMenuOptions): ViewMenu {
   const { toggle, menu, body, onOpenChange, onOpen, canFocus } = opts;
   let disposed = false;
-  let outsideAttached = false;
 
   const tracksExpanded = (): boolean =>
     toggle.hasAttribute("aria-haspopup") || toggle.hasAttribute("aria-controls") || toggle.hasAttribute("aria-expanded");
 
-  function activeElement(): HTMLElement | null {
-    if (typeof document === "undefined") return null;
-    return (document.activeElement as HTMLElement | null) ?? null;
-  }
-
-  function activeInMenu(items: HTMLElement[]): HTMLElement | undefined {
-    const active = activeElement();
-    if (active === null) return undefined;
-    return items.find((item) => item === active || item.contains(active));
-  }
-
-  function documentHost(): ViewMenuDocument | undefined {
+  function documentHost(): EventTarget | undefined {
     if (opts.outsideClickHost !== undefined) return opts.outsideClickHost;
     if (typeof document === "undefined") return undefined;
-    const doc = document as unknown as ViewMenuDocument;
-    return typeof doc.addEventListener === "function" ? doc : undefined;
-  }
-
-  function onOutsidePointer(event: Event): void {
-    const target = (event as Event & { target?: Node | null }).target;
-    if (target !== undefined && target !== null) {
-      if (menu.contains(target) || toggle.contains(target)) return;
-    }
-    close(false);
-  }
-
-  function attachOutside(): void {
-    if (outsideAttached) return;
-    const host = documentHost();
-    if (host?.addEventListener === undefined) return;
-    host.addEventListener("pointerdown", onOutsidePointer, true);
-    outsideAttached = true;
-  }
-
-  function detachOutside(): void {
-    if (!outsideAttached) return;
-    const host = documentHost();
-    host?.removeEventListener?.("pointerdown", onOutsidePointer, true);
-    outsideAttached = false;
+    return typeof document.addEventListener === "function" ? document : undefined;
   }
 
   function open(): void {
@@ -93,7 +52,7 @@ export function createViewMenu(opts: ViewMenuOptions): ViewMenu {
     if (tracksExpanded()) toggle.setAttribute("aria-expanded", "true");
     onOpen?.();
     onOpenChange?.(true);
-    attachOutside();
+    controller.attachOutside();
     itemsOf(body)[0]?.focus();
   }
 
@@ -101,25 +60,40 @@ export function createViewMenu(opts: ViewMenuOptions): ViewMenu {
     if (menu.hidden) return;
     menu.hidden = true;
     if (tracksExpanded()) toggle.setAttribute("aria-expanded", "false");
-    detachOutside();
+    controller.detachOutside();
     onOpenChange?.(false);
-    const target = restoreFocus ? (opts.restoreFocusTo?.() ?? toggle) : toggle;
-    if (restoreFocus && (canFocus?.() ?? true) && target.isConnected !== false) target.focus();
+    restoreMenuFocus(restoreFocus, () => opts.restoreFocusTo?.() ?? toggle, canFocus);
   }
+
+  const controller = createMenuController({
+    menu,
+    items: () => itemsOf(body),
+    close,
+    horizontal: true,
+    focusOutTargets: [toggle, menu],
+    outside: {
+      host: documentHost,
+      event: "pointerdown",
+      capture: true,
+      inside: (target) => menu.contains(target) || toggle.contains(target),
+      restoreFocus: false,
+    },
+  });
 
   const onToggleClick = (): void => {
     if (menu.hidden) open();
     else close();
   };
 
-  const onToggleKeydown = (event: KeyboardEvent): void => {
-    if (event.key === "Escape" && !menu.hidden) {
+  const onToggleKeydown = (event: Event): void => {
+    const key = (event as Event & { key?: string }).key;
+    if (key === "Escape" && !menu.hidden) {
       event.preventDefault();
       event.stopPropagation();
       close(true);
       return;
     }
-    if (event.key !== "Enter" && event.key !== " ") return;
+    if (key !== "Enter" && key !== " ") return;
     event.preventDefault();
     onToggleClick();
   };
@@ -131,63 +105,6 @@ export function createViewMenu(opts: ViewMenuOptions): ViewMenu {
     event.preventDefault();
   };
 
-  const onMenuKeydown = (event: KeyboardEvent): void => {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      close(true);
-      return;
-    }
-    const items = itemsOf(body);
-    if (items.length === 0) return;
-    const active = activeInMenu(items);
-    const at = active === undefined ? -1 : items.indexOf(active);
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      event.preventDefault();
-      const delta = event.key === "ArrowRight" ? 1 : -1;
-      const next = at < 0 ? 0 : (at + delta + items.length) % items.length;
-      items[next]?.focus();
-      return;
-    }
-    if (event.key === "Enter" || event.key === " ") {
-      const target = active ?? items[0];
-      if (target === undefined) return;
-      event.preventDefault();
-      (target as HTMLElement & { click(): void }).click();
-      return;
-    }
-    const next = stepIndex(event.key, at, items.length, { wrap: true });
-    if (next !== undefined) {
-      event.preventDefault();
-      items[next]?.focus();
-    }
-  };
-
-  // Focus leaving the menu for another control (Tab/Shift+Tab, clicking
-  // another control — the browser supplies the related target) closes it
-  // without moving focus back; hiding after focus has moved avoids disturbing
-  // the browser's Tab navigation. A null related target (an inert label or
-  // padding press, window blur, Safari button presses) is ignored: an outside
-  // press is already handled by pointerdown, and Safari would otherwise close
-  // before the item's click fires.
-  const onFocusOut = (event: Event): void => {
-    if (menu.hidden) return;
-    const related = (event as Event & { relatedTarget?: Node | null }).relatedTarget ?? null;
-    if (related === null) return;
-    if (menu.contains(related)) return;
-    close(false);
-  };
-
-  const keydownListener = (event: { stopPropagation(): void; preventDefault(): void; key?: string }) => {
-    const keyboardEvent = event as unknown as KeyboardEvent;
-    onMenuKeydown(keyboardEvent);
-  };
-  const toggleKeydownListener = (event: { stopPropagation(): void; preventDefault(): void; key?: string }) => {
-    const keyboardEvent = event as unknown as KeyboardEvent;
-    onToggleKeydown(keyboardEvent);
-  };
-  const focusOutListener = (event: Event) => { onFocusOut(event); };
-
   // An action item (not a mode choice) is done with the menu once it ran.
   const onBodyClick = (event: Event): void => {
     const item = (event.target as HTMLElement | null)?.closest?.("button") as HTMLElement | null | undefined;
@@ -198,11 +115,8 @@ export function createViewMenu(opts: ViewMenuOptions): ViewMenu {
 
   body.addEventListener("click", onBodyClick);
   toggle.addEventListener("click", onToggleClick);
-  toggle.addEventListener("keydown", toggleKeydownListener);
-  toggle.addEventListener("focusout", focusOutListener);
+  toggle.addEventListener("keydown", onToggleKeydown);
   toggle.addEventListener("mousedown", onToggleMousedown);
-  menu.addEventListener("keydown", keydownListener);
-  menu.addEventListener("focusout", focusOutListener);
 
   return {
     open,
@@ -211,14 +125,11 @@ export function createViewMenu(opts: ViewMenuOptions): ViewMenu {
     dispose(): void {
       if (disposed) return;
       disposed = true;
-      detachOutside();
+      controller.dispose();
       body.removeEventListener("click", onBodyClick);
       toggle.removeEventListener("click", onToggleClick);
-      toggle.removeEventListener("keydown", toggleKeydownListener);
-      toggle.removeEventListener("focusout", focusOutListener);
+      toggle.removeEventListener("keydown", onToggleKeydown);
       toggle.removeEventListener("mousedown", onToggleMousedown);
-      menu.removeEventListener("keydown", keydownListener);
-      menu.removeEventListener("focusout", focusOutListener);
       if (!menu.hidden) {
         menu.hidden = true;
         if (tracksExpanded()) toggle.setAttribute("aria-expanded", "false");

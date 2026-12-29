@@ -15,19 +15,20 @@ import { createFailedWorkStore } from "../application/failedWork.js";
 import {
   createByteOwnership,
   runtimeTagOf,
-  type SubmissionOwner,
 } from "../application/byteOwnership.js";
 import { createShutdownDeadline, type ProcessOwnership } from "../host/processOwnership.js";
 import { canonicalDirectoryState } from "../files/directoryState.js";
 import type { DiscoveryOperations } from "./discoveryOperations.js";
 import { createMemoryHistoryStores, type ProjectHistoryStores } from "./historyDocuments.js";
 import type { StandaloneAuthFlow } from "./standaloneAuth.js";
-import { createChatDisplayStore, type ChatDisplayStore } from "../wire/panelState.js";
-import { createTabContextStore } from "./tabContext.js";
+import type { OpenSessionRef } from "../sessionTree/model.js";
 import { createEmitter } from "../util/emitter.js";
 import type { Log } from "../util/log.js";
 import { createStoppedChats } from "./stoppedChats.js";
 import { createFailedWorkRecovery } from "./failedWorkRecovery.js";
+import { createRuntimeTitles } from "./runtimeTitles.js";
+import { createRuntimeTabContexts } from "./runtimeTabContexts.js";
+import { createSubmissionSettlementWiring } from "./runtimeSubmissionSettlement.js";
 import { clearRetiredChatScopes } from "../messages/messageCenter.js";
 import type { ProjectMessageCenters } from "./messageCenters.js";
 
@@ -40,6 +41,7 @@ import type {
   ProjectRuntime,
   SelectResult,
 } from "./projectTypes.js";
+import { errorMessage } from "../util/errorMessage.js";
 
 export type ProjectRuntimes = ReturnType<typeof createProjectRuntimes>;
 
@@ -112,17 +114,8 @@ export function createProjectRuntimes(
     const receiptListeners = createEmitter<[SubmissionAcceptanceRecord]>();
     // One runtime-owned title store. The returned view is the
     // only write path and fans the changed chatId out to every listener.
-    const titleStore = createChatDisplayStore();
-    const titleListeners = createEmitter<[string]>();
-    const titles: Pick<ChatDisplayStore, "titleOf" | "setTitle"> = {
-      titleOf: chatId => titleStore.titleOf(chatId),
-      setTitle(chatId, title) {
-        const before = titleStore.titleOf(chatId);
-        titleStore.setTitle(chatId, title);
-        if (before === title) return;
-        titleListeners.emit(chatId);
-      },
-    };
+    const runtimeTitles = createRuntimeTitles();
+    const { titles } = runtimeTitles;
     let discoveryOperations: DiscoveryOperations | undefined;
     let historyStores: ProjectHistoryStores | undefined;
     let authFlow: StandaloneAuthFlow | undefined;
@@ -130,22 +123,16 @@ export function createProjectRuntimes(
     let unsubscribeChatScopes: (() => void) | undefined;
     // One tab-context store per runtime. Reclamation of
     // an evicted context releases its acceptance payloads and retained work.
-    const tabContexts = createTabContextStore({
+    const tabContexts = createRuntimeTabContexts({
       projectId,
-      ...(options.tabContextLimits ?? {}),
-      onDraft: (token, chatId, text) => app?.service.noteDraft(chatId, token, text),
-      externalChars: token => app?.service.acceptance().pendingTextChars(token) ?? 0,
-      onEvict: context => {
-        app?.service.acceptance().releaseOwner(context.token);
-        for (const summary of stoppedWork.summaries(context.token)) stoppedWork.discard(context.token, summary.recordId);
-        // Eviction is the existing visible context release and
-        // frees only this tab's draft and retained owners.
-        bytes.releaseTab(context.token);
-        // Drop only this tab's outcome memo; the committed destination
-        // (draft or retained record) is released by the same eviction path.
-        failedWork.forgetTab(context.token);
-      },
+      ...(options.tabContextLimits === undefined ? {} : { tabContextLimits: options.tabContextLimits }),
+      app: () => app,
+      stoppedWork,
+      bytes,
+      failedWork,
     });
+    /** Sessions with a delete in flight, shared by every tab of the runtime. */
+    const deletingSessions = new Set<OpenSessionRef>();
     function discoveryOf(): DiscoveryOperations {
       if (discoveryOperations !== undefined) return discoveryOperations;
       const factory = options.discoveryFor;
@@ -169,6 +156,9 @@ export function createProjectRuntimes(
       retrying,
       previousStoppedRecord: stoppedChats.previousStoppedRecord,
     });
+    const settlement = createSubmissionSettlementWiring({
+      projectId, failedWork, bytes, failedWorkListeners, receiptListeners,
+    });
     const runtime: ProjectRuntime = {
       projectId,
       canonicalDir: canonical,
@@ -183,7 +173,7 @@ export function createProjectRuntimes(
       auth: () => authFlow,
       titles: () => titles,
       onTitleChange(listener) {
-        return titleListeners.on(listener);
+        return runtimeTitles.onChange(listener);
       },
       activate(deps: ActivationPorts) {
         catalogProvider = deps.catalog;
@@ -202,51 +192,7 @@ export function createProjectRuntimes(
           ...(authFlow !== undefined ? { auth: authFlow } : {}),
           // One capture path into the chat-owned store and
           // one settlement fan-out for queued receipts.
-          onSubmissionSettled: settlement => {
-            const added = failedWork.add({
-              projectId,
-              chatId: settlement.chatId,
-              actionId: settlement.actionId,
-              agentName: settlement.agentName,
-              text: settlement.text,
-              attachments: settlement.attachments,
-              ...(settlement.reason !== undefined ? { reason: settlement.reason } : {}),
-              ...(settlement.idempotencyKey !== undefined ? { idempotencyKey: settlement.idempotencyKey } : {}),
-              outcome: settlement.outcome,
-              via: settlement.via,
-            });
-            if (added.kind !== "added") return;
-            // The chat-owned failed row now holds what
-            // the submission held. A settlement that held nothing moves nothing.
-            bytes.transferOwner(
-              { kind: "submission", chatId: settlement.chatId, actionId: settlement.actionId },
-              { kind: "failed", chatId: settlement.chatId, actionId: settlement.actionId },
-            );
-            failedWorkListeners.emit({
-              kind: "added",
-              chatId: settlement.chatId,
-              itemId: added.item.itemId,
-              outcome: settlement.outcome,
-              via: settlement.via,
-              ownerTabId: settlement.ownerTabId,
-              actionId: settlement.actionId,
-            });
-          },
-          onQueuedReceipt: record => {
-            receiptListeners.emit(record);
-          },
-          // A settled-sent submission releases its bytes. The
-          // action id is the owner key the channel transferred them to.
-          onSubmissionSent: (chatId, actionId) => {
-            const owner: SubmissionOwner = { kind: "submission", chatId, actionId };
-            bytes.releaseOwner(owner);
-          },
-          // A queued item dropped by Remove, Clear or stop
-          // releases exactly the bytes its submission owned.
-          onSubmissionDropped: (chatId, actionId) => {
-            const owner: SubmissionOwner = { kind: "submission", chatId, actionId };
-            bytes.releaseOwner(owner);
-          },
+          ...settlement,
           log: deps.log,
         });
         // Registry membership removal retires the chat's flow
@@ -257,7 +203,7 @@ export function createProjectRuntimes(
           for (const chatId of members) {
             if (current.has(chatId)) continue;
             authFlow?.retire(chatId);
-            titleStore.retire(chatId);
+            runtimeTitles.retire(chatId);
             // No live destination remains for this chat's draft bytes.
             bytes.retireChat(chatId);
           }
@@ -279,6 +225,7 @@ export function createProjectRuntimes(
         launching.delete(agentName);
       },
       stoppedChats,
+      deletingSessions: () => deletingSessions,
       onFailedWorkChange(listener) {
         return failedWorkListeners.on(listener);
       },
@@ -324,7 +271,8 @@ export function createProjectRuntimes(
         unsubscribeChats = undefined;
         unsubscribeChatScopes?.();
         unsubscribeChatScopes = undefined;
-        titleListeners.clear();
+        runtimeTitles.clearListeners();
+        deletingSessions.clear();
         failedWork.dispose();
         bytes.dispose();
         failedWorkListeners.clear();
@@ -476,14 +424,14 @@ export function createProjectRuntimes(
   };
 }
 
-export type ShutdownUnit = {
+type ShutdownUnit = {
   /** Synchronously initiates retirement of every owner this unit acquired. */
   shutdown(): Promise<void>;
   /** Release non-process resources; a failure is recorded, never swallowed. */
   dispose(): void;
 };
 
-export type ShutdownResult = {
+type ShutdownResult = {
   /** True only when the acquired inventory is empty after the bounded drain. */
   confirmed: boolean;
   /** Owners present when shutdown initiated (omitted owners are impossible). */
@@ -494,7 +442,7 @@ export type ShutdownResult = {
   failures: string[];
 };
 
-export type ShutdownCoordinatorDeps = {
+type ShutdownCoordinatorDeps = {
   ownership: Pick<ProcessOwnership, "size" | "killAll" | "forceAll" | "settled">;
   units(): ShutdownUnit[];
   log: Log;
@@ -522,7 +470,7 @@ export function createShutdownCoordinator(deps: ShutdownCoordinatorDeps): () => 
       try {
         return unit.shutdown();
       } catch (error) {
-        failures.push(`shutdown failed: ${error instanceof Error ? error.message : String(error)}`);
+        failures.push(`shutdown failed: ${errorMessage(error)}`);
         return Promise.resolve();
       }
     });
@@ -530,7 +478,7 @@ export function createShutdownCoordinator(deps: ShutdownCoordinatorDeps): () => 
       try {
         unit.dispose();
       } catch (error) {
-        failures.push(`dispose failed: ${error instanceof Error ? error.message : String(error)}`);
+        failures.push(`dispose failed: ${errorMessage(error)}`);
       }
     }
     const deadline = createShutdownDeadline({

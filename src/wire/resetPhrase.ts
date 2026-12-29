@@ -2,6 +2,9 @@
 // src/application/resetAll.ts (the webview graph may not import application/).
 // Pure: no DOM, no vscode, no node imports.
 
+/** The short title both hosts use for the reset dialog and prompt. */
+export const RESET_COPY_TITLE = "Reset Schaltpult settings and state";
+
 /** The exact phrase. TWO spaces between "want" and "to" on purpose. */
 export const RESET_PHRASE = "Yes, I want  to reset";
 
@@ -14,7 +17,7 @@ export function isResetPhrase(input: unknown): boolean {
 const RESET_PHRASE_NOTE =
   'The phrase has two spaces between "want" and "to". Type it exactly, including capitals and punctuation.';
 
-export type ResetScopeCopy = {
+type ResetScopeCopy = {
   /** Short title, e.g. "Reset Schaltpult settings and state". */
   title: string;
   /** What is removed (settings + stored state), host specific. */
@@ -58,3 +61,6 @@ export const RUNTIME_TAG_HEADER = "x-schaltpult-runtime";
 
 /** The one web-app wire command that starts a reset (frame: { command, phrase }). */
 export const APP_RESET_ALL_COMMAND = "app/reset-all";
+
+/** A connection-level reset request: it names no project and carries only the phrase. */
+export type AppResetAllCommand = { readonly command: typeof APP_RESET_ALL_COMMAND; readonly phrase: string };

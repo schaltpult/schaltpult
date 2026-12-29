@@ -4,9 +4,20 @@
 // the same embedded block can be resent. Real server + real stdio agent; every
 // child is disposed in finally (AGENTS.md: never leak a child).
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
-import { attachmentsOf, attachmentsFrame, startUploadServer, type UploadClient, type UploadFrame } from "./support/uploadServerHarness.js";
+import {
+  attachText,
+  attachmentsOf,
+  attachmentsFrame,
+  promptBlocks,
+  storeOf,
+  waitForAttachmentSupport,
+  withUploadServer,
+  type UploadClient,
+  type UploadFrame,
+  type UploadServer,
+} from "./support/uploadServerHarness.js";
 import type { ProjectRuntime } from "../src/server/projectTypes.js";
+import { waitFor } from "./support/waitFor.js";
 
 const BODY = "failed bytes";
 const BASE64_BODY = Buffer.from(BODY).toString("base64");
@@ -14,16 +25,10 @@ const BASE64_BODY = Buffer.from(BODY).toString("base64");
 // refuse-once trigger must be a text it will later answer.
 const REFUSED_TEXT = "reject once";
 
-type ByteOwner = { kind: string; tabId?: string; chatId?: string; actionId?: string; recordId?: string };
-type ByteStore = { size(): number; ownerOf(id: string): ByteOwner | undefined };
-
-type Server = Awaited<ReturnType<typeof startUploadServer>>;
+type Server = UploadServer;
 
 const failedRows = (frame: UploadFrame): Array<Record<string, unknown>> =>
   (frame.rows as Array<Record<string, unknown>> | undefined) ?? [];
-
-const byteStore = (server: Server): ByteStore =>
-  (server.runtime.server.projects.get(server.project.projectId)! as unknown as { bytes(): ByteStore }).bytes();
 
 const runtimeOf = (server: Server): ProjectRuntime =>
   server.runtime.server.projects.get(server.project.projectId)!;
@@ -54,27 +59,6 @@ async function presentChat(client: UploadClient, projectId: string, chatId: stri
 const stoppedRecordFor = (server: Server, tabId: string, chatId: string): string | undefined =>
   runtimeOf(server).stoppedChats.stoppedWork(tabId).find(summary => summary.chatId === chatId)?.recordId;
 
-/** Attach one host-held text file and return its opaque id. */
-async function attachFile(client: UploadClient, chatId: string, projectId: string, name = "notes.txt", expected = 1): Promise<string> {
-  const from = client.frames.length;
-  client.send({
-    command: "chat/attach-client-file",
-    projectId,
-    chatId,
-    bytesBase64: BASE64_BODY,
-    name,
-    mimeType: "text/plain",
-  });
-  const frame = await client.waitFor(
-    candidate => attachmentsFrame(chatId)(candidate) && attachmentsOf(candidate).length === expected,
-    `${expected} attachment chip(s)`,
-    from,
-    30_000,
-  );
-  const attached = attachmentsOf(frame);
-  return String(attached[attached.length - 1]!.id);
-}
-
 /** Refuse one attachment send and return the failed row it produced. */
 async function failOneAttachmentSend(
   server: Server,
@@ -86,7 +70,9 @@ async function failOneAttachmentSend(
   name = "notes.txt",
   expectedChips = 1,
 ): Promise<{ id: string; row: Record<string, unknown> }> {
-  const id = await attachFile(client, chatId, projectId, name, expectedChips);
+  const id = String((await attachText(client, {
+    projectId, chatId, bytesBase64: BASE64_BODY, name, expectedChips,
+  })).id);
   const from = client.frames.length;
   client.send({ command: "chat/send", projectId, chatId, text, attachmentIds: [id], actionId });
   await client.waitFor(
@@ -111,21 +97,15 @@ async function failOneAttachmentSend(
 describe("55-06 failed attachment sends keep their bytes (real server, real agent)", () => {
   it("moves a refused attachment send to the chat-owned failed owner and back into the draft on Recover", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer({ env: { UPLOAD_REFUSE_ONCE: REFUSED_TEXT } });
-    const client = await server.connect();
-    try {
+    await withUploadServer({ env: { UPLOAD_REFUSE_ONCE: REFUSED_TEXT } }, async server => {
+      const client = await server.connect();
       const token = await server.bindFresh(client);
       const { chatId } = await server.launch(client);
       const projectId = server.project.projectId;
-      await client.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
+      await waitForAttachmentSupport(client, chatId);
 
       const { id, row } = await failOneAttachmentSend(server, client, chatId, projectId, "failed-bytes-1");
-      const bytes = byteStore(server);
+      const bytes = storeOf(server);
 
       // The row carries the descriptor only; the owner tuple never reaches the wire.
       const descriptors = row.attachments as Array<Record<string, unknown>>;
@@ -197,9 +177,7 @@ describe("55-06 failed attachment sends keep their bytes (real server, real agen
       );
       assert.equal(bytes.size(), 0, "a sent submission releases the recovered bytes");
       assert.equal(bytes.ownerOf(id), undefined);
-      const blocks = (await server.markerLines())
-        .filter(line => line.startsWith("prompt-blocks "))
-        .map(line => JSON.parse(line.slice("prompt-blocks ".length)) as Array<Record<string, unknown>>);
+      const blocks = promptBlocks(await server.markerLines());
       const delivered = blocks[blocks.length - 1]!;
       assert.deepEqual(delivered.map(block => block.type), ["text", "resource"]);
       assert.equal(delivered[1]!.textLength, Buffer.byteLength(BODY), "the same embedded block is delivered");
@@ -208,31 +186,21 @@ describe("55-06 failed attachment sends keep their bytes (real server, real agen
       const wire = JSON.stringify(client.frames);
       assert.equal(wire.includes(BASE64_BODY), false, "no base64 on the wire");
       assert.equal(wire.includes(BODY), false, "no byte text on the wire");
-    } finally {
-      client.ws.terminate();
-      await server.dispose();
-    }
+    });
   });
 });
-
 
 describe("55-06 release points for failed bytes (real server, real agent)", () => {
   it("Discard releases exactly the failed item's bytes", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer();
-    const client = await server.connect();
-    try {
+    await withUploadServer({}, async server => {
+      const client = await server.connect();
       const token = await server.bindFresh(client);
       const { chatId } = await server.launch(client);
       const projectId = server.project.projectId;
-      await client.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
+      await waitForAttachmentSupport(client, chatId);
       const { id, row } = await failOneAttachmentSend(server, client, chatId, projectId, "discard-1", "refuse a");
-      const bytes = byteStore(server);
+      const bytes = storeOf(server);
       assert.deepEqual(bytes.ownerOf(id), { kind: "failed", chatId, actionId: "discard-1" });
       assert.equal(bytes.size(), 1);
 
@@ -250,27 +218,18 @@ describe("55-06 release points for failed bytes (real server, real agent)", () =
         1,
       );
       void token;
-    } finally {
-      client.ws.terminate();
-      await server.dispose();
-    }
+    });
   });
 
   it("a non-empty destination conflicts, then Append keeps both chips and Replace releases the old ones", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer();
-    const client = await server.connect();
-    try {
+    await withUploadServer({}, async server => {
+      const client = await server.connect();
       await server.bindFresh(client);
       const { chatId } = await server.launch(client);
       const projectId = server.project.projectId;
-      await client.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
-      const bytes = byteStore(server);
+      await waitForAttachmentSupport(client, chatId);
+      const bytes = storeOf(server);
 
       const first = await failOneAttachmentSend(server, client, chatId, projectId, "matrix-1", "refuse a", "one.txt");
       // A typed destination without a resolution refuses and moves nothing.
@@ -337,37 +296,31 @@ describe("55-06 release points for failed bytes (real server, real agent)", () =
       assert.equal(bytes.ownerOf(first.id), undefined, "Replace releases the destination's previous chips");
       assert.equal(bytes.ownerOf(second.id), undefined);
       assert.equal(bytes.size(), 1, "only the replacement chip remains");
-    } finally {
-      client.ws.terminate();
-      await server.dispose();
-    }
+    });
   });
 
   it("a failed item survives the submitter disconnecting and a chat stop, refuses a byte recovery and releases on Discard", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer();
-    const a = await server.connect();
-    let b: UploadClient | undefined;
-    try {
+    await withUploadServer({}, async server => {
+      const a = await server.connect();
       const token = await server.bindFresh(a);
       const { chatId } = await server.launch(a);
       const projectId = server.project.projectId;
-      await a.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
+      await waitForAttachmentSupport(a, chatId);
       const { id, row } = await failOneAttachmentSend(server, a, chatId, projectId, "survive-1", "refuse s");
-      const bytes = byteStore(server);
+      const bytes = storeOf(server);
       const itemId = String(row.itemId);
 
       a.ws.terminate();
-      await new Promise(resolve => setTimeout(resolve, 250));
+      await waitFor(
+        () => runtimeOf(server).tabContexts().get(token)?.owner === undefined,
+        "the failed sender to disconnect",
+        5_000,
+      );
       assert.equal(bytes.size(), 1, "a disconnect releases no failed bytes");
       assert.deepEqual(bytes.ownerOf(id), { kind: "failed", chatId, actionId: "survive-1" });
 
-      b = await server.connect();
+      const b = await server.connect();
       await server.resumeWith(b, token);
       await presentChat(b, projectId, chatId);
       const listed = await b.waitFor(
@@ -398,29 +351,19 @@ describe("55-06 release points for failed bytes (real server, real agent)", () =
       assert.equal(bytes.size(), 0, "the explicit discard is the release point");
       assert.equal(bytes.ownerOf(id), undefined);
       assert.deepEqual(runtimeOf(server).failedWorkRows(chatId), []);
-    } finally {
-      a.ws.terminate();
-      b?.ws.terminate();
-      await server.dispose();
-    }
+    });
   });
 });
 
 describe("55-06 stop retention of draft bytes (real server, real agent)", () => {
   it("refuses a stopped recovery that would replace a retained record still holding bytes", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer();
-    const client = await server.connect();
-    try {
+    await withUploadServer({}, async server => {
+      const client = await server.connect();
       const token = await server.bindFresh(client);
       const { chatId } = await server.launch(client);
       const projectId = server.project.projectId;
-      await client.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
+      await waitForAttachmentSupport(client, chatId);
       const sendFrom = client.frames.length;
       client.send({ command: "chat/send", projectId, chatId, text: "refuse t", attachmentIds: [], actionId: "text-only-1" });
       const failed = await client.waitFor(
@@ -429,9 +372,9 @@ describe("55-06 stop retention of draft bytes (real server, real agent)", () => 
         sendFrom,
       );
       const itemId = String(failedRows(failed)[0]!.itemId);
-      const chip = await attachFile(client, chatId, projectId, "kept.txt");
+      const chip = String((await attachText(client, { projectId, chatId, bytesBase64: BASE64_BODY, name: "kept.txt" })).id);
       await stopChat(client, projectId, chatId);
-      const bytes = byteStore(server);
+      const bytes = storeOf(server);
       const record = stoppedRecordFor(server, token, chatId)!;
 
       const from = client.frames.length;
@@ -442,89 +385,59 @@ describe("55-06 stop retention of draft bytes (real server, real agent)", () => 
       assert.deepEqual(bytes.ownerOf(chip), { kind: "retained", tabId: token, recordId: record });
       assert.equal(stoppedRecordFor(server, token, chatId), record, "the record that owns the bytes survives");
       assert.equal(runtimeOf(server).failedWorkRows(chatId).length, 1, "the failed row stays");
-    } finally {
-      client.ws.terminate();
-      await server.dispose();
-    }
+    });
   });
 
   it("retains a disconnected tab's draft and bytes when another tab stops the chat", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer();
-    const a = await server.connect();
-    let b: UploadClient | undefined;
-    let resumed: UploadClient | undefined;
-    try {
+    await withUploadServer({}, async server => {
+      const a = await server.connect();
       await server.bindFresh(a);
       const { chatId } = await server.launch(a);
       const projectId = server.project.projectId;
-      b = await server.connect();
+      const b = await server.connect();
       const tokenB = await server.bindFresh(b);
       await presentChat(b, projectId, chatId);
-      await b.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "B attachment support",
-        0,
-        30_000,
-      );
+      await waitForAttachmentSupport(b, chatId);
       b.send({ command: "chat/draft", projectId, chatId, text: "away draft" });
-      const chip = await attachFile(b, chatId, projectId, "away.txt");
+      const chip = String((await attachText(b, { projectId, chatId, bytesBase64: BASE64_BODY, name: "away.txt" })).id);
       b.ws.terminate();
       const contexts = runtimeOf(server).tabContexts();
-      for (let attempt = 0; contexts.get(tokenB)?.owner !== undefined && attempt < 200; attempt++) {
-        await new Promise(resolve => setTimeout(resolve, 25));
-      }
+      await waitFor(() => contexts.get(tokenB)?.owner === undefined, "B is disconnected", 5_000);
       assert.equal(contexts.get(tokenB)?.owner, undefined, "B is disconnected");
 
       await stopChat(a, projectId, chatId);
-      const bytes = byteStore(server);
+      const bytes = storeOf(server);
       const record = stoppedRecordFor(server, tokenB, chatId);
       assert.ok(record !== undefined, "B's work was retained at stop time");
       assert.deepEqual(bytes.ownerOf(chip), { kind: "retained", tabId: tokenB, recordId: record });
       const retained = runtimeOf(server).stoppedChats.stoppedRecord(tokenB, record)!.draft;
       assert.equal(retained.kind === "present" ? retained.text : undefined, "away draft");
 
-      resumed = await server.connect();
+      const resumed = await server.connect();
       await server.resumeWith(resumed, tokenB);
       const stopped = await resumed.waitFor(frame => frame.t === "stop/stopped" && frame.chatId === chatId, "resumed stop surface");
       assert.equal(stopped.recordId, record);
-    } finally {
-      a.ws.terminate();
-      b?.ws.terminate();
-      resumed?.ws.terminate();
-      await server.dispose();
-    }
+    });
   });
 
   it("retains each tab's own draft bytes, refuses a byte recovery and releases only its own record on Discard", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer();
-    const a = await server.connect();
-    let b: UploadClient | undefined;
-    try {
+    await withUploadServer({}, async server => {
+      const a = await server.connect();
       const tokenA = await server.bindFresh(a);
       const { chatId } = await server.launch(a);
       const projectId = server.project.projectId;
-      await a.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
-      const chipA = await attachFile(a, chatId, projectId, "a.txt");
+      await waitForAttachmentSupport(a, chatId);
+      const chipA = String((await attachText(a, { projectId, chatId, bytesBase64: BASE64_BODY, name: "a.txt" })).id);
       a.send({ command: "chat/draft", projectId, chatId, text: "keep me" });
 
-      b = await server.connect();
+      const b = await server.connect();
       const tokenB = await server.bindFresh(b);
       await presentChat(b, projectId, chatId);
-      await b.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "B attachment support",
-        0,
-        30_000,
-      );
-      const chipB = await attachFile(b, chatId, projectId, "b.txt");
-      const bytes = byteStore(server);
+      await waitForAttachmentSupport(b, chatId);
+      const chipB = String((await attachText(b, { projectId, chatId, bytesBase64: BASE64_BODY, name: "b.txt" })).id);
+      const bytes = storeOf(server);
       assert.equal(bytes.size(), 2);
 
       await stopChat(a, projectId, chatId);
@@ -561,31 +474,21 @@ describe("55-06 stop retention of draft bytes (real server, real agent)", () => 
       await b.waitFor(frame => frame.t === "stop/discarded", "stop discarded", discardFrom);
       assert.equal(bytes.ownerOf(chipB), undefined, "discard releases that record's bytes");
       assert.equal(bytes.size(), 0);
-    } finally {
-      a.ws.terminate();
-      b?.ws.terminate();
-      await server.dispose();
-    }
+    });
   });
 
   it("retains a chip-only draft and refuses its recovery instead of taking the no-work path", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer();
-    const client = await server.connect();
-    try {
+    await withUploadServer({}, async server => {
+      const client = await server.connect();
       const token = await server.bindFresh(client);
       const { chatId } = await server.launch(client);
       const projectId = server.project.projectId;
-      await client.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
-      const chip = await attachFile(client, chatId, projectId, "only.txt");
+      await waitForAttachmentSupport(client, chatId);
+      const chip = String((await attachText(client, { projectId, chatId, bytesBase64: BASE64_BODY, name: "only.txt" })).id);
 
       await stopChat(client, projectId, chatId);
-      const bytes = byteStore(server);
+      const bytes = storeOf(server);
       const record = stoppedRecordFor(server, token, chatId);
       assert.ok(record !== undefined);
       assert.deepEqual(bytes.ownerOf(chip), { kind: "retained", tabId: token, recordId: record });
@@ -602,9 +505,6 @@ describe("55-06 stop retention of draft bytes (real server, real agent)", () => 
       await client.waitFor(frame => frame.t === "stop/discarded", "stopped record discarded", discardFrom);
       assert.equal(bytes.ownerOf(chip), undefined);
       assert.equal(bytes.size(), 0, "the explicit discard is the release point");
-    } finally {
-      client.ws.terminate();
-      await server.dispose();
-    }
+    });
   });
 });

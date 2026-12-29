@@ -1,26 +1,19 @@
 // 06.2-06 (U06/B05): recovery card truthfulness in the REAL built renderer —
 // exact approved copy (06.2-UI-SPEC Copywriting Contract), distinct actions
 // per state, inline context-loss confirmation, and the disabled-send reason.
-import { test, expect } from "@playwright/test";
-import { openRenderer } from "./support/rendererHarness.js";
+import { expect, test, testWithOptions } from "./support/fixtures.js";
+import type { Renderer } from "./support/rendererHarness.js";
+import { recoveryFrame } from "./support/recoveryFixtures.js";
 
 const CHAT = { chatId: "c1", cwd: "/workspace/repo" };
 
-function showChatWithRecovery(r: Awaited<ReturnType<typeof openRenderer>>, recovery: Record<string, unknown>) {
+function showChatWithRecovery(r: Renderer, recovery: Record<string, unknown>) {
   return r.showChat({ ...CHAT, ...recovery });
 }
 
-test("retryable open failure renders the approved copy with Retry and Start a new session", async ({ context }) => {
-  const r = await openRenderer(context);
+test("retryable open failure renders the approved copy with Retry and Start a new session", async ({ renderer: r }) => {
   await showChatWithRecovery(r, {});
-  await r.receive({
-    t: "recovery",
-    chatId: "c1",
-    kind: "open-failed",
-    agentName: "demo-agent",
-    agentDisplayName: "Demo Agent",
-    cwd: "/workspace/repo",
-  });
+  await r.receive(recoveryFrame("open-failed"));
   const card = r.page.locator("[data-role=recovery-card]");
   await expect(card).toBeVisible();
   await expect(card.locator(".msg")).toHaveText(
@@ -53,17 +46,9 @@ test("retryable open failure renders the approved copy with Retry and Start a ne
   expect(r.pageErrors()).toEqual([]);
 });
 
-test("restore failure names the kept conversation and offers Reconnect and restore", async ({ context }) => {
-  const r = await openRenderer(context);
+test("restore failure names the kept conversation and offers Reconnect and restore", async ({ renderer: r }) => {
   await showChatWithRecovery(r, {});
-  await r.receive({
-    t: "recovery",
-    chatId: "c1",
-    kind: "restore-failed",
-    agentName: "demo-agent",
-    agentDisplayName: "Demo Agent",
-    cwd: "/workspace/repo",
-  });
+  await r.receive(recoveryFrame("restore-failed"));
   const card = r.page.locator("[data-role=recovery-card]");
   await expect(card.locator(".msg")).toHaveText(
     "Could not restore this session with Demo Agent in /workspace/repo. Your displayed conversation has been kept, but the agent context is not restored.",
@@ -77,77 +62,60 @@ test("restore failure names the kept conversation and offers Reconnect and resto
 
 // 38-02 (UXR-08): the consequence lines wrap in a 320px pane and both
 // recovery actions stay in the viewport.
-test("320px: consequence lines wrap and recovery actions stay in view", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 320, height: 600 } });
-  const r = await openRenderer(ctx);
-  try {
-    await showChatWithRecovery(r, {});
-    await r.receive({
-      t: "recovery",
-      chatId: "c1",
-      kind: "open-failed",
-      agentName: "demo-agent",
-      agentDisplayName: "Demo Agent",
-      cwd: "/workspace/repo",
-    });
-    const card = r.page.locator("[data-role=recovery-card]");
-    await expect(card).toBeVisible();
-    const lines = card.locator(".recovery-consequence");
-    await expect(lines).toHaveCount(2);
-    for (let i = 0; i < 2; i++) {
-      const fits = await lines.nth(i).evaluate((el) => el.scrollWidth <= el.clientWidth);
-      expect(fits, `consequence ${i} wraps`).toBe(true);
-    }
-    const timelineGeometry = await r.page.evaluate(() => {
-      const timeline = document.querySelector("[data-role='timeline']")!;
-      const timelineBox = timeline.getBoundingClientRect();
-      const lines = [...document.querySelectorAll(".recovery-consequence")];
-      return {
-        overflow: timeline.scrollWidth - timeline.clientWidth,
-        inside: lines.map((el) => {
-          const box = el.getBoundingClientRect();
-          return box.left >= timelineBox.left - 1 && box.right <= timelineBox.right + 1;
-        }),
-      };
-    });
-    expect(timelineGeometry.inside, "consequence lines stay inside the timeline content box").toEqual([true, true]);
-    expect(timelineGeometry.overflow, "the timeline has no horizontal overflow").toBeLessThanOrEqual(1);
-    // The card may legitimately start below the fold at 320px. Prove the
-    // actions sit inside \[data-role='timeline'\]'s scroll range instead of pre-scrolling the
-    // element (which would make the assertion vacuous).
-    const reach = await r.page.evaluate(() => {
-      const timeline = document.querySelector("[data-role='timeline']")!;
-      const row = document.querySelector("[data-role=recovery-card] .btn-row")!;
-      const timelineBox = timeline.getBoundingClientRect();
-      const rowBox = row.getBoundingClientRect();
-      const top = rowBox.top - timelineBox.top + timeline.scrollTop;
-      return {
-        inScrollRange: top >= 0 && top + rowBox.height <= timeline.scrollHeight + 1,
-        horizontal:
-          rowBox.left >= timelineBox.left - 1 && rowBox.right <= timelineBox.right + 1,
-      };
-    });
-    expect(reach.inScrollRange, "action row sits inside the timeline scroll range").toBe(true);
-    expect(reach.horizontal, "action row is not clipped horizontally").toBe(true);
-    // Reach them with an ordinary container scroll (never scrollIntoViewIfNeeded).
-    await r.page.locator("[data-role='timeline']").evaluate((el) => { el.scrollTop = el.scrollHeight; });
-    await expect(card.getByRole("button", { name: "Retry opening this session" })).toBeInViewport();
-    await expect(card.getByRole("button", { name: "Start a new session" })).toBeInViewport();
-    expect(r.pageErrors()).toEqual([]);
-  } finally {
-    await ctx.close();
+testWithOptions("320px: consequence lines wrap and recovery actions stay in view", { viewport: { width: 320, height: 600 } }, async ({ renderer: r }) => {
+  await showChatWithRecovery(r, {});
+  await r.receive(recoveryFrame("open-failed"));
+  const card = r.page.locator("[data-role=recovery-card]");
+  await expect(card).toBeVisible();
+  const lines = card.locator(".recovery-consequence");
+  await expect(lines).toHaveCount(2);
+  for (let i = 0; i < 2; i++) {
+    const fits = await lines.nth(i).evaluate((el) => el.scrollWidth <= el.clientWidth);
+    expect(fits, `consequence ${i} wraps`).toBe(true);
   }
+  const timelineGeometry = await r.page.evaluate(() => {
+    const timeline = document.querySelector("[data-role='timeline']")!;
+    const timelineBox = timeline.getBoundingClientRect();
+    const lines = [...document.querySelectorAll(".recovery-consequence")];
+    return {
+      overflow: timeline.scrollWidth - timeline.clientWidth,
+      inside: lines.map((el) => {
+        const box = el.getBoundingClientRect();
+        return box.left >= timelineBox.left - 1 && box.right <= timelineBox.right + 1;
+      }),
+    };
+  });
+  expect(timelineGeometry.inside, "consequence lines stay inside the timeline content box").toEqual([true, true]);
+  expect(timelineGeometry.overflow, "the timeline has no horizontal overflow").toBeLessThanOrEqual(1);
+  // The card may legitimately start below the fold at 320px. Prove the
+  // actions sit inside \[data-role='timeline'\]'s scroll range instead of pre-scrolling the
+  // element (which would make the assertion vacuous).
+  const reach = await r.page.evaluate(() => {
+    const timeline = document.querySelector("[data-role='timeline']")!;
+    const row = document.querySelector("[data-role=recovery-card] .btn-row")!;
+    const timelineBox = timeline.getBoundingClientRect();
+    const rowBox = row.getBoundingClientRect();
+    const top = rowBox.top - timelineBox.top + timeline.scrollTop;
+    return {
+      inScrollRange: top >= 0 && top + rowBox.height <= timeline.scrollHeight + 1,
+      horizontal:
+        rowBox.left >= timelineBox.left - 1 && rowBox.right <= timelineBox.right + 1,
+    };
+  });
+  expect(reach.inScrollRange, "action row sits inside the timeline scroll range").toBe(true);
+  expect(reach.horizontal, "action row is not clipped horizontally").toBe(true);
+  // Reach them with an ordinary container scroll (never scrollIntoViewIfNeeded).
+  await r.page.locator("[data-role='timeline']").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(card.getByRole("button", { name: "Retry opening this session" })).toBeInViewport();
+  await expect(card.getByRole("button", { name: "Start a new session" })).toBeInViewport();
+  expect(r.pageErrors()).toEqual([]);
 });
 
-test("kind none dismisses the card and re-enables sending", async ({ context }) => {
-  const r = await openRenderer(context);
+test("kind none dismisses the card and re-enables sending", async ({ renderer: r }) => {
   await showChatWithRecovery(r, {});
-  await r.receive({
-    t: "recovery", chatId: "c1", kind: "open-failed",
-    agentName: "demo-agent", agentDisplayName: "Demo Agent", cwd: "/workspace/repo",
-  });
+  await r.receive(recoveryFrame("open-failed"));
   await expect(r.page.locator("[data-role=recovery-card]")).toBeVisible();
-  await r.receive({ t: "recovery", chatId: "c1", kind: "none", agentName: "demo-agent", agentDisplayName: "Demo Agent", cwd: "/workspace/repo" });
+  await r.receive(recoveryFrame("none"));
   await expect(r.page.locator("[data-role=recovery-card]")).toHaveCount(0);
   await expect(r.page.locator("[data-role='composer-btn']")).toBeEnabled();
   expect(r.pageErrors()).toEqual([]);
@@ -158,17 +126,9 @@ test("kind none dismisses the card and re-enables sending", async ({ context }) 
 // chat — no send, no draft clear, no chip change — and send the retained
 // draft once the host clears recovery. Disabled-button assertions alone do not
 // prove this path.
-const BLOCKING_RECOVERY = {
-  t: "recovery",
-  chatId: "c1",
-  kind: "gone",
-  agentName: "demo-agent",
-  agentDisplayName: "Demo Agent",
-  cwd: "/workspace/repo",
-} as const;
+const BLOCKING_RECOVERY = recoveryFrame("gone");
 
-test("recovery keeps a ready draft and chips on a real Enter, then sends them after clearing", async ({ context }) => {
-  const r = await openRenderer(context);
+test("recovery keeps a ready draft and chips on a real Enter, then sends them after clearing", async ({ renderer: r }) => {
   await r.showChat({ ...CHAT, draft: "kept draft" });
   await r.receive({ t: "turn", chatId: "c1", phase: "idle", ready: true });
   await r.receive({
@@ -188,7 +148,6 @@ test("recovery keeps a ready draft and chips on a real Enter, then sends them af
   const baseline = (await r.sent()).length;
   await input.click();
   await input.press("Enter");
-  await r.page.waitForTimeout(200);
 
   const entered = (await r.sent()).slice(baseline);
   expect(entered.filter((m) => m.command === "chat/send")).toEqual([]);
@@ -220,8 +179,7 @@ const RESTART_BASE = {
   cwd: "/workspace/repo",
 } as const;
 
-test("the host-armed confirmation names the chat; Keep waiting disarms without effects", async ({ context }) => {
-  const r = await openRenderer(context);
+test("the host-armed confirmation names the chat; Keep waiting disarms without effects", async ({ renderer: r }) => {
   await showChatWithRecovery(r, {});
   await r.receive({ t: "turn", chatId: "c1", phase: "cancelRequested", ready: true });
   await r.receive({ ...RESTART_BASE, confirmRestart: true });
@@ -243,8 +201,7 @@ test("the host-armed confirmation names the chat; Keep waiting disarms without e
   expect(r.pageErrors()).toEqual([]);
 });
 
-test("a redraw of the restart confirmation keeps the focus on the same button", async ({ context }) => {
-  const r = await openRenderer(context);
+test("a redraw of the restart confirmation keeps the focus on the same button", async ({ renderer: r }) => {
   await showChatWithRecovery(r, {});
   await r.receive({ t: "turn", chatId: "c1", phase: "running", ready: true });
   await r.receive({ ...RESTART_BASE, confirmRestart: true });
@@ -261,8 +218,7 @@ test("a redraw of the restart confirmation keeps the focus on the same button", 
   expect(r.pageErrors()).toEqual([]);
 });
 
-test("Space and Escape dismiss the confirmation without cancelling the turn; Escape restores composer focus", async ({ context }) => {
-  const r = await openRenderer(context);
+test("Space and Escape dismiss the confirmation without cancelling the turn; Escape restores composer focus", async ({ renderer: r }) => {
   await showChatWithRecovery(r, {});
   await r.receive({ t: "turn", chatId: "c1", phase: "running", ready: true });
   await r.receive({ ...RESTART_BASE, confirmRestart: true });

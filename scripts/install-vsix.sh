@@ -9,8 +9,6 @@
 # is missing or older than its inputs (src/, media/, MARKETPLACE.md, configs, lockfile).
 set -eu
 
-EXT_ID="schaltpult-dev.schaltpult"
-
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # A checkout keeps this script in scripts/; a standalone copy sits next to the
 # VSIX, where the script directory itself is the root candidate.
@@ -21,27 +19,55 @@ else
   ROOT=$SCRIPT_DIR
   CHECKOUT=0
 fi
+
+# Identity comes from package.json when it is beside the script. A standalone
+# copy next to the VSIX has no manifest, so keep the release identity.
+EXT_ID=""
+if [ -f "$ROOT/package.json" ] && command -v node >/dev/null 2>&1; then
+  EXT_ID=$(cd "$ROOT" && node -p "require('./package.json').publisher + '.' + require('./package.json').name" 2>/dev/null || true)
+fi
+[ -n "$EXT_ID" ] || EXT_ID="schaltpult-dev.schaltpult"
+
 # Default VSIX name tracks the packaged version: .vsix-version holds the last
 # built counter version (npm run package writes it; package.json is untouched),
 # falling back to package.json before the first build. Re-read after any rebuild.
 read_ext_ver() {
   if [ -f "$ROOT/.vsix-version" ]; then
     tr -d '[:space:]' < "$ROOT/.vsix-version"
+    return
+  fi
+  ver=""
+  if [ -f "$ROOT/package.json" ] && command -v node >/dev/null 2>&1; then
+    if [ -f "$ROOT/scripts/package-version.mjs" ]; then
+      ver=$(cd "$ROOT" && node --input-type=module -e "import { readBuildVersion } from './scripts/package-version.mjs'; process.stdout.write(readBuildVersion(process.cwd()));" 2>/dev/null || true)
+    fi
+    [ -n "$ver" ] || ver=$(cd "$ROOT" && node -p "require('./package.json').version" 2>/dev/null || true)
+  fi
+  [ -n "$ver" ] || ver=$(sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$ROOT/package.json" 2>/dev/null | head -n 1)
+  printf '%s' "$ver"
+}
+
+# The default VSIX path: artifacts/ in a checkout, beside the script standalone.
+vsix_default_path() {
+  if [ "$CHECKOUT" -eq 1 ]; then
+    if command -v node >/dev/null 2>&1 && [ -f "$ROOT/scripts/package-version.mjs" ]; then
+      path=$(cd "$ROOT" && node --input-type=module -e "import { readBuildVersion, vsixArtifactPath } from './scripts/package-version.mjs'; const root = process.cwd(); process.stdout.write(vsixArtifactPath(root, readBuildVersion(root)));" 2>/dev/null || true)
+      if [ -n "$path" ]; then
+        printf '%s\n' "$path"
+        return
+      fi
+    fi
+    printf '%s\n' "$ROOT/artifacts/schaltpult-$EXT_VER.vsix"
   else
-    sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$ROOT/package.json" 2>/dev/null | head -n 1
+    printf '%s\n' "$ROOT/schaltpult-$EXT_VER.vsix"
   fi
 }
+
 EXT_VER=$(read_ext_ver)
 [ -n "$EXT_VER" ] || EXT_VER="0.1.0"
 EXPLICIT_VSIX=0
 [ -n "${1:-}" ] && EXPLICIT_VSIX=1
-# In a checkout the VSIX is packaged into artifacts/; a standalone copy sits next
-# to its VSIX.
-if [ "$CHECKOUT" -eq 1 ]; then
-  VSIX=${1:-$ROOT/artifacts/schaltpult-$EXT_VER.vsix}
-else
-  VSIX=${1:-$ROOT/schaltpult-$EXT_VER.vsix}
-fi
+VSIX=${1:-$(vsix_default_path)}
 case $VSIX in /*) ;; *) VSIX=$PWD/$VSIX ;; esac
 
 say() { printf '%s\n' "$*"; }
@@ -58,6 +84,7 @@ elif [ -f "$ROOT/package.json" ]; then
   else
     newer=$(cd "$ROOT" && find src media MARKETPLACE.md package.json \
       package-lock.json webpack.config.js tsconfig.json .vscodeignore \
+      scripts/package-vsix.mjs scripts/package-version.mjs scripts/lib/exec.mjs scripts/lib/fonts.mjs \
       -newer "$VSIX" -print 2>/dev/null || true)
     if [ -n "$newer" ]; then
       rebuild=1
@@ -82,11 +109,7 @@ elif [ -f "$ROOT/package.json" ]; then
     (cd "$ROOT" && npm run package)
     EXT_VER=$(read_ext_ver)
     [ -n "$EXT_VER" ] || EXT_VER="0.1.0"
-    if [ "$CHECKOUT" -eq 1 ]; then
-      VSIX=$ROOT/artifacts/schaltpult-$EXT_VER.vsix
-    else
-      VSIX=$ROOT/schaltpult-$EXT_VER.vsix
-    fi
+    VSIX=$(vsix_default_path)
     [ -f "$VSIX" ] || { echo "!! rebuild did not produce $VSIX" >&2; exit 1; }
   fi
 else

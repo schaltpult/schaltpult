@@ -1,33 +1,37 @@
 // Leaving the project of a live chat for another one in the same tab, and
 // coming back: real server, real Chromium.
+import { READY } from "../support/copy.js";
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { composer } from "./support/composer";
 import { receivedFrames, sentFrames } from "./support/frames";
 import { openChat, startAgent } from "./support/openChat";
 import { rowIds, timeline, topRowId } from "./support/readPosition";
-import { startServerWith, test } from "./support/serverHarness";
+import { startServerWith, test, tempDir } from "./support/serverHarness";
 import { ROOT_TIMELINE, scrollRowToTop } from "./support/timelineScroll";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { SHORT, STANDARD } from "./support/timeouts";
+import { createMarkerReader } from "../../support/serverWaits.js";
 
 async function twoProjects() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-switch-"));
+  const configDir = await tempDir("acp-switch-");
   const configPath = join(configDir, "agents.json");
+  const markerPath = join(configDir, "marker.log");
   const smoke = { command: process.execPath, args: [SMOKE_AGENT] };
   await writeFile(configPath, JSON.stringify({
-    smoke: { ...smoke, displayName: "Smoke Agent" },
-    late: { ...smoke, displayName: "Late Agent", env: { SMOKE_PROGRESS_DELAY_MS: "2500" } },
+    smoke: { ...smoke, displayName: SMOKE_AGENT_NAME },
+    late: { ...smoke, displayName: "Late Agent", env: { SMOKE_PROGRESS_DELAY_MS: "2500", SMOKE_MARKER: markerPath } },
   }));
   const make = async (name: string): Promise<string> => {
-    const dir = await realpath(await mkdtemp(join(tmpdir(), `acp-switch-${name}-`)));
+    const dir = await realpath(await tempDir(`acp-switch-${name}-`));
     await writeFile(join(dir, `${name}.txt`), `text of ${name}\n`);
     return dir;
   };
   const [one, two] = [await make("one"), await make("two")];
   const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  return { server, one, two };
+  return { server, one, two, markerPath };
 }
 
 const app = (page: Page) => page.locator("#app");
@@ -36,7 +40,7 @@ const projectOf = async (page: Page): Promise<string> => (await app(page).getAtt
 /** Choose another project in the Projects drawer of a tab with a chat. */
 async function switchTo(page: Page, projectId: string): Promise<void> {
   if (await page.locator("#shell-drawer").isHidden()) await page.locator("#projects-toggle").click();
-  await page.locator(`#recents li[data-project-id="${projectId}"] .open-recent`).click();
+  await page.locator(`#recents li[data-project-id="${projectId}"] [data-role='open-recent']`).click();
   await expect(app(page)).toHaveAttribute("data-project", projectId, { timeout: 15_000 });
   await expect(app(page)).toHaveAttribute("data-state", "authorized");
 }
@@ -59,10 +63,8 @@ async function openFile(page: Page, name: string): Promise<void> {
 }
 
 test("the way back shows the same chat, draft, reading position and file", async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(STANDARD);
   const ctx = await twoProjects();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   await page.setViewportSize({ width: 1300, height: 420 });
   try {
     await openChat(page, ctx.server.url, ctx.one);
@@ -74,7 +76,7 @@ test("the way back shows the same chat, draft, reading position and file", async
     // Every prompt is answered: an answer can take more than one row.
     await expect(timeline(page).locator(":scope > [data-id^='user-']")).toHaveCount(8, { timeout: 30_000 });
     await expect.poll(async () => (await rowIds(page)).at(-1), { timeout: 30_000 }).toMatch(/^agent-/);
-    await expect(page.locator("#running-region .card")).toContainText("Ready");
+    await expect(page.locator("#running-region [data-role='running-card']")).toContainText(READY);
     await openFile(page, "one.txt");
     const rows = await rowIds(page);
     await scrollRowToTop(page, ROOT_TIMELINE, rows.findIndex(id => id.startsWith("user-")) + 4);
@@ -84,7 +86,7 @@ test("the way back shows the same chat, draft, reading position and file", async
     await switchToDirectory(page, ctx.two);
     const two = await projectOf(page);
     expect(two).not.toBe(one);
-    await expect(page.locator(".agent-group-open .card")).toHaveCount(0);
+    await expect(page.locator("[data-role='agent-group'][data-open='true'] [data-role='running-card']")).toHaveCount(0);
     await expect(page.locator(".other-card")).toHaveCount(1);
     expect(await app(page).textContent()).not.toContain("draft of one");
 
@@ -97,7 +99,7 @@ test("the way back shows the same chat, draft, reading position and file", async
     // Files is closed after every page load; it opens where it was.
     await page.locator("#files-toggle").click();
     await expect(page.locator("#files-content-path")).toHaveText("one.txt");
-    await expect(page.locator("#files-content .files-body")).toHaveText("text of one\n");
+    await expect(page.locator("#files-content [data-role='files-body']")).toHaveText("text of one\n");
     expect(frames.filter(frame => frame.t === "tab/resume").map(frame => frame.status)).toEqual(["resumed"]);
     const views = frames.filter(frame => frame.t === "view");
     expect(new Set(views.map(frame => `${frame.view} ${frame.chatId}`)).size, "nothing else is shown on the way").toBe(1);
@@ -110,12 +112,11 @@ test("the way back shows the same chat, draft, reading position and file", async
       await expect(composer(page)).toHaveValue("draft of one");
     }
     expect(new Set(frames.filter(frame => frame.t === "tab/resume").map(frame => frame.status))).toEqual(new Set(["resumed"]));
-    expect(errors).toEqual([]);
   } finally { await ctx.server.dispose(); }
 });
 
 test("an agent goes on while its project is not shown", async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(SHORT);
   const ctx = await twoProjects();
   const sent = sentFrames(page);
   try {
@@ -126,7 +127,8 @@ test("an agent goes on while its project is not shown", async ({ page }) => {
     await expect.poll(() => sent.some(frame => frame.command === "chat/send")).toBe(true);
     await switchToDirectory(page, ctx.two);
     const two = await projectOf(page);
-    await page.waitForTimeout(3_000);
+    // Barrier: the agent's deferred progress landed while project two is shown.
+    await expect.poll(async () => createMarkerReader(ctx.markerPath)()).toContain("prompt-progress-done");
     expect(await projectOf(page)).toBe(two);
     await switchTo(page, one);
     await expect(timeline(page)).toContainText("go on without me");
@@ -137,7 +139,7 @@ test("an agent goes on while its project is not shown", async ({ page }) => {
 });
 
 test("a project whose directory is gone leaves the tab where it is", async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(SHORT);
   const ctx = await twoProjects();
   try {
     await openChat(page, ctx.server.url, ctx.one);
@@ -148,9 +150,9 @@ test("a project whose directory is gone leaves the tab where it is", async ({ pa
     await expect(composer(page)).toBeVisible();
     await composer(page).fill("still here");
     await page.locator("#projects-toggle").click();
-    await expect(page.locator(`#recents li[data-project-id="${two}"] .open-recent`)).toBeVisible();
+    await expect(page.locator(`#recents li[data-project-id="${two}"] [data-role='open-recent']`)).toBeVisible();
     await rm(ctx.two, { recursive: true });
-    await page.locator(`#recents li[data-project-id="${two}"] .open-recent`).click();
+    await page.locator(`#recents li[data-project-id="${two}"] [data-role='open-recent']`).click();
     await expect(page.locator("#project-message")).toHaveAttribute("data-result", "refused");
     expect(await projectOf(page)).toBe(one);
     await expect(composer(page)).toHaveValue("still here");
@@ -162,7 +164,7 @@ test("a project whose directory is gone leaves the tab where it is", async ({ pa
 });
 
 test("many switches in one document leave nothing of the other project behind", async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(STANDARD);
   // Every listener on the page itself, and every connection, that is still there.
   await page.addInitScript(() => {
     const live = new Map<string, number>();
@@ -205,8 +207,6 @@ test("many switches in one document leave nothing of the other project behind", 
     });
   });
   const ctx = await twoProjects();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const leftovers = () => page.evaluate(() => (window as unknown as { leftovers(): unknown }).leftovers());
   try {
     await openChat(page, ctx.server.url, ctx.one);
@@ -214,7 +214,7 @@ test("many switches in one document leave nothing of the other project behind", 
     await composer(page).fill("words of project one");
     await composer(page).press("Enter");
     await expect(timeline(page)).toContainText("words of project one");
-    await expect(page.locator("#running-region .card")).toContainText("Ready");
+    await expect(page.locator("#running-region [data-role='running-card']")).toContainText(READY);
     await openFile(page, "one.txt");
     await switchToDirectory(page, ctx.two);
     const two = await projectOf(page);
@@ -226,7 +226,7 @@ test("many switches in one document leave nothing of the other project behind", 
     // The pane may name chats of project one; nothing else may.
     const strayText = () => page.evaluate(() => {
       const copy = document.body.cloneNode(true) as HTMLElement;
-      copy.querySelectorAll(".agent-group:not(.agent-group-open), #recents").forEach(node => node.remove());
+      copy.querySelectorAll("[data-role='agent-group']:not([data-open='true']), #recents").forEach(node => node.remove());
       return copy.textContent ?? "";
     });
     const text = await strayText();
@@ -256,12 +256,11 @@ test("many switches in one document leave nothing of the other project behind", 
     // A page load after all this still finds the place.
     await page.reload();
     await expect(timeline(page)).toContainText("words of project one");
-    expect(errors).toEqual([]);
   } finally { await ctx.server.dispose(); }
 });
 
 test("what is typed while the tab leaves its project is not taken", async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(SHORT);
   // The server never hears of the leaving, so the tab waits its full second.
   await page.addInitScript(() => {
     const { send } = WebSocket.prototype;
@@ -282,7 +281,7 @@ test("what is typed while the tab leaves its project is not taken", async ({ pag
     await composer(page).fill("draft of one");
     await page.evaluate(() => { delete document.documentElement.dataset.leaving; });
     // Without a click elsewhere the message box keeps the focus, as with a notification.
-    await page.locator("#running-region .other-card a.card-main").first().evaluate((el: HTMLElement) => el.click());
+    await page.locator("#running-region .other-card a[data-role='card-main']").first().evaluate((el: HTMLElement) => el.click());
     await expect(page.locator("html[data-leaving]")).toHaveCount(1);
     expect(await projectOf(page), "still the old picture").toBe(one);
     await expect(composer(page)).toHaveValue("draft of one");
@@ -298,7 +297,7 @@ test("what is typed while the tab leaves its project is not taken", async ({ pag
 });
 
 test("the header shows the git branch, and follows a change", async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(SHORT);
   const t = await twoProjects();
   const branch = page.locator("#shell-project-branch");
   try {

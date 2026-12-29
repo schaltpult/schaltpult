@@ -2,8 +2,8 @@
 // Projects, Duplicate gains a label where the chat head has room, the
 // first-load empty state names one action, and the Diagnostics filter is
 // sentence case. Real server + real Chromium.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";
-import { join } from "node:path";
 import { ICON_SHAPES } from "../../../src/webview/icons";
 import { agentServer } from "./support/agentServer";
 import { openChat } from "./support/openChat";
@@ -16,7 +16,7 @@ const wordingServer = () => agentServer({
   configPrefix: "acp-r2-wording-",
   projectPrefix: "acp-r2-wording-project-",
   cleanup: false,
-  agents: [{ key: "smoke", displayName: "Smoke Agent", args: [SMOKE_AGENT] }],
+  agents: [{ key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT] }],
 });
 
 type Ctx = Awaited<ReturnType<typeof wordingServer>>;
@@ -57,8 +57,8 @@ test("Files and Projects carry different icons in the header and the narrow stri
 test("Duplicate is labelled at 1440, icon-only at 601 and in the mobile chat menu at 600; the Diagnostics filter is sentence case", async ({ page }) => {
   const ctx: Ctx = await wordingServer();
   try {
-    await page.setViewportSize({ width: 1440, height: 900 });
     await openChat(page, ctx.server.url, ctx.project);
+    await page.setViewportSize({ width: 1440, height: 900 });
     const duplicate = page.locator("#duplicate-tab");
     const label = duplicate.locator(".duplicate-label");
     await expect(duplicate).toBeVisible();

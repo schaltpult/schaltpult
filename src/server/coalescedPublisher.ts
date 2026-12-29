@@ -11,7 +11,7 @@
 // Both stamp a connection-monotonic revision (1-based) only when a frame is
 // actually sent.
 
-export type CoalescedPublisherOptions<Snapshot> = {
+type CoalescedPublisherOptions<Snapshot> = {
   /** The next snapshot; undefined = nothing to send for this flush. */
   build(): Snapshot | undefined;
   /** Emit one snapshot with its connection-monotonic revision. */
@@ -23,7 +23,7 @@ export type CoalescedPublisherOptions<Snapshot> = {
   schedule?(flush: () => void): void;
 };
 
-export type CoalescedPublisher = {
+type CoalescedPublisher = {
   /** Flush now; a queued coalesced flush is consumed. `force` skips the
    * serialized dedupe (an answer that must never be deduped away). */
   publish(options?: { readonly force?: boolean }): void;
@@ -31,7 +31,7 @@ export type CoalescedPublisher = {
   dispose(): void;
 };
 
-export type ScheduledCoalescedPublisher = CoalescedPublisher & {
+type ScheduledCoalescedPublisher = CoalescedPublisher & {
   /** Queue one flush; repeated requests before the flush coalesce. */
   schedule(): void;
 };

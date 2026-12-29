@@ -591,8 +591,10 @@ Decided 2026-12-23. Specification: `docs/TUI.md`.
   web app, with context, plan, running work and queued messages only.** `src/client/chatSidebar.ts`
   works out the content from the chat feed and the chat's card; each client only
   draws it. The web app shares the right column between it and Files, never a
-  fourth column, and leaves it closed until the user opens it. The terminal
-  shows it unasked only while there is something to follow. No list of edited
+  fourth column; since 2026-12-27 it opens by default with the first conversation
+  on a wide window while the conversation keeps at least 560 px beside it, and
+  otherwise stays closed until the user opens it. The terminal shows it unasked
+  only while there is something to follow. No list of edited
   files: without git it would miss what commands changed. No MCP servers, which
   agents do not report, and no language servers. VS Code has its own places for
   this. Since 2026-12-27 it lists the messages that wait, and then the area

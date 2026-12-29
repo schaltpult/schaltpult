@@ -25,7 +25,7 @@ export function requestOwnerScopeOf(hooks: AgentRequestPort, params: unknown, re
   };
 }
 
-export type RequestChildIdentity = {
+type RequestChildIdentity = {
   childId: string;
   childSessionId: string;
   idKind: RequestIdKind;

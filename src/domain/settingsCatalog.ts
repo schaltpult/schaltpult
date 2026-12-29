@@ -1,7 +1,7 @@
 // Browser-safe settings key catalog: the single source of truth for keys and
 // the scopes each key may be authored in. No Node, VS Code or host imports.
 
-export type SettingsLayerScope = "global" | "project";
+type SettingsLayerScope = "global" | "project";
 
 type SettingsKeyMetadata = {
   /** Scopes a stored value may be written to; absent scope is never effective. */

@@ -33,9 +33,9 @@ export type PendingRemoval = {
 // ---------------------------------------------------------------------------
 // Recovery confirmations.
 // ---------------------------------------------------------------------------
-export type PendingConfirmationKind = "new-session" | "resync";
+type PendingConfirmationKind = "new-session" | "resync";
 
-export type PendingConfirmation<Kind extends PendingConfirmationKind> = {
+type PendingConfirmation<Kind extends PendingConfirmationKind> = {
   readonly kind: Kind;
   readonly chatId: string;
 };

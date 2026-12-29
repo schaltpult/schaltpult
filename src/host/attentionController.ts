@@ -46,7 +46,7 @@ export type ChatAttention = {
   interactionIds: readonly string[];
 };
 
-export type AttentionPorts = {
+type AttentionPorts = {
   /** Live member chatIds (creation order). */
   chatIds(): readonly string[];
   /** Read-only observation; undefined = not a live member. */

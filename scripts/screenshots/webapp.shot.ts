@@ -5,7 +5,7 @@ import { expect, type Page } from "@playwright/test";
 import { openProject, startAgent } from "../../test/browser/webapp/support/openChat";
 import { clickHeaderMenu } from "../../test/browser/webapp/support/headerMenu";
 import { test } from "../../test/browser/webapp/support/serverHarness";
-import { FIRST_PROMPT, SECOND_PROMPT, SIDEBAR_PROMPT, SIDEBAR_QUEUED, VIEWPORT, saveShot, scrubText, writeManifest, type Scheme, type Shot } from "./shared";
+import { FIRST_PROMPT, SECOND_PROMPT, SIDEBAR_PROMPT, SIDEBAR_QUEUED, VIEWPORT, capturePage, scrollRowToTop, writeManifest, type Scheme, type Shot } from "./shared";
 import { openWebappGallery, startOtherProject } from "./webappSession";
 
 const SHOTS: readonly Shot[] = [
@@ -13,6 +13,9 @@ const SHOTS: readonly Shot[] = [
   { id: "02-projects", title: "Projects drawer", caption: "Open any directory as a project; recent projects stay one click away.", focus: ["#projects-heading", "#recents", "#project-form-toggle"] },
   { id: "03-launcher", title: "Agent launcher", caption: "Pick a configured ACP agent and the directory it runs in.", focus: ["[data-role='launcher']"] },
   { id: "04-chat", title: "Chat turn", caption: "Thoughts, plan, tool calls and the Markdown answer stream into one timeline.", focus: [".row.plan .plan-status >> nth=0", ".row.tool .tool-target >> nth=0", ".row.tool .tool-target >> nth=-1"] },
+  { id: "15-extra-dense", title: "Extra dense", caption: "Settings, Appearance: the same chat without boxes and with the least space.", focus: [".row.plan .plan-status >> nth=0", ".row.tool .tool-target >> nth=0", ".row.tool .tool-target >> nth=-1"] },
+  { id: "13-dense", title: "Dense", caption: "The same chat with little space and a plain look.", focus: [".row.plan .plan-status >> nth=0", ".row.tool .tool-target >> nth=0", ".row.tool .tool-target >> nth=-1"] },
+  { id: "14-comfortable", title: "Comfortable", caption: "The same chat with more space on every surface. Compact, between the two, is the default.", focus: [".row.plan .plan-status >> nth=0", ".row.tool .tool-target >> nth=0", ".row.tool .tool-target >> nth=-1"] },
   { id: "05-diff", title: "Edit diff", caption: "File edits expand into a unified diff right in the transcript.", focus: [".row.tool[data-tool-call-id='demo-edit']"] },
   { id: "06-files", title: "Files", caption: "Browse the project tree and read files beside the conversation.", focus: ["#files-region"] },
   { id: "07-permission", title: "Permission request", caption: "Agents ask before acting; answer from the inline permission card.", focus: ["#app .permission-card .permission-head .mono", "#app .permission-card .opts button >> nth=0", "#app .permission-card .opts button >> nth=-1"] },
@@ -25,24 +28,18 @@ const SHOTS: readonly Shot[] = [
 
 test.beforeAll(async () => { await writeManifest("webapp", SHOTS); });
 
-async function capture(page: Page, scheme: Scheme, id: string, root: string, keepFocus = false): Promise<void> {
-  await page.mouse.move(2, 2);
-  await page.evaluate(async blur => {
-    if (blur && document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    await document.fonts.ready;
-  }, !keepFocus);
-  await scrubText(page, root);
+function capture(page: Page, scheme: Scheme, id: string, root: string, keepFocus = false): Promise<void> {
   const focus = (SHOTS.find(shot => shot.id === id)?.focus ?? []).map(selector => page.locator(selector));
-  await saveShot(page, "webapp", scheme, id, "screenshots", focus);
+  return capturePage(page, "webapp", scheme, id, { root, keepFocus, focus });
 }
 
-/** Put a transcript row at the top of the scroller. */
-async function scrollRowToTop(page: Page, rowSelector: string): Promise<void> {
-  await page.locator(rowSelector).first().evaluate(row => {
-    const scroller = row.closest("[data-role='timeline']") as HTMLElement;
-    const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    scroller.scrollTop = Math.max(0, top - 8);
-  });
+/** Through Settings, as a user does it. */
+async function chooseDensity(page: Page, density: "Extra dense" | "Dense" | "Compact" | "Comfortable"): Promise<void> {
+  await clickHeaderMenu(page, "Settings");
+  await page.locator("#appearance-density").getByRole("radio", { name: new RegExp(`^${density}`) }).click();
+  await expect(page.locator("#app")).toHaveAttribute("data-density", density.toLowerCase().replace(" ", "-"));
+  await page.locator("#shell-drawer-close").click();
+  await expect(page.locator("#shell-drawer")).toBeHidden();
 }
 
 for (const scheme of ["dark", "light"] as const) {
@@ -72,14 +69,21 @@ for (const scheme of ["dark", "light"] as const) {
       await composer.press("Enter");
       await expect(page.locator(".composer [data-role='composer-btn'][data-action='send']")).toBeVisible({ timeout: 30_000 });
       await expect(page.getByText("One test still fails", { exact: false })).toBeVisible();
+      await page.clock.runFor(100); // the sidebar render is a rAF under the frozen clock
       await scrollRowToTop(page, ".row.user");
       await capture(page, scheme, "04-chat", root);
+      for (const [density, id] of [["Extra dense", "15-extra-dense"], ["Dense", "13-dense"], ["Comfortable", "14-comfortable"], ["Compact", undefined]] as const) {
+        await chooseDensity(page, density);
+        await scrollRowToTop(page, ".row.user");
+        if (id !== undefined) await capture(page, scheme, id, root);
+      }
 
-      await page.locator("#chat-sidebar-toggle").click();
-      await expect(page.locator("#chat-sidebar [data-section='plan']")).toContainText("Run unit tests");
+      const sidebar = page.locator("#chat-sidebar");
+      if (!(await sidebar.isVisible())) await page.locator("#chat-sidebar-toggle").click();
+      await expect(sidebar.locator("[data-section='plan']")).toContainText("Run unit tests");
       await capture(page, scheme, "11-this-chat", root);
       await page.locator("#chat-sidebar-toggle").click();
-      await expect(page.locator("#chat-sidebar")).toBeHidden();
+      await expect(sidebar).toBeHidden();
 
       // Finished tool calls fold into one summary row; expand it to reach the edit.
       await page.locator(".tool-run-summary").first().click();
@@ -134,8 +138,9 @@ for (const scheme of ["dark", "light"] as const) {
         await composer.press("Enter");
         await expect(page.locator("[data-role='queue-preview']")).toContainText(queued);
       }
-      await page.locator("#chat-sidebar-toggle").click();
-      const busySidebar = page.locator("#chat-sidebar");
+      await page.clock.runFor(100);
+      if (!(await sidebar.isVisible())) await page.locator("#chat-sidebar-toggle").click();
+      const busySidebar = sidebar;
       await expect(busySidebar).toBeVisible();
       await expect(busySidebar.locator("[data-section='quota']")).toContainText("Plan usage");
       await expect(busySidebar.locator("[data-section='queue']")).toContainText(SIDEBAR_QUEUED[0]);

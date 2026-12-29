@@ -3,47 +3,35 @@
 // from consent identity and diagnostics; the HTTP surface must match).
 
 import { strict as assert } from "node:assert";
-import { mkdtemp, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startStandalone } from "../src/server/server.js";
+import { startIsolatedStandalone } from "./support/isolatedServer.js";
+import { loginCookie, selectProject } from "./support/standaloneApi.js";
 
 const SECRET = "sk-live-should-never-reach-the-browser";
 
 describe("standalone catalog HTTP projection", () => {
   it("omits env values while keeping the display fields", async () => {
-    const configDir = await mkdtemp(join(tmpdir(), "acp-catalog-http-"));
-    const configPath = join(configDir, "agents.json");
-    const project = await realpath(await mkdtemp(join(tmpdir(), "acp-catalog-project-")));
-    await writeFile(configPath, JSON.stringify({
-      leaked: {
-        command: "leaked-agent",
-        args: ["--flag"],
-        env: { API_KEY: SECRET },
-        displayName: "Leaked Agent",
+    let project = "";
+    const runtime = await startIsolatedStandalone({
+      port: 0,
+      tmpPrefix: "acp-catalog-http-",
+      prepare: async paths => {
+        project = await paths.projectDir();
+        await writeFile(join(paths.root, "agents.json"), JSON.stringify({
+          leaked: {
+            command: "leaked-agent",
+            args: ["--flag"],
+            env: { API_KEY: SECRET },
+            displayName: "Leaked Agent",
+          },
+        }));
       },
-    }));
-    // 41-01: selection persists into an application state root; keep it in a
-    // temp directory, never the developer's home.
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-catalog-state-"));
-    const runtime = await startStandalone({ port: 0, config: { kind: "path", path: configPath }, stateDir });
+    });
     try {
-      const url = new URL(runtime.url);
-      const origin = url.origin;
-      const redeem = await fetch(`${origin}/api/session`, {
-        method: "POST",
-        headers: { origin, "content-type": "application/json" },
-        body: JSON.stringify({ token: url.hash.slice(1) }),
-      });
-      assert.equal(redeem.status, 200);
-      const cookie = redeem.headers.get("set-cookie")!.split(";")[0];
-      const select = await fetch(`${origin}/api/projects/select`, {
-        method: "POST",
-        headers: { origin, cookie, "content-type": "application/json" },
-        body: JSON.stringify({ directory: project }),
-      });
-      assert.equal(select.status, 200);
-      const { projectId } = await select.json() as { projectId: string };
+      const origin = new URL(runtime.url).origin;
+      const cookie = await loginCookie(origin, runtime.url);
+      const { projectId } = await selectProject(origin, cookie, project);
       const catalog = await fetch(`${origin}/api/projects/${projectId}/catalog`, { headers: { cookie } });
       assert.equal(catalog.status, 200);
       const body = await catalog.text();

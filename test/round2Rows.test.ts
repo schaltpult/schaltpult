@@ -2,63 +2,13 @@
 // (AGENTS.md).
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { loadWebviewModule, minimalContext, textOf, type Element } from "./support/fakeDom.js";
+import { findAll, loadSourceModule, minimalContext, textOf, type Element } from "./support/fakeDom.js";
+import { mountTimeline } from "./support/webviewHarness.js";
 
 type Ctx = ReturnType<typeof minimalContext>;
 
-interface TimelineShape {
-  append(item: Record<string, unknown>): void;
-  dispose(): void;
-}
-
-interface EnvShape {
-  chatId(): string;
-  scope(): string;
-  prefs: unknown;
-  emit(intent: Record<string, unknown>): void;
-  onCrashSeen(): void;
-}
-
-function prefsFor(ctx: Ctx): unknown {
-  const mod = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/viewPreferences.js")) as {
-    ViewPreferences: new () => unknown;
-  };
-  return new mod.ViewPreferences();
-}
-
-function mount(ctx: Ctx, overrides: Partial<EnvShape> = {}): { el: Element; view: TimelineShape } {
-  const el = ctx.mountPoint("timeline");
-  const mod = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/timelineView.js")) as {
-    createTimelineView: (el: Element, env: EnvShape) => TimelineShape;
-  };
-  const view = mod.createTimelineView(el, {
-    chatId: () => "c1",
-    scope: () => "root",
-    prefs: prefsFor(ctx),
-    emit: () => undefined,
-    onCrashSeen: () => undefined,
-    ...overrides,
-  });
-  return { el, view };
-}
-
 function row(el: Element, id: string): Element | undefined {
   return el.children.find((child) => child.dataset.id === id);
-}
-
-function all(el: Element, predicate: (node: Element) => boolean): Element[] {
-  const out: Element[] = [];
-  const walk = (node: Element): void => {
-    if (predicate(node)) out.push(node);
-    for (const child of node.children) walk(child);
-  };
-  walk(el);
-  return out;
-}
-
-function byClass(el: Element, cls: string): Element[] {
-  return all(el, (node) => node.className.split(/\s+/).includes(cls));
 }
 
 const stderr = (id: string, text: string): Record<string, unknown> => ({ type: "stderr", id, text });
@@ -80,7 +30,7 @@ describe("reasoning row (UI round 2 stage R2-5, F15)", () => {
 
   it("shows a right-aligned chip once the run passes one second", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, {});
+    const { el, view } = mountTimeline(ctx, {});
     view.append(thought({ createdAt: 1_000, endedAt: 45_000 }));
     const rowEl = row(el, "t1")!;
     const chip = rowEl.querySelector(".thought-elapsed")!;
@@ -96,7 +46,7 @@ describe("reasoning row (UI round 2 stage R2-5, F15)", () => {
 describe("start-up stderr (UI round 2 stage R2-5, F11)", () => {
   it("consecutive chunks before the first user message read as one start-up row", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, {});
+    const { el, view } = mountTimeline(ctx, {});
     view.append(stderr("s1", "boot one"));
     view.append(stderr("s2", "boot two"));
     const head = row(el, "s1")!;
@@ -109,7 +59,7 @@ describe("start-up stderr (UI round 2 stage R2-5, F11)", () => {
 
   it("a later group after the first user message keeps the plain count", () => {
     const ctx = minimalContext();
-    const { el, view } = mount(ctx, {});
+    const { el, view } = mountTimeline(ctx, {});
     view.append(stderr("s1", "boot one"));
     view.append(stderr("s2", "boot two"));
     view.append(user("u1", "hello"));
@@ -132,25 +82,25 @@ describe("round 2 R2-5: settled permission audit detail", () => {
   });
   function build(card: Record<string, unknown>, openLocation = true): Element {
     const ctx = minimalContext();
-    const mod = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/settledCards.js")) as {
+    const mod = loadSourceModule<{
       buildSettledPermissionCard: (c: unknown, open: (i: number) => void, options: unknown) => Element;
-    };
+    }>(ctx, "src/webview/settledCards.js");
     return mod.buildSettledPermissionCard(card, () => undefined, { openLocation });
   }
 
   it("a settled permission keeps locations and raw input behind a collapsed Details", () => {
     const card = build(settled({ rawInput: "rm -rf build", locations: [{ path: "/p/a.ts", line: 3 }] }));
-    const detail = byClass(card, "permission-detail");
+    const detail = findAll(card, "permission-detail");
     assert.equal(detail.length, 1);
     assert.equal(detail[0]!.tag, "details");
     assert.equal(detail[0]!.getAttribute("open"), null);
     assert.ok(textOf(detail[0]!).includes("rm -rf build"));
     assert.ok(textOf(detail[0]!).includes("Open file — a.ts:3"));
     const hidden = build(settled({ locations: [{ path: "/p/a.ts" }] }), false);
-    assert.equal(byClass(hidden, "loc").length, 0);
+    assert.equal(findAll(hidden, "loc").length, 0);
   });
 
   it("a settled permission without audit detail renders no Details", () => {
-    assert.equal(byClass(build(settled({})), "permission-detail").length, 0);
+    assert.equal(findAll(build(settled({})), "permission-detail").length, 0);
   });
 });

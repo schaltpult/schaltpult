@@ -3,8 +3,8 @@
 // reuse, inert after dispose and a module purity guard (no fs/path/editor or
 // network import may enter the byte owner).
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { disposeSourceParser, moduleSpecifiers } from "./support/sourceScan.js";
 import {
   createByteOwnership,
   parseUploadId,
@@ -13,7 +13,8 @@ import {
   type SubmissionOwner,
 } from "../src/application/byteOwnership.js";
 
-const SOURCE = readFileSync(join(process.cwd(), "src/application/byteOwnership.ts"), "utf8");
+const SOURCE = join(process.cwd(), "src/application/byteOwnership.ts");
+after(disposeSourceParser);
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 
@@ -187,9 +188,10 @@ describe("byte ownership: dispose", () => {
 
 describe("byte ownership: module purity", () => {
   it("imports no fs, path, editor or network module", () => {
+    const specifiers = moduleSpecifiers(SOURCE);
+    assert.ok(specifiers.length > 0, "the parser saw byteOwnership's imports");
     for (const specifier of ["node:fs", "fs", "node:path", "path", "vscode", "node:net", "net", "node:http", "http"]) {
-      const pattern = new RegExp(`from\\s+["']${specifier.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']`);
-      assert.equal(pattern.test(SOURCE), false, `byteOwnership imports ${specifier}`);
+      assert.equal(specifiers.includes(specifier), false, `byteOwnership imports ${specifier}`);
     }
   });
 });

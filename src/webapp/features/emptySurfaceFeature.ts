@@ -4,41 +4,31 @@
 // open-folder form, which keeps what the user typed.
 
 import { emptyState, type EmptyStateOptions } from "../emptyState.js";
-import { PROJECT_DIRECTORY_PLACEHOLDER } from "../projectDirectory.js";
 import { compareRecents } from "../recentOrder.js";
-import type { DrawerKey, ShellController } from "../shell.js";
-import type { CatalogRecord } from "../../client/agentChoices.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
+import { createDirectoryFields } from "./projectDirectoryForm.js";
+import type {
+  ShellSessionPort,
+  CatalogPort,
+  DrawerPort,
+} from "../featurePorts.js";
 type PreSelection = { projectId: string; canonicalDir: string; displayName: string };
 
-type RecentRecord = {
-  id: string;
-  displayName: string;
-  canonicalDir: string;
-  createdAt: string;
-  lastOpenedAt: string;
-  directory: "available" | "missing" | "unreachable";
-};
-
-export type EmptySurfaceFeatureCtx = {
-  readonly shell: ShellController;
-  readonly session: Pick<ViewSessionState, "selection">;
+type EmptySurfaceFeatureCtx = ShellSessionPort
+  & Pick<CatalogPort, "catalogEntries" | "recentRecords">
+  & Pick<DrawerPort, "openDrawer"> & {
   /** The chat of another project that is being opened now. */
   opening(): { readonly name: string; readonly chatTitle?: string } | undefined;
   preselection(): PreSelection | undefined;
-  catalogEntries(): { readonly projectId: string; readonly entries: readonly CatalogRecord[] } | undefined;
-  recentRecords(): readonly RecentRecord[];
   directoryAvailable(directory: string): boolean;
   openRecent(projectId: string, trigger?: HTMLButtonElement): Promise<void>;
   openLauncher(): void;
   openAgentManagement(): void;
-  openDrawer(key: DrawerKey): void;
   /** The Projects drawer's directory submit path; one implementation. */
   submitProjectDirectory(input: HTMLInputElement, button: HTMLButtonElement, message: HTMLElement): Promise<void>;
   relativeTimeLabel(value: string): string;
 };
 
-export type EmptySurfaceFeature = {
+type EmptySurfaceFeature = {
   render(): void;
 };
 
@@ -107,20 +97,13 @@ export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySur
     label.textContent = "Open a folder";
     const row = document.createElement("div");
     row.className = "acp-empty-open-row";
-    const input = document.createElement("input");
-    input.id = "chat-empty-directory";
-    input.type = "text";
-    input.autocomplete = "off";
-    input.placeholder = PROJECT_DIRECTORY_PLACEHOLDER;
-    const button = document.createElement("button");
-    button.type = "submit";
-    button.className = "acp-btn";
-    button.dataset.variant = "primary";
-    button.textContent = "Open";
-    const message = document.createElement("p");
-    message.className = "acp-empty-open-message";
-    message.setAttribute("role", "status");
-    message.setAttribute("aria-live", "polite");
+    const { input, button, message } = createDirectoryFields({
+      inputId: "chat-empty-directory",
+      buttonLabel: "Open",
+      buttonClass: "acp-btn",
+      buttonVariant: "primary",
+      messageClass: "acp-empty-open-message",
+    });
     form.addEventListener("submit", event => {
       event.preventDefault();
       void ctx.submitProjectDirectory(input, button, message);
@@ -153,12 +136,7 @@ export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySur
       // The hint is never authority; this one explicit action is.
       const target = preselection.projectId;
       empty.dataset.kind = "preselected";
-      const browse = document.createElement("button");
-      browse.type = "button";
-      browse.className = "acp-btn acp-empty-manage";
-      browse.dataset.variant = "ghost";
-      browse.textContent = "Manage projects";
-      browse.addEventListener("click", () => ctx.openDrawer("projects"));
+      const browse = manageProjectsButton();
       state = {
         icon: "folder-open",
         title: `Open ${preselection.displayName}?`,

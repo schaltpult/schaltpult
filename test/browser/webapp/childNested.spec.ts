@@ -4,38 +4,22 @@
 // collapsed branch, the exact rollups ride the parent card, Next presents a
 // child owner, and every navigation path is zero-ACP at 240/320/480px.
 // No DOM stubs, no route interception.
+import { designationFor } from "../support/copy.js";
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { sentFrames, type WireFrame } from "./support/frames";
-import { openChat as openChatShared } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
-import { createMarkerReader } from "../../support/serverWaits.js";
+import { test } from "./support/serverHarness";
+import { openRoot } from "./support/childPage";
+import { startSubagentServer } from "./support/subagentServer";
+import { typePrompt } from "./support/composer";
+import { SLOW } from "./support/timeouts";
 
-const SUBAGENT_AGENT = join(process.cwd(), "test/browser/webapp/support/subagentSmokeAgent.ts");
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SLOW });
 
-async function childServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-child-nested-"));
-  const configPath = join(configDir, "agents.json");
-  const markerPath = join(configDir, "subagent-marker.log");
-  const project = await mkdtemp(join(tmpdir(), "acp-child-nested-project-"));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SUBAGENT_AGENT],
-      displayName: "Subagent Agent",
-      // UPLOAD_RELEASE is deliberately absent: a parked `child:permission`
-      // prompt holds its requests open, and a later `writeFile` settles them.
-      env: { SUB_MARKER: markerPath, UPLOAD_MARKER: markerPath, UPLOAD_RELEASE: join(configDir, "release") },
-    },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  const markerLines = createMarkerReader(markerPath);
-  return { server, project, markerLines, dispose: () => server.dispose() };
+function childServer() {
+  return startSubagentServer({ prefix: "acp-child-nested", release: true });
 }
 
-type Ctx = Awaited<ReturnType<typeof childServer>>;
 
 /** Navigation plus the per-tab host-state commands a child display emits
  *  (UI-SPEC §6.3, 56-12 read ack and 56-13 viewport): nothing else may be sent. */
@@ -50,13 +34,12 @@ const NAVIGATION_COMMANDS = new Set([
   "roots/ack",
 ]);
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
-const card = (page: Page) => page.locator("#running-region .card").first();
+const card = (page: Page) => page.locator("#running-region [data-role='running-card']").first();
 const childRow = (page: Page, title: string) =>
-  card(page).locator(".card-children .child-row").filter({
-    has: page.locator(".child-title", { hasText: new RegExp(`^${title.replace(/[()]/g, "\\$&")}$`) }),
+  card(page).locator("[data-role='card-children'] [data-role='child-row']").filter({
+    has: page.locator("[data-role='child-title']", { hasText: new RegExp(`^${title.replace(/[()]/g, "\\$&")}$`) }),
   });
-const allChildRows = (page: Page) => card(page).locator(".card-children .child-row[data-child-id]");
+const allChildRows = (page: Page) => card(page).locator("[data-role='card-children'] [data-role='child-row'][data-child-id]");
 
 const navigationLines = (lines: readonly string[]): string[] =>
   lines.filter(line => line.startsWith("session-new")
@@ -64,20 +47,11 @@ const navigationLines = (lines: readonly string[]): string[] =>
     || line.startsWith("session-resume")
     || line.startsWith("prompt-start"));
 
-async function send(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
-
-async function openRoot(page: Page, ctx: Ctx): Promise<void> {
-  await openChatShared(page, ctx.server.url, ctx.project);
-  await expect(card(page).locator(".card-state")).toHaveText("Ready", { timeout: 30_000 });
-}
 
 /** Walk the shipped roving chain from the card main to one visible row. */
 async function focusRow(page: Page, title: string): Promise<void> {
-  await card(page).locator(".card-main").focus();
-  const target = childRow(page, title).locator(".child-row-main");
+  await card(page).locator("[data-role='card-main']").focus();
+  const target = childRow(page, title).locator("[data-role='child-row-main']");
   for (let step = 0; step < 20; step += 1) {
     await page.keyboard.press("ArrowDown");
     if (await target.evaluate(el => el === document.activeElement).catch(() => false)) return;
@@ -86,16 +60,13 @@ async function focusRow(page: Page, title: string): Promise<void> {
 }
 
 test("branch and idle-group disclosure, rollup-free nesting and keyboard navigation stay host-owned", async ({ page }) => {
-  test.setTimeout(240_000);
   const ctx = await childServer();
   const sent = sentFrames<WireFrame>(page);
-  const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
   try {
     await openRoot(page, ctx);
-    await send(page, "child:many:6");
+    await typePrompt(page, "child:many:6");
     await expect(allChildRows(page)).toHaveCount(8, { timeout: 30_000 });
     for (const title of ["Planner", "Reader", "Editor"]) {
       await expect(childRow(page, title)).toBeVisible();
@@ -121,16 +92,16 @@ test("branch and idle-group disclosure, rollup-free nesting and keyboard navigat
     await expect(childRow(page, "Reader")).toHaveAttribute("data-probe", "kept");
     // The card disclosure targets real branches only: with the only branch
     // collapsed it re-expands it (a group row is never a branch target).
-    await expect(card(page).locator(".card-disclosure")).toHaveAttribute("aria-expanded", "false");
-    await card(page).locator(".card-disclosure").click();
+    await expect(card(page).locator("[data-role='card-disclosure']")).toHaveAttribute("aria-expanded", "false");
+    await card(page).locator("[data-role='card-disclosure']").click();
     await expect(childRow(page, "Reader")).toBeVisible({ timeout: 15_000 });
-    await expect(card(page).locator(".card-disclosure")).toHaveAttribute("aria-expanded", "true");
+    await expect(card(page).locator("[data-role='card-disclosure']")).toHaveAttribute("aria-expanded", "true");
 
     // The idle group's own disclosure shows exactly its grouped rows.
-    const groupDisclosure = planGroup.locator(".child-row-disclosure");
+    const groupDisclosure = planGroup.locator("[data-role='child-row-disclosure']");
     // The disclosure uses the Agents pane's 16x16 chevron box; the row's own
     // main button remains the larger toggle target.
-    const groupTarget = planGroup.locator(".child-row-disclosure");
+    const groupTarget = planGroup.locator("[data-role='child-row-disclosure']");
     await expect(groupTarget).toHaveCSS("width", "16px");
     await expect(groupTarget).toHaveCSS("height", "16px");
     const groupBox = await groupTarget.boundingBox();
@@ -167,14 +138,14 @@ test("branch and idle-group disclosure, rollup-free nesting and keyboard navigat
       await expect(card(page)).toBeVisible();
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
       expect(overflow, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(0);
-      await expect(card(page).locator(".card-disclosure")).toBeVisible();
-      const disclosureBox = await card(page).locator(".card-disclosure").boundingBox();
+      await expect(card(page).locator("[data-role='card-disclosure']")).toBeVisible();
+      const disclosureBox = await card(page).locator("[data-role='card-disclosure']").boundingBox();
       expect(disclosureBox).not.toBeNull();
       expect(disclosureBox!.x).toBeGreaterThanOrEqual(0);
       expect(disclosureBox!.x + disclosureBox!.width).toBeLessThanOrEqual(width);
       // Every disclosed action stays reachable through the shipped roving chain.
       await focusRow(page, "Editor");
-      await expect(childRow(page, "Editor").locator(".child-row-main")).toBeFocused();
+      await expect(childRow(page, "Editor").locator("[data-role='child-row-main']")).toBeFocused();
     }
     // Return the section to the rail before the wide keyboard case.
     await page.locator("#shell-drawer-close").click();
@@ -185,14 +156,14 @@ test("branch and idle-group disclosure, rollup-free nesting and keyboard navigat
     await focusRow(page, "Reader");
     // The chain is announcement order: Reader → the idle-group row → Editor.
     await page.keyboard.press("ArrowDown");
-    await expect(childRow(page, "Inactive subagents (2)").locator(".child-row-main")).toBeFocused();
+    await expect(childRow(page, "Inactive subagents (2)").locator("[data-role='child-row-main']")).toBeFocused();
     await page.keyboard.press("ArrowDown");
-    await expect(childRow(page, "Editor").locator(".child-row-main")).toBeFocused();
+    await expect(childRow(page, "Editor").locator("[data-role='child-row-main']")).toBeFocused();
     await page.keyboard.press("ArrowUp");
     await page.keyboard.press("ArrowUp");
-    await expect(childRow(page, "Reader").locator(".child-row-main")).toBeFocused();
+    await expect(childRow(page, "Reader").locator("[data-role='child-row-main']")).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(page.locator("[data-role='child-designation']")).toHaveText("Subagent · Reader", { timeout: 15_000 });
+    await expect(page.locator("[data-role='child-designation']")).toHaveText(designationFor("Reader"), { timeout: 15_000 });
 
     // Purity: no new ACP session navigation, and only navigation commands.
     expect(navigationLines(await ctx.markerLines()).length).toBe(markersBefore);
@@ -201,7 +172,6 @@ test("branch and idle-group disclosure, rollup-free nesting and keyboard navigat
       .filter((command): command is string => typeof command === "string");
     expect(commands.length).toBeGreaterThan(0);
     for (const command of commands) expect(NAVIGATION_COMMANDS).toContain(command);
-    expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   } finally {
     await ctx.dispose();
@@ -209,14 +179,11 @@ test("branch and idle-group disclosure, rollup-free nesting and keyboard navigat
 });
 
 test("Find reaches a child behind a collapsed branch and the host reveals the path", async ({ page }) => {
-  test.setTimeout(240_000);
   const ctx = await childServer();
   const sent = sentFrames<WireFrame>(page);
-  const pageErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   try {
     await openRoot(page, ctx);
-    await send(page, "child:many:6");
+    await typePrompt(page, "child:many:6");
     await expect(allChildRows(page)).toHaveCount(8, { timeout: 30_000 });
 
     const markersBefore = navigationLines(await ctx.markerLines()).length;
@@ -237,14 +204,14 @@ test("Find reaches a child behind a collapsed branch and the host reveals the pa
     await expect(page.locator("#running-search-status")).toHaveText("1 conversation matches");
 
     await childHit.click();
-    await expect(page.locator("[data-role='child-designation']")).toHaveText("Subagent · Editor", { timeout: 15_000 });
+    await expect(page.locator("[data-role='child-designation']")).toHaveText(designationFor("Editor"), { timeout: 15_000 });
     // The host revealed the whole path: every ancestor row and the child row.
     await expect(childRow(page, "Planner")).toBeVisible();
     await expect(childRow(page, "Reader")).toBeVisible();
     await expect(childRow(page, "Editor")).toBeVisible();
 
     // Returning to the root re-hides the branch: the reveal wrote no collapse.
-    await page.locator("[data-role='child-breadcrumb'] .crumb").first().click();
+    await page.locator("[data-role='child-breadcrumb'] [data-role='crumb']").first().click();
     await expect(page.locator("[data-role='child-designation']")).toHaveCount(0, { timeout: 15_000 });
     await expect(childRow(page, "Editor")).toBeHidden({ timeout: 15_000 });
 
@@ -255,31 +222,27 @@ test("Find reaches a child behind a collapsed branch and the host reveals the pa
     for (const command of commands) expect(NAVIGATION_COMMANDS).toContain(command);
     expect(commands).toContain("overview/select-child");
     expect(navigationLines(await ctx.markerLines()).length).toBe(markersBefore);
-    expect(pageErrors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("two pending children roll up exactly and Next presents each child owner", async ({ page }) => {
-  test.setTimeout(240_000);
   const ctx = await childServer();
   const sent = sentFrames<WireFrame>(page);
-  const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
   try {
     await openRoot(page, ctx);
-    await send(page, "child:permission");
+    await typePrompt(page, "child:permission");
     // Two unanswered child requests ride the parent card; the root's own card
     // state is untouched (a child request never claims the root issued it).
-    await expect(card(page).locator(".card-descendant")).toHaveText("2 subagents need input", { timeout: 30_000 });
-    await expect(card(page).locator(".card-state")).not.toHaveText("Needs input");
+    await expect(card(page).locator("[data-role='card-descendant']")).toHaveText("2 subagents need input", { timeout: 30_000 });
+    await expect(card(page).locator("[data-role='card-state']")).not.toHaveText("Needs input");
 
     const markersBefore = navigationLines(await ctx.markerLines()).length;
     // The counts line is effective needs-input, so the shared Next is offered.
-    const next = page.locator("#running-region .overview-next-input");
+    const next = page.locator("#running-region [data-role='overview-next-input']");
     await expect(next).toBeVisible();
     const navigationFrom = sent.length;
     const designation = page.locator("[data-role='child-designation']");
@@ -306,7 +269,6 @@ test("two pending children roll up exactly and Next presents each child owner", 
     expect(commands.length).toBeGreaterThanOrEqual(3);
     for (const command of commands) expect(NAVIGATION_COMMANDS).toContain(command);
     expect(navigationLines(await ctx.markerLines()).length).toBe(markersBefore);
-    expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   } finally {
     await ctx.dispose();

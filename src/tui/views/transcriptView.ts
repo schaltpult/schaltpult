@@ -21,7 +21,7 @@ function runText(items: readonly ToolItem[]): string {
 export type TranscriptAnchor = { readonly id: string; readonly offset: number };
 
 /** The search box over the transcript. */
-export type TranscriptFind = {
+type TranscriptFind = {
   /** Empty while nothing is searched. */
   query(): string;
   /** Lines of the last draw whose rows must be found again after rows opened or closed. */

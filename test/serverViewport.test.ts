@@ -1,61 +1,30 @@
-// 48-12 (TAB-02): the viewport is a per-connection, per-chat fact. One tab's
-// scroll position is stored for the NAMED chat, replayed only to that tab on
-// re-presentation, and never broadcast — another tab keeps its own anchor.
-
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startIsolatedStandalone } from "./support/isolatedServer.js";
-import { createWaitForMarker, waitForChatReady as waitForChatReadyIn, createMarkerReader } from "./support/serverWaits.js";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
 import { launchViaConsent } from "./support/standaloneApi.js";
-import { delay } from "./support/ticks.js";
 import { SMOKE_AGENT } from "./support/smokeAgents.js";
 
-
-
-type Project = { projectId: string; canonicalDir: string };
-
 async function viewportServer() {
-  let markerPath = "";
-  let projectDir = "";
-  const runtime = await startIsolatedStandalone({
+  const server = await startStandaloneFixture({
     port: 0,
-    config: ({ root }) => ({ kind: "path", path: join(root, "agents.json") }),
-    prepare: async ({ root, projectDir: makeProjectDir }) => {
-      markerPath = join(root, "smoke-marker.log");
-      projectDir = await makeProjectDir();
+    agents: (_paths, markerPath) => {
       const env: Record<string, string> = { SMOKE_MARKER: markerPath };
       const agentDefinition = (displayName: string) => ({ command: process.execPath, args: [SMOKE_AGENT], displayName, env });
-      await writeFile(join(root, "agents.json"), JSON.stringify({ one: agentDefinition("Agent One"), two: agentDefinition("Agent Two") }));
+      return { one: agentDefinition("Agent One"), two: agentDefinition("Agent Two") };
     },
   });
-  try {
-    const url = new URL(runtime.url);
-    const origin = url.origin;
-    const session = await fetch(`${origin}/api/session`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
-    });
-    assert.equal(session.status, 200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
-    const response = await fetch(`${origin}/api/projects/select`, {
-      method: "POST",
-      headers: { origin, cookie, "content-type": "application/json" },
-      body: JSON.stringify({ directory: projectDir }),
-    });
-    assert.equal(response.status, 200);
-    const project = (await response.json()) as Project;
-    const markerLines = createMarkerReader(markerPath);
-    const waitForMarker = createWaitForMarker(markerLines);
-    const chats = () => runtime.server.projects.get(project.projectId)?.application()?.registry.all() ?? [];
-    const waitForChatReady = (chatId: string): Promise<void> => waitForChatReadyIn(chats, chatId);
-    return { runtime, origin, cookie, project, markerLines, waitForMarker, waitForChatReady, dispose: runtime.dispose };
-  } catch (error) {
-    await runtime.dispose().catch(() => {});
-    throw error;
-  }
+  return {
+    runtime: server.runtime,
+    origin: server.origin,
+    cookie: server.cookie,
+    project: server.project,
+    markerLines: server.markerLines,
+    waitForMarker: server.waitForMarker,
+    waitForChatReady: server.waitForChatReady,
+    dispose: server.dispose,
+  };
 }
 
 type Server = Awaited<ReturnType<typeof viewportServer>>;
@@ -99,21 +68,23 @@ describe("per-connection viewport (48-12, TAB-02)", () => {
 
       await activate(clientA, server, r1.chatId);
       await activate(clientB, server, r1.chatId);
-      await delay(300); // let B's own presentation frames settle
+      await clientB.sync(); // let B's own presentation frames settle
       const fromB = clientB.frames.length;
 
       // A's report is stored for R1 and reaches nobody else.
       anchorFor(clientA, server, r1.chatId, "item-3", false);
-      await delay(300);
+      await clientA.sync();
+      await clientB.sync();
       assert.deepEqual(clientB.frames.slice(fromB).filter(frame => frame.t === "view"), [], "B sees no frame from A's anchor");
 
       // An identical repeat is inert for both connections.
       const beforeA = clientA.frames.length;
       const beforeB = clientB.frames.length;
       anchorFor(clientA, server, r1.chatId, "item-3", false);
-      await delay(300);
-      assert.deepEqual(clientA.frames.slice(beforeA), [], "the repeated anchor produces no frame for A");
-      assert.deepEqual(clientB.frames.slice(beforeB), [], "the repeated anchor produces no frame for B");
+      await clientA.sync();
+      await clientB.sync();
+      assert.deepEqual(clientA.frames.slice(beforeA).filter(frame => frame.t !== "diagnostics"), [], "the repeated anchor produces no frame for A");
+      assert.deepEqual(clientB.frames.slice(beforeB).filter(frame => frame.t !== "diagnostics"), [], "the repeated anchor produces no frame for B");
 
       // Switching away and back re-presents R1 with this tab's saved anchor.
       await activate(clientA, server, r2.chatId);

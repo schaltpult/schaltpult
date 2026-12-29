@@ -6,20 +6,13 @@
 // their existing handling.
 
 import assert from "node:assert/strict";
-import type { RequestPermissionRequest } from "@agentclientprotocol/sdk/unstable";
 import { makeTreeFixture, waitFor } from "../support/sessionTreeHarness.js";
+import { permissionRequest } from "../support/sessionUpdates.js";
 
-const CHILD_OPTIONS = [
-  { optionId: "allow", name: "Allow", kind: "allow_once" as const },
-  { optionId: "deny", name: "Deny", kind: "reject_once" as const },
-];
-
-function childPermission(sessionId: string, toolCallId: string): RequestPermissionRequest {
-  return {
-    sessionId,
+function childPermission(sessionId: string, toolCallId: string) {
+  return permissionRequest(sessionId, {
     toolCall: { toolCallId, title: "Child tool", kind: "execute", status: "pending" },
-    options: CHILD_OPTIONS,
-  };
+  });
 }
 
 async function announced(fixture: Awaited<ReturnType<typeof makeTreeFixture>>) {

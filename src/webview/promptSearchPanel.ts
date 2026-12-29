@@ -3,11 +3,9 @@
 import { noPromptsText, PROMPT_SEARCH_COPY, searchPrompts } from "../presentation/promptSearch.js";
 import type { EarlierPrompt } from "../wire/protocol.js";
 import { h } from "./dom.js";
-import { createPickPanel, type PickPanel } from "./pickPanel.js";
+import { createPickPanel, MAX_SHOWN_TEXT, pickNote, type PickPanel } from "./pickPanel.js";
 
-const MAX_SHOWN_TEXT = 400;
-
-export type PromptSearchEnv = {
+type PromptSearchEnv = {
   /** Ask the host; it answers through `show`. False when there is no connection. */
   request(): boolean;
   choose(text: string): void;
@@ -33,9 +31,12 @@ export function createPromptSearchPanel(container: HTMLElement, env: PromptSearc
       about.textContent = [prompt.title, new Date(prompt.at).toLocaleDateString()].filter(part => part !== undefined && part !== "").join(" · ");
       return [text, about];
     },
-    note: ({ found, shown, total }) => found === 0
-      ? noPromptsText({ total, saving })
-      : found > shown ? `The newest ${shown} of ${found} are shown.` : `${found} ${found === 1 ? "message" : "messages"}`,
+    note: count => pickNote(count, {
+      noun: { one: "message", many: "messages" },
+      order: "newest",
+      empty: () => noPromptsText({ total: count.total, saving }),
+      noMatch: () => noPromptsText({ total: count.total, saving }),
+    }),
     choose: prompt => env.choose(prompt.text),
     transcript: env.transcript,
     restoreFocus: env.restoreFocus,

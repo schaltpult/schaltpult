@@ -15,7 +15,7 @@ import { routeChatSubmission } from "../application/submissionRouting.js";
 import type { createEmitter } from "../util/emitter.js";
 import { errorMessage } from "../util/errorMessage.js";
 
-export type FailedWorkRecoveryDeps = {
+type FailedWorkRecoveryDeps = {
   projectId: string;
   /** The runtime's application, absent until activation. */
   app(): ChatApplication | undefined;
@@ -28,7 +28,7 @@ export type FailedWorkRecoveryDeps = {
   previousStoppedRecord(tabId: string, chatId: string): StoppedWorkRecord | undefined;
 };
 
-export type FailedWorkRecovery = Pick<
+type FailedWorkRecovery = Pick<
   ProjectRuntime,
   "failedWorkRows" | "recoverFailed" | "discardFailed" | "retryFailed" | "failedRecoveryState"
 >;

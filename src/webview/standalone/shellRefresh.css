@@ -1,0 +1,382 @@
+  /* The mirror #shell-project-name stays for existing reads; the switcher is
+     the visible name. */
+  #shell-project-name { font-size: var(--acp-text-md); font-weight: 600; text-overflow: ellipsis; position: absolute; width: 1px;
+    height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  #projects-toggle.project-switcher {
+    min-width: 0; max-width: min(320px, 40vw); min-height: 32px;
+    /* The brand holds the rail heading's 8px left edge. On phones it is hidden
+       and the name takes that line; -1px cancels the transparent border. */
+    margin-inline-start: -1px; padding: 0 var(--acp-2) 0 0;
+    border: 1px solid transparent; border-radius: var(--acp-radius-sm);
+    background: transparent; box-shadow: none; color: var(--acp-text);
+    font-size: var(--acp-text-md); font-weight: 600;
+  }
+  #projects-toggle.project-switcher:hover { background: var(--acp-surface-2); border-color: transparent; }
+  #projects-toggle.project-switcher[aria-expanded="true"] {
+    background: var(--acp-surface-2);
+    box-shadow: inset 0 -2px 0 var(--acp-accent);
+  }
+  .project-switcher-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #projects-toggle .acp-icon { flex: none; color: var(--acp-text-3); }
+  #shell-project-path {
+    color: var(--acp-text-3); font-family: var(--acp-font-mono);
+    font-size: var(--acp-text-xs); max-width: 48ch;
+  }
+  #shell-header-actions .acp-icon-btn { border-color: transparent; box-shadow: none; color: var(--acp-text-2); }
+  #shell-header-actions .acp-icon-btn:hover { background: var(--acp-surface-2); color: var(--acp-text); }
+  #shell-header-actions .acp-icon-btn[aria-expanded="true"] {
+    background: var(--acp-surface-2); color: var(--acp-text);
+    box-shadow: inset 0 -2px 0 var(--acp-accent);
+  }
+  /* The bell: muted when nothing waits; the badge carries the count. */
+  #attention.acp-icon-btn { position: relative; color: var(--acp-text-2); }
+  #attention[data-state="none"] { color: var(--acp-text-3); }
+  #attention[data-state="pending"] { border-color: transparent; color: var(--acp-warn-text); }
+  #attention .acp-chip {
+    /* R2-1 (F2) + round 3: a 16px badge with an 11px count stays inside the
+       44px header band and is legible on a phone. */
+    position: absolute; inset-block-start: 0; inset-inline-end: -6px;
+    box-sizing: border-box; min-width: 16px; height: 16px; min-height: 16px;
+    justify-content: center; padding: 0 4px; font-size: 11px; font-weight: 600; line-height: 1;
+  }
+  #attention .acp-chip[hidden] { display: none; }
+
+  /* 5.2/R2-3 (F13): one chat-head band — title, state chip, the muted
+     agent · project subtitle, the status line, then the View and action
+     clusters. The shared banner's rows are hidden, never removed. */
+  #chat-region-head {
+    gap: var(--acp-2); position: relative;
+    /* The head shares the composer's inline gutters at every width. */
+    padding-inline: var(--acp-1) var(--acp-3);
+    /* R2-8: the head's own width decides the Duplicate label (the Files column
+       narrows it at any viewport). z-index keeps the View menu above the chat
+       now that the head is a containment context. */
+    container: chat-head / inline-size; z-index: 4;
+  }
+  /* R2-8 (F22): labelled from a 900px viewport, but only while the head can
+     carry it without truncating the title or pushing actions out. */
+  @media (min-width: 900px) {
+    @container chat-head (min-width: 760px) {
+      #duplicate-tab { gap: var(--acp-2); padding: 0 var(--acp-3); }
+      #duplicate-tab .duplicate-label { display: inline; }
+    }
+  }
+  #chat-region-title { flex: 0 1 auto; max-width: 40%; }
+  #chat-state-chip { flex: none; }
+  #chat-state-chip[hidden] { display: none; }
+  #chat-subtitle {
+    display: flex; align-items: baseline; gap: var(--acp-1);
+    flex: 1 1 auto; min-width: 0; margin: 0;
+    color: var(--acp-text-3); font-size: var(--acp-text-xs); line-height: var(--acp-leading-tight);
+    white-space: nowrap; overflow: hidden;
+  }
+  #chat-subtitle[hidden] { display: none; }
+  #chat-subtitle > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  #chat-subtitle .chat-subtitle-sep { flex: none; }
+  #chat-head-tools { display: flex; align-items: center; gap: var(--acp-2); flex: none; position: relative; }
+  /* Round 3: the one overflow control is a ≤600px mobile affordance. */
+  #chat-head-more { display: none; }
+  #chat-view-toggle[hidden] { display: none; }
+  #chat-view-menu {
+    position: absolute; inset-block-start: calc(100% + var(--acp-2)); inset-inline-end: 0;
+    z-index: 4; min-width: 232px; padding: var(--acp-2);
+    border: 1px solid var(--acp-border-strong); border-radius: var(--acp-radius-md);
+    background: var(--acp-surface); box-shadow: var(--acp-shadow-3);
+  }
+  #chat-view-menu[hidden] { display: none; }
+  /* R2-3 (D8): #stop-chat ends the agent process; red is reserved for the
+     composer's turn Stop. */
+  #stop-chat { background: transparent; border-color: transparent; color: var(--acp-text-2); box-shadow: none; }
+  #stop-chat:hover, #new-conversation:hover, #duplicate-tab:hover { background: var(--acp-surface-2);
+    border-color: var(--acp-border); color: var(--acp-text); }
+  #new-conversation, #duplicate-tab {
+    background: transparent; border-color: transparent; box-shadow: none; color: var(--acp-text-2);
+  }
+  @scope (.chat-mount) {
+    /* R2-3 (F13): the banner stays in the DOM (banner-state is read by
+       specs) but contributes no visible row or gap. */
+    .banner { padding: 0; }
+    .banner .banner-title { display: none; }
+    .banner .banner-title-text { display: none; }
+    .banner .banner-controls { gap: var(--acp-1); }
+    .banner .view-menu-toggle {
+      min-height: 24px; padding: 0 var(--acp-2);
+      border: 1px solid var(--acp-border); border-radius: var(--acp-radius-sm);
+      background: var(--acp-surface-2); color: var(--acp-text-2);
+      font-size: var(--acp-text-xs);
+    }
+    .banner .view-menu-toggle:hover { background: var(--acp-surface-3); color: var(--acp-text); }
+    .banner .banner-sub { display: none; color: var(--acp-text-3); font-size: var(--acp-text-xs); }
+  }
+
+  #running-search { width: 32px; min-width: 32px; padding: 0; }
+  #running-new { color: var(--acp-text-2); }
+  /* R2-7 (F8): while the consent card owns the chat, the rail's "no open
+     conversations" copy and its count would contradict it. Cards for real
+     conversations stay untouched. */
+  body:has(#chat-region[data-display="consent"]) #running-region :is(.overview-empty, .overview-counts) {
+    display: none;
+  }
+
+  /* One group per project. Without another project the wrappers take no part
+     in the layout, and the pane is what it was with one project. */
+  .overview-groups:not(.grouped), .overview-groups:not(.grouped) .agent-group:not([hidden]),
+  .overview-groups:not(.grouped) .agent-group-own { display: contents; }
+  .overview-groups.grouped { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; }
+  .overview-groups.grouped .overview-list { flex: none; overflow: visible; }
+  .agent-group[hidden], .agent-group-head[hidden], .agent-group-body[hidden] { display: none; }
+  .agent-group-head { display: flex; align-items: center; gap: var(--acp-1); padding: var(--acp-1) var(--acp-1) 0; }
+  .agent-group-toggle { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: var(--acp-1); flex: 1 1 auto; min-width: 0; min-height: var(--ui-control-height-md); padding: 0 var(--acp-1); cursor: pointer; border-radius: var(--acp-radius-sm); font-size: var(--acp-text-sm); }
+  .agent-group-toggle:hover, .agent-group-new:hover { background: var(--acp-surface-3); }
+  .agent-group-toggle:focus-visible, .agent-group-new:focus-visible, .other-card a:focus-visible { outline: 2px solid var(--acp-focus); outline-offset: -2px; }
+  .agent-group-toggle svg { flex: none; }
+  .agent-group-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+  .agent-group-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-group-hint { color: var(--acp-text-3); min-width: 0; flex-shrink: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-group-mark { flex: none; font-size: var(--acp-text-xs); color: var(--acp-text-2); border: 1px solid var(--acp-border); border-radius: var(--acp-radius-sm); padding: 0 var(--acp-1); }
+  .agent-group-state { flex: none; margin-inline-start: auto; font-size: var(--acp-text-xs); }
+  .agent-group-count { flex: none; color: var(--acp-text-2); font-size: var(--acp-text-xs); font-variant-numeric: tabular-nums; }
+  .agent-group-state[hidden] + .agent-group-count { margin-inline-start: auto; }
+  .agent-group-new { all: unset; box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: none; width: 28px; height: var(--ui-control-height-md); cursor: pointer; border-radius: var(--acp-radius-sm); color: var(--acp-text-2); }
+  .agent-group:not(.agent-group-open) .agent-group-body:not([hidden]) { display: flex; flex-direction: column; gap: var(--acp-1); padding: var(--acp-1); padding-inline-start: var(--acp-2); }
+  .agents-projects:not(.grouped), .agents-projects:not(.grouped) .agents-project,
+  .agents-projects:not(.grouped) .agents-project-body { display: contents; }
+  #agents-region > .region-body { display: flex; flex-direction: column; }
+  .agents-projects:not(.grouped) .agents { flex: 1 1 auto; height: auto; }
+  .agents-projects.grouped { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; padding-bottom: var(--acp-1); }
+  .agents-projects.grouped .agents { height: auto; overflow: visible; }
+  .agents-projects.grouped .agents-list[role="tree"] { overflow: visible; }
+  /* The rows start below the name of their project, not below its arrow. */
+  .agents-projects.grouped .agents-project-body { padding-inline-start: var(--acp-4); }
+  .agents-project[hidden], .agents-project-body[hidden] { display: none; }
+  .agents-project-note { margin: 0; padding: var(--acp-1) var(--acp-2); font-size: var(--acp-text-sm); color: var(--acp-text-2); }
+  .agents-project-note[hidden] { display: none; }
+  .other-badges { display: contents; }
+  /* As tall as the same card in the open project, which ends with an empty row. */
+  #running-region .card.other-card { padding-bottom: calc(var(--acp-2) + var(--acp-1)); }
+  .agent-group-stale { opacity: 0.6; }
+  .agent-group-stale a, .agent-group-new[aria-disabled="true"] { cursor: default; }
+
+  @scope (.overview) {
+    /* The empty state moves to the top of the region. */
+    .overview-empty { order: -1; }
+    /* The shared node stays in the tree with no text while cards exist; at the
+       top it would otherwise leave a 24px gap above the list. */
+    .overview-empty:empty { display: none; }
+    /* 7.2: the compact density gap is exactly the shared 4px list gap. */
+    .overview-list { gap: var(--acp-1); }
+    .card {
+      padding: var(--acp-2) var(--acp-3);
+      border: 1px solid var(--acp-border);
+      border-radius: var(--acp-radius-md);
+      background: var(--acp-surface);
+      gap: var(--acp-1);
+    }
+    .card:hover { background: var(--acp-surface-2); }
+    .card-title { color: var(--acp-text); font-size: var(--acp-text-md); }
+    .card-agent, .card-detail { color: var(--acp-text-2); font-size: var(--acp-text-xs); }
+    /* E2 (F16/D6): the activity time rides the card's status line. */
+    .card-status .card-time {
+      margin-inline-start: auto; flex: none; color: var(--acp-text-3);
+      font-size: var(--acp-text-xs); line-height: var(--acp-leading-tight);
+      font-variant-numeric: tabular-nums;
+    }
+    .card.selected .card-time { color: var(--acp-text-2); }
+    .card-state { font-size: var(--acp-text-xs); }
+    /* Dot colours come from the shared card rules; working states pulse. */
+    .card-state[data-primary="working"]::before,
+    .card-state[data-primary="stopping"]::before,
+    .card-state[data-primary="connecting"]::before,
+    .card-state[data-primary="signing-in"]::before,
+    .card-state[data-primary="opening-session"]::before,
+    .card-state[data-primary="restoring-session"]::before,
+    .card-state[data-primary="creating-session"]::before,
+    .card-state[data-primary="cancelling"]::before {
+      animation: acp-dot-pulse 1.4s var(--acp-ease) infinite;
+    }
+    .card-draft, .card-queued, .card-background {
+      min-height: 20px; padding: 0 var(--acp-2);
+      border-radius: var(--acp-radius-pill);
+      background: var(--acp-surface-2); color: var(--acp-text-2);
+      font-size: var(--acp-text-xs); font-weight: 500;
+    }
+    .card-main:focus-visible,
+    .card-menu:focus-visible,
+    .card-disclosure:focus-visible,
+    .card-alert-dismiss:focus-visible { outline: 2px solid var(--acp-focus);
+      outline-offset: 2px; }
+    .card-menu { min-width: 24px; min-height: 24px; padding: 0 var(--acp-1); border-radius: var(--acp-radius-sm); color: var(--acp-text-2); }
+    .card-menu:hover { background: var(--acp-surface-3); color: var(--acp-text); }
+    /* Inactivity alert: a bordered row beside the activation button (never
+       inside it), with a 24px X. It is one extra line, not a layout shift. */
+    .card-alert {
+      display: flex;
+      align-items: center;
+      gap: var(--acp-1);
+      min-width: 0;
+      padding: var(--acp-1) var(--acp-2);
+      border: 1px solid var(--acp-warn);
+      border-radius: var(--acp-radius-sm);
+      background: var(--acp-warn-soft);
+    }
+    .card-alert[hidden] { display: none; }
+    .card-alert .card-health {
+      flex: 1 1 auto;
+      min-width: 0;
+      color: var(--acp-warn-text);
+      font-size: var(--acp-text-xs);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .card-alert-dismiss {
+      flex: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 24px;
+      min-width: 24px;
+      height: 24px;
+      min-height: 24px;
+      padding: 0;
+      border: 1px solid transparent;
+      border-radius: var(--acp-radius-sm);
+      background: transparent;
+      color: var(--acp-warn-text);
+      font: inherit;
+      font-size: var(--acp-text-md);
+      line-height: 1;
+      cursor: pointer;
+    }
+    .card-alert-dismiss:hover { background: var(--acp-surface-3); color: var(--acp-text); }
+    /* R2-6 (F16): one plain dot. The unread span stays in the tree (and so does
+       the sr-only "New activity" text); unread is a semibold title. Child rows
+       keep their own dots. */
+    .card-title { font-weight: 500; }
+    .card-status > .unread-dot { display: none; }
+    .card:has(.card-status > .unread-dot:not([hidden])) .card-title { font-weight: 600; }
+    /* R2-6 (F16): the queue summary rides the state line, so a request never
+       grows the card by a line. */
+    .card:has(.card-state[data-primary="needs-input"]) .card-main { display: flex; flex-flow: row wrap; align-items: center; column-gap: var(--acp-1); }
+    .card:has(.card-state[data-primary="needs-input"]) .card-main > * { flex: 1 1 100%; }
+    /* State, badges, queue summary, time: one line, the time at its end like on every card. */
+    .card:has(.card-state[data-primary="needs-input"]) .card-status { display: contents; }
+    .card:has(.card-state[data-primary="needs-input"]) .card-status > * { flex: none; }
+    .card:has(.card-state[data-primary="needs-input"]) .card-main > .card-detail { order: 1; flex: 1 1 0; min-width: 7.5em; line-height: var(--acp-leading-tight); }
+    .card:has(.card-state[data-primary="needs-input"]) .card-status .card-time { order: 2; }
+    /* Only visible add-ons create a row, so a hidden one adds no gap. */
+    .card:has(.card-state[data-primary="needs-input"]) .card-main > :is(.card-health, .card-descendant) { order: 3; }
+    .card:has(.card-state[data-primary="needs-input"]) .card-detail::before {
+      content: "·"; margin-inline-end: var(--acp-1); color: var(--acp-text-3);
+    }
+    /* R2-6 (F12): the rail's own start affordance duplicates the chat head's
+       New and the centre empty-state button (shared DOM, CSS only). */
+    .overview-start { display: none; }
+  }
+  /* R2-6 (F12): "0 open" restates the empty state below it. */
+  .overview:not(:has(.overview-groups.grouped)):has(.overview-empty:not(:empty)) .overview-counts { display: none; }
+  /* R2-6 (F17): the snapshot's focused row is the keyboard owner, not a
+     selection — no resting fill; hover and the real focus ring remain. */
+  @scope (.agents) {
+    /* E2 (F17/D6): the browser agent row's source-scope chip. */
+    .row-scope {
+      flex: none; max-width: 48%; overflow: hidden; text-overflow: ellipsis;
+      padding: 0 var(--acp-2); border: 1px solid var(--acp-border);
+      border-radius: var(--acp-radius-pill); background: var(--acp-surface-2);
+      color: var(--acp-text-2); font-size: var(--acp-text-xs);
+      line-height: var(--acp-leading-tight); white-space: nowrap;
+    }
+    .agents-row.focused { background: transparent; color: inherit; }
+    .agents-row.focused:hover { background: var(--acp-surface-2); }
+    .agents-row.focused:focus-visible { outline: 2px solid var(--acp-focus); outline-offset: -2px; }
+  }
+  /* R2-1 (F5): the one reconnect strip above the transcript. Visibility is
+     the shell root's own connection fact; no second writer. */
+  .connection-strip {
+    display: none; flex: none; align-items: center; gap: var(--acp-2);
+    padding: var(--acp-1) var(--acp-4);
+    border-block-end: 1px solid var(--acp-border);
+    background: var(--acp-surface-2); color: var(--acp-text-2);
+    font-size: var(--acp-text-sm); line-height: var(--acp-leading-tight);
+  }
+  #app[data-connection="reconnecting"] .connection-strip { display: flex; }
+  .connection-strip .acp-icon { flex: none; animation: acp-spin 1.2s linear infinite; }
+  /* Round 3: at ≤600px the chat head is one row — title (ellipsis), state
+     chip and the one overflow menu; the old action clusters move inside it. */
+  @media (max-width: 600px) {
+    #chat-region-head {
+      display: flex; flex-wrap: nowrap; align-items: center;
+      gap: var(--acp-2); height: auto; min-height: 40px; padding: 0 var(--acp-3);
+    }
+    #chat-region-title { order: 1; flex: 1 1 auto; min-width: 0; max-width: none; }
+    #chat-state-chip { order: 2; flex: none; }
+    #chat-subtitle { display: none; }
+    /* Keep the View menu in the tree and positioned against the head while
+       the standalone eye toggle and action buttons are hidden. */
+    #chat-head-tools { display: contents; }
+    #files-toggle, #chat-sidebar-toggle, #chat-view-toggle { display: none; }
+    #chat-actions { display: none; }
+    /* The tab bar carries Projects and its own More with the rest of the
+       header menu, so the header's More would only repeat it. */
+    #header-more { display: none; }
+    #chat-head-more { display: inline-flex; order: 3; flex: none; color: var(--acp-text-2); }
+    #chat-head-more:hover { background: var(--acp-surface-2); color: var(--acp-text); }
+    #chat-view-menu {
+      position: absolute; inset-block-start: calc(100% + var(--acp-2)); inset-inline-end: var(--acp-3);
+      z-index: 30; min-width: min(232px, calc(100vw - 24px)); max-width: calc(100vw - 24px);
+    }
+    .chat-head-menu { inset-inline-end: var(--acp-3); min-width: min(200px, calc(100vw - 24px)); }
+    .strip-more-menu {
+      inset-block-start: auto; inset-block-end: calc(100% + var(--acp-2));
+      inset-inline-end: var(--acp-2); min-width: min(200px, calc(100vw - 16px));
+    }
+    /* Composer: attach and session options on the left, send on the right,
+       all on one row. Inline pickers stay reachable by scrolling the control
+       strip; the options opener leads it because it is the one action. */
+    #app .composer .composer-actions {
+      flex-wrap: nowrap; align-items: center; justify-content: flex-start;
+      gap: var(--ui-space-sm);
+    }
+    #app .composer .composer-actions > .composer-attach { order: 0; flex: none; }
+    #app .composer .composer-actions > [data-role="status-bar"] {
+      order: 1; flex: 1 1 auto; min-width: 0; width: auto;
+      flex-direction: row; align-items: center; justify-content: flex-start;
+      gap: var(--ui-space-xs);
+    }
+    #app .composer [data-role="status-bar"] .status-controls {
+      flex-direction: row; flex-wrap: nowrap; align-items: center; justify-content: flex-start;
+      flex: 1 1 auto; min-width: 0; gap: var(--ui-space-xs);
+      overflow-x: auto; scrollbar-width: none;
+    }
+    #app .composer [data-role="status-bar"] .status-controls::-webkit-scrollbar { display: none; }
+    #app .composer [data-role="status-bar"] .status-controls > [data-role="options-opener"] { order: -1; flex: none; }
+    #app .composer [data-role="status-bar"] .status-controls > .session-control-group { flex: 0 0 auto; min-width: 0; }
+    #app .composer [data-role="status-bar"] .status-controls .session-control-group > .model-picker { min-width: 0; }
+    #app .composer [data-role="status-bar"] .status-controls .model-picker-input { width: auto; max-width: 100%; box-sizing: border-box; }
+    #app .composer [data-role="status-bar"] .status-stats { display: none; }
+  }
+  @media (forced-colors: active) {
+    .connection-strip { border-color: CanvasText; background: Canvas; color: CanvasText; forced-color-adjust: auto; }
+    .row-scope { border: 1px solid CanvasText; background: Canvas; color: CanvasText; forced-color-adjust: auto; }
+    #chat-view-menu { border-color: CanvasText; forced-color-adjust: auto; }
+    .header-more-menu { border-color: CanvasText; forced-color-adjust: auto; }
+    #projects-toggle.project-switcher[aria-expanded="true"],
+    #shell-header-actions .acp-icon-btn[aria-expanded="true"] {
+      outline: 2px solid Highlight; outline-offset: -2px; forced-color-adjust: auto;
+    }
+    #attention .acp-chip { border: 1px solid CanvasText; forced-color-adjust: auto; }
+    .card-state::before { background: CanvasText; forced-color-adjust: auto; }
+    .card.selected { border-color: CanvasText; }
+    .card-alert { border-color: CanvasText; background: Canvas; forced-color-adjust: auto; }
+    .card-alert .card-health { color: CanvasText; forced-color-adjust: auto; }
+    .card-alert-dismiss {
+      border-color: ButtonBorder;
+      background: ButtonFace;
+      color: ButtonText;
+      forced-color-adjust: auto;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .card-state::before { animation: none; }
+    .connection-strip .acp-icon { animation: none; }
+  }

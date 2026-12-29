@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { createV1TimelineReducer } from "./support/v1Updates.js";
+import { createV1TimelineReducer, FIXED_NOW } from "./support/v1Updates.js";
 import { createHash } from "node:crypto";
-import type { Envelope } from "../src/timeline/types";
+import type { Envelope, ImageItem, PlaceholderItem, TimelineItem } from "../src/timeline/types";
+import { PNG_1X1, PNG_1X1_B64 } from "./support/png.js";
 
 interface Update {
   sessionUpdate: string;
@@ -9,8 +10,15 @@ interface Update {
 }
 
 const text = (t: string) => ({ type: "text", text: t });
-/** 25-01 (FIX-04): accept-time identity is host clock — inject one for determinism. */
-const FIXED_NOW = 1_760_000_000_000;
+
+function imageItemOf(item: TimelineItem | undefined): ImageItem {
+  if (item?.type !== "image") throw new Error("expected an image row");
+  return item;
+}
+function placeholderItemOf(item: TimelineItem | undefined): PlaceholderItem {
+  if (item?.type !== "placeholder") throw new Error("expected a placeholder row");
+  return item;
+}
 
 /** Recorded stream covering the main variant classes (golden-timeline fixture). */
 const GOLDEN_STREAM: Update[] = [
@@ -115,7 +123,7 @@ describe("timeline reducer", () => {
   // --- Nyquist audit 2026-10-05 (VALIDATION gaps G-V1..G-V3) ---
   it("G-V3: tool_call with non-string title/kind coerces to \"\"/\"other\" instead of throwing (AO-04 / 4534539)", () => {
     const r = createV1TimelineReducer("c");
-    const env = r.apply({ sessionUpdate: "tool_call", toolCallId: "t", title: 42, kind: null } as unknown as Update);
+    const env = r.apply({ sessionUpdate: "tool_call", toolCallId: "t", title: 42, kind: null });
     assert.ok(env && env.op.kind === "append", "malformed title/kind must not throw and still appends");
     const tool = (r.snapshot() as Array<{ type: string; title?: string; kind?: string }>).find((i) => i.type === "tool");
     assert.ok(tool, "tool row present");
@@ -198,15 +206,12 @@ describe("timeline reducer", () => {
 // boundary — the declared mime is never trusted, caps run before decode, and
 // every reject is a labeled row, never a silent drop.
 describe("timeline reducer image ingress (14-01 IMG-02/IMG-05)", () => {
-  const PNG_1X1_B64 =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-  const PNG_1X1_BYTES = Buffer.from(PNG_1X1_B64, "base64");
 
   /** A syntactically valid PNG (signature + IHDR with 1x1 dims) padded to n bytes. */
   const paddedPng = (n: number): Buffer => {
     const png = Buffer.alloc(n);
-    PNG_1X1_BYTES.copy(png, 0);
-    png.fill(0x41, PNG_1X1_BYTES.length);
+    PNG_1X1.copy(png, 0);
+    png.fill(0x41, PNG_1X1.length);
     return png;
   };
 
@@ -216,16 +221,15 @@ describe("timeline reducer image ingress (14-01 IMG-02/IMG-05)", () => {
   it("accept: a valid canonical-base64 PNG becomes an image item with host-built data: URI (sniffed mime)", () => {
     const r = createV1TimelineReducer("c");
     const env = applyImage(r, PNG_1X1_B64);
-    const item = env?.op.kind === "append" ? (env.op.item as unknown as Record<string, unknown>) : undefined;
-    assert.ok(item, "append op");
-    assert.equal(item?.type, "image");
-    assert.ok(typeof item?.src === "string" && item.src.startsWith("data:image/png;base64,"), "host-built data: URI from sniffed mime");
-    assert.equal(item?.src, `data:image/png;base64,${PNG_1X1_B64}`);
-    assert.equal(item?.width, 1);
-    assert.equal(item?.height, 1);
-    assert.equal(item?.size, PNG_1X1_BYTES.length);
-    assert.match(String(item?.hash), /^[0-9a-f]{64}$/, "sha256 hex of decoded bytes");
-    assert.equal(item?.hash, createHash("sha256").update(PNG_1X1_BYTES).digest("hex"));
+    assert.ok(env?.op.kind === "append", "append op");
+    const item = imageItemOf(env.op.item);
+    assert.ok(item.src.startsWith("data:image/png;base64,"), "host-built data: URI from sniffed mime");
+    assert.equal(item.src, `data:image/png;base64,${PNG_1X1_B64}`);
+    assert.equal(item.width, 1);
+    assert.equal(item.height, 1);
+    assert.equal(item.size, PNG_1X1.length);
+    assert.match(item.hash, /^[0-9a-f]{64}$/, "sha256 hex of decoded bytes");
+    assert.equal(item.hash, createHash("sha256").update(PNG_1X1).digest("hex"));
   });
 
   it("each rejected block is its own placeholder row in arrival order (IMG-05)", () => {
@@ -233,10 +237,10 @@ describe("timeline reducer image ingress (14-01 IMG-02/IMG-05)", () => {
     applyImage(r, PNG_1X1_B64.replace(/A/g, "_"), "r1");
     r.apply({ sessionUpdate: "agent_message_chunk", messageId: "t1", content: text("between") });
     applyImage(r, "", "r2");
-    const phs = (r.snapshot() as unknown as Array<Record<string, unknown>>).filter((i) => i.type === "placeholder");
+    const phs = r.snapshot().filter((i): i is PlaceholderItem => i.type === "placeholder");
     assert.equal(phs.length, 2);
     assert.deepEqual(phs.map((p) => p.reason), ["invalid-base64", "empty"]);
-    const kinds = (r.snapshot() as Array<{ type: string }>).map((i) => i.type);
+    const kinds = r.snapshot().map((i) => i.type);
     assert.deepEqual(kinds, ["placeholder", "agent", "placeholder"]);
   });
 
@@ -244,7 +248,7 @@ describe("timeline reducer image ingress (14-01 IMG-02/IMG-05)", () => {
     const r = createV1TimelineReducer("c");
     r.apply({ sessionUpdate: "tool_call", toolCallId: "t", title: "T", kind: "other", status: "pending" });
     r.apply({ sessionUpdate: "tool_call_update", toolCallId: "t", status: "completed", content: [{ type: "content", content: { type: "image" } }] });
-    const tool = (r.snapshot() as Array<{ type: string; blocks?: { kind: string; label?: string }[] }>).find((i) => i.type === "tool");
+    const tool = r.snapshot().find((i): i is Extract<TimelineItem, { type: "tool" }> => i.type === "tool");
     assert.deepEqual(tool?.blocks, [{ kind: "label", label: "Image content" }]);
   });
 });
@@ -255,22 +259,18 @@ describe("timeline reducer image ingress (14-01 IMG-02/IMG-05)", () => {
 // construction (A4). Rejected blocks consume nothing; accepted items are
 // never retro-degraded.
 describe("timeline reducer chat image budget (14-03 IMG-04)", () => {
-  const PNG_1X1_B64 =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-  const PNG_1X1_BYTES = Buffer.from(PNG_1X1_B64, "base64");
 
   const paddedPng = (n: number): Buffer => {
     const png = Buffer.alloc(n);
-    PNG_1X1_BYTES.copy(png, 0);
-    png.fill(0x41, PNG_1X1_BYTES.length);
+    PNG_1X1.copy(png, 0);
+    png.fill(0x41, PNG_1X1.length);
     return png;
   };
   const MAX_CHAT = 67_108_864; // MAX_CHAT_IMAGE_BYTES
   const MAX_IMG = 2_097_152; // MAX_IMAGE_BYTES
 
-  type Row = Record<string, unknown>;
-  const appended = (env: Envelope | null): Row | undefined =>
-    env?.op.kind === "append" ? (env.op.item as unknown as Row) : undefined;
+  const appended = (env: Envelope | null): TimelineItem | undefined =>
+    env?.op.kind === "append" ? env.op.item : undefined;
   const applyImage = (r: ReturnType<typeof createV1TimelineReducer>, data: unknown, id = "i") =>
     r.apply({ sessionUpdate: "agent_message_chunk", messageId: id, content: { type: "image", data } });
 
@@ -281,10 +281,10 @@ describe("timeline reducer chat image budget (14-03 IMG-04)", () => {
     for (let i = 0; i < 31; i++) applyImage(r, paddedPng(MAX_IMG).toString("base64"), `f${i}`);
     assert.equal(appended(applyImage(r, last, "f31"))?.type, "image", "headroom image accepts");
 
-    const trip = appended(applyImage(r, paddedPng(101).toString("base64"), "trip"));
-    assert.equal(trip?.type, "placeholder");
-    assert.equal(trip?.reason, "chat-budget");
-    assert.equal(trip?.label, "Chat image budget (64 MB) reached — image not shown; earlier images are unchanged");
+    const trip = placeholderItemOf(appended(applyImage(r, paddedPng(101).toString("base64"), "trip")));
+    assert.equal(trip.type, "placeholder");
+    assert.equal(trip.reason, "chat-budget");
+    assert.equal(trip.label, "Chat image budget (64 MB) reached — image not shown; earlier images are unchanged");
 
     // rejected block consumed nothing: a 50-byte image still fits the 100-byte headroom
     assert.equal(appended(applyImage(r, paddedPng(50).toString("base64"), "after"))?.type, "image");
@@ -296,7 +296,7 @@ describe("timeline reducer chat image budget (14-03 IMG-04)", () => {
     const preFill = r.snapshot();
     // the pre-image (69 B) leaves headroom for 31 full 2 MiB images, not 32
     for (let i = 0; i < 31; i++) applyImage(r, paddedPng(MAX_IMG).toString("base64"), `f${i}`);
-    assert.equal(appended(applyImage(r, paddedPng(MAX_IMG).toString("base64"), "full"))?.reason, "chat-budget",
+    assert.equal(placeholderItemOf(appended(applyImage(r, paddedPng(MAX_IMG).toString("base64"), "full"))).reason, "chat-budget",
       "budget is full (remaining headroom is under 2 MiB minus the pre-image)");
 
     r.restore(preFill); // rollback to the pre-fill point
@@ -306,14 +306,14 @@ describe("timeline reducer chat image budget (14-03 IMG-04)", () => {
 
   it("no retro-degradation: after the budget trips, earlier accepted image items are byte-identical", () => {
     const r = createV1TimelineReducer("c");
-    const before: Row[] = [];
+    const before: Array<Pick<ImageItem, "src" | "size" | "hash">> = [];
     for (let i = 0; i < 32; i++) {
       applyImage(r, paddedPng(MAX_IMG).toString("base64"), `n${i}`);
-      const snap = (r.snapshot() as unknown as Row[]).filter((i2) => i2.type === "image");
+      const snap = r.snapshot().filter((i2): i2 is ImageItem => i2.type === "image");
       before.push({ src: snap[i]!.src, size: snap[i]!.size, hash: snap[i]!.hash });
     }
     applyImage(r, PNG_1X1_B64, "trip");
-    const after = (r.snapshot() as unknown as Row[]).filter((i2) => i2.type === "image");
+    const after = r.snapshot().filter((i2): i2 is ImageItem => i2.type === "image");
     assert.equal(after.length, before.length, "the tripping block appended no image row");
     for (let i = 0; i < before.length; i++) {
       assert.deepEqual({ src: after[i]!.src, size: after[i]!.size, hash: after[i]!.hash }, before[i]);
@@ -338,8 +338,8 @@ describe("timeline reducer chat image budget (14-03 IMG-04)", () => {
     const r = createV1TimelineReducer("c");
     for (let i = 0; i < 32; i++) applyImage(r, paddedPng(MAX_IMG).toString("base64"), `p${i}`);
     const mid = r.snapshot();
-    const verdictOf = (item: Row | undefined) =>
-      item === undefined ? "no-op" : item.type === "image" ? "accept" : `reject:${String(item.reason)}`;
+    const verdictOf = (item: TimelineItem | undefined) =>
+      item === undefined ? "no-op" : item.type === "image" ? "accept" : `reject:${String(item.type === "placeholder" ? item.reason : undefined)}`;
     const first = verdictOf(appended(applyImage(r, PNG_1X1_B64, "tail")));
 
     const fresh = createV1TimelineReducer("c");
@@ -355,24 +355,21 @@ describe("timeline reducer chat image budget (14-03 IMG-04)", () => {
 // image rows respect boundaries. Payload-field, tool-path, and budget cases
 // live in the 14-01/14-03 blocks above — no duplication here.
 describe("timeline reducer image ingress Layer-2 (14-03 IMG-02/IMG-04)", () => {
-  const PNG_1X1_B64 =
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
-  type Row = Record<string, unknown>;
-  const itemOf = (env: Envelope | null): Row | undefined =>
-    env?.op.kind === "append" ? (env.op.item as unknown as Row) : undefined;
+  const itemOf = (env: Envelope | null): TimelineItem | undefined =>
+    env?.op.kind === "append" ? env.op.item : undefined;
 
   it("both ingress points: user_message_chunk and agent_message_chunk each validate image blocks", () => {
     for (const kind of ["user", "agent"] as const) {
       const ok = createV1TimelineReducer("c");
-      const okItem = itemOf(ok.apply({ sessionUpdate: `${kind}_message_chunk`, messageId: "m", content: { type: "image", data: PNG_1X1_B64 } }));
-      assert.equal(okItem?.type, "image", `${kind} path accepts a valid image`);
-      assert.equal(okItem?.size, Buffer.from(PNG_1X1_B64, "base64").byteLength);
+      const okItem = imageItemOf(itemOf(ok.apply({ sessionUpdate: `${kind}_message_chunk`, messageId: "m", content: { type: "image", data: PNG_1X1_B64 } })));
+      assert.equal(okItem.type, "image", `${kind} path accepts a valid image`);
+      assert.equal(okItem.size, Buffer.from(PNG_1X1_B64, "base64").byteLength);
 
       const bad = createV1TimelineReducer("c");
-      const badItem = itemOf(bad.apply({ sessionUpdate: `${kind}_message_chunk`, messageId: "m", content: { type: "image", data: "-bad-" } }));
-      assert.equal(badItem?.type, "placeholder", `${kind} path routes rejects through the validator`);
-      assert.equal(badItem?.reason, "invalid-base64");
+      const badItem = placeholderItemOf(itemOf(bad.apply({ sessionUpdate: `${kind}_message_chunk`, messageId: "m", content: { type: "image", data: "-bad-" } })));
+      assert.equal(badItem.type, "placeholder", `${kind} path routes rejects through the validator`);
+      assert.equal(badItem.reason, "invalid-base64");
     }
   });
 

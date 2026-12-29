@@ -8,34 +8,19 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { forgetConfirmation } from "../src/sessionTree/model.js";
 import {
-  startUploadServer,
   type UploadClient,
   type UploadFrame,
   type UploadServer,
 } from "./support/uploadServerHarness.js";
-import { delay } from "./support/ticks.js";
-
-const HISTORY_AGENT = join(process.cwd(), "test/support/historyAgent.ts");
-const AGENT = "smoke";
-
-function rowsOf(frame: UploadFrame): Array<Record<string, unknown>> {
-  const snapshot = frame.snapshot as { rows?: unknown } | undefined;
-  return Array.isArray(snapshot?.rows) ? snapshot!.rows as Array<Record<string, unknown>> : [];
-}
-
-function sessionIds(rows: Array<Record<string, unknown>>): string[] {
-  return rows.filter(row => row.type === "session").map(row => String(row.sessionId));
-}
-
-function sessionRow(rows: Array<Record<string, unknown>>, sessionId: string): Record<string, unknown> | undefined {
-  return rows.find(row => row.type === "session" && row.sessionId === sessionId);
-}
-
-type RowStatus = { tone?: unknown; text?: unknown };
-
-function statusOf(rows: Array<Record<string, unknown>>, rowId: string): RowStatus | undefined {
-  return rows.find(row => row.id === rowId)?.status as RowStatus | undefined;
-}
+import {
+  AGENTS_AGENT_NAME as AGENT,
+  agentsRows as rowsOf,
+  sessionIds,
+  sessionRow,
+  startAgentsServer,
+  statusOf,
+  type RowStatus,
+} from "./support/agentsChannelFixture.js";
 
 function projectRuntime(server: UploadServer) {
   return server.runtime.server.projects.get(server.project.projectId)!;
@@ -101,26 +86,17 @@ async function trafficCommand(client: UploadClient, envelope: Record<string, unk
   return frame as Record<string, unknown>;
 }
 
-
-/** Retry a prompt until the agent records it: the aggregate is ready a beat
- * after the agent's initialize, and a too-early prompt is refused locally. */
+/** Send one prompt once the chat is ready and wait for the agent to record it. */
 async function promptUntilRecorded(
   server: UploadServer,
   client: UploadClient,
   chatId: string,
   text: string,
 ): Promise<void> {
-  const deadline = Date.now() + 20_000;
-  while (Date.now() < deadline) {
-    client.send({ command: "chat/draft", projectId: server.project.projectId, chatId, text });
-    client.send({ command: "chat/send", projectId: server.project.projectId, chatId, text });
-    const settle = Date.now() + 500;
-    while (Date.now() < settle) {
-      if ((await server.markerLines()).some(line => line.includes(`prompt-text ${text}`))) return;
-      await delay(50);
-    }
-  }
-  throw new Error(`the agent never recorded the prompt ${text}`);
+  await server.waitForChatReady(chatId);
+  client.send({ command: "chat/draft", projectId: server.project.projectId, chatId, text });
+  client.send({ command: "chat/send", projectId: server.project.projectId, chatId, text });
+  await server.waitForMarker(lines => lines.some(line => line.includes(`prompt-text ${text}`)), `prompt ${text}`, 20_000);
 }
 
 const STATIC_SCAN_ROOTS = ["src/server", "src/webapp"];
@@ -141,11 +117,9 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
     const root = await mkdtemp(join(tmpdir(), "acp-row-actions-"));
     let server: UploadServer | undefined;
     try {
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
+      server = await startAgentsServer({
         root,
         env: {
-          HISTORY_MARKER: join(root, "upload-marker.log"),
           HISTORY_CAPS: "load,resume",
           HISTORY_SESSIONS: "0",
         },
@@ -198,8 +172,7 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
     let liveServer: UploadServer | undefined;
     try {
       // Local source: the confirm is host-projected on every local row.
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
+      server = await startAgentsServer({
         root,
         env: { HISTORY_MARKER: join(root, "local.log"), HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
       });
@@ -217,10 +190,9 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
 
       // Live source: a launched chat records capabilities + consent, so the
       // branch lists the agent's own sessions. Those rows never offer Forget.
-      liveServer = await startUploadServer({
-        agentScript: HISTORY_AGENT,
+      liveServer = await startAgentsServer({
         root: liveRoot,
-        env: { HISTORY_MARKER: join(liveRoot, "upload-marker.log"), HISTORY_CAPS: "list,load,resume", HISTORY_SESSIONS: "1", HISTORY_PAGE: "2" },
+        env: { HISTORY_CAPS: "list,load,resume", HISTORY_SESSIONS: "1", HISTORY_PAGE: "2" },
       });
       const seed = await liveServer.connect();
       await liveServer.launch(seed);
@@ -259,10 +231,9 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
     const root = await mkdtemp(join(tmpdir(), "acp-row-forget-"));
     let server: UploadServer | undefined;
     try {
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
+      server = await startAgentsServer({
         root,
-        env: { HISTORY_MARKER: join(root, "upload-marker.log"), HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
+        env: { HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
       });
       const client = await server.connect();
       await expandLocal(server, client, [["local-1", "One"], ["local-2", "Two"]], ["local-1", "local-2"]);
@@ -292,10 +263,9 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
     const root = await mkdtemp(join(tmpdir(), "acp-row-stale-"));
     let server: UploadServer | undefined;
     try {
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
+      server = await startAgentsServer({
         root,
-        env: { HISTORY_MARKER: join(root, "upload-marker.log"), HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
+        env: { HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
       });
       const client = await server.connect();
       await expandLocal(server, client, [["local-1", "One"]], ["local-1"]);
@@ -341,10 +311,9 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
     const root = await mkdtemp(join(tmpdir(), "acp-row-live-chat-"));
     let server: UploadServer | undefined;
     try {
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
+      server = await startAgentsServer({
         root,
-        env: { HISTORY_MARKER: join(root, "upload-marker.log"), HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
+        env: { HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
       });
       const seed = await server.connect();
       const { chatId } = await server.launch(seed);
@@ -379,10 +348,9 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
     const root = await mkdtemp(join(tmpdir(), "acp-row-no-delete-"));
     let server: UploadServer | undefined;
     try {
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
+      server = await startAgentsServer({
         root,
-        env: { HISTORY_MARKER: join(root, "upload-marker.log"), HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
+        env: { HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
       });
       const client = await server.connect();
       await expandLocal(server, client, [["local-1", "One"]], ["local-1"]);
@@ -422,10 +390,9 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
     const root = await mkdtemp(join(tmpdir(), "acp-row-delete-"));
     let server: UploadServer | undefined;
     try {
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
+      server = await startAgentsServer({
         root,
-        env: { HISTORY_MARKER: join(root, "upload-marker.log"), HISTORY_CAPS: "list,load,delete", HISTORY_SESSIONS: "2", HISTORY_PAGE: "10" },
+        env: { HISTORY_CAPS: "list,load,delete", HISTORY_SESSIONS: "2", HISTORY_PAGE: "10" },
       });
       const seed = await server.connect();
       await server.launch(seed);
@@ -472,10 +439,9 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
     const root = await mkdtemp(join(tmpdir(), "acp-row-lifecycle-"));
     let server: UploadServer | undefined;
     try {
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
+      server = await startAgentsServer({
         root,
-        env: { HISTORY_MARKER: join(root, "upload-marker.log"), HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
+        env: { HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
       });
       // A launched chat records the capability cache so the row can reopen.
       const seed = await server.connect();
@@ -546,10 +512,9 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
     const root = await mkdtemp(join(tmpdir(), "acp-row-rapid-"));
     let server: UploadServer | undefined;
     try {
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
+      server = await startAgentsServer({
         root,
-        env: { HISTORY_MARKER: join(root, "upload-marker.log"), HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
+        env: { HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
       });
       const client = await server.connect();
       await expandLocal(server, client, [["local-1", "One"]], ["local-1"]);
@@ -593,10 +558,9 @@ describe("serverAgentsRowActions: copy and forget over the real channel (57-08)"
     const root = await mkdtemp(join(tmpdir(), "acp-row-tabs-"));
     let server: UploadServer | undefined;
     try {
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
+      server = await startAgentsServer({
         root,
-        env: { HISTORY_MARKER: join(root, "upload-marker.log"), HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
+        env: { HISTORY_CAPS: "load,resume", HISTORY_SESSIONS: "0" },
       });
       const clientA = await server.connect();
       await expandLocal(server, clientA, [["local-1", "One"]], ["local-1"]);

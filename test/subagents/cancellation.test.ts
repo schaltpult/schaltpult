@@ -5,7 +5,6 @@
 
 import { cancelCapturedTurn } from "../support/capturedCancel.js";
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
 import { client, methods } from "@agentclientprotocol/sdk/unstable";
 import { activateChildCancel, authorizeChildCancel, isCancellableWorkState, isConfirmedCancelled, type CancelFacts } from "../../src/subagents/cancellation.js";
 import { UNCONFIRMED, type WorkStateView } from "../../src/subagents/workState.js";
@@ -16,10 +15,12 @@ import type { ChatAggregate, ChatConnection, ChatHooks } from "../../src/chat/ch
 import { registerAgentRequestHandlers } from "../../src/connection/connection.js";
 import { registerSessionUpdateListener } from "../../src/protocol/sessionUpdateListener.js";
 import type { ChildNode } from "../../src/subagents/childNode.js";
-import type { SpawnedAgent } from "../../src/connection/spawnTypes.js";
 import { TEST_CLIENT_VERSION, testV1Peer } from "../support/testInitialize.js";
+import { fakeSpawned } from "../support/fakeSpawned.js";
+import { permissionRequest } from "../support/sessionUpdates.js";
 import type { AcpPeer } from "../../src/protocol/peer.js";
 import { noopLog } from "../../src/util/log.js";
+import { settleTicks } from "../support/ticks.js";
 
 const RUNNING: WorkStateView = { kind: "running" };
 const IDLE_END_TURN: WorkStateView = { kind: "idle", stopReason: "end_turn", outcome: "normal" };
@@ -125,14 +126,7 @@ async function runningRootFixture(chatId: string) {
   f.mock.announceSubagent("s1", "child-2", { state: { state: "running" }, capabilities: { cancel: {} } });
   await waitFor(() => f.chat.childNodes().length === 2, "two children");
   const permission = (sessionId: string) =>
-    f.mock.requestPermission({
-      sessionId,
-      toolCall: { toolCallId: `t-${sessionId}`, title: "Sandbox" },
-      options: [
-        { optionId: "allow", name: "Allow", kind: "allow_once" },
-        { optionId: "deny", name: "Deny", kind: "reject_once" },
-      ],
-    });
+    f.mock.requestPermission(permissionRequest(sessionId, { toolCall: { toolCallId: `t-${sessionId}`, title: "Sandbox" } }));
   return { f, permission };
 }
 
@@ -172,7 +166,7 @@ describe("subagents/cancellation — ancestor cancellation no-op table (CANC-05,
       assert.equal(f.chat.pendingInteractions().some((c) => c.child?.childSessionId === "child-1"), false);
       // A repeated cancelled-idle announcement changes nothing (exactly once).
       f.mock.announceSubagent("s1", "child-1", { state: { state: "idle", stopReason: "cancelled" } });
-      await new Promise((r) => setTimeout(r, 50));
+      await settleTicks(8);
       assert.equal(f.chat.answeredPermissions().filter((a) => a.child?.childSessionId === "child-1").length, 1, "settled exactly once");
       // p2 stays pending on purpose — dispose settles it; never awaited.
     } finally {
@@ -194,7 +188,7 @@ describe("subagents/cancellation — ancestor cancellation no-op table (CANC-05,
       // child-2 then completes ORDINARILY (end_turn) — its unrelated background
       // request is NOT settled by idleness alone; it stays answerable.
       f.mock.announceSubagent("s1", "child-2", { state: { state: "idle", stopReason: "end_turn" } });
-      await new Promise((r) => setTimeout(r, 50));
+      await settleTicks(8);
       const card = f.chat.pendingInteractions().find((c) => c.child?.childSessionId === "child-2");
       assert.ok(card, "ordinary idle never settles a background request");
       assert.equal(f.chat.resolveInteraction(card!.interactionId, { outcome: { outcome: "selected", optionId: "deny" } }), true);
@@ -270,7 +264,7 @@ describe("subagents/cancellation — production path (chatAggregate seam)", () =
       assert.deepEqual(f.mock.received.cancel, [{ sessionId: "child-1" }]);
       const dup = f.chat.cancelChildWork("c1");
       assert.equal(dup.kind, "already-pending");
-      await new Promise((r) => setTimeout(r, 50));
+      await settleTicks(8);
       assert.deepEqual(f.mock.received.cancel, [{ sessionId: "child-1" }], "exactly one wire cancel");
       assert.equal(childOf(f.chat, "child-1").cancelPending(), true);
     } finally {
@@ -376,16 +370,7 @@ describe("subagents/cancellation — production path (chatAggregate seam)", () =
       agentDefinition: { command: "mock", args: [] },
       cwd: "/ws",
       deps: {
-        spawnAgent: () => ({
-          child: {} as ChildProcess,
-          mechanism: "posix" as const,
-          exited: new Promise<never>(() => {}),
-          onStderrLine() {},
-          onCrash() {},
-          async kill() {},
-          // Required force signature ahead of the public contract (28-05).
-          forceKill() {},
-        } satisfies SpawnedAgent & { forceKill(): void }),
+        spawnAgent: () => fakeSpawned(),
         createConnection: (_c, hooks) => connOf(hooks),
         initialize: (peer: AcpPeer) => peer.initialize(),
         isAuthIntent: () => false,
@@ -435,11 +420,10 @@ describe("subagents/cancellation — production path (chatAggregate seam)", () =
       await waitFor(() => f.mock.received.prompt.length === 1, "root prompt sent");
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" }, capabilities: { cancel: {} } });
       await waitFor(() => f.chat.childNodes().length === 1, "child announced");
-      const p1 = f.mock.requestPermission({
-        sessionId: "child-1",
+      const p1 = f.mock.requestPermission(permissionRequest("child-1", {
         toolCall: { toolCallId: "t", title: "Sandbox" },
         options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-      });
+      }));
       await waitFor(() => f.chat.pendingInteractions().length === 1, "child card pending");
       const cardId = f.chat.pendingInteractions()[0].interactionId;
       // reconnect() reserves the successor generation BEFORE retiring the
@@ -471,14 +455,7 @@ describe("subagents/cancellation — settle-once routine (CANC-04, T-20-08)", ()
   it("production: direct cancellation settles the child's pending permission and elicitation exactly once (scoped, race-proof)", async () => {
     const f = await fixtureWithRunningChild("can-e2e-6");
     try {
-      const permission = f.mock.requestPermission({
-        sessionId: "child-1",
-        toolCall: { toolCallId: "t1", title: "Sandbox" },
-        options: [
-          { optionId: "allow", name: "Allow", kind: "allow_once" },
-          { optionId: "deny", name: "Deny", kind: "reject_once" },
-        ],
-      });
+      const permission = f.mock.requestPermission(permissionRequest("child-1"));
       const elicitation = f.mock.elicitationCreate({
         sessionId: "child-1", mode: "form", message: "Pick", requestedSchema: { type: "object", properties: {} },
       } as never);

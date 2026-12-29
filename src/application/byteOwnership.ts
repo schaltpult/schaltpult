@@ -10,66 +10,49 @@
 // silent drop. Every copy has its own id and owner; only the immutable byte
 // buffer is shared.
 //
-// Boundaries (enforced by test/byteOwnership.test.ts): no vscode, fs, path,
-// network or editor import may enter this module, and no byte, base64 or
-// owner tuple is ever put on a frame from here.
+// Owner tuples, display facts, id parsing and the runtime tag live in
+// byteOwner.ts and are re-exported here. Boundaries (enforced by
+// test/byteOwnership.test.ts): no vscode, fs, path, network or editor import
+// may enter this module, and no byte, base64 or owner tuple is ever put on a
+// frame from here.
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { heldByteTotal, type AttachmentDraft } from "../attachments/attachmentDraft.js";
 import { appendClientFile } from "../attachments/clientFile.js";
 import { MAX_ATTACHMENTS_PER_CHAT, MAX_CLIENT_FILE_TOTAL_BYTES } from "../attachments/limits.js";
 import { appendPastedImage } from "../attachments/pasteImage.js";
 import { createEmitter } from "../util/emitter.js";
+import {
+  parseUploadId,
+  sameOwner,
+  type ByteAcceptResult,
+  type ByteEntryView,
+  type ByteOwner,
+  type DraftDisplayFacts,
+  type DraftFact,
+  type DraftOwner,
+  type EntryState,
+  type FailedOwner,
+  type ReadingVia,
+} from "./byteOwner.js";
 
-/** A tab's live draft for one chat — the only owner that may accept bytes. */
-export type DraftOwner = {
-  kind: "draft";
-  /** The server-minted tab-context token that accepted the bytes. */
-  tabId: string;
-  chatId: string;
-};
+export { parseUploadId, runtimeTagOf, sameOwner } from "./byteOwner.js";
+export type {
+  ByteAcceptResult,
+  ByteEntryView,
+  ByteOwner,
+  DraftDisplayFacts,
+  DraftFact,
+  DraftOwner,
+  EntryState,
+  FailedOwner,
+  ReadingVia,
+  SubmissionOwner,
+} from "./byteOwner.js";
 
-/** An accepted submission: the bytes belong to one action id until sent. */
-export type SubmissionOwner = {
-  kind: "submission";
-  chatId: string;
-  actionId: string;
-};
+type RecoveryMoveMode = "direct" | "replace" | "append";
 
-/** A chat-owned failed row keeps the bytes of its submission
- * for the runtime's life — never a tab's. */
-export type FailedOwner = {
-  kind: "failed";
-  chatId: string;
-  actionId: string;
-};
-
-/** A stopped tab's retained draft keeps its own bytes, keyed by the
- * tab that typed them and its private record. */
-type RetainedOwner = {
-  kind: "retained";
-  tabId: string;
-  recordId: string;
-};
-
-export type ByteOwner = DraftOwner | SubmissionOwner | FailedOwner | RetainedOwner;
-
-export type RecoveryMoveMode = "direct" | "replace" | "append";
-
-export type ByteAcceptResult = { ok: true; id: string } | { ok: false; rejection: string };
-
-/** The display facts a Duplicate may copy. Never the draft,
- * never a byte buffer — only what a chip shows. */
-export type DraftDisplayFacts = {
-  readonly name: string;
-  readonly size: number;
-  readonly kind: "file" | "image" | "audio";
-};
-
-/** One owner's entry as the clone payload sees it. */
-export type DraftFact = DraftDisplayFacts & { readonly sourceId: string };
-
-export type ByteResolveResult =
+type ByteResolveResult =
   | { ok: true; drafts: AttachmentDraft[] }
   | { ok: false; reason: ByteRefusalReason };
 
@@ -77,25 +60,10 @@ export type ByteResolveResult =
  * from the tag alone, before any ownership lookup. */
 type ByteRefusalReason = "unavailable" | "pending" | "old-runtime";
 
-/** A stored entry's lifecycle. `ready` is the accepted default. */
-export type EntryState = "ready" | "reading" | "copy-pending" | "unavailable";
-
-/** The acceptance path a reading entry will use when its bytes arrive. */
-export type ReadingVia = "picker" | "paste";
-
-/** One entry as the chip projection sees it — no draft, no bytes. */
-export type ByteEntryView = DraftDisplayFacts & {
-  readonly id: string;
-  readonly state: EntryState;
-  readonly reason?: "copy" | "snapshot";
-  /** The draft's own send-time error, when a ready draft carries one. */
-  readonly error?: string;
-};
-
-export type ReadingCompletion = { ok: true } | { ok: false; rejection: string };
+type ReadingCompletion = { ok: true } | { ok: false; rejection: string };
 
 /** A draft owner changed; the channel re-posts that chat's chips. */
-export type ByteChangeEvent = { readonly tabId: string; readonly chatId: string };
+type ByteChangeEvent = { readonly tabId: string; readonly chatId: string };
 
 export type ByteOwnership = {
   /** Accept one browser file after the shared caps/sniff; nothing on refusal. */
@@ -193,38 +161,8 @@ type Entry = {
   via?: ReadingVia;
 };
 
-function sameOwner(a: ByteOwner, b: ByteOwner): boolean {
-  switch (a.kind) {
-    case "draft":
-      return b.kind === "draft" && a.tabId === b.tabId && a.chatId === b.chatId;
-    case "submission":
-      return b.kind === "submission" && a.chatId === b.chatId && a.actionId === b.actionId;
-    case "failed":
-      return b.kind === "failed" && a.chatId === b.chatId && a.actionId === b.actionId;
-    case "retained":
-      return b.kind === "retained" && a.tabId === b.tabId && a.recordId === b.recordId;
-  }
-}
-
 function draftFacts(draft: AttachmentDraft): DraftDisplayFacts {
   return { name: draft.name, size: draft.size, kind: draft.kind };
-}
-
-/** The one-way runtime tag. A hex sha256 prefix of the
- * server's per-start runtime id, so an id minted by an earlier runtime is
- * recognisable without the runtime id ever leaving the host. */
-export function runtimeTagOf(runtimeId: string): string {
-  return createHash("sha256").update(runtimeId).digest("hex").slice(0, 8);
-}
-
-/** The minted id shape (`up-TAG-N`). Anchored and closed: a path, traversal
- * string, empty or oversized string or anything else is not an id and is
- * never parsed. The counter is bounded well inside a safe integer. */
-const UPLOAD_ID = /^up-([0-9a-f]{8})-([1-9][0-9]{0,8})$/;
-
-export function parseUploadId(id: string): { tag: string; counter: number } | undefined {
-  const match = UPLOAD_ID.exec(id);
-  return match === null ? undefined : { tag: match[1]!, counter: Number(match[2]!) };
 }
 
 function mintTag(): string {
@@ -284,16 +222,23 @@ export function createByteOwnership(opts: { runtimeTag?: string } = {}): ByteOwn
     }
   };
 
-  const transferOwner = (from: ByteOwner, to: ByteOwner): string[] => {
-    if (disposed) return [];
-    const moved: string[] = [];
-    for (const [id, entry] of entries) {
-      if (sameOwner(entry.owner, from)) moved.push(id);
-    }
-    for (const id of moved) {
+  /** Reassign the owner of already-validated ids. */
+  const reassignOwner = (ids: readonly string[], to: ByteOwner): void => {
+    for (const id of ids) {
       const entry = entries.get(id)!;
       entries.set(id, { ...entry, owner: to });
     }
+  };
+
+  /** Drop every entry matching the predicate; snapshot first so drops cannot skip entries. */
+  const dropEntriesWhere = (predicate: (entry: Entry, id: string) => boolean): void => {
+    for (const [id, entry] of [...entries]) if (predicate(entry, id)) dropEntry(id);
+  };
+
+  const transferOwner = (from: ByteOwner, to: ByteOwner): string[] => {
+    if (disposed) return [];
+    const moved = ownedEntries(from).map(({ id }) => id);
+    reassignOwner(moved, to);
     return moved;
   };
 
@@ -475,10 +420,7 @@ export function createByteOwnership(opts: { runtimeTag?: string } = {}): ByteOwn
         if (entry.state !== "ready") return false;
         moving.push(id);
       }
-      for (const id of moving) {
-        const entry = entries.get(id)!;
-        entries.set(id, { ...entry, owner: to });
-      }
+      reassignOwner(moving, to);
       return true;
     },
     transferOwner(from, to) {
@@ -519,14 +461,9 @@ export function createByteOwnership(opts: { runtimeTag?: string } = {}): ByteOwn
       if (merged.size > MAX_ATTACHMENTS_PER_CHAT) return undefined;
       if (heldByteTotal([...merged.values()]) > MAX_CLIENT_FILE_TOTAL_BYTES) return undefined;
       // Validate-then-move: the loop above is the only refusal point.
-      for (const id of moving) {
-        const entry = entries.get(id)!;
-        entries.set(id, { ...entry, owner: destination });
-      }
+      reassignOwner(moving, destination);
       if (mode === "replace") {
-        for (const [id, entry] of [...entries]) {
-          if (sameOwner(entry.owner, destination) && !seen.has(id)) dropEntry(id);
-        }
+        dropEntriesWhere((entry, id) => sameOwner(entry.owner, destination) && !seen.has(id));
       }
       return moving;
     },
@@ -538,22 +475,17 @@ export function createByteOwnership(opts: { runtimeTag?: string } = {}): ByteOwn
     },
     releaseTab(tabId) {
       if (disposed) return;
-      for (const [id, entry] of [...entries]) {
-        const owned = entry.owner.kind === "draft" || entry.owner.kind === "retained"
-          ? entry.owner.tabId === tabId
-          : false;
-        if (owned) dropEntry(id);
-      }
+      dropEntriesWhere((entry) => entry.owner.kind === "draft" || entry.owner.kind === "retained"
+        ? entry.owner.tabId === tabId
+        : false);
     },
     retireChat(chatId) {
       if (disposed) return;
-      for (const [id, entry] of [...entries]) {
-        if (entry.owner.kind === "draft" && entry.owner.chatId === chatId) dropEntry(id);
-      }
+      dropEntriesWhere((entry) => entry.owner.kind === "draft" && entry.owner.chatId === chatId);
     },
     releaseOwner(owner) {
       if (disposed) return;
-      for (const { id } of ownedEntries(owner)) dropEntry(id);
+      dropEntriesWhere((entry) => sameOwner(entry.owner, owner));
     },
     ownerOf(id) {
       if (disposed) return undefined;

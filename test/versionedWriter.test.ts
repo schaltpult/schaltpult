@@ -6,35 +6,30 @@ import assert from "node:assert/strict";
 import { createVersionedWriter, type VersionedWriterPorts } from "../src/storage/versionedWriter.js";
 import type { Log } from "../src/util/log.js";
 import { createRecordingLog, type RecordingLog } from "./support/recordingLog.js";
+import { deferred, type Deferred } from "./support/deferred.js";
+import { settle } from "./support/ticks.js";
 
-type Deferred = { promise: Promise<void>; resolve(): void; reject(e: unknown): void };
-
-function deferred(): Deferred {
-  let resolve!: () => void;
-  let reject!: (e: unknown) => void;
-  const promise = new Promise<void>((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
+type Gate = Deferred<void>;
 
 type Recorded = { key: string; value: unknown };
 
 function portsFor(recorded: RecordingLog = createRecordingLog()): VersionedWriterPorts & {
   calls: Recorded[];
   recorded: RecordingLog;
-  gate(): Deferred;
+  gate(): Gate;
 } {
   const calls: Recorded[] = [];
-  let pending: Deferred | undefined;
+  let pending: Gate | undefined;
   return {
     calls,
     recorded,
     update(key, value) {
       calls.push({ key, value });
-      pending = deferred();
+      pending = deferred<void>();
       return pending.promise;
     },
     log: recorded.log as Log,
-    gate: () => (pending ??= deferred()),
+    gate: () => (pending ??= deferred<void>()),
   };
 }
 
@@ -46,7 +41,7 @@ describe("versionedWriter (A04)", () => {
     assert.equal(ports.calls.length, 1, "idle queue starts the head write synchronously");
     let flushed = false;
     const flushPromise = writer.flush().then(() => { flushed = true; });
-    await new Promise((r) => setImmediate(r));
+    await settle();
     assert.equal(flushed, false, "flush must not resolve while the update thenable is pending");
     ports.gate().resolve();
     await flushPromise;
@@ -60,7 +55,7 @@ describe("versionedWriter (A04)", () => {
     writer.write("k", payload);
     payload.version = 99;
     (payload.entries[0] as { id: string }).id = "mutated";
-    payload.entries.push({ id: "b" } as never);
+    payload.entries.push({ id: "b" });
     const gate = ports.gate();
     gate.resolve();
     await writer.flush();
@@ -76,7 +71,7 @@ describe("versionedWriter (A04)", () => {
     assert.equal(ports.calls.length, 1, "second write must wait for the first thenable");
     const first = ports.gate();
     first.resolve();
-    await new Promise((r) => setImmediate(r));
+    await settle();
     assert.equal(ports.calls.length, 2, "second write proceeds after the first settles");
     ports.gate().resolve();
     await writer.flush();
@@ -97,7 +92,7 @@ describe("versionedWriter (A04)", () => {
       "the failure is logged through the caller's port exactly once at error level",
     );
     writer.write("k", 2);
-    await new Promise((r) => setImmediate(r)); // the second update has started
+    await settle(); // the second update has started
     ports.gate().resolve();
     await writer.flush(); // clean flush succeeds after the reported failure
     assert.equal(ports.calls.length, 2, "writes continue after a rejection");
@@ -106,13 +101,13 @@ describe("versionedWriter (A04)", () => {
   it("a write arriving in the settle gap of two queued writes still lands last", async () => {
     const recorded = createRecordingLog();
     const calls: number[] = [];
-    const gates: Array<{ value: number; gate: Deferred }> = [];
+    const gates: Array<{ value: number; gate: Gate }> = [];
     let stored: number | undefined;
     const writer = createVersionedWriter({
       update(_key, value) {
         const n = value as number;
         calls.push(n);
-        const gate = deferred();
+        const gate = deferred<void>();
         gates.push({ value: n, gate });
         return gate.promise;
       },
@@ -129,12 +124,12 @@ describe("versionedWriter (A04)", () => {
     // The gap: write 1 settles, write 2 is queued but has not started yet.
     void gates[0]!.gate.promise.then(() => { writer.write("k", 3); });
     resolveGate(0);
-    await new Promise(resolve => setImmediate(resolve));
+    await settle();
     resolveGate(1);
-    await new Promise(resolve => setImmediate(resolve));
+    await settle();
     assert.equal(gates.length, 3, "write 3 starts only after write 2 settles");
     resolveGate(2);
-    await new Promise(resolve => setImmediate(resolve));
+    await settle();
     await writer.flush();
     assert.deepEqual(calls, [1, 2, 3], "writes start in call order");
     assert.equal(stored, 3, "the last write's value is the final stored value");

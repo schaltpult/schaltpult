@@ -1,8 +1,8 @@
 // "Search earlier messages" and the waiting banner over the transcript panels:
 // the shared panels, their connection handling and the shared banner.
 import assert from "node:assert/strict";
-import * as path from "node:path";
-import { Element, loadWebviewModule, minimalContext } from "./support/fakeDom.js";
+import { disposeChatMounts, mountChatViewHarness } from "./support/chatMountHarness.js";
+import { byRole, Element, minimalContext } from "./support/fakeDom.js";
 
 const WAITING = "The agent is waiting for your answer in the chat.";
 const NOT_CONNECTED = "Not connected to the server.";
@@ -17,37 +17,18 @@ const PERMISSION = {
   options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }],
 };
 
-interface Mount {
-  update(message: unknown): void;
-  setConnectionLive(live: boolean): void;
-  dispose(): void;
-}
-
 function mount(options: { connection?: string } = {}) {
-  const dom = minimalContext();
-  if (options.connection !== undefined) dom.root.dataset.connection = options.connection;
-  const file = path.resolve(__dirname, "../src/webview/chatMount.js");
-  const { mountChatView } = loadWebviewModule(dom.context, file) as {
-    mountChatView: (input: {
-      root: Element;
-      bridge: { post(message: unknown): void; subscribe(listener: (message: unknown) => void): () => void; ready(): void };
-    }) => Mount;
-  };
-  const root = dom.mountPoint("chat-mount");
-  const posted: Record<string, unknown>[] = [];
-  const handle = mountChatView({
-    root,
-    bridge: {
-      post: message => { posted.push(message as Record<string, unknown>); },
-      subscribe: () => () => {},
-      ready: () => {},
-    },
+  const env = minimalContext();
+  if (options.connection !== undefined) env.root.dataset.connection = options.connection;
+  const harness = mountChatViewHarness({
+    env,
+    root: env.mountPoint("chat-mount"),
+    prime: { t: "view", view: "show-chat", chatId: "c1", cwd: "/ws" },
   });
-  handle.update({ t: "view", view: "show-chat", chatId: "c1", cwd: "/ws" });
-  return { dom, root, handle, posted };
+  return { env, root: harness.root, view: harness.view, sent: harness.sent };
 }
 
-const byRole = (el: Element, role: string): Element | undefined => el.find(e => e.dataset.role === role);
+afterEach(disposeChatMounts);
 
 function menuAction(root: Element, role: string): void {
   const menu = byRole(root, "view-menu");
@@ -75,16 +56,16 @@ describe("search earlier messages panel", () => {
     const m = mount({ connection: "live" });
     const panel = openSearch(m.root);
     const note = (): string => byRole(panel, "prompt-search-note")!.textContent;
-    const requests = (): number => m.posted.filter(message => message.command === "chat/prompts").length;
+    const requests = (): number => m.sent.filter(message => message.command === "chat/prompts").length;
     assert.equal(note(), LOADING);
     assert.equal(requests(), 1);
 
-    m.dom.root.dataset.connection = "reconnecting";
-    m.handle.setConnectionLive(false);
+    m.env.root.dataset.connection = "reconnecting";
+    m.view.setConnectionLive(false);
     assert.equal(note(), NOT_CONNECTED);
 
-    m.dom.root.dataset.connection = "live";
-    m.handle.setConnectionLive(true);
+    m.env.root.dataset.connection = "live";
+    m.view.setConnectionLive(true);
     assert.equal(note(), LOADING);
     assert.equal(requests(), 2);
   });
@@ -93,16 +74,16 @@ describe("search earlier messages panel", () => {
     const m = mount({ connection: "live" });
     const panel = openSearch(m.root);
     const note = (): string => byRole(panel, "prompt-search-note")!.textContent;
-    const requests = (): number => m.posted.filter(message => message.command === "chat/prompts").length;
-    m.handle.update({ t: "chat-prompts", chatId: "c1", saving: true, prompts: [{ text: "deploy", at: 1 }] });
+    const requests = (): number => m.sent.filter(message => message.command === "chat/prompts").length;
+    m.view.update({ t: "chat-prompts", chatId: "c1", saving: true, prompts: [{ text: "deploy", at: 1 }] });
     assert.equal(note(), "1 message");
 
-    m.dom.root.dataset.connection = "reconnecting";
-    m.handle.setConnectionLive(false);
+    m.env.root.dataset.connection = "reconnecting";
+    m.view.setConnectionLive(false);
     assert.equal(note(), "1 message");
 
-    m.dom.root.dataset.connection = "live";
-    m.handle.setConnectionLive(true);
+    m.env.root.dataset.connection = "live";
+    m.view.setConnectionLive(true);
     assert.equal(note(), "1 message");
     assert.equal(requests(), 1, "no new request over a shown answer");
 
@@ -116,7 +97,7 @@ describe("search earlier messages panel", () => {
     const m = mount();
     const panel = openSearch(m.root);
     assert.equal(byRole(panel, "prompt-search-note")!.textContent, LOADING);
-    assert.equal(m.posted.filter(message => message.command === "chat/prompts").length, 1);
+    assert.equal(m.sent.filter(message => message.command === "chat/prompts").length, 1);
   });
 });
 
@@ -129,14 +110,14 @@ describe("waiting banner over the transcript panels", () => {
     assert.equal(searchBanner!.textContent, WAITING);
     assert.equal(searchBanner!.hidden, true);
 
-    m.handle.update({ t: "interactions", chatId: "c1", interactions: [PERMISSION], settled: [], autoApprove: false });
+    m.view.update({ t: "interactions", chatId: "c1", interactions: [PERMISSION], settled: [], autoApprove: false });
     assert.equal(searchBanner!.hidden, false);
     assert.equal(searchBanner!.textContent, WAITING);
 
-    m.handle.update({ t: "interactions", chatId: "c1", interactions: [], settled: [], autoApprove: false });
+    m.view.update({ t: "interactions", chatId: "c1", interactions: [], settled: [], autoApprove: false });
     assert.equal(searchBanner!.hidden, true);
 
-    m.handle.update({ t: "interactions", chatId: "c1", interactions: [PERMISSION], settled: [], autoApprove: false });
+    m.view.update({ t: "interactions", chatId: "c1", interactions: [PERMISSION], settled: [], autoApprove: false });
     const review = openReview(m.root);
     const reviewBanner = byRole(review, "review-waiting");
     assert.ok(reviewBanner, "the review panel carries the waiting banner");
@@ -144,7 +125,7 @@ describe("waiting banner over the transcript panels", () => {
     assert.equal(reviewBanner!.hidden, false);
     assert.equal(reviewBanner!.className, searchBanner!.className);
 
-    m.handle.update({ t: "interactions", chatId: "c1", interactions: [], settled: [], autoApprove: false });
+    m.view.update({ t: "interactions", chatId: "c1", interactions: [], settled: [], autoApprove: false });
     assert.equal(reviewBanner!.hidden, true);
   });
 });

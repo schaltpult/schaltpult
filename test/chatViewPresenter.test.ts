@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
-import { createChatViewPresenter } from "../src/presentation/chatViewPresenter.js";
-import { projectSnapshot, projectTurn } from "../src/presentation/chatSemantics.js";
+import { createChatViewPresenter, createSnapshotDelivery, subscribeChatOperations } from "../src/presentation/chatViewPresenter.js";
+import type { ProjectFactEvent } from "../src/application/projectFacts.js";
+import { projectChatInteractions, projectSnapshot, projectTurn } from "../src/presentation/chatSemantics.js";
 
 describe("chat view presenter", () => {
   it("projects root and child snapshots and turn state", () => {
@@ -46,9 +47,36 @@ describe("chat view presenter", () => {
   });
 });
 
+describe("interaction projections by owner scope (finding 27)", () => {
+  it("keeps child-owned settled cards out of the root view and keeps the child view to its own", () => {
+    const kid = { childId: "kid", childSessionId: "s-kid", label: "Kid", rootChatId: "c", rootSessionId: "s", generation: 1 };
+    const chat: Parameters<typeof projectChatInteractions>[1] = {
+      pendingInteractions: () => [],
+      answeredPermissions: () => [
+        { interactionId: "root-p", title: "Root", options: [], chosenOptionId: "allow", autoPicked: false, outcome: "answered" },
+        { interactionId: "kid-p", title: "Kid", options: [], chosenOptionId: "allow", autoPicked: false, outcome: "answered", child: kid },
+      ],
+      answeredElicitations: () => [
+        { interactionId: "root-e", kind: "elicitation", mode: "form", message: "root", outcome: "accept" },
+        { interactionId: "kid-e", kind: "elicitation", mode: "form", message: "kid", outcome: "accept", child: kid },
+      ],
+      autoApprove: () => false,
+      connectionIdentity: () => undefined,
+      sessionOptions: () => undefined,
+      availableCommands: () => undefined,
+      latestUsage: () => undefined,
+    };
+    const root = projectChatInteractions("c", chat);
+    assert.deepEqual(root.settled.map((card) => card.interactionId), ["root-p"]);
+    assert.deepEqual(root.settledElicitations.map((card) => card.interactionId), ["root-e"]);
+    const child = projectChatInteractions("c", chat, "kid");
+    assert.deepEqual(child.settled.map((card) => card.interactionId), ["kid-p"]);
+    assert.deepEqual(child.settledElicitations.map((card) => card.interactionId), ["kid-e"]);
+  });
+});
+
 describe("snapshot delivery", () => {
   it("flushes reentrant operations after installation in order", () => {
-    const { createSnapshotDelivery } = require("../src/presentation/chatViewPresenter.js") as typeof import("../src/presentation/chatViewPresenter.js");
     const delivered: number[] = [];
     let revision = 0;
     const delivery = createSnapshotDelivery<number>((op) => {
@@ -65,16 +93,17 @@ describe("snapshot delivery", () => {
 
 describe("authoritative operation subscriptions", () => {
   it("routes only operation facts and releases its own subscription", () => {
-    const { subscribeChatOperations } = require("../src/presentation/chatViewPresenter.js") as typeof import("../src/presentation/chatViewPresenter.js");
-    const listeners = new Set<(event: any) => void>();
-    const facts = { subscribe(callback: (event: any) => void) { listeners.add(callback); return () => { listeners.delete(callback); }; } };
+    const listeners = new Set<(event: ProjectFactEvent) => void>();
+    const facts = { subscribe(callback: (event: ProjectFactEvent) => void) { listeners.add(callback); return () => { listeners.delete(callback); }; } };
     const a: string[] = [];
     const b: string[] = [];
     const stop = subscribeChatOperations(facts, (event) => a.push(event.seam));
     subscribeChatOperations(facts, (event) => b.push(event.seam));
-    for (const listener of listeners) listener({ type: "aggregate", chatId: "a", seam: "emit", args: [{}] });
+    const emit: ProjectFactEvent = { type: "aggregate", chatId: "a", seam: "emit", args: [{ chatId: "a", rev: 1, op: { kind: "remove", id: "i" } }] };
+    const childOp: ProjectFactEvent = { type: "aggregate", chatId: "a", seam: "onChildOp", args: [{ rootChatId: "a", childId: "k", rev: 1, op: { kind: "remove", id: "i" } }] };
+    for (const listener of listeners) listener(emit);
     stop();
-    for (const listener of listeners) listener({ type: "aggregate", chatId: "a", seam: "onChildOp", args: [{}] });
+    for (const listener of listeners) listener(childOp);
     for (const listener of listeners) listener({ type: "membership", chatIds: [] });
     assert.deepEqual(a, ["emit"]);
     assert.deepEqual(b, ["emit", "onChildOp"]);
@@ -82,47 +111,35 @@ describe("authoritative operation subscriptions", () => {
 });
 
 describe("snapshot boundary (49 D-11)", () => {
-  type Delivery = ReturnType<typeof import("../src/presentation/chatViewPresenter.js").createSnapshotDelivery<{ rev: number }>>;
-  // RED-phase shim: revOf is an additive second argument (49 D-11).
-  type MakeDelivery = <T>(deliver: (operation: T) => void, revOf?: (operation: T) => number | undefined) => ReturnType<typeof import("../src/presentation/chatViewPresenter.js").createSnapshotDelivery<T>>;
-  // RED-phase shim: finish() gains an additive options argument.
-  const finishWithBase = (delivery: Delivery, install: () => void, baseRev: number): void =>
-    (delivery.finish as unknown as (install: () => void, options?: { baseRev?: number }) => void)(install, { baseRev });
-
   it("drops buffered operations the snapshot base already covers and keeps newer ones", () => {
-    const { createSnapshotDelivery } = require("../src/presentation/chatViewPresenter.js") as typeof import("../src/presentation/chatViewPresenter.js");
-    const makeDelivery = createSnapshotDelivery as unknown as MakeDelivery;
     const delivered: number[] = [];
     let installed = false;
-    const delivery = makeDelivery<{ rev: number }>(
+    const delivery = createSnapshotDelivery<{ rev: number }>(
       (op) => { assert.ok(installed, "the tail replays only after install"); delivered.push(op.rev); },
       (op) => op.rev,
     );
     delivery.begin();
     delivery.deliver({ rev: 5 });
     delivery.deliver({ rev: 6 });
-    finishWithBase(delivery, () => { installed = true; }, 5);
+    delivery.finish(() => { installed = true; }, { baseRev: 5 });
     assert.deepEqual(delivered, [6]);
   });
 
   it("finishes an empty buffer with a base revision and delivers nothing", () => {
-    const { createSnapshotDelivery } = require("../src/presentation/chatViewPresenter.js") as typeof import("../src/presentation/chatViewPresenter.js");
-    const makeDelivery = createSnapshotDelivery as unknown as MakeDelivery;
     const delivered: number[] = [];
-    const delivery = makeDelivery<{ rev: number }>((op) => delivered.push(op.rev), (op) => op.rev);
+    const delivery = createSnapshotDelivery<{ rev: number }>((op) => delivered.push(op.rev), (op) => op.rev);
     delivery.begin();
-    finishWithBase(delivery, () => {}, 5);
+    delivery.finish(() => {}, { baseRev: 5 });
     assert.deepEqual(delivered, []);
   });
 
   it("replays every buffered operation when no revision extractor is configured", () => {
-    const { createSnapshotDelivery } = require("../src/presentation/chatViewPresenter.js") as typeof import("../src/presentation/chatViewPresenter.js");
     const delivered: number[] = [];
     const delivery = createSnapshotDelivery<{ rev: number }>((op) => delivered.push(op.rev));
     delivery.begin();
     delivery.deliver({ rev: 5 });
     delivery.deliver({ rev: 6 });
-    finishWithBase(delivery, () => {}, 5);
+    delivery.finish(() => {}, { baseRev: 5 });
     assert.deepEqual(delivered, [5, 6]);
   });
 });

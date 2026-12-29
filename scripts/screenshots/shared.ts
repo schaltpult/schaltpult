@@ -2,7 +2,16 @@
 // mobile.shot.ts, vscode.shot.ts, tui.shot.ts): output layout, manifest writer and the demo project.
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Frame, Locator, Page } from "@playwright/test";
+import type { MediaSurface } from "../lib/siteMedia.mjs";
+import {
+  manifestPath,
+  shotPath as siteShotPath,
+  tutorialsDocsDir as siteTutorialsDocsDir,
+  videoPath as siteVideoPath,
+  videoPosterPath as siteVideoPosterPath,
+} from "../lib/siteLayout.mjs";
 
 export const VIEWPORT = { width: 1920, height: 1080 } as const;
 /** Phone gallery frame: a 360x640 CSS viewport scaled 3x, like a phone. */
@@ -22,25 +31,77 @@ export const SIDEBAR_PROMPT = "Run the release build and check the changelog";
 /** Messages sent while that turn runs. */
 export const SIDEBAR_QUEUED = ["Also update the CHANGELOG", "Add a retry test"] as const;
 
-export type Surface = "webapp" | "mobile" | "vscode" | "tui";
+export type Surface = MediaSurface;
 export type Scheme = "dark" | "light";
 export type ShotCollection = "screenshots" | "tutorials";
+
+/** Frozen clock for every screenshot/video harness (see fixedClock.mjs). */
+export const SHOTS_CLOCK_ISO = "2026-12-01T12:00:00.000Z";
+export const SHOTS_CLOCK = new Date(SHOTS_CLOCK_ISO);
+/** The pause lands one minute later so `pauseAt` always moves forward. */
+export const SHOTS_CLOCK_PAUSED = new Date("2026-12-01T12:01:00.000Z");
+export const OPENED_AT = "2026-12-01T11:55:00.000Z";
+
+export function fixedClockHref(root = process.cwd()): string {
+  return pathToFileURL(join(root, "scripts/screenshots/fixedClock.mjs")).href;
+}
+
+/** The saved-project entry shared by the webapp and terminal fixtures. */
+export function projectEntry(project: string): Record<string, string> {
+  return { id: PROJECT_NAME, displayName: PROJECT_NAME, chosenPath: project, canonicalDir: project, createdAt: OPENED_AT, lastOpenedAt: OPENED_AT };
+}
+
+export type DemoAgentVariant = "webapp" | "tui";
+export type DemoAgentDefinition = {
+  command: string;
+  args: string[];
+  displayName: string;
+  env?: Record<string, string>;
+  hiddenOptions?: string[];
+};
+
+/** Agent catalog for the generators; the terminal variant uses its PATH shim. */
+export function demoAgents(demoEnv: Record<string, string> = {}, options: { variant?: DemoAgentVariant } = {}): Record<string, DemoAgentDefinition> {
+  if (options.variant === "tui") {
+    return {
+      demo: { command: "demo-agent", args: ["--acp"], displayName: "Demo Agent", env: demoEnv, hiddenOptions: ["busy_prompt"] },
+      other: { command: "acp-agent", args: ["--acp"], displayName: "ACP Agent" },
+    };
+  }
+  return {
+    demo: { command: process.execPath, args: [DEMO_AGENT], displayName: "Demo Agent", env: { NODE_NO_WARNINGS: "1", ...demoEnv }, hiddenOptions: ["busy_prompt"] },
+    // Generic second agent so gallery captures show more than one entry.
+    "demo-agent": { command: "demo-agent", args: ["--acp"], displayName: "ACP Agent", hiddenOptions: ["busy_prompt"] },
+  };
+}
 /** `focus` lists CSS selectors whose union box is cropped into `<id>.focus.png`
  * (the website thumbnail). It is capture-time data only and never written to the manifest. */
 export type Shot = { id: string; title: string; caption: string; focus?: readonly string[] };
 export type Viewport = { readonly width: number; readonly height: number };
 
-const SITE = join(process.cwd(), "website/src");
+export { manifestPath, siteRoot } from "../lib/siteLayout.mjs";
 
 export function shotPath(surface: Surface, scheme: Scheme, id: string, collection: ShotCollection = "screenshots"): string {
-  return join(SITE, "assets", collection, surface, scheme, `${id}.png`);
+  return siteShotPath(process.cwd(), surface, scheme, id, collection);
+}
+
+export function videoPath(surface: Surface | "tour", scheme: Scheme): string {
+  return siteVideoPath(process.cwd(), surface, scheme);
+}
+
+export function videoPosterPath(surface: Surface | "tour", scheme: Scheme): string {
+  return siteVideoPosterPath(process.cwd(), surface, scheme);
+}
+
+export function tutorialsDocsDir(): string {
+  return siteTutorialsDocsDir(process.cwd());
 }
 
 /** The gallery contract: `website/src/data/screenshots/<surface>.json`.
  * No timestamp and rewritten only when its content changes, so an unchanged
  * gallery regenerates without a git diff. */
 export async function writeManifest(surface: Surface, shots: readonly Shot[], viewport: Viewport = VIEWPORT): Promise<void> {
-  const path = join(SITE, "data/screenshots", `${surface}.json`);
+  const path = manifestPath(process.cwd(), surface);
   const published = shots.map(({ id, title, caption }) => ({ id, title, caption }));
   const text = `${JSON.stringify({ viewport, shots: published }, null, 2)}\n`;
   if (await readFile(path, "utf8").catch(() => null) === text) return;
@@ -137,6 +198,31 @@ export async function focusClip(targets: readonly Locator[], viewport: Viewport)
 /** Capture `page` and write the PNG only when it differs visibly from the
  * committed one, so regenerating an unchanged UI leaves git clean. With
  * `focus`, also writes the cropped thumbnail `<id>.focus.png` the same way. */
+export async function scrollRowToTop(target: Page | Frame, rowSelector: string, options: { smooth?: boolean } = {}): Promise<void> {
+  await target.locator(rowSelector).first().evaluate(async (row, smooth) => {
+    const scroller = row.closest("[data-role='timeline']") as HTMLElement | null;
+    if (scroller === null) return;
+    const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
+    if (smooth) {
+      scroller.scrollTo({ top: Math.max(0, top - 8), behavior: "smooth" });
+      await new Promise(resolve => setTimeout(resolve, 450));
+    } else {
+      scroller.scrollTop = Math.max(0, top - 8);
+    }
+  }, options.smooth === true);
+}
+
+export async function scrollToLatest(target: Page | Frame, options: { smooth?: boolean } = {}): Promise<void> {
+  await target.locator("[data-role='timeline']").first().evaluate(async (el, smooth) => {
+    if (smooth) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      await new Promise(resolve => setTimeout(resolve, 350));
+    } else {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, options.smooth === true);
+}
+
 export async function saveShot(page: Page, surface: Surface, scheme: Scheme, id: string, collection: ShotCollection = "screenshots", focus: readonly Locator[] = []): Promise<void> {
   const path = shotPath(surface, scheme, id, collection);
   const shot = await page.screenshot({ animations: "disabled", caret: "hide" });
@@ -148,6 +234,38 @@ export async function saveShot(page: Page, surface: Surface, scheme: Scheme, id:
     return;
   }
   await saveFocus(page, surface, scheme, id, collection, clip);
+}
+
+export type CapturePageOptions = {
+  root: string;
+  collection?: ShotCollection;
+  focus?: readonly Locator[];
+  /** Webapp/mobile only: keep the focused element's focus (command palette). */
+  keepFocus?: boolean;
+  /** Tutorials collect their captured ids to compare against STEP_IDS. */
+  captured?: string[];
+};
+
+/** Capture a page with the shared pre-capture scrub/focus/pointer rules. */
+export async function capturePage(page: Page, surface: Surface, scheme: Scheme, id: string, options: CapturePageOptions): Promise<void> {
+  const { root, collection = "screenshots", focus = [], keepFocus = false, captured } = options;
+  if (surface === "vscode") {
+    await page.mouse.move(1700, 950);
+    await scrubText(page, root);
+    for (const frame of page.frames()) {
+      if (frame.url().includes("fake.html")) await scrubText(frame, root).catch(() => {});
+    }
+    await page.waitForTimeout(300);
+  } else {
+    await page.mouse.move(2, 2);
+    await page.evaluate(async blur => {
+      if (blur && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      await document.fonts.ready;
+    }, !keepFocus);
+    await scrubText(page, root);
+  }
+  await saveShot(page, surface, scheme, id, collection, focus);
+  captured?.push(id);
 }
 
 /** Write the thumbnail `<id>.focus.png`: the part `clip` of the page. */

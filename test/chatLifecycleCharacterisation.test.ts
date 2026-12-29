@@ -26,36 +26,12 @@ import type { AcpPeer, OpenSessionParams, PromptResult } from "../src/protocol/p
 import type { ProtocolVersion } from "../src/domain/agentProtocol.js";
 import { noopLog, type Log } from "../src/util/log.js";
 import { deferred } from "./support/deferred.js";
-import { fakePeer } from "./support/fakePeer.js";
+import { BASE_CAPABILITIES, fakePeer, promptRecorder, type PromptRecorder } from "./support/fakePeer.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { createRecordingLog, type RecordedLogLine } from "./support/recordingLog.js";
 import { waitFor } from "./support/waitFor.js";
 
 type Spawned = ReturnType<typeof fakeSpawned>;
-
-const baseCapabilities = (): PeerCapabilities => ({
-  loadSession: true,
-  prompt: true,
-  mcp: true,
-  session: true,
-  sessionList: true,
-  sessionResume: true,
-  sessionClose: true,
-  auth: false,
-  providers: false,
-  nes: false,
-  promptImage: true,
-  promptAudio: true,
-  promptEmbeddedContext: true,
-  sessionDelete: false,
-  sessionTitle: false,
-  sessionFork: false,
-  sessionOptions: false, authStatus: false, authLogout: false, quota: false,
-  additionalDirectories: true,
-  mcpStdio: true,
-  mcpHttp: true,
-  heldPromptCancel: false,
-});
 
 const AUTH_FAILURE = new Error("auth-required");
 const isAuth = (error: unknown): boolean => error === AUTH_FAILURE;
@@ -85,7 +61,7 @@ type Fixture = {
   logs: string[];
   logEntries: RecordedLogLine[];
   openCalls: OpenSessionParams[];
-  prompts: Array<ReturnType<typeof deferred<PromptResult>>>;
+  prompts: PromptRecorder["prompts"];
   publications: number;
   bindings: SessionBinding[];
   envelopes: OutEnvelope[];
@@ -93,7 +69,7 @@ type Fixture = {
 
 function makeFixture(options: FixtureOptions = {}): Fixture {
   const version: ProtocolVersion = options.version ?? 1;
-  const caps = baseCapabilities();
+  const caps: PeerCapabilities = { ...BASE_CAPABILITIES };
   const spawns: Spawned[] = [];
   const hooks: ChatHooks[] = [];
   const logs: string[] = [];
@@ -105,11 +81,11 @@ function makeFixture(options: FixtureOptions = {}): Fixture {
     debug: (line) => { recorded.log.debug(line); logs.push(line); options.onLog?.(line); },
   };
   const openCalls: OpenSessionParams[] = [];
-  const prompts: Fixture["prompts"] = [];
+  const recorder = promptRecorder();
+  const prompts = recorder.prompts;
   let initializeAttempts = 0;
   const f = { caps, spawns, hooks, logs, logEntries: recorded.entries, openCalls, prompts, publications: 0, bindings: [], envelopes: [] } as unknown as Fixture;
-  const peerFor = (peerVersion: ProtocolVersion): AcpPeer => ({
-    ...fakePeer(peerVersion),
+  const peerFor = (peerVersion: ProtocolVersion): AcpPeer => fakePeer(peerVersion, {
     initialize: async (): Promise<InitializeResult> => ({
       protocolVersion: peerVersion,
       agentInfo: { name: "fake", version: "1" },
@@ -122,9 +98,7 @@ function makeFixture(options: FixtureOptions = {}): Fixture {
     },
     prompt: (_params) => {
       if (options.deferPrompts !== true) return Promise.resolve(response());
-      const pending = deferred<PromptResult>();
-      prompts.push(pending);
-      return pending.promise;
+      return recorder.peerOverrides.prompt(_params);
     },
   });
   const definition: AgentDefinition = {

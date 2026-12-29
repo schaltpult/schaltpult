@@ -4,8 +4,7 @@
 
 import assert from "node:assert/strict";
 import { CATALOG, messageText } from "../src/messages/catalog.js";
-import { createMessageCenter } from "../src/messages/messageCenter.js";
-import type { MessageFrame } from "../src/messages/messageCenter.js";
+import { createCenterHarness } from "./support/messageCenterFixture.js";
 import {
   clearFavoriteFailure,
   clearFieldFailures,
@@ -19,14 +18,7 @@ import {
 } from "../src/messages/optionFailures.js";
 
 function fixture(start = 2_000_000) {
-  let at = start;
-  const frames: MessageFrame[] = [];
-  const center = createMessageCenter({
-    now: () => at,
-    dismissals: { has: () => false, add: () => undefined },
-    publish: (frame) => { frames.push(frame); },
-  });
-  return { center, frames, now: () => at, advance: (ms: number) => { at += ms; } };
+  return createCenterHarness({ now: start });
 }
 
 describe("option and favorite failures (4B)", () => {

@@ -5,21 +5,21 @@
 // list before anything else, "Show messages" opens it from the palette, the
 // Running rows carry the severity of their chat's messages, and a non-empty
 // form section is listed with "Go to".
+import { RECEIPT_AGENT_NAME, SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
-import { mkdtemp, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
 import { openChat, openProject } from "./support/openChat";
 import { startServerWith, test } from "./support/serverHarness";
 import { barEntry, expectNoStatus, expireTransient, openMessages, statusLine } from "../support/messageBar";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { composer, composerButton } from "./support/composer";
+import { MEDIUM } from "./support/timeouts";
 
 const RECEIPT_AGENT = join(process.cwd(), "test/browser/webapp/support/receiptSmokeAgent.ts");
 
 const bar = (page: Page) => page.locator("#app > [data-role='message-bar']");
 const list = (page: Page) => page.locator("[data-role='message-list']");
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 
 test("the bar is the last row of the window, full width, on the launcher, and the drawer ends above it", async ({ page }) => {
   const server = await startServerWith();
@@ -31,7 +31,7 @@ test("the bar is the last row of the window, full width, on the launcher, and th
     const rows = await page.evaluate(() => {
       const app = document.getElementById("app")!;
       const bar = app.querySelector<HTMLElement>(":scope > [data-role='message-bar']")!;
-      const toggle = bar.querySelector<HTMLElement>(".mbar-toggle")!;
+      const toggle = bar.querySelector<HTMLElement>("[data-role='mbar-toggle']")!;
       const box = bar.getBoundingClientRect();
       const toggleBox = toggle.getBoundingClientRect();
       const others = Array.from(app.children).filter(node => node !== bar && (node as HTMLElement).offsetHeight > 0 && getComputedStyle(node).position !== "fixed");
@@ -56,8 +56,8 @@ test("the bar is the last row of the window, full width, on the launcher, and th
     expect(rows.bottom).toBe(rows.innerHeight);
     expect(rows.belowBar).toBe(0);
     await expect(statusLine(page)).toHaveCount(0);
-    await expect(bar(page).locator(".mbar-line .mbar-quiet")).toHaveCount(1);
-    await expect(bar(page).locator(".mbar-line")).toHaveText("No current messages");
+    await expect(bar(page).locator("[data-role='mbar-line'] [data-role='mbar-quiet']")).toHaveCount(1);
+    await expect(bar(page).locator("[data-role='mbar-line']")).toHaveText("No current messages");
 
     // Opened drawers end where the bar begins; they never cover it.
     await page.locator("#projects-toggle").click();
@@ -84,8 +84,8 @@ test("a lost connection speaks on the bar's line and clears when the page is bac
     await streams[0]!.close({ code: 1011, reason: "transient test close" });
     // With no chat open the lost stream is the truthful "Disconnected" (the catalog's warning).
     await expect(statusLine(page)).toHaveText("Disconnected", { timeout: 5_000 });
-    await expect(bar(page).locator(".mbar-line .mbar-scope")).toHaveText("App · ");
-    await expect(bar(page).locator(".mbar-line .mbar-glyph")).toHaveAttribute("data-severity", "warning");
+    await expect(bar(page).locator("[data-role='mbar-line'] [data-role='mbar-scope']")).toHaveText("App · ");
+    await expect(bar(page).locator("[data-role='mbar-line'] [data-role='mbar-glyph']")).toHaveAttribute("data-severity", "warning");
     // With a current message the bar renders as the full-width row again.
     const withMessage = await page.evaluate(() => {
       const bar = document.querySelector("[data-role='message-bar']") as HTMLElement;
@@ -116,7 +116,7 @@ test("a tab notice takes the line for 8 s and then waits in Recent", async ({ pa
     configPrefix: "acp-bar-",
     projectPrefix: "acp-bar-project-",
     cleanup: false,
-    agents: [{ key: "smoke", displayName: "Smoke Agent", args: [SMOKE_AGENT] }],
+    agents: [{ key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT] }],
   });
   try {
     await page.goto(ctx.server.url);
@@ -133,18 +133,18 @@ test("a tab notice takes the line for 8 s and then waits in Recent", async ({ pa
     await expect(async () => {
       const consent = page.locator("#app .consent .btn-primary");
       if (await consent.count() > 0) await consent.click({ timeout: 2_000 }).catch(() => {});
-      await expect(page.locator("#running-region .card")).toHaveCount(1, { timeout: 1_000 });
+      await expect(page.locator("#running-region [data-role='running-card']")).toHaveCount(1, { timeout: 1_000 });
     }).toPass({ timeout: 25_000 });
 
     await expect(statusLine(beside)).toContainText("Created in another tab:");
-    await expect(bar(beside).locator(".mbar-line .mbar-glyph")).toHaveAttribute("data-severity", "info");
+    await expect(bar(beside).locator("[data-role='mbar-line'] [data-role='mbar-glyph']")).toHaveAttribute("data-severity", "info");
     await expectNoStatus(page); // the acting tab hears nothing about its own create
 
     await expireTransient(beside);
     await expectNoStatus(beside);
-    await beside.locator("[data-role='message-bar'] .mbar-toggle").click();
+    await beside.locator("[data-role='message-bar'] [data-role='mbar-toggle']").click();
     await beside.getByRole("tab", { name: "Recent" }).click();
-    await expect(beside.locator("[data-role='message-list'] .mbar-entry").filter({ hasText: "Created in another tab:" })).toHaveCount(1);
+    await expect(beside.locator("[data-role='message-list'] [data-role='mbar-entry']").filter({ hasText: "Created in another tab:" })).toHaveCount(1);
   } finally { await ctx.dispose(); }
 });
 
@@ -183,18 +183,18 @@ test("the palette's Show messages opens the list", async ({ page }) => {
 });
 
 test("a failed send lists Failed to send with Go to and marks its Running row", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(MEDIUM);
   const ctx = await agentServer({
     configPrefix: "acp-bar-receipts-",
     projectPrefix: "acp-bar-project-",
     cleanup: false,
     marker: { fileName: "smoke-marker.log", envName: "SMOKE_MARKER" },
     gate: { fileName: "release", envName: "SMOKE_RELEASE", hold: true },
-    agents: [{ key: "smoke", displayName: "Receipt Agent", args: [RECEIPT_AGENT], env: {} }],
+    agents: [{ key: "smoke", displayName: RECEIPT_AGENT_NAME, args: [RECEIPT_AGENT], env: {} }],
   });
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
     await composer(page).fill("refuse this one");
     await composer(page).press("Enter");
     await ctx.release();
@@ -206,29 +206,26 @@ test("a failed send lists Failed to send with Go to and marks its Running row", 
     await expect(page.locator("#failed-work button:visible").first()).toBeFocused();
     await expect(list(page)).toBeHidden();
 
-    const row = page.locator("#running-region .card[data-chat-id]").first();
+    const row = page.locator("#running-region [data-role='running-card'][data-chat-id]").first();
     // 4A: the agent's refusal is a record of its own on this chat, so the pointer marks the row at its severity.
     await expect(row.locator(".msg-pointer")).toHaveAttribute("data-severity", "error");
   } finally { await ctx.dispose(); }
 });
 
 test("a stalled turn puts a warning glyph on its Running row and the stall on the line", async ({ page }) => {
-  test.setTimeout(120_000);
-  const configDir = await mkdtemp(join(tmpdir(), "acp-bar-stall-"));
-  const configPath = join(configDir, "agents.json");
-  const settingsPath = join(configDir, "settings.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-bar-stall-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: { command: process.execPath, args: [SMOKE_AGENT], displayName: "Stall Agent", env: { SMOKE_PROGRESS_DELAY_MS: "600000" } },
-  }));
-  await writeFile(settingsPath, JSON.stringify({ version: 1, settings: { inactivityWarningSeconds: 1 } }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
+  test.setTimeout(MEDIUM);
+  const ctx = await agentServer({
+    configPrefix: "acp-bar-stall-",
+    projectPrefix: "acp-bar-stall-project-",
+    settings: { inactivityWarningSeconds: 1 },
+    agents: [{ key: "smoke", displayName: "Stall Agent", args: [SMOKE_AGENT], env: { SMOKE_PROGRESS_DELAY_MS: "600000" } }],
+  });
   try {
-    await openChat(page, server.url, project);
+    await openChat(page, ctx.server.url, ctx.project);
     await composer(page).fill("stay silent");
     await composer(page).press("Enter");
     await expect(statusLine(page)).toContainText("No agent activity for", { timeout: 20_000 });
-    await expect(page.locator("#running-region .card[data-chat-id]").first().locator(".msg-pointer"))
+    await expect(page.locator("#running-region [data-role='running-card'][data-chat-id]").first().locator(".msg-pointer"))
       .toHaveAttribute("data-severity", "warning");
-  } finally { await server.dispose(); }
+  } finally { await ctx.dispose(); }
 });

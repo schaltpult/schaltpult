@@ -15,8 +15,9 @@
 // (childNode.applyDirectories: diagnosed, never presented), not on the wire.
 
 import * as z from "zod/v4";
-import { CLEAR, KEEP, set, type NormalizedForegroundState, type Patch } from "./normalized.js";
+import { KEEP, set, type NormalizedForegroundState, type Patch } from "./normalized.js";
 import { isPlainObject, nonEmptyString } from "../util/guards.js";
+import { dropOnMalformed, isContentBlock, keepOnMalformed } from "./patchFields.js";
 
 /** Absolute POSIX / Windows-drive / UNC directory (childNode validation). */
 export function isAbsoluteDirectory(value: string): boolean {
@@ -74,7 +75,7 @@ export type SubagentUpdateOps = {
 };
 
 /** A chunk content block with its fields intact ({type} plus text/data/...). */
-export type ContentBlockWithFields = { type: string } & Record<string, unknown>;
+type ContentBlockWithFields = { type: string } & Record<string, unknown>;
 
 export type SessionMessageChunkOps = {
   messageId: string;
@@ -93,24 +94,17 @@ export type SessionMessageOps = {
   _meta: Patch<Record<string, unknown>>;
 };
 
-const isContentBlock = (value: unknown): value is ContentBlockWithFields => isPlainObject(value) && nonEmptyString(value.type);
 const isStringList = (value: unknown): value is string[] =>
   Array.isArray(value) && value.every((entry) => typeof entry === "string");
 
 /** Optional nullable scalar: undefined = unchanged, null = clear, string =
- *  set. Any other type is malformed for a known field. */
+ *  set. Any other type is malformed for a known field and drops the update. */
 function stringPatch(update: Record<string, unknown>, key: string): Patch<string> | undefined {
-  if (!(key in update)) return KEEP;
-  const value = update[key];
-  if (value === undefined) return KEEP;
-  if (value === null) return CLEAR;
-  return typeof value === "string" ? set(value) : undefined;
+  return dropOnMalformed(update[key], (value) => typeof value === "string" ? value : undefined);
 }
 
 function metaPatch(value: unknown): Patch<Record<string, unknown>> {
-  if (value === undefined) return KEEP;
-  if (value === null) return CLEAR;
-  return isPlainObject(value) ? set(value) : CLEAR;
+  return keepOnMalformed(value, (raw) => isPlainObject(raw) ? raw : null);
 }
 
 /** `StateUpdate` → the internal snapshot view. `background`/`_meta` are not
@@ -155,23 +149,15 @@ export function statePatchOfForeground(update: NormalizedForegroundState): Patch
 }
 
 function statePatch(update: Record<string, unknown>): Patch<StateView> | undefined {
-  if (!("state" in update) || update.state === undefined) return KEEP;
-  if (update.state === null) return CLEAR;
-  if (!isPlainObject(update.state)) return undefined;
-  const view = stateViewOf(update.state);
-  return view !== undefined ? set(view) : undefined;
+  return dropOnMalformed(update.state, (raw) => isPlainObject(raw) ? stateViewOf(raw) : undefined);
 }
 
 function cwdPatch(value: unknown): DirectoryPatch {
-  if (value === undefined) return KEEP;
-  if (value === null) return CLEAR;
-  return typeof value === "string" ? set(value) : KEEP;
+  return keepOnMalformed(value, (raw) => typeof raw === "string" ? raw : undefined);
 }
 
 function directoriesPatch(value: unknown): DirectoriesPatch {
-  if (value === undefined) return KEEP;
-  if (value === null) return CLEAR;
-  return isStringList(value) ? set(value) : KEEP;
+  return keepOnMalformed(value, (raw) => isStringList(raw) ? raw : undefined);
 }
 
 /**
@@ -190,12 +176,10 @@ export function adaptSubagentUpdate(update: unknown): SubagentUpdateOps | undefi
   let capabilities: Patch<Record<string, unknown>>;
   if (!("capabilities" in update) || update.capabilities === undefined) {
     capabilities = KEEP;
-  } else if (update.capabilities === null) {
-    capabilities = CLEAR;
-  } else if (isPlainObject(update.capabilities)) {
-    capabilities = set(update.capabilities);
   } else {
-    return undefined;
+    const parsed = dropOnMalformed(update.capabilities, (raw) => isPlainObject(raw) ? raw : undefined);
+    if (parsed === undefined) return undefined;
+    capabilities = parsed;
   }
 
   const state = statePatch(update);
@@ -231,11 +215,14 @@ export function adaptSessionMessage(update: unknown): SessionMessageOps | undefi
 
   let content: Patch<ReadonlyArray<ContentBlockView>>;
   if (!("content" in update) || update.content === undefined) content = KEEP;
-  else if (update.content === null) content = CLEAR;
   else {
-    if (!Array.isArray(update.content)) return undefined;
-    const blocks = update.content.filter(isContentBlock);
-    content = blocks.length === 0 ? CLEAR : set(blocks);
+    const parsed = dropOnMalformed(update.content, (raw) => {
+      if (!Array.isArray(raw)) return undefined;
+      const blocks = raw.filter(isContentBlock);
+      return blocks.length === 0 ? null : blocks;
+    });
+    if (parsed === undefined) return undefined;
+    content = parsed;
   }
 
   return {

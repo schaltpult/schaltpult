@@ -3,7 +3,6 @@
 // mutable state: `pendingRestoreDraft`, `focusAfterSwitch` and the composer
 // height helpers are private to the factory.
 
-import type { ClientCommand } from "../../wire/clientCommands.js";
 import { DRAFT_RECOVERED, mountChatView } from "../../webview/chatMount.js";
 import type { SubmissionState } from "../../client/composerSubmission.js";
 import { createChatMemory } from "../../presentation/chatMemory.js";
@@ -11,39 +10,38 @@ import type { Emitter } from "../../util/emitter.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
 import type { BrowserActions } from "../browserActions.js";
 import { createWebappChatCapabilities } from "../chatCapabilities.js";
-import type { EscapeStack } from "../escapeStack.js";
 import type { StatusSink } from "../../messages/deliveryMessages.js";
 import type { RevisionTracker } from "../../client/resumeInstall.js";
-import type { ShellController } from "../shell.js";
 import { LOCAL_KEYS } from "../../client/localMessages.js";
 import { isObjectLike } from "../../util/guards.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
+import type { KeyValueStore } from "../../client/ports.js";
+import { readJson, writeJson } from "../safeStorage.js";
+import { focusableIn } from "../focusable.js";
+import type { ViewPort, HostPort } from "../featurePorts.js";
 export type ChatView = ReturnType<typeof mountChatView>;
 
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. `chatView` stays in main (eight readers outside this module);
  * `setChatView` is its only write here. */
-export type ChatMountFeatureCtx = {
+type ChatMountFeatureCtx = ViewPort & HostPort & {
   /** The user came here by a switch of project: the first chat takes the keyboard. */
   readonly focusFirstChat?: boolean;
-  readonly shell: ShellController;
-  readonly escapeStack: EscapeStack;
   readonly bridge: Emitter<[unknown]>;
   readonly browserActions: BrowserActions;
-  readonly session: Pick<ViewSessionState, "currentChatId">;
   chatView(): ChatView | undefined;
   setChatView(next: ChatView | undefined): void;
   readonly revisions: RevisionTracker;
   setDisplay(state: ChatDisplay): void;
   openLauncher(sourceChatId: string): void;
-  postToHost(message: ClientCommand): void;
   /** The window's local message sink. */
   readonly localStatus: StatusSink;
+  /** Per-browser presentation storage (localStorage); absent when unavailable. */
+  readonly storage?: KeyValueStore | undefined;
   /** Passes every host frame to the mounted view; absent, frames arrive as is. */
   decorateHostFrame?(message: unknown): unknown;
 };
 
-export type ChatMountFeature = {
+type ChatMountFeature = {
   ensure(): void;
   switchRoot(): void;
   retireStopped(): void;
@@ -53,6 +51,9 @@ export type ChatMountFeature = {
   applyRestoredDraft(): void;
   focusComposer(): void;
   consumeFocusAfterSwitch(): void;
+  /** Exactly one focus move after a confirmed presentation — the revealed
+   * card's first control, else the composer, else New conversation. */
+  focusAfterRootReveal(): void;
   /** Re-place the mounted view's field markers after the shell bar changed. */
   refreshMarkers(): void;
 };
@@ -67,28 +68,23 @@ export function createChatMountFeature(ctx: ChatMountFeatureCtx): ChatMountFeatu
   const COMPOSER_HEIGHT_KEY = "schaltpult.composerHeight";
 
   function readStoredComposerHeight(): number | undefined {
-    try {
-      const raw = typeof localStorage === "undefined" ? null : localStorage.getItem(COMPOSER_HEIGHT_KEY);
-      if (raw === null) return undefined;
-      const parsed: unknown = JSON.parse(raw);
-      if (!isObjectLike(parsed)) return undefined;
-      const value = parsed.composerHeight;
-      return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-    } catch {
-      return undefined; // storage is a hint only
-    }
+    return readJson<number | undefined>(ctx.storage, COMPOSER_HEIGHT_KEY, undefined, (value) => {
+      if (!isObjectLike(value)) return undefined;
+      const height = value.composerHeight;
+      return typeof height === "number" && Number.isFinite(height) ? height : undefined;
+    });
   }
 
   function writeStoredComposerHeight(state: unknown): void {
-    try {
-      if (typeof localStorage === "undefined") return;
-      if (!isObjectLike(state)) return;
-      const value = state.composerHeight;
-      if (typeof value !== "number" || !Number.isFinite(value)) return;
-      localStorage.setItem(COMPOSER_HEIGHT_KEY, JSON.stringify({ composerHeight: value }));
-    } catch {
-      /* storage is a hint only */
-    }
+    if (!isObjectLike(state)) return;
+    const value = state.composerHeight;
+    if (typeof value !== "number" || !Number.isFinite(value)) return;
+    writeJson(
+      ctx.storage,
+      COMPOSER_HEIGHT_KEY,
+      { composerHeight: value },
+      (next) => isObjectLike(next) && typeof next.composerHeight === "number" && Number.isFinite(next.composerHeight),
+    );
   }
 
   function ensureChatView(): void {
@@ -185,6 +181,14 @@ export function createChatMountFeature(ctx: ChatMountFeatureCtx): ChatMountFeatu
     shell.regions.chatMount.querySelector<HTMLElement>("[data-role='composer-input']")?.focus();
   }
 
+  function focusAfterRootReveal(): void {
+    const slot = shell.regions.chatMount.querySelector<HTMLElement>("[data-role='interaction-slot']");
+    const target = (slot === null ? undefined : focusableIn(slot)[0])
+      ?? shell.regions.chatMount.querySelector<HTMLElement>("[data-role='composer-input']")
+      ?? document.getElementById("new-conversation");
+    target?.focus();
+  }
+
   function consumeFocusAfterSwitch(): void {
     if (!focusAfterSwitch) return;
     focusChatComposer();
@@ -204,6 +208,7 @@ export function createChatMountFeature(ctx: ChatMountFeatureCtx): ChatMountFeatu
     applyRestoredDraft,
     focusComposer: focusChatComposer,
     consumeFocusAfterSwitch,
+    focusAfterRootReveal,
     /** Host messages reach the shell's bar directly; re-place the mounted view's field markers. */
     refreshMarkers: () => ctx.chatView()?.refreshMarkers(),
   };

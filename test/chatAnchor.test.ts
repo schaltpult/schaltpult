@@ -4,6 +4,8 @@
 // after the selection already moved).
 
 import assert from "node:assert/strict";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
 import type { PanelHostState } from "../src/wire/intentValidator.js";
@@ -12,35 +14,16 @@ import { createViewContext } from "../src/application/viewContext.js";
 const tabId = "tab-1";
 
 function makeFacts(overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
-  return {
-    lease: () => "active",
+  return authorityFacts({
     tabId: () => tabId,
-    boundProjectId: () => undefined,
-    projectExists: projectId => projectId === "p1",
     chatExists: (projectId, chatId) => projectId === "p1" && (chatId === "c1" || chatId === "c2"),
     generationOf: () => 1,
-    turnTokenOf: () => undefined,
-    requestOwnerOf: () => "unknown",
-    authRetryable: () => false,
-    authFlowState: () => undefined,
     ...overrides,
-  };
+  });
 }
 
 function state(overrides: Partial<PanelHostState> = {}): PanelHostState {
-  return {
-    view: "show-chat",
-    chatId: "c2",
-    live: true,
-    crashed: false,
-    openChatIds: ["c1", "c2"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
-    pendingInteractions: [],
-    ...overrides,
-  };
+  return panelHostState({ chatId: "c2", openChatIds: ["c1", "c2"], ...overrides });
 }
 
 describe("chat/anchor authority (48-12, TAB-02)", () => {

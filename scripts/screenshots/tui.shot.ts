@@ -4,7 +4,7 @@
 import { join } from "node:path";
 import { test } from "@playwright/test";
 import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, SIDEBAR_PROMPT, SIDEBAR_QUEUED, writeManifest, type Shot } from "./shared";
-import { KEYS, captureTui, openOtherProject, openTuiGallery } from "./tuiSession";
+import { KEYS, captureTui, openOtherProject, openTuiGallery, switchDense } from "./tuiSession";
 
 const SHOTS: readonly Shot[] = [
   { id: "01-chat", title: "Chat turn", caption: "Agents and chats on the left, the conversation on the right, streamed as Markdown." },
@@ -20,6 +20,7 @@ const SHOTS: readonly Shot[] = [
   { id: "11-context-menu", title: "Context menu", caption: "A right click on a chat renames, pins or stops it, without opening it first." },
   { id: "12-theme", title: "Themes", caption: "Use your terminal's own colours, or one of the web app's themes." },
   { id: "13-sidebar-busy", title: "This chat: queued and running", caption: "In a narrow terminal F10 opens this chat in a window: usage limits, queued messages, the plan and a running subagent." },
+  { id: "14-dense", title: "Dense", caption: "\"This terminal client\", \"Dense\" in the menu: few empty lines in the chat, one line per chat in the list." },
 ];
 
 test.beforeAll(async () => { await writeManifest("tui", SHOTS); });
@@ -54,6 +55,9 @@ for (const scheme of ["dark", "light"] as const) {
       await capture("10-sidebar", "This chat", 14);
       press(KEYS.escape);
       await page.waitForTimeout(200);
+      await switchDense(session, "on");
+      await capture("14-dense", "> Harden", 20);
+      await switchDense(session, "off");
       await rightClick("Conversation 1");
       await waitFor("Stop and close conversation");
       await capture("11-context-menu", "Rename conversation", 10);

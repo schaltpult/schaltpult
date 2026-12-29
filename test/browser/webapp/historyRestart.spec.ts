@@ -4,25 +4,24 @@
 // card, chat, status or inline block exists, and expansion re-reads persisted
 // metadata only. Real servers, real Chromium, real stdio agent; no fakes.
 import { expect } from "@playwright/test";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { openChat } from "./support/openChat";
 import {
-  agentRow,
-  collectErrors,
-  commandsSince,
-  hintRow,
-  inlineBlock,
   openHistoryProject,
   projectIdFromApi,
-  sentFrames,
-  sessionRows,
   startHistoryServer,
-} from "./support/historyServer";
-import { test } from "./support/serverHarness";
+} from "./support/historyFixture";
+import { agentRow, hintRow, inlineBlock, sessionRows } from "./support/agentsRegion";
+import { commandsSince, sentFrames } from "./support/frames";
+import { collectErrors } from "./support/pageErrors";
+import { test, tempDir } from "./support/serverHarness";
+import { composer } from "./support/composer";
+import { SHORT } from "./support/timeouts";
 
-const composer = (page: import("@playwright/test").Page) => page.locator("textarea[data-role='composer-input']");
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SHORT });
+
 
 type HistoryDocument = { projects?: Record<string, { agents?: Record<string, { sessionId?: string; firstPrompt?: string }[]> }> };
 
@@ -36,10 +35,9 @@ async function persistedEntries(stateDir: string, projectId: string): Promise<{ 
 }
 
 test("after a real restart every agent is collapsed with no session, card or chat and expansion re-reads metadata only (HIST-08)", async ({ page }) => {
-  test.setTimeout(60_000);
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-history-restart-state-"));
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-history-restart-project-")));
-  const configDir = await mkdtemp(join(tmpdir(), "acp-history-restart-config-"));
+  const stateDir = await tempDir("acp-history-restart-state-");
+  const project = await realpath(await tempDir("acp-history-restart-project-"));
+  const configDir = await tempDir("acp-history-restart-config-");
   const first = await startHistoryServer({ stateDir, project, configDir, env: { HISTORY_CAPS: "load" } });
   let second: Awaited<ReturnType<typeof startHistoryServer>> | undefined;
   const errors = collectErrors(page);
@@ -69,13 +67,13 @@ test("after a real restart every agent is collapsed with no session, card or cha
     // Nothing from the previous process: collapsed agents, no rows, no card,
     // no chat, no draft, no status, no inline block, no spinner.
     await expect(agentRow(page)).toHaveAttribute("aria-expanded", "false");
-    await expect(page.locator("#agents-region .agents-row.agents-agent[aria-expanded='true']")).toHaveCount(0);
+    await expect(page.locator("#agents-region [data-role='agents-row'][data-kind='agent'][aria-expanded='true']")).toHaveCount(0);
     await expect(sessionRows(page)).toHaveCount(0);
-    await expect(page.locator("#agents-region .agents-row.agents-hint")).toHaveCount(0);
-    await expect(page.locator("#agents-region .row-status")).toHaveCount(0);
+    await expect(page.locator("#agents-region [data-role='agents-row']:is([data-kind='hint'],[data-kind='load-more'])")).toHaveCount(0);
+    await expect(page.locator("#agents-region [data-role='row-status']")).toHaveCount(0);
     await expect(inlineBlock(page)).toHaveCount(0);
     await expect(page.locator("#running-region").getByText("No open conversations")).toBeVisible();
-    await expect(page.locator("#running-region .card")).toHaveCount(0);
+    await expect(page.locator("#running-region [data-role='running-card']")).toHaveCount(0);
     await expect(page.locator("#stop-chat")).toBeHidden();
     await expect(composer(page)).toBeHidden();
     await expect(page.locator(".composer-pending-chip")).toHaveCount(0);
@@ -86,21 +84,21 @@ test("after a real restart every agent is collapsed with no session, card or cha
     const mark = frames.length;
     await agentRow(page).click();
     await expect(sessionRows(page)).toHaveCount(1);
-    await expect(sessionRows(page).locator(".row-label")).toHaveText("remember this");
-    expect(await sessionRows(page).locator(".row-label").getAttribute("title")).toContain("Source: Local history");
+    await expect(sessionRows(page).locator("[data-role='row-label']")).toHaveText("remember this");
+    expect(await sessionRows(page).locator("[data-role='row-label']").getAttribute("title")).toContain("Source: Local history");
     await expect(hintRow(page, "Grant access…")).toHaveCount(0);
     expect(commandsSince(frames, mark)).toContain("agents/toggle-expand");
     expect(await second.pids()).toEqual([]);
     // The persisted session is metadata only: it is not open in any chat.
-    await expect(page.locator("#running-region .card")).toHaveCount(0);
-    await expect(sessionRows(page).locator(".row-label")).not.toContainText("(open in Chat)");
+    await expect(page.locator("#running-region [data-role='running-card']")).toHaveCount(0);
+    await expect(sessionRows(page).locator("[data-role='row-label']")).not.toContainText("(open in Chat)");
 
     // Opening the session is the user's own act; only then the draft is back.
     await sessionRows(page).first().click();
     await expect(composer(page)).toHaveValue("an unsent draft", { timeout: 20_000 });
 
-    expect(errors.page).toEqual([]);
-    expect(errors.console).toEqual([]);
+    expect(errors.pageErrors).toEqual([]);
+    expect(errors.consoleErrors).toEqual([]);
   } finally {
     await first.dispose().catch(() => {});
     await second?.dispose().catch(() => {});
@@ -111,11 +109,10 @@ test("after a real restart every agent is collapsed with no session, card or cha
 });
 
 test("a restart keeps the saved listing capability and consent so expansion lists the agent's sessions (HIST-08)", async ({ page }) => {
-  test.setTimeout(60_000);
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-history-restart-state-"));
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-history-restart-project-")));
+  const stateDir = await tempDir("acp-history-restart-state-");
+  const project = await realpath(await tempDir("acp-history-restart-project-"));
   const env = { HISTORY_SESSIONS: "2", HISTORY_PAGE: "2" };
-  const configDir = await mkdtemp(join(tmpdir(), "acp-history-restart-config-"));
+  const configDir = await tempDir("acp-history-restart-config-");
   const first = await startHistoryServer({ stateDir, project, configDir, env });
   let second: Awaited<ReturnType<typeof startHistoryServer>> | undefined;
   const errors = collectErrors(page);
@@ -136,16 +133,16 @@ test("a restart keeps the saved listing capability and consent so expansion list
     expect(await second.pids()).toEqual([]);
 
     await agentRow(page).click();
-    await expect(sessionRows(page).locator(".row-label")).toHaveText(["History 02", "History 01"], { timeout: 30_000 });
-    for (const row of await sessionRows(page).locator(".row-label").all()) {
+    await expect(sessionRows(page).locator("[data-role='row-label']")).toHaveText(["History 02", "History 01"], { timeout: 30_000 });
+    for (const row of await sessionRows(page).locator("[data-role='row-label']").all()) {
       expect(await row.getAttribute("title")).toContain("Source: Agent-listed history");
     }
     // One discovery child for the new process; nothing was restored.
     expect(await second.pids()).toHaveLength(1);
-    await expect(page.locator("#running-region .card")).toHaveCount(0);
+    await expect(page.locator("#running-region [data-role='running-card']")).toHaveCount(0);
     await expect(page.locator("#stop-chat")).toBeHidden();
-    expect(errors.page).toEqual([]);
-    expect(errors.console).toEqual([]);
+    expect(errors.pageErrors).toEqual([]);
+    expect(errors.consoleErrors).toEqual([]);
   } finally {
     await first.dispose().catch(() => {});
     await second?.dispose().catch(() => {});

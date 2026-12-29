@@ -3,12 +3,17 @@
 // the same state root lists the identical opaque identity.
 
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startStandalone } from "../src/server/server.js";
 import { resolveStateDir } from "../src/util/stateDir.js";
 import type { StateDirInput } from "../src/server/agentDefinitionStoreSupport.js";
+import { loginCookie } from "./support/standaloneApi.js";
+import { tempDirs } from "./support/tempDir.js";
+
+const dirs = tempDirs();
+afterEach(() => dirs.cleanup());
 
 type ProjectRow = {
   id: string;
@@ -30,29 +35,27 @@ type Listing = {
 
 async function boot(stateDir: StateDirInput) {
   const runtime = await startStandalone({ port: 0, config: { kind: "path", path: join(typeof stateDir === "string" ? stateDir : tmpdir(), "agents.json") }, stateDir });
-  const url = new URL(runtime.url);
-  const session = await fetch(`${url.origin}/api/session`, {
-    method: "POST",
-    headers: { origin: url.origin, "content-type": "application/json" },
-    body: JSON.stringify({ token: url.hash.slice(1) }),
-  });
-  assert.equal(session.status, 200);
-  const cookie = session.headers.get("set-cookie")!.split(";")[0];
-  const origin = url.origin;
-  return {
-    runtime,
-    origin,
-    cookie,
-    async call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
-      const response = await fetch(`${origin}${path}`, {
-        method: init.method ?? "GET",
-        headers: { origin, cookie, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
-        ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-      });
-      const text = await response.text();
-      return { status: response.status, body: JSON.parse(text) as T };
-    },
-  };
+  try {
+    const origin = new URL(runtime.url).origin;
+    const cookie = await loginCookie(origin, runtime.url);
+    return {
+      runtime,
+      origin,
+      cookie,
+      async call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
+        const response = await fetch(`${origin}${path}`, {
+          method: init.method ?? "GET",
+          headers: { origin, cookie, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
+          ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+        });
+        const text = await response.text();
+        return { status: response.status, body: JSON.parse(text) as T };
+      },
+    };
+  } catch (error) {
+    await runtime.dispose().catch(() => {});
+    throw error;
+  }
 }
 
 type SelectBody = { projectId: string; canonicalDir: string; existed: boolean; error?: string };
@@ -73,8 +76,8 @@ type ForgetBody = { ok?: boolean; error?: string };
 
 describe("project catalog HTTP surface", () => {
   it("persists a selection and a second server process lists the same identity", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const chosen = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
+    const chosen = await dirs.dir("acp-projects-api-dir-");
     const canonical = await realpath(chosen);
     const first = await boot(stateDir);
     let projectId: string;
@@ -128,8 +131,8 @@ describe("project catalog HTTP surface", () => {
   });
 
   it("selecting one canonical directory twice reports existed false then true", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const dir = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
+    const dir = await dirs.dir("acp-projects-api-dir-");
     const server = await boot(stateDir);
     try {
       const once = await server.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: dir } });
@@ -147,7 +150,7 @@ describe("project catalog HTTP surface", () => {
   });
 
   it("refuses a selection the catalog cannot persist and reports no project", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
     const server = await boot(stateDir);
     try {
       const missing = await server.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: join(stateDir, "no-such-directory") } });
@@ -160,8 +163,8 @@ describe("project catalog HTTP surface", () => {
     }
   });
   it("treats a query-string project value as a display-only hint", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const chosen = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
+    const chosen = await dirs.dir("acp-projects-api-dir-");
     const first = await boot(stateDir);
     const selected = await first.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: chosen } });
     const projectId = selected.body.projectId;
@@ -192,7 +195,7 @@ describe("project catalog HTTP surface", () => {
     }
   });
   it("a relative state-root override refuses selection with 500 and creates nothing", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
+    const dir = await dirs.dir("acp-projects-api-dir-");
     const server = await boot(resolveStateDir({ SCHALTPULT_STATE_DIR: "relative-state-dir" }));
     try {
       const selected = await server.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: dir } });
@@ -209,11 +212,11 @@ describe("project catalog HTTP surface", () => {
   });
 
   it("an unknown catalog version is reported as a catalog error and never rewritten", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
     const file = join(stateDir, "projects.json");
     const payload = `${JSON.stringify({ version: 2, projects: [] }, null, 2)}\n`;
     await writeFile(file, payload);
-    const dir = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
+    const dir = await dirs.dir("acp-projects-api-dir-");
     const server = await boot(stateDir);
     try {
       const listing = await server.call<Listing>("/api/projects");
@@ -230,8 +233,8 @@ describe("project catalog HTTP surface", () => {
   });
 
   it("a failed lastOpenedAt refresh still opens with persisted false and a diagnostic", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const chosen = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
+    const chosen = await dirs.dir("acp-projects-api-dir-");
     const server = await boot(stateDir);
     try {
       const selected = await server.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: chosen } });
@@ -256,8 +259,8 @@ describe("project catalog HTTP surface", () => {
   });
 
   it("refuses to reopen a saved project whose directory is gone and retains the row", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const chosen = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
+    const chosen = await dirs.dir("acp-projects-api-dir-");
     const server = await boot(stateDir);
     try {
       const selected = await server.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: chosen } });
@@ -277,8 +280,8 @@ describe("project catalog HTTP surface", () => {
   });
 
   it("refuses to follow a retargeted alias and keeps the saved canonical path", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const root = await mkdtemp(join(tmpdir(), "acp-projects-api-alias-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
+    const root = await dirs.dir("acp-projects-api-alias-");
     const project = join(root, "project");
     const other = join(root, "other");
     await mkdir(project);
@@ -307,8 +310,8 @@ describe("project catalog HTTP surface", () => {
   });
 
   it("rejects unknown ids and non-projectId bodies without creating a runtime", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const chosen = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
+    const chosen = await dirs.dir("acp-projects-api-dir-");
     const first = await boot(stateDir);
     const selected = await first.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: chosen } });
     const projectId = selected.body.projectId;
@@ -331,8 +334,8 @@ describe("project catalog HTTP surface", () => {
   });
 
   it("coalesces concurrent opens and selects to one persisted project id", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const chosen = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
+    const chosen = await dirs.dir("acp-projects-api-dir-");
     const first = await boot(stateDir);
     const selected = await first.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: chosen } });
     const projectId = selected.body.projectId;
@@ -358,8 +361,8 @@ describe("project catalog HTTP surface", () => {
   });
 
   it("forgets a missing row durably", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const chosen = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
+    const chosen = await dirs.dir("acp-projects-api-dir-");
     const first = await boot(stateDir);
     const selected = await first.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: chosen } });
     const projectId = selected.body.projectId;
@@ -382,8 +385,8 @@ describe("project catalog HTTP surface", () => {
   });
 
   it("refuses to forget an available directory even without a runtime", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const chosen = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
+    const chosen = await dirs.dir("acp-projects-api-dir-");
     const first = await boot(stateDir);
     const selected = await first.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: chosen } });
     const projectId = selected.body.projectId;
@@ -403,7 +406,7 @@ describe("project catalog HTTP surface", () => {
   });
 
   it("rejects an unknown forget id and a body with extra keys", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
     const server = await boot(stateDir);
     try {
       const unknown = await server.call<ForgetBody>("/api/projects/forget", { method: "POST", body: { projectId: "no-such-project" } });
@@ -418,8 +421,8 @@ describe("project catalog HTTP surface", () => {
   });
 
   it("a failed durable delete reports 500 and keeps the row listed", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-projects-api-state-"));
-    const chosen = await mkdtemp(join(tmpdir(), "acp-projects-api-dir-"));
+    const stateDir = await dirs.dir("acp-projects-api-state-");
+    const chosen = await dirs.dir("acp-projects-api-dir-");
     const first = await boot(stateDir);
     const selected = await first.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: chosen } });
     const projectId = selected.body.projectId;

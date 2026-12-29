@@ -6,12 +6,14 @@ import assert from "node:assert/strict";
 import type { ChatAggregate } from "../src/chat/chatTypes.js";
 import { answerElicitation, answerPermission, cancelCapturedTurn, childCancelEffect, clearQueueForTeardown, clearQueuedPrompts, confirmReplacement, decideLaunch, dismissTurnHealth, grantShownConsent, launchRefusal, locateToolLocation, readQueuedPromptText, replacementOutcomeNotice, resolveUrlCard, removeQueuedPrompt, restartConfirmNotice, resolveDirectedCounterpart, retryFailedNotice, startReplacementSession } from "../src/application/chatCommands.js";
 import type { NoticeFrame } from "../src/messages/noticeFrames.js";
+import { messageText } from "../src/messages/catalog.js";
 import type { StartOutcome } from "../src/application/chatService.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { ConsentStore } from "../src/discovery/consent.js";
 import { createPromptQueue, type QueuedPromptProjection } from "../src/chat/promptQueue.js";
 import type { AnsweredPermission, PendingInteraction } from "../src/wire/interactionTypes.js";
 import { silentOwner } from "./support/submissionOwner.js";
+import { catalogEntry } from "./support/agentFixtures.js";
 
 /** Typed partial fake: only the named ports exist; anything else is a compile error. */
 function fake<K extends keyof ChatAggregate>(ports: Pick<ChatAggregate, K>): Pick<ChatAggregate, K> {
@@ -157,8 +159,8 @@ describe("chatCommands queue", () => {
     assert.deepEqual(clearQueueForTeardown(chat), { cleared: 1, clearedNext: 1 });
     assert.equal(includeNext, true, "teardown clears next rows too");
     assert.deepEqual(notices, [
-      "Queued messages cleared: this chat was closed.",
-      "Cleared 1 message that was about to send.",
+      messageText("queue.cleared-closed"),
+      messageText("queue.cleared-next", { count: 1 }),
     ]);
     assert.equal(queue.projection().items.length, 0);
 
@@ -171,7 +173,7 @@ describe("chatCommands queue", () => {
       queuedProjection: () => nextOnly.projection(),
     });
     assert.deepEqual(clearQueueForTeardown(nextChat), { cleared: 0, clearedNext: 1 });
-    assert.deepEqual(nextNotices, ["Cleared 1 message that was about to send."],
+    assert.deepEqual(nextNotices, [messageText("queue.cleared-next", { count: 1 })],
       "a next-only teardown never claims queued messages cleared");
   });
 });
@@ -539,7 +541,7 @@ describe("chatCommands resolveDirectedCounterpart", () => {
 });
 
 describe("chatCommands decideLaunch", () => {
-  const entry = (name: string): CatalogEntry => ({ name, agentDefinition: { command: "run", args: [] } }) as unknown as CatalogEntry;
+  const entry = (name: string): CatalogEntry => catalogEntry(name, { agentDefinition: { command: "run", args: [] } });
   const consentOf = (granted: string[]): Pick<ConsentStore, "has"> => ({ has: (name) => granted.includes(name) });
 
   it("an agent missing from the current catalog is unknown, without consulting consent", () => {
@@ -555,7 +557,7 @@ describe("chatCommands decideLaunch", () => {
 });
 
 describe("chatCommands startReplacementSession", () => {
-  const agent = { name: "a", agentDefinition: { command: "run", args: [] } } as unknown as CatalogEntry;
+  const agent = catalogEntry("a", { agentDefinition: { command: "run", args: [] } });
 
   function service(outcome: StartOutcome) {
     const calls: Array<{ entry: CatalogEntry; options: { cwdDir?: string } }> = [];
@@ -613,7 +615,7 @@ describe("chatCommands confirmReplacement", () => {
 });
 
 describe("chatCommands launchRefusal", () => {
-  const entry = (name: string, command = "run"): CatalogEntry => ({ name, agentDefinition: { command, args: [] } }) as unknown as CatalogEntry;
+  const entry = (name: string, command = "run"): CatalogEntry => catalogEntry(name, { agentDefinition: { command, args: [] } });
   const consentOf = (granted: string[]): Pick<ConsentStore, "has"> => ({ has: (name) => granted.includes(name) });
 
   it("a chat or project that is not live is refused as unknown", () => {
@@ -647,7 +649,7 @@ describe("chatCommands launchRefusal", () => {
 
 describe("chatCommands grantShownConsent", () => {
   const def = (command: string, args: string[] = []) => ({ command, args });
-  const entry = (name: string, command: string, args: string[] = []): CatalogEntry => ({ name, agentDefinition: def(command, args) }) as unknown as CatalogEntry;
+  const entry = (name: string, command: string, args: string[] = []): CatalogEntry => catalogEntry(name, { agentDefinition: def(command, args) });
   const store = () => {
     const granted: unknown[] = [];
     return { granted, grant: (name: string, tuple: unknown) => { granted.push([name, tuple]); } };
@@ -662,7 +664,7 @@ describe("chatCommands grantShownConsent", () => {
 
   it("undefined args and an empty list are the same identity", () => {
     const consent = store();
-    const catalog = [{ name: "a", agentDefinition: { command: "run" } } as unknown as CatalogEntry];
+    const catalog = [catalogEntry("a", { agentDefinition: { command: "run" } })];
     assert.equal(grantShownConsent(catalog, consent, { agentName: "a", agentDefinition: def("run", []) }).kind, "granted");
   });
 
@@ -676,7 +678,7 @@ describe("chatCommands grantShownConsent", () => {
   it("withdraws the grant when only env changed since the card was shown", () => {
     const consent = store();
     const shown = { command: "run", args: [], env: { A: "1" } };
-    const current = { name: "a", agentDefinition: { command: "run", args: [], env: { A: "2" } } } as unknown as CatalogEntry;
+    const current = catalogEntry("a", { agentDefinition: { command: "run", args: [], env: { A: "2" } } });
     assert.deepEqual(grantShownConsent([current], consent, { agentName: "a", agentDefinition: shown }), { kind: "identity-changed" });
     assert.deepEqual(grantShownConsent([current], consent, { agentName: "a", agentDefinition: { ...shown, env: { A: "2" } } }), { kind: "granted", entry: current });
     assert.deepEqual(consent.granted, [["a", current.agentDefinition]]);

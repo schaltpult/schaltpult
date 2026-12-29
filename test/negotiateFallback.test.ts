@@ -4,59 +4,21 @@
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { client } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatAggregate, ChatConnection, ChatHooks, ChatAggregateDeps } from "../src/chat/chatTypes.js";
-import { connectV2Agent } from "../src/protocol/v2/connect.js";
-import { v2ClientProfile } from "../src/protocol/v2/initialize.js";
-import { createV1Peer } from "../src/protocol/v1/peer.js";
 import { protocolOf } from "../src/protocol/peer.js";
 import type { ProtocolVersion } from "../src/domain/agentProtocol.js";
-import { registerSessionUpdateListener } from "../src/protocol/sessionUpdateListener.js";
-import { connectTransport } from "../src/connection/transport.js";
 import { spawnAgent } from "../src/connection/spawn.js";
 import type { AgentDefinition, SpawnedAgent } from "../src/connection/spawnTypes.js";
 import { createCapabilityCache, type CapabilityCache } from "../src/discovery/capabilityCache.js";
-import type { ConnectionIdentity } from "../src/domain/connectionIdentity.js";
 import { isAuthRequired } from "../src/util/errors.js";
 import { noopLog } from "../src/util/log.js";
 import { memoryState } from "./support/memoryState.js";
+import { groupAlive, waitGone } from "./support/pids.js";
+import { createRealConnection } from "./support/realAgentConnection.js";
+import { untilTime } from "./support/ticks.js";
 
 const LEGACY_AGENT = join(process.cwd(), "test/support/v1OnlyAgent.ts");
-
-const delay = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
-}
-
-function groupPresent(pid: number): boolean {
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
-}
-
-async function waitGone(pid: number, timeoutMs = 10_000): Promise<void> {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    if (!alive(pid)) return;
-    await delay(25);
-  }
-  throw new Error(`pid ${pid} is still alive`);
-}
-
-async function until(ready: () => boolean, maxTicks = 400): Promise<void> {
-  for (let i = 0; i < maxTicks && !ready(); i += 1) await delay(10);
-  assert.ok(ready(), "condition not reached");
-}
 
 type Launch = { definition: AgentDefinition; spawned: SpawnedAgent };
 
@@ -72,29 +34,9 @@ function makeChat(
       launches.push({ definition, spawned });
       return spawned;
     },
-    createConnection(
-      child,
-      hooks: ChatHooks,
-      _identity: ConnectionIdentity,
-      definition: AgentDefinition,
-    ): ChatConnection {
+    createConnection(child, hooks: ChatHooks, identity, definition: AgentDefinition): ChatConnection {
       connections.push(protocolOf(definition));
-      if (protocolOf(definition) === 2) {
-        return connectV2Agent({
-          child,
-          hooks,
-          clientName: "test",
-          clientVersion: "1",
-          profile: v2ClientProfile("test", "1"),
-          log: noopLog,
-        });
-      }
-      const app = registerSessionUpdateListener(client({ name: "test" }), hooks);
-      const conn = app.connect(connectTransport(child));
-      return {
-        peer: createV1Peer(conn, undefined, { clientVersion: "1", logLine: () => {} }),
-        close: (error) => conn.close(error),
-      };
+      return createRealConnection({ child, hooks, identity, definition, label: "test", clientVersion: "1" });
     },
     initialize: (peer) => peer.initialize(),
     isAuthIntent: isAuthRequired,
@@ -135,7 +77,7 @@ describe("auto negotiation with a real v1-only child (V8 D5)", function () {
       const firstPid = launches[0]!.spawned.child.pid;
       assert.ok(firstPid !== undefined, "the v2 probe has a pid");
       await waitGone(firstPid);
-      assert.equal(groupPresent(firstPid), false, "the discarded probe's process group is gone");
+      assert.equal(groupAlive(firstPid), false, "the discarded probe's process group is gone");
 
       const items = chat.snapshot().items;
       const stderrIndex = items.findIndex(
@@ -149,7 +91,7 @@ describe("auto negotiation with a real v1-only child (V8 D5)", function () {
       assert.ok(noticeIndex > stderrIndex, "the notice follows the discarded probe's stderr");
 
       await chat.prompt("hello");
-      await until(() => chat.state().turn.phase === "idle");
+      await untilTime(() => chat.state().turn.phase === "idle", 10_000, "turn idle");
       const agentText = chat.snapshot().items
         .filter((item) => item.type === "agent")
         .map((item) => (item as { text: string }).text)

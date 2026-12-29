@@ -3,15 +3,14 @@
 
 import type { ClientHttp } from "../../client/ports.js";
 import { brandLockup } from "../brand.js";
-import type { ShellController } from "../shell.js";
+import type { ShellPort } from "../featurePorts.js";
 
 const ERROR_INVALID = "Invalid username or password.";
 const ERROR_RATE_LIMITED = "Too many attempts — wait a moment and try again.";
 const ERROR_GENERIC = "Sign-in failed. Try again.";
 
-export type LoginFeatureCtx = {
+type LoginFeatureCtx = ShellPort & {
   readonly http: ClientHttp;
-  readonly shell: ShellController;
   /** Called once the session cookie is set; enters the authorized boot. */
   onSignedIn(): void | Promise<void>;
 };

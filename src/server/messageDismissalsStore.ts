@@ -12,20 +12,20 @@ import type { DismissalRecord, DismissalSet } from "../messages/dismissals.js";
 import { readJsonDocument, serializeJsonDocument } from "../storage/jsonDocumentCodec.js";
 import { errorMessage } from "../util/errorMessage.js";
 import type { Log } from "../util/log.js";
-import * as storeSupport from "./agentDefinitionStoreSupport.js";
-import type { StateDirInput } from "./agentDefinitionStoreSupport.js";
+import * as storeSupport from "../storage/atomicDocumentFile.js";
+import type { StateDirInput } from "../storage/atomicDocumentFile.js";
 
 export const MESSAGE_DISMISSALS_FILE = "message-dismissals.json";
-export const MESSAGE_DISMISSALS_DOCUMENT_VERSION = 1;
+const MESSAGE_DISMISSALS_DOCUMENT_VERSION = 1;
 
-export type MessageDismissalsStore = DismissalSet & {
+type MessageDismissalsStore = DismissalSet & {
   /** Read the file once into memory; resolves even when it is unusable. */
   load(): Promise<void>;
   /** Await every queued write. */
   flush(): Promise<void>;
 };
 
-export type MessageDismissalsStoreOptions = {
+type MessageDismissalsStoreOptions = {
   stateDir: StateDirInput;
   log: Log;
   now?: () => number;

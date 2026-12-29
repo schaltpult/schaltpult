@@ -3,7 +3,7 @@
 
 import { normalizeLogLevel, type LevelledLog, type LogLevel } from "../util/log.js";
 
-export type LogLevelChange = {
+type LogLevelChange = {
   level: LogLevel;
   changed: boolean;
   diagnostic?: string;

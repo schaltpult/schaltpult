@@ -26,7 +26,7 @@ function rejectedActionName(title: string, sequence: number, count: number): str
     : `Restore unsent message from ${title}`;
 }
 
-export type ReceiptViewsOptions = {
+type ReceiptViewsOptions = {
   deliveryNotice: HTMLElement;
   deliveryText: HTMLElement;
   rejectedWork: HTMLElement;

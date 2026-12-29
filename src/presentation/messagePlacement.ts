@@ -16,7 +16,7 @@ export type ScopeNames = {
 
 export const TRANSIENT_MS = 15000;
 
-export type MessageCounts = { error: number; warning: number; info: number };
+type MessageCounts = { error: number; warning: number; info: number };
 
 export function scopeLabel(message: UserMessage, view: BarView, names: ScopeNames): string | undefined {
   const scope = message.scope;

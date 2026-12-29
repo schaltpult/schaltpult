@@ -16,8 +16,8 @@ type RecordedCall = {
   options?: unknown;
 };
 
-function recordingConnection(response: (method: string) => unknown = () => ({})): {
-  conn: ClientConnection;
+function recordingConnection<T>(response: (method: string) => unknown = () => ({})): {
+  conn: T;
   calls: RecordedCall[];
 } {
   const calls: RecordedCall[] = [];
@@ -34,30 +34,8 @@ function recordingConnection(response: (method: string) => unknown = () => ({}))
     signal: new AbortController().signal,
     closed: Promise.resolve(),
     close: () => {},
-  } as unknown as ClientConnection;
-  return { conn, calls };
-}
-
-function recordingV2Connection(response: (method: string) => unknown = () => ({})): {
-  conn: Parameters<typeof createV2Peer>[0];
-  calls: RecordedCall[];
-} {
-  const calls: RecordedCall[] = [];
-  const conn = {
-    agent: {
-      request: async (method: string, params: unknown, options?: unknown) => {
-        calls.push({ kind: "request", method, params, options });
-        return response(method);
-      },
-      notify: async (method: string, params: unknown) => {
-        calls.push({ kind: "notify", method, params });
-      },
-    },
-    signal: new AbortController().signal,
-    closed: Promise.resolve(),
-    close: () => {},
-  } as unknown as Parameters<typeof createV2Peer>[0];
-  return { conn, calls };
+  };
+  return { conn: conn as unknown as T, calls };
 }
 
 const PROFILE: ClientProfile = {
@@ -95,7 +73,7 @@ describe("session options capability mapping", () => {
 
 describe("session options peer wire shape", () => {
   it("v1 session/options sends cwd only with the cancellation signal", async () => {
-    const { conn, calls } = recordingConnection(() => ({
+    const { conn, calls } = recordingConnection<ClientConnection>(() => ({
       modes: { currentModeId: "m1", availableModes: [{ id: "m1", name: "Plan" }] },
       configOptions: [],
     }));
@@ -115,7 +93,7 @@ describe("session options peer wire shape", () => {
   });
 
   it("v1 session/new initial configOptions omit type and keep entry order", async () => {
-    const { conn, calls } = recordingConnection(() => ({ sessionId: "s1" }));
+    const { conn, calls } = recordingConnection<ClientConnection>(() => ({ sessionId: "s1" }));
     const peer = createV1Peer(conn, PROFILE, { clientVersion: "9.9.9", logLine: () => {} });
     await peer.newSession({
       cwd: "/ws",
@@ -141,7 +119,7 @@ describe("session options peer wire shape", () => {
   });
 
   it("v1 session/new without initial values stays byte-identical", async () => {
-    const { conn, calls } = recordingConnection(() => ({ sessionId: "s1" }));
+    const { conn, calls } = recordingConnection<ClientConnection>(() => ({ sessionId: "s1" }));
     const peer = createV1Peer(conn, PROFILE, { clientVersion: "9.9.9", logLine: () => {} });
     await peer.newSession({ cwd: "/ws" });
     assert.deepEqual(calls, [{
@@ -153,7 +131,7 @@ describe("session options peer wire shape", () => {
   });
 
   it("v2 session/options sends cwd only with the cancellation signal", async () => {
-    const { conn, calls } = recordingV2Connection(() => ({
+    const { conn, calls } = recordingConnection<Parameters<typeof createV2Peer>[0]>(() => ({
       configOptions: [],
       availableCommands: [{ type: "command", name: "review", description: "Review" }],
     }));
@@ -173,7 +151,7 @@ describe("session options peer wire shape", () => {
   });
 
   it("v2 session/new initial configOptions carry type id and keep entry order", async () => {
-    const { conn, calls } = recordingV2Connection(() => ({ sessionId: "s1" }));
+    const { conn, calls } = recordingConnection<Parameters<typeof createV2Peer>[0]>(() => ({ sessionId: "s1" }));
     const peer = createV2Peer(conn, v2ClientProfile("test-client", "1"), { clientVersion: "1", logLine: () => {} });
     await peer.newSession({
       cwd: "/ws",
@@ -194,7 +172,7 @@ describe("session options peer wire shape", () => {
   });
 
   it("v2 session/new without initial values stays byte-identical", async () => {
-    const { conn, calls } = recordingV2Connection(() => ({ sessionId: "s1" }));
+    const { conn, calls } = recordingConnection<Parameters<typeof createV2Peer>[0]>(() => ({ sessionId: "s1" }));
     const peer = createV2Peer(conn, v2ClientProfile("test-client", "1"), { clientVersion: "1", logLine: () => {} });
     await peer.newSession({ cwd: "/ws" });
     const call = calls.find((entry) => entry.method === "session/new");

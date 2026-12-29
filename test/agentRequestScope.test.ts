@@ -1,15 +1,12 @@
 import { testV1Peer } from "./support/testInitialize.js";
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
 import { client } from "@agentclientprotocol/sdk/unstable";
 import { registerAgentRequestHandlers, mapPeerCapabilities } from "../src/connection/connection.js";
 import type { AgentRequestScope, AgentRequestPort } from "../src/connection/agentRequestTypes.js";
-import { createChatAggregate } from "../src/chat/chatAggregate.js";
-import type { ChatHooks, ChatAggregateDeps } from "../src/chat/chatTypes.js";
+import type { ChatHooks } from "../src/chat/chatTypes.js";
 import type { ClientConnection } from "@agentclientprotocol/sdk/unstable";
-import type { SpawnedAgent } from "../src/connection/spawnTypes.js";
 import { createMockAgent } from "./mocks/agent.js";
-import { noopLog } from "../src/util/log.js";
+import { openChatAggregate } from "./support/openChatAggregate.js";
 
 /** No process fixture; handlers still pass through the SDK JSON-RPC dispatcher. */
 function fixture(scope: AgentRequestScope) {
@@ -88,17 +85,8 @@ describe("agent request session scope", () => {
 describe("aggregate request scope ownership", () => {
   it("advertises request-only until session bind and retires old generation hooks", async () => {
     const owners: ChatHooks[] = [];
-    const deps: ChatAggregateDeps = {
-      spawnAgent: () => ({
-        child: {} as ChildProcess,
-        mechanism: "posix" as const,
-        exited: new Promise<never>(() => {}),
-        kill: async () => {},
-        // Required force signature ahead of the public contract (28-05).
-        forceKill() {},
-        onStderrLine() {},
-        onCrash() {},
-      } satisfies SpawnedAgent & { forceKill(): void }),
+    const opened = await openChatAggregate({
+      chatId: "scope-owner", cwd: "/host", agentDefinition: { command: "mock" },
       createConnection: (_child, hooks) => {
         owners.push(hooks);
         return { peer: testV1Peer({ agent: { request: async (method: string) => method === "session/new" ? { sessionId: "owner" } : { stopReason: "end_turn" }, notify() {} } } as unknown as ClientConnection), close() {} };
@@ -107,13 +95,9 @@ describe("aggregate request scope ownership", () => {
       // advertise resume so the replacement owner rebinds instead of
       // silently starting a different one.
       initialize: async () => ({ authMethods: [], protocolVersion: 1, agentInfo: { name: "fixture", version: "1" }, capabilities: mapPeerCapabilities({ sessionCapabilities: { resume: {} } }) }),
-      isAuthIntent: () => false,
-      isAuthRequired: () => false,
-      log: noopLog, emit() {}, onStateChange() {},
-    };
-    const chat = createChatAggregate({ chatId: "scope-owner", cwd: "/host", agentDefinition: { command: "mock" }, deps });
+    });
+    const chat = opened.chat;
     try {
-      await chat.start();
       assert.deepEqual(owners[0].requestScope(), { state: "request-only" });
       await chat.prompt("bind session");
       assert.deepEqual(owners[0].requestScope(), { state: "session", sessionId: "owner" });
@@ -122,8 +106,8 @@ describe("aggregate request scope ownership", () => {
       assert.deepEqual(owners[1].requestScope(), { state: "session", sessionId: "owner" }, "reconnect restored the original binding (session/resume)");
       await chat.prompt("bind replacement");
       assert.deepEqual(owners[1].requestScope(), { state: "session", sessionId: "owner" });
-      await chat.dispose();
+      await opened.dispose();
       assert.deepEqual(owners[1].requestScope(), { state: "retired" });
-    } finally { await chat.dispose(); }
+    } finally { await opened.dispose(); }
   });
 });

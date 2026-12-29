@@ -4,11 +4,9 @@
 import path from "node:path";
 
 import type { FilesRefusal } from "./contract.js";
+import { MAX_FILE_WIRE_PATH } from "../domain/wireLimits.js";
 
-/** Step 1: reject anything longer than this before splitting. */
-const MAX_REL_PATH = 1_024;
-
-export type RelPathResult =
+type RelPathResult =
   | { ok: true; segments: string[] }
   | { ok: false; reason: FilesRefusal };
 
@@ -19,7 +17,7 @@ export type RelPathResult =
 export function validateRelPath(raw: unknown): RelPathResult {
   if (typeof raw !== "string") return { ok: false, reason: "malformed" };
   if (raw.includes("\0")) return { ok: false, reason: "malformed" };
-  if (raw.length > MAX_REL_PATH) return { ok: false, reason: "malformed" };
+  if (raw.length > MAX_FILE_WIRE_PATH) return { ok: false, reason: "malformed" };
   // Absolute POSIX, drive-relative/absolute and UNC forms are never relative.
   if (raw.startsWith("/") || raw.startsWith("\\\\") || /^[A-Za-z]:/.test(raw)) {
     return { ok: false, reason: "malformed" };

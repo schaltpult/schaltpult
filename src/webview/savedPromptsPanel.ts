@@ -5,11 +5,9 @@ import { MESSAGE_CAP, tooLongText } from "../client/composerSubmission.js";
 import { SAVED_PROMPTS_COPY, searchSavedPrompts } from "../presentation/savedPromptsView.js";
 import type { NamedPrompt, SavedPromptsAnswer } from "../wire/protocol.js";
 import { h } from "./dom.js";
-import { createPickPanel, type PickPanel } from "./pickPanel.js";
+import { createPickPanel, MAX_SHOWN_TEXT, pickNote, type PickPanel } from "./pickPanel.js";
 
-const MAX_SHOWN_TEXT = 400;
-
-export type SavedPromptsEnv = {
+type SavedPromptsEnv = {
   /** Ask the host; it answers through `show`. False when there is no connection. */
   request(): boolean;
   /** The text of the message box. */
@@ -81,9 +79,12 @@ export function createSavedPromptsPanel(container: HTMLElement, env: SavedPrompt
       text.textContent = prompt.text.trim().slice(0, MAX_SHOWN_TEXT);
       return [head, text];
     },
-    note: ({ found, shown, total }) => total === 0 ? SAVED_PROMPTS_COPY.empty
-      : found === 0 ? SAVED_PROMPTS_COPY.noMatch
-        : found > shown ? `The first ${shown} of ${found} are shown.` : `${found} ${found === 1 ? "prompt" : "prompts"}`,
+    note: count => pickNote(count, {
+      noun: { one: "prompt", many: "prompts" },
+      order: "first",
+      empty: () => SAVED_PROMPTS_COPY.empty,
+      noMatch: () => SAVED_PROMPTS_COPY.noMatch,
+    }),
     choose: prompt => env.choose(prompt.text),
     above: saveForm,
     transcript: env.transcript,

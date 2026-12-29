@@ -12,7 +12,7 @@ import { retireOwned, type RetirementReason } from "../host/ownedRetirement.js";
 import { prefixLog } from "../util/log.js";
 import type { ChatHealth } from "./chatHealth.js";
 
-export type ChatRetirementCtx = {
+type ChatRetirementCtx = {
   readonly deps: ChatAggregateDeps;
   readonly reducer: Pick<
     ReturnType<typeof createTimelineReducer>,

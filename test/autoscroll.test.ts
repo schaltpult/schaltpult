@@ -4,6 +4,7 @@
 
 import assert from "node:assert/strict";
 import { renderer, type Element } from "./support/fakeDom.js";
+import { flushMicrotasks } from "./support/ticks.js";
 
 const ROW = 20; // fakeDom default offsetHeight per row
 
@@ -18,12 +19,6 @@ const append = (dom: ReturnType<typeof renderer>, id: string): void =>
   dom.receive({ t: "op", chatId: "c", rev: 2, op: { kind: "append", item: { type: "notice", id, text: "x" } } });
 const patch = (dom: ReturnType<typeof renderer>, id: string): void =>
   dom.receive({ t: "op", chatId: "c", rev: 2, op: { kind: "patch", id, patch: { type: "notice", id, text: "grown" } } });
-/** Flushes the renderer's microtask-scheduled burst compensation. */
-const tick = async (): Promise<void> => {
-  await Promise.resolve();
-  await Promise.resolve();
-};
-
 /** A page whose layout changes reach the resize observers on call. */
 const resizable = (): { dom: ReturnType<typeof renderer>; resize: () => void } => {
   const observers: Array<() => void> = [];
@@ -46,7 +41,7 @@ describe("autoscroll (UI-05)", () => {
     snap(dom, 5); // height 100; snapshot render pins to bottom
     tl.scrollTop = 50; // distance-to-bottom 0 → pinned
     append(dom, "new");
-    await tick();
+    await flushMicrotasks();
     assert.equal(tl.scrollTop, 6 * ROW, "pinned append scrolls to the new bottom");
   });
 
@@ -59,7 +54,7 @@ describe("autoscroll (UI-05)", () => {
     tl.scrollTop = 40; // rows r0..r1 above the viewport top; distance 100 > 40
     patch(dom, "r0"); // replaces the row synchronously…
     dom.rows()[0].offsetHeight = 120; // …then the flush sees it grown by 100
-    await tick();
+    await flushMicrotasks();
     assert.equal(tl.scrollTop, 140, "scrollTop += the above-viewport growth delta");
   });
 
@@ -73,7 +68,7 @@ describe("autoscroll (UI-05)", () => {
     tl.scrollTop = 100; // inside r0
     patch(dom, "r0");
     dom.rows()[0].offsetHeight = 500;
-    await tick();
+    await flushMicrotasks();
     assert.equal(tl.scrollTop, 100, "the reader keeps the place in a growing row");
   });
 
@@ -86,13 +81,13 @@ describe("autoscroll (UI-05)", () => {
     tl.scrollTop = 40;
     resize();
     append(dom, "a");
-    await tick();
+    await flushMicrotasks();
     tl.scrollTop = 60; // where a browser clamps it: 220 - 160
     tl.dispatch("scroll");
     tl.clientHeight = 60; // the queue grew
     tl.dispatch("scroll"); // the late event of the follow
     append(dom, "b"); // before the resize is seen
-    await tick();
+    await flushMicrotasks();
     assert.equal(tl.scrollTop, 12 * ROW, "still at the end");
   });
 
@@ -107,7 +102,7 @@ describe("autoscroll (UI-05)", () => {
     tl.clientHeight = 40;
     resize();
     append(dom, "a");
-    await tick();
+    await flushMicrotasks();
     assert.equal(tl.scrollTop, 100);
   });
 
@@ -120,7 +115,7 @@ describe("autoscroll (UI-05)", () => {
     tl.scrollTop = 0; // viewport rows r0..r2; r9 is below
     patch(dom, "r9");
     dom.rows()[9].offsetHeight = 120;
-    await tick();
+    await flushMicrotasks();
     assert.equal(tl.scrollTop, 0, "below-viewport growth is not compensated");
   });
 
@@ -134,7 +129,7 @@ describe("autoscroll (UI-05)", () => {
     patch(dom, "r0"); // above viewport
     append(dom, "tail"); // below viewport
     dom.rows()[0].offsetHeight = 120; // +100 above-viewport growth
-    await tick();
+    await flushMicrotasks();
     assert.equal(tl.scrollTop, 150, "compensated by 100 once — the append's +20 never double-counts");
   });
 
@@ -146,7 +141,7 @@ describe("autoscroll (UI-05)", () => {
     snap(dom, 10); // height 200
     tl.scrollTop = 100; // 200 - 100 - 60 = 40 exactly
     append(dom, "new");
-    await tick();
+    await flushMicrotasks();
     assert.equal(tl.scrollTop, 11 * ROW, "the 40px edge follows the bottom");
   });
 
@@ -158,7 +153,7 @@ describe("autoscroll (UI-05)", () => {
     snap(dom, 10); // height 200; 200 - 100 - 59 = 41
     tl.scrollTop = 100;
     append(dom, "new");
-    await tick();
+    await flushMicrotasks();
     assert.equal(tl.scrollTop, 100, "just past the edge: no follow, no compensation");
   });
 
@@ -194,7 +189,7 @@ describe("autoscroll in a page that draws frames", () => {
   it("follows once per frame, however many messages came", async () => {
     const { dom, tl, frames, draw } = framed();
     tl.scrollTop = 140;
-    for (let i = 0; i < 20; i++) { append(dom, `n${i}`); await tick(); }
+    for (let i = 0; i < 20; i++) { append(dom, `n${i}`); await flushMicrotasks(); }
     assert.equal(tl.scrollTop, 140, "nothing moves before the frame");
     assert.equal(frames.size, 1);
     draw();
@@ -205,10 +200,10 @@ describe("autoscroll in a page that draws frames", () => {
     const { dom, tl, draw } = framed();
     tl.scrollTop = 40;
     patch(dom, "r0");
-    await tick();
+    await flushMicrotasks();
     patch(dom, "r0");
     dom.rows()[0].offsetHeight = 120;
-    await tick();
+    await flushMicrotasks();
     draw();
     assert.equal(tl.scrollTop, 140);
   });
@@ -217,7 +212,7 @@ describe("autoscroll in a page that draws frames", () => {
     const { dom, tl, draw } = framed();
     tl.scrollTop = 140;
     append(dom, "new");
-    await tick();
+    await flushMicrotasks();
     tl.scrollTop = 20;
     draw();
     assert.equal(tl.scrollTop, 20);

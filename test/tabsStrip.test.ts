@@ -1,20 +1,10 @@
 // 06.3-09 Task 3: the tab strip is GONE (AO-06, §9.1/§15.3 step 6). This file
-// preserves the old tabsStrip coverage on the surfaces that replaced it:
-// residue guards over src/, the stylesheet ladder, the intent allow-list, and
+// preserves the old tabsStrip coverage on the surfaces that replaced it: the
+// welcome-residue guard (New stays reachable through the unified launcher) and
 // the zero-RPC overview-side switching that tab clicks used to own.
 
 import assert from "node:assert/strict";
-import { readdirSync, statSync } from "node:fs";
-import { join } from "node:path";
 import { activateChat, loadHostPanel, startChat } from "./support/panelHostHarness.js";
-
-/** Every .ts file under src/ (recursively) — the residue scan's corpus. */
-function srcFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const p = join(dir, name);
-    return statSync(p).isDirectory() ? srcFiles(p) : p.endsWith(".ts") ? [p] : [];
-  });
-}
 
 describe("strip removal residue (06.3-09, AO-06)", () => {
 

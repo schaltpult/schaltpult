@@ -342,6 +342,8 @@ function fakeLocation(initial?: string, overrides?: Partial<ChatLocationDeps>) {
   const calls: string[] = [];
   const recording = createRecordingLog();
   const surfaces: ReturnType<typeof makeTab>[] = [];
+  const timers = new Map<number, () => void>();
+  let nextTimer = 0;
   const deps: ChatLocationDeps = {
     state: { get: (k) => values.get(k), update: (k, v) => { values.set(k, v); } },
     setContext: (_k, on) => { keys.push(on); },
@@ -352,9 +354,18 @@ function fakeLocation(initial?: string, overrides?: Partial<ChatLocationDeps>) {
     detach: () => { calls.push("detach"); },
     log: recording.log,
     graceMs: 5,
+    schedule: (run) => { const id = ++nextTimer; timers.set(id, run); return id; },
+    cancel: (handle) => { timers.delete(handle as number); },
     ...overrides,
   };
-  return { controller: createChatLocation(deps), values, keys, calls, surfaces, recording };
+  /** Fire the restore-grace timer if it is still pending (a restored tab cancelled it). */
+  const fireTimers = (): void => {
+    for (const [id, run] of [...timers]) {
+      timers.delete(id);
+      run();
+    }
+  };
+  return { controller: createChatLocation(deps), values, keys, calls, surfaces, recording, fireTimers };
 }
 
 function makeTab() {
@@ -370,13 +381,12 @@ function makeTab() {
   return { panel };
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("chat location state machine", () => {
   it("after the grace period, revealPanel focuses the visible sidebar and opens no tab", async () => {
     const f = fakeLocation("editor", { sidebarVisible: () => true });
     f.controller.start();
-    await sleep(30);
+    f.fireTimers();
     await f.controller.reveal();
     assert.ok(f.calls.includes("focus"), "the visible sidebar is focused");
     assert.equal(f.surfaces.length, 0, "no tab is created");
@@ -389,7 +399,7 @@ describe("chat location state machine", () => {
   it("after the grace period, revealPanel opens the tab when the sidebar is not visible", async () => {
     const f = fakeLocation("editor", { sidebarVisible: () => false });
     f.controller.start();
-    await sleep(30);
+    f.fireTimers();
     await f.controller.reveal();
     assert.equal(f.surfaces.length, 1, "the tab is created");
     assert.ok(!f.calls.includes("focus"), "the hidden sidebar is not focused");
@@ -408,7 +418,7 @@ describe("chat location state machine", () => {
     const f = fakeLocation("editor");
     f.controller.start();
     assert.deepEqual(f.keys, [true]);
-    await sleep(30);
+    f.fireTimers();
     assert.deepEqual(f.keys, [true, false], "never leaves the chat unreachable");
     assert.equal(f.controller.location(), "editor", "the remembered location is untouched");
     assert.equal(f.values.get(CHAT_LOCATION_STATE_KEY), "editor");
@@ -419,7 +429,7 @@ describe("chat location state machine", () => {
     const f = fakeLocation("editor");
     f.controller.start();
     f.controller.adoptRestored(adaptPanel(makeTab().panel as never), undefined);
-    await sleep(30);
+    f.fireTimers();
     assert.deepEqual(f.keys, [true, true]);
     f.controller.dispose();
   });
@@ -442,7 +452,7 @@ describe("chat location state machine", () => {
     const f = fakeLocation("editor", { defaultLocation: "editor" });
     f.controller.start();
     assert.equal(f.controller.usesEditorDefault(), false, "the restored tab is still awaited");
-    await sleep(30);
+    f.fireTimers();
     assert.equal(f.controller.usesEditorDefault(), true, "the Chat view opens the tab, not the sidebar chat");
     await f.controller.moveToSidebar();
     assert.equal(f.controller.usesEditorDefault(), false, "an explicit move to the sidebar wins");

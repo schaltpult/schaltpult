@@ -4,10 +4,14 @@
 // No private Element stub: the harness Element is the node type.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { messageText } from "../src/messages/catalog.js";
 import type { MessageCode } from "../src/messages/model.js";
-import { Element, loadWebviewModule, minimalContext } from "./support/fakeDom.js";
+import { Element, minimalContext } from "./support/fakeDom.js";
+import {
+  createEscapeStack,
+  createShellStub,
+  loadFeature,
+  recordedCalls,
+} from "./support/featureHarness.js";
 
 type ChatView = {
   update(message: unknown): void;
@@ -48,28 +52,24 @@ function setup(decorateHostFrame?: (message: unknown) => unknown): Setup {
   composer.ownerDocument = env.document;
   chatMountRegion.ownerDocument = env.document;
   chatMountRegion.append(composer);
-  const calls: string[] = [];
+  const { calls, note } = recordedCalls();
   let mountListener: (message: unknown) => void = () => assert.fail("the mount is not up");
   const session: { currentChatId: string | undefined } = { currentChatId: "c1" };
   let chatView: ChatView | undefined;
   const localStatus = {
-    raise: (code: MessageCode, _scope: unknown, params?: unknown) => {
-      calls.push(`status:${messageText(code, params as never)}`);
+    raise: (code: MessageCode) => {
+      note(`status:${code}`);
       return undefined;
     },
-    clear: (key: string) => calls.push(`clear:${key}`),
+    clear: (key: string) => { note(`clear:${key}`); return false; },
   };
-  const shell = {
-    regions: { chatMount: chatMountRegion },
-    showSurface: (surface: string) => calls.push(`surface:${surface}`),
-  };
-  const module = loadWebviewModule(
-    env.context,
-    join(__dirname, "..", "src", "webapp", "features", "chatMountFeature.js"),
-  ) as { createChatMountFeature(ctx: Record<string, unknown>): ChatMount };
-  const chatMountFeature = module.createChatMountFeature({
+  const shell = createShellStub(
+    { chatMount: chatMountRegion },
+    (surface) => { note(`surface:${surface}`); },
+  );
+  const chatMountFeature = loadFeature<ChatMount>("chatMount", env, {
     shell,
-    escapeStack: { close: (surface: string) => calls.push(`escape-close:${surface}`) },
+    escapeStack: createEscapeStack(),
     bridge: {
       on: (listener: (message: unknown) => void) => {
         mountListener = listener;
@@ -81,9 +81,9 @@ function setup(decorateHostFrame?: (message: unknown) => unknown): Setup {
     session,
     chatView: () => chatView,
     setChatView: (next: ChatView | undefined) => { chatView = next; },
-    revisions: { forget: (chatId: string) => calls.push(`forget:${chatId}`), installed: () => {}, classify: () => "apply" },
-    setDisplay: (state: string) => calls.push(`display:${state}`),
-    postToHost: (message: Record<string, unknown>) => calls.push(`post:${String(message.command)}`),
+    revisions: { forget: (chatId: string) => { note(`forget:${chatId}`); }, installed: () => {}, classify: () => "apply" },
+    setDisplay: (state: string) => { note(`display:${state}`); },
+    postToHost: (message: Record<string, unknown>) => { note(`post:${String(message.command)}`); },
     localStatus,
   });
   return {
@@ -111,10 +111,10 @@ describe("chat mount feature (compiled module via shared fakeDom)", () => {
     s.setChatView(view);
     s.setCurrentChatId("c1");
     s.chatMountFeature.switchRoot();
-    assert.deepEqual(s.calls.filter(call => call !== "escape-close:launcher"), [
+    assert.deepEqual(s.calls, [
       "forget:c1",
       "dispose",
-      "status:Loading conversation…",
+      "status:chat.loading",
       "display:loading",
     ]);
     assert.equal(s.getChatView(), undefined);

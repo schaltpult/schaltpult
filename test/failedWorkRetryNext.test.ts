@@ -10,7 +10,14 @@ import { createStoppedWorkStore } from "../src/application/stoppedWork.js";
 import { createByteOwnership } from "../src/application/byteOwnership.js";
 import { createFailedWorkRecovery } from "../src/server/failedWorkRecovery.js";
 import type { Submission } from "../src/chat/submission.js";
+import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
+import type { PromptSendOptions } from "../src/chat/chatTypes.js";
+import { createChatRegistry, type ChatRegistryEntry } from "../src/chat/chatRegistry.js";
+import { createChatApplication } from "../src/application/chatApplication.js";
 import { createEmitter } from "../src/util/emitter.js";
+import { noopLog } from "../src/util/log.js";
+import { fakeChat } from "./support/fakeChat.js";
+import { failedWorkStoreSeed } from "./support/failedWorkViewHarness.js";
 
 function makeFixture(options: { requestInFlight: boolean; protocolVersion?: 1 | 2; promptError?: Error }) {
   const failedWork = createFailedWorkStore();
@@ -18,42 +25,61 @@ function makeFixture(options: { requestInFlight: boolean; protocolVersion?: 1 | 
   const listeners: FailedWorkChange[] = [];
   const failedWorkListeners = createEmitter<[FailedWorkChange]>();
   failedWorkListeners.on((change) => listeners.push(change));
-  const added = failedWork.add({
+  const added = failedWork.add(failedWorkStoreSeed({
     projectId: "p1",
     chatId: "c1",
     actionId: "act-1",
     agentName: "Agent",
-    text: "hello",
-    attachments: [],
     reason: "original",
     outcome: "uncertain",
     via: "direct",
     idempotencyKey: "key-1",
-  });
+  }));
   assert.equal(added.kind, "added");
   if (added.kind !== "added") throw new Error("expected failed item");
   const itemId = added.item.itemId;
   const nextCalls: Submission[] = [];
-  const promptCalls: Array<{ text: string; attachments: readonly unknown[] | undefined; options: unknown }> = [];
-  const chat = {
-    state: () => ({ binding: { state: "established" }, lifecycle: { phase: "ready" } }),
+  const promptCalls: Array<{ text: string; attachments: readonly AttachmentDraft[] | undefined; options: PromptSendOptions | undefined }> = [];
+  const chat = fakeChat({
+    state: () => ({
+      lifecycle: { phase: "ready" },
+      turn: { phase: "idle" },
+      binding: { state: "established", sessionId: "s", intent: { kind: "first-send" } },
+      background: [],
+      sendNowOffered: false,
+      sendNowDefault: false,
+      turnIdentity: { status: "absent" },
+    }),
     protocolVersion: () => options.protocolVersion ?? 2,
-    redactText: (text: string) => text.replace("ENV-SECRET", "[redacted]"),
+    redactText: (text) => text.replace("ENV-SECRET", "[redacted]"),
     busyForSend: () => true,
     requestInFlight: () => options.requestInFlight,
     enqueueNextPrompt: (submission: Submission) => {
       nextCalls.push(submission);
       return { count: 0, items: [] };
     },
-    prompt: async (text: string, attachments: readonly unknown[] | undefined, promptOptions: unknown) => {
+    prompt: async (text, attachments, promptOptions) => {
       promptCalls.push({ text, attachments, options: promptOptions });
       if (options.promptError !== undefined) throw options.promptError;
     },
-  };
+  });
+  const registry = createChatRegistry();
+  const entry: ChatRegistryEntry = { chatId: "c1", agentName: "Agent", cwd: "/w", chat };
+  registry.get = () => entry;
+  const app = createChatApplication({
+    registry,
+    catalog: () => [],
+    consent: { has: () => true },
+    resolveCwd: async () => ({ dir: "/w" }),
+    createHostDeps: () => {
+      throw new Error("no host deps expected");
+    },
+    log: noopLog,
+  });
   const results: FailedRetryResult[] = [];
   const recovery = createFailedWorkRecovery({
     projectId: "p1",
-    app: () => ({ registry: { get: (chatId: string) => (chatId === "c1" ? { chat } : undefined) } }) as never,
+    app: () => app,
     failedWork,
     stoppedWork: createStoppedWorkStore(),
     bytes,

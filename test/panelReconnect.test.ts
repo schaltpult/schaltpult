@@ -7,7 +7,7 @@ import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { ConsentStore } from "../src/discovery/consent.js";
 import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
-import { activateChat, flushTwice, loadHostPanel, startChat, waitFor, type HostHarness } from "./support/panelHostHarness.js";
+import { activateChat, flushTwice, loadHostPanel, startChat, type HostHarness, waitUntil, waitForValue } from "./support/panelHostHarness.js";
 
 const LOAD_CAPS = { ...DEFAULT_INITIALIZE_RESPONSE, agentCapabilities: { loadSession: true } };
 
@@ -32,7 +32,7 @@ async function dispose(h: HostHarness): Promise<void> {
 
 async function crashChat(h: HostHarness, chatId: string): Promise<void> {
   h.toolsFor(chatId).crash({ code: 1, signal: null, stderr: "crashed" });
-  await waitFor(() => {
+  await waitForValue(() => {
     const phase = h.registry.get(chatId)?.chat.state().lifecycle.phase;
     return phase === "crashed" || phase === "error" ? phase : undefined;
   });
@@ -64,7 +64,7 @@ describe("VS Code chat/reconnect restores the same chat", () => {
       assert.equal(typeof shown?.chatId, "string");
       const chatId = shown!.chatId!;
       await h.receive({ command: "chat/send", chatId, text: "hello" });
-      await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+      await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
 
       assert.equal(h.registry.get(chatId)!.cwd, "/proj/b");
       assert.equal(h.registry.get(chatId)!.chat.state().sessionId, "s1");
@@ -74,7 +74,7 @@ describe("VS Code chat/reconnect restores the same chat", () => {
 
       await crashChat(h, chatId);
       await h.receive({ command: "chat/reconnect", chatId });
-      const entry = await waitFor(() => {
+      const entry = await waitForValue(() => {
         const all = h.registry.all();
         return all.length === 1 && all[0]!.chat.state().lifecycle.phase === "ready"
           ? all[0]!
@@ -126,11 +126,11 @@ describe("VS Code chat/reconnect restores the same chat", () => {
         sessionId: "sess-9",
         via: "load",
       });
-      const consentCard = await waitFor(() => lastConsentView(h));
+      const consentCard = await waitForValue(() => lastConsentView(h));
       assert.equal(consentCard.chatId !== undefined, true, "consent card names a pending chat");
 
       await h.receive({ command: "consent/accept", chatId: consentCard.chatId });
-      const entry = await waitFor(() => {
+      const entry = await waitForValue(() => {
         const first = h.registry.all()[0];
         return first !== undefined && first.chat.state().lifecycle.phase === "ready" ? first : undefined;
       });
@@ -176,19 +176,19 @@ describe("VS Code chat/reconnect restores the same chat", () => {
         | undefined;
       const chatId = shown!.chatId!;
       await h.receive({ command: "chat/send", chatId, text: "hello" });
-      await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+      await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
       const mock = h.toolsFor(chatId).mock;
       await crashChat(h, chatId);
 
       catalog[0] = entryOf(["--changed"]);
       await h.receive({ command: "chat/reconnect", chatId });
-      const consentCard = await waitFor(() => lastConsentView(h));
+      const consentCard = await waitForValue(() => lastConsentView(h));
       assert.equal(consentCard.agentName, "demo-agent");
       assert.deepEqual(consentCard.args, ["--changed"], "consent shows the current definition");
       assert.deepEqual(noticePosts(h), [], "the consent refusal is not shown as an error notice");
 
       await h.receive({ command: "consent/accept", chatId: consentCard.chatId });
-      const entry = await waitFor(() => {
+      const entry = await waitForValue(() => {
         const all = h.registry.all();
         return all.length === 1 && all[0]!.chat.state().lifecycle.phase === "ready"
           ? all[0]!
@@ -220,14 +220,14 @@ describe("VS Code chat/reconnect restores the same chat", () => {
     try {
       const chatId = await startChat(h);
       await h.receive({ command: "chat/send", chatId, text: "hello" });
-      await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+      await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
       await h.receive({ command: "chat/draft", chatId, text: "kept draft" });
       const mock = h.toolsFor(chatId).mock;
       const newSessions = mock.received.sessionNew.length;
       await crashChat(h, chatId);
 
       await h.receive({ command: "chat/reconnect", chatId });
-      const notice = await waitFor(() => noticePosts(h).find((post) => post.code === "recovery.reconnect-failed"));
+      const notice = await waitForValue(() => noticePosts(h).find((post) => post.code === "recovery.reconnect-failed"));
       await flushTwice();
       assert.equal(notice.chatId, chatId);
       assert.equal(notice.tone, "error");
@@ -250,7 +250,7 @@ describe("VS Code chat/reconnect restores the same chat", () => {
       assert.equal(view?.draft, "kept draft", "the draft is kept");
 
       await h.receive({ command: "chat/reconnect", chatId });
-      const entry = await waitFor(() => {
+      const entry = await waitForValue(() => {
         const all = h.registry.all();
         return all.length === 1 && all[0]!.chat.state().lifecycle.phase === "ready"
           ? all[0]!
@@ -277,12 +277,12 @@ describe("VS Code chat/reconnect restores the same chat", () => {
     try {
       const chatId = await startChat(h);
       await h.receive({ command: "chat/send", chatId, text: "hello" });
-      await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+      await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
       await crashChat(h, chatId);
       catalog.length = 0;
 
       await h.receive({ command: "chat/reconnect", chatId });
-      const notice = await waitFor(() => noticePosts(h)[0]);
+      const notice = await waitForValue(() => noticePosts(h)[0]);
       assert.equal(notice.t, "notice");
       assert.equal(notice.code, "recovery.reconnect-failed");
       assert.equal(notice.chatId, chatId);
@@ -316,11 +316,11 @@ describe("VS Code chat/reconnect restores the same chat", () => {
     try {
       const chatId = await startChat(h);
       await h.receive({ command: "chat/send", chatId, text: "hello" });
-      await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+      await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
       await flushTwice();
       const before = h.posts.length;
       const reconnecting = h.registry.get(chatId)!.chat.reconnect();
-      await waitFor(() => loadStarted);
+      await waitUntil(() => loadStarted);
       await flushTwice();
       h.toolsFor(chatId).crash({ code: 1, signal: null, stderr: "boom" });
       await flushTwice();

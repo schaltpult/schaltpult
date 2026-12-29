@@ -3,28 +3,17 @@
 // mirror (drafts/customTitles precedent); the replay tail carries it.
 
 import assert from "node:assert/strict";
+import { PANEL_LOG_PREFIX } from "../src/vscode/panelLog.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { validatePanelIntent, type PanelHostState } from "../src/wire/intentValidator.js";
 import { loadHostPanel, startChat, startChatted, activateChat, type HostHarness } from "./support/panelHostHarness.js";
 import { renderer } from "./support/fakeDom.js";
+import { flushTurns } from "./support/ticks.js";
 
 const lastChatView = (h: HostHarness): Record<string, unknown> =>
   [...h.posts].reverse().find((p) => p.t === "view" && p.view === "show-chat") as Record<string, unknown>;
 
-const baseState = (): PanelHostState => ({
-  view: "show-chat",
-  chatId: "c1",
-  live: true,
-  crashed: false,
-  openChatIds: ["c1"],
-  pendingCloseChatId: undefined,
-  pendingForm: undefined,
-  pendingRemoveAgent: undefined,
-  authFlow: undefined,
-  pendingInteractions: [],
-  toolItems: [],
-  sessionOptions: null,
-  loadInProgressChatId: undefined,
-});
+const baseState = (): PanelHostState => panelHostState();
 
 describe("composer height persistence (G-04-4, UI-09)", () => {
   describe("host trace: intent → replay tail", () => {
@@ -34,7 +23,7 @@ describe("composer height persistence (G-04-4, UI-09)", () => {
       await startChatted(h);
       h.disposeView();
       h.reResolve({ composerHeight: 310 });
-      await new Promise((r) => setTimeout(r, 0));
+      await flushTurns();
       assert.equal(lastChatView(h).composerHeight, 310);
     });
 
@@ -43,11 +32,11 @@ describe("composer height persistence (G-04-4, UI-09)", () => {
       await startChatted(h);
       h.disposeView();
       h.reResolve({ composerHeight: 5000 });
-      await new Promise((r) => setTimeout(r, 0));
+      await flushTurns();
       assert.equal(lastChatView(h).composerHeight, 400);
       h.disposeView();
       h.reResolve({ composerHeight: "nope" });
-      await new Promise((r) => setTimeout(r, 0));
+      await flushTurns();
       assert.equal(lastChatView(h).composerHeight, 400, "stale junk state never overrides the scalar");
     });
 
@@ -57,7 +46,7 @@ describe("composer height persistence (G-04-4, UI-09)", () => {
       await h.receive({ command: "ui/composer-height", px: 120 });
       h.disposeView();
       h.reResolve({ composerHeight: 310 });
-      await new Promise((r) => setTimeout(r, 0));
+      await flushTurns();
       assert.equal(lastChatView(h).composerHeight, 120, "explicit user 120 beats stale state");
     });
   });
@@ -94,7 +83,7 @@ describe("composer height persistence (G-04-4, UI-09)", () => {
       await h.receive({ command: "ui/composer-height", px: NaN });
       await h.receive({ command: "webview/ready" });
       assert.equal(lastChatView(h).composerHeight, 250);
-      assert.ok(h.log.some((l) => l.includes("rejected webview intent")), "rejection is logged");
+      assert.ok(h.log.some((l) => l.startsWith(PANEL_LOG_PREFIX.rejectedIntent)), "rejection is logged");
     });
   });
 
@@ -136,9 +125,9 @@ describe("composer height persistence (G-04-4, UI-09)", () => {
       // switch away and back) — none of these may rewrite the preference.
       r.receive({ t: "view", view: "welcome", catalog: [] });
       r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", composerHeight: 250 });
-      r.receive({ t: "session-meta", chatId: "c", bannerTitle: "t",
-        usage: { used: 42000, size: 200000 } } as never);
-      r.receive({ t: "view", view: "show-chat", chatId: "d", cwd: "/ws", draft: "x" } as never);
+      r.receiveFrame({ t: "session-meta", chatId: "c", bannerTitle: "t",
+        usage: { used: 42000, size: 200000 } });
+      r.receiveFrame({ t: "view", view: "show-chat", chatId: "d", cwd: "/ws", draft: "x" });
       assert.deepEqual(r.sent.filter((m) => m.command === "ui/composer-height"), [],
         "layout-driven rebuilds never persist a height");
       // Explicit user resize still persists (the only writer).
@@ -163,7 +152,7 @@ describe("composer height persistence (G-04-4, UI-09)", () => {
       // Disposal + re-resolve within the same host lifetime.
       h.disposeView();
       h.reResolve();
-      await new Promise((r) => setTimeout(r, 0));
+      await flushTurns();
       const replay = lastChatView(h);
       assert.equal(replay.chatId, first);
       assert.equal(replay.composerHeight, 250);

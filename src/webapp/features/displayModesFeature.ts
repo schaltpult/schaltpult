@@ -7,7 +7,7 @@ import { carriesDisplayDefaults, displayModeCycleOf } from "../../wire/visibilit
 import type { AppearanceStorage } from "../appearance.js";
 import { DISPLAY_MODES_STORAGE_KEY, localStorageBackend } from "../displayModes.js";
 
-export type DisplayModesFeature = {
+type DisplayModesFeature = {
   /** The starting modes for this tab right now: persisted last cycle, else `auto`. */
   defaults(): DisplayDefaults;
   /** A host→view frame on its way into the mounted chat view. `view show-chat`,

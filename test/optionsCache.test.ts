@@ -44,10 +44,7 @@ describe("optionsCache (HIST-07)", () => {
     const store = new Map<string, unknown>([
       [OPTIONS_CACHE_STORAGE_KEY, { version: 99, agents: { "demo-agent": { fingerprint: null, view: CONFIG_VIEW } } }],
     ]);
-    const stale = createOptionsCache({
-      get: (k: string) => store.get(k),
-      update: (k: string, v: unknown) => void store.set(k, v),
-    });
+    const stale = createOptionsCache(memoryState({ stored: store }));
     assert.equal(stale.get("demo-agent"), undefined, "unknown version → discard");
     stale.update("demo-agent", MODES_VIEW);
     assert.deepEqual(
@@ -174,10 +171,7 @@ function createOptionsStore(
   store: Map<string, unknown>,
   fingerprintOf?: (agentName: string) => string | undefined,
 ) {
-  return createOptionsCache({
-    get: (k: string) => store.get(k),
-    update: (k: string, v: unknown) => void store.set(k, v),
-  }, fingerprintOf === undefined ? {} : { fingerprintOf });
+  return createOptionsCache(memoryState({ stored: store }), fingerprintOf === undefined ? {} : { fingerprintOf });
 }
 
 describe("optionsCache B08 (prototype-named agent keys)", () => {
@@ -218,10 +212,7 @@ describe("optionsCache B08 (prototype-named agent keys)", () => {
         real: { fingerprint: null, view: MODES_VIEW },
       },
     }));
-    const cache = createOptionsCache({
-      get: (k: string) => (k === OPTIONS_CACHE_STORAGE_KEY ? envelope : undefined),
-      update: () => {},
-    });
+    const cache = createOptionsCache(memoryState({ stored: new Map([[OPTIONS_CACHE_STORAGE_KEY, envelope]]) }));
     assert.deepEqual(cache.get("constructor"), MODES_VIEW, "own constructor key is data");
     assert.deepEqual(cache.get("toString"), CONFIG_VIEW, "own toString key is data");
     assert.deepEqual(cache.get("real"), MODES_VIEW);

@@ -5,17 +5,14 @@
 // pre-extraction text; closure access is destructured from `ctx` at the top of
 // the factory. The close family owns no closure `let`: the panel-initiated
 // close set is shared by reference with onChatState and the agent-management
-// block, the navigation epoch is read live from `ctx.flow`.
+// block, the navigation epoch is read live from `ctx.flow()`.
 
-import type { PanelDeps } from "./panelTypes.js";
+import type { PanelHost, RecoveryState } from "./panelTypes.js";
 import type { ChatRegistryEntry, ChatOpRouter } from "../chat/chatRegistry.js";
 import type { StopCapture, createStopGuard } from "../application/stopGuard.js";
-import type { HostMessage } from "../wire/protocol.js";
 import type { OverviewCoordinator } from "../agentOverview/coordinator.js";
 import type { StatusSink } from "../messages/deliveryMessages.js";
-import type { ChatDisplayStore, PanelFlowState } from "../wire/panelState.js";
-import type { PanelViewName } from "../wire/intentValidator.js";
-import type { RecoveryState } from "./panelTypes.js";
+import type { ChatDisplayStore } from "../wire/panelState.js";
 import { closeWarningText } from "../presentation/backgroundText.js";
 import { clearQueueForTeardown } from "../application/chatCommands.js";
 import { errorSummary } from "../messages/boundary.js";
@@ -28,8 +25,10 @@ import {
   stopStatusKey,
 } from "../messages/deliveryMessages.js";
 
-export type PanelCloseCtx = {
-  readonly deps: PanelDeps;
+export type PanelCloseCtx = Pick<
+  PanelHost,
+  "deps" | "flow" | "ui" | "focusedChatId" | "post" | "focusChat" | "showWelcome" | "refreshWelcome"
+> & {
   readonly stopGuard: ReturnType<typeof createStopGuard>;
   readonly coordinator: OverviewCoordinator;
   readonly recoveryState: RecoveryState;
@@ -38,18 +37,10 @@ export type PanelCloseCtx = {
   readonly statusSink: StatusSink;
   readonly STATUS_ID: "panel";
   readonly panelInitiatedClose: Set<string>;
-  /** The live flow record (createPanel reassigns it on every transition). */
-  readonly flow: PanelFlowState;
   stopCaptureOf(chatId: string, entry: ChatRegistryEntry): StopCapture;
-  ui(): { view: PanelViewName; chatId: string };
-  focusedChatId(): string;
-  post(frame: HostMessage): void;
   displayTitle(chatId: string, agentName: string): string;
   clearAttachmentMessages(chatId: string, kind?: "file" | "image"): void;
   logError(command: string, what: string, text: string): number;
-  refreshWelcome(): void;
-  focusChat(chatId: string): void;
-  showWelcome(): void;
 };
 
 type RetiredChat = { title: string; cleared: number; clearedNext: number; failed: boolean };
@@ -81,7 +72,7 @@ export function createPanelClose(ctx: PanelCloseCtx) {
       return;
     }
     // The coordinator remains the pending-confirmation façade.
-    const verdict = coordinator.requestClose(chatId);
+    const verdict = coordinator.requestClose(chatId, decision.question);
     if (verdict !== "confirm") { stopGuard.cancel(chatId); return; }
     if (ui().view === "welcome") refreshWelcome();
     else postCloseConfirm(decision.capture);
@@ -101,6 +92,8 @@ export function createPanelClose(ctx: PanelCloseCtx) {
     if (decision.kind === "stale" || decision.kind === "closing") return;
     if (decision.kind === "renewed") {
       postCloseConfirm(decision.capture);
+      // Publish the renewed question number so the overview card re-arms.
+      coordinator.requestClose(chatId, decision.question);
       return;
     }
     stopGuard.beginClosing(chatId);
@@ -184,12 +177,12 @@ export function createPanelClose(ctx: PanelCloseCtx) {
     const genAtClose = coordinator.navigationGeneration(); // §7.4 race guard
     const survivor = coordinator.neighborAfter(chatId); // captured pre-close
     const wasFocused = chatId === focusedChatId();
-    const e0 = ctx.flow.epoch;
+    const e0 = ctx.flow().epoch;
     const closed = await retireChat(chatId);
     // A chat/focus completing during the close await owns the view;
     // a stale continuation must not clobber the newer focus or post a stale
     // view/snapshot for the closed chat.
-    if (ctx.flow.epoch !== e0) return; // stale continuation — drop
+    if (ctx.flow().epoch !== e0) return; // stale continuation — drop
     if (!wasFocused) {
       if (ui().view === "welcome") refreshWelcome(); // rows drop the closed chat
       return;

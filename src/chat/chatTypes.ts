@@ -11,9 +11,9 @@ import type { AgentDefinition, SpawnedAgent } from "../connection/spawnTypes.js"
 import type { AuthMethodView, InitializeResult } from "../connection/initializeTypes.js";
 import type { SessionOptionsView, SlashCommandView } from "../domain/acpProjection.js";
 import type { ConnectionIdentity } from "../domain/connectionIdentity.js";
-import type { TimelineItem, TimelineOp, UsageInfo, UserEchoAttachment } from "../timeline/types.js";
+import type { SessionMetaOp, TimelineItem, TimelineOp, UsageInfo, UserEchoAttachment } from "../timeline/types.js";
 import type { PresentationPorts } from "../timeline/presentationScheduler.js";
-import type { TitleLocal, TitleStored } from "./sessionTitle.js";
+import type { TitleResultHandler } from "./sessionTitle.js";
 import type { RequestTracker } from "./requestTracker.js";
 import type { AuthLifecycleEvent, LifecycleState } from "../connection/lifecycle.js";
 import type { RetirementReason } from "../host/ownedRetirement.js";
@@ -39,8 +39,89 @@ import type { Log } from "../util/log.js";
 import type { AuthAccountView, AutoContinue, BackgroundItemView, QuotaView } from "../wire/protocol.js";
 import type { AuthStatus } from "../connection/authStatus.js";
 import type { QuotaStatus } from "../connection/quotaStatus.js";
+import type { turnEvent } from "./turnState.js";
 
 export type OutEnvelope = { chatId: string; rev: number; op: TimelineOp };
+
+/** The shared live-state view and emit helpers every extracted chat module
+ * reads. Each module's ctx picks the members it uses; the aggregate supplies
+ * them as closures over its own live state. */
+export type ChatRuntime = {
+  readonly chatId: string;
+  readonly cwd: string;
+  readonly deps: ChatAggregateDeps;
+  owns(owner: GenerationOwner): boolean;
+  isDisposed(): boolean;
+  current(): GenerationOwner | undefined;
+  lifecycle(): LifecycleState;
+  turn(): TurnState;
+  binding(): SessionBinding;
+  restoreInFlight(): boolean;
+  turnToken(): number;
+  protocolVersionOf(owner: GenerationOwner): ProtocolVersion | undefined;
+  emitOp(op: TimelineOp | SessionMetaOp): void;
+  emitHostRow(item: TimelineItem): void;
+  nextRowId(prefix: string): string;
+  redactAgentText(text: string): string;
+  publishState(): void;
+  drainPending(owner: GenerationOwner): void;
+  applyTurn(owner: GenerationOwner, event: Parameters<typeof turnEvent>[1], outcome?: string): boolean;
+  routeAuthError(owner: GenerationOwner, error: unknown): void;
+};
+
+/** The host facts carried alongside the lifecycle/turn/binding state.
+ * Optional in the publication seam so hand-built hosts/tests may omit them;
+ * the aggregate always supplies `background`, `sendNowOffered` and
+ * `sendNowDefault`, and omits undefined `forkOffered`/`account`/`quota`. */
+export type ChatStateFacts = {
+  /** v2: the latest reported background work; empty = none/not reported. */
+  background?: readonly BackgroundItemView[];
+  /** Host fact: send-now is offered (live v2 connection and busy for send). */
+  sendNowOffered?: boolean;
+  /** Host fact: the Send now control starts pressed (busy-send default). */
+  sendNowDefault?: boolean;
+  /** Host fact: the whole chat can be forked now. */
+  forkOffered?: boolean;
+  /** Host fact: see `account()`. */
+  account?: AuthAccountView | null;
+  /** Host fact: the usage limits of the account. */
+  quota?: QuotaView | null;
+};
+
+/** The aggregate's published state payload (`ChatAggregateDeps.onStateChange`). */
+export type ChatPublishedState = {
+  lifecycle: LifecycleState;
+  turn: TurnState;
+  binding?: SessionBinding;
+  creatingSession: boolean;
+  turnIdentity: TurnIdentity;
+} & ChatStateFacts;
+
+/** `ChatAggregate.state()`: the published facts plus the view-only fields
+ * (`sessionId`, `lastActivityAt`), without `creatingSession`. */
+export type ChatViewState = {
+  lifecycle: LifecycleState;
+  turn: TurnState;
+  sessionId?: string;
+  binding: SessionBinding;
+  /** Newest of the agent's session `updatedAt` and this host's own
+   * observed live activity. Absent when neither exists. */
+  lastActivityAt?: number;
+  /** v2: the latest reported background work, in the agent's order. */
+  background: readonly BackgroundItemView[];
+  /** Host fact: the Send now control is offered. */
+  sendNowOffered: boolean;
+  /** Host fact: the Send now control starts pressed. */
+  sendNowDefault: boolean;
+  /** Host fact: see `forkOffered()`. */
+  forkOffered?: boolean;
+  /** Host fact: see `account()`. */
+  account?: AuthAccountView | null;
+  /** Host fact: the usage limits of the account; null = nothing to show any more. */
+  quota?: QuotaView | null;
+  /** The captured-cancel identity of the live turn. */
+  turnIdentity: TurnIdentity;
+};
 export type ChatConnection = { peer: AcpPeer; close(error?: Error): void };
 export type ChatHooks = {
   /** Resolves root-or-announced-child from the request's
@@ -136,7 +217,7 @@ export type ChatAggregateDeps = {
   messages?: ChatMessagePort;
   log: Log;
   emit(envelope: OutEnvelope): void;
-  onStateChange(state: { lifecycle: LifecycleState; turn: TurnState; binding?: SessionBinding; creatingSession: boolean; turnIdentity: TurnIdentity; /** v2: the latest reported background work; empty = none/not reported. */ background?: readonly BackgroundItemView[]; /** Host fact: send-now is offered (live v2 connection and busy for send). */ sendNowOffered?: boolean; /** Host fact: the Send now control starts pressed (busy-send default). */ sendNowDefault?: boolean; /** Host fact: the whole chat can be forked now. */ forkOffered?: boolean; /** Host fact: see `account()`. */ account?: AuthAccountView | null; /** Host fact: the usage limits of the account. */ quota?: QuotaView | null }): void;
+  onStateChange(state: ChatPublishedState): void;
   /** Per-chat inactivity watchdog factory — the composition root
    * injects clock/timer/policy; absent = no watchdog (pure observation is
    * optional and never operational). */
@@ -192,7 +273,7 @@ export type LaunchAgentDefinitionResolution =
   | { kind: "missing"; reason: string };
 /** The captured cancel target — the displayed identity every
  * entrypoint echoes and the aggregate revalidates at effect time. */
-export type CapturedTurnTarget = { generation: number; turnToken: number };
+type CapturedTurnTarget = { generation: number; turnToken: number };
 /** V9: per-submission delivery facts for one `prompt()` call. */
 export type PromptSendOptions = {
   /** v2 (D6c): the stored key of a retried submission. Absent = mint one. */
@@ -282,7 +363,7 @@ export type ChatAggregate = {
   /** Ask the agent to store the user's title (`session/set_title`). Waits for
    * the session when there is none yet; does nothing on an agent without the
    * capability. A refusal becomes a notice row. */
-  setSessionTitle(title: string, onStored: TitleStored, onLocal?: TitleLocal): void;
+  setSessionTitle(title: string, onResult: TitleResultHandler): void;
   /** Available slash commands (undefined = none advertised yet). */
   availableCommands(): SlashCommandView[] | undefined;
   /** Canonical session options view (undefined = nothing captured yet). */
@@ -324,29 +405,7 @@ export type ChatAggregate = {
   applyAuthEvent(event: AuthLifecycleEvent): void;
   reconnect(): Promise<void>;
   /** The session binding rides the state seam for presentation. */
-  state(): {
-    lifecycle: LifecycleState;
-    turn: TurnState;
-    sessionId?: string;
-    binding: SessionBinding;
-    /** Newest of the agent's session `updatedAt` and this host's own
-     * observed live activity. Absent when neither exists. */
-    lastActivityAt?: number;
-    /** v2: the latest reported background work, in the agent's order. */
-    background: readonly BackgroundItemView[];
-    /** Host fact: the Send now control is offered. */
-    sendNowOffered: boolean;
-    /** Host fact: the Send now control starts pressed. */
-    sendNowDefault: boolean;
-    /** Host fact: see `forkOffered()`. */
-    forkOffered?: boolean;
-    /** Host fact: see `account()`. */
-    account?: AuthAccountView | null;
-    /** Host fact: the usage limits of the account; null = nothing to show any more. */
-    quota?: QuotaView | null;
-    /** The captured-cancel identity of the live turn. */
-    turnIdentity: TurnIdentity;
-  };
+  state(): ChatViewState;
   /** True until a prompt is actually sent in a session this chat created
    * (an opened, resumed or forked session is never a first prompt). */
   firstPromptPending(): boolean;

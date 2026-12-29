@@ -1,9 +1,10 @@
 // Host-side webview panel controller. Owns the postMessage
 // bridge (outbound render/view-state only; inbound allow-listed intents with
-// id validation against host state), the CSP'd HTML shell, and the
-// welcome → consent → cwd → chat flow. All chat state stays host-side.
+// id validation against host state) and the welcome → consent → cwd → chat
+// flow. All chat state stays host-side.
 
 import { describeUiCommand, logRefusedCommand } from "../wire/intentTrace.js";
+import { PANEL_LOG_PREFIX, panelLogLine } from "./panelLog.js";
 import * as vscode from "vscode";
 import type { ChatAggregate } from "../chat/chatTypes.js";
 import type { ChatRegistryEntry } from "../chat/chatRegistry.js";
@@ -11,7 +12,7 @@ import { optionNameFor } from "../presentation/sessionOptionName.js";
 import type { LifecycleState } from "../connection/lifecycle.js";
 import type { SessionBinding } from "../connection/sessionBinding.js";
 import { assertUnhandled } from "../protocol/intentSurface.js";
-import type { PanelDeps, PanelHandle } from "./panelTypes.js";
+import type { PanelDeps, PanelHandle, PanelHost } from "./panelTypes.js";
 import type { IntentHandler } from "./handlers/types.js";
 import { createChatHandlers, type ChatHandlerCtx } from "./handlers/chat.js";
 import { createChildHandlers, type ChildHandlerCtx } from "./handlers/child.js";
@@ -23,6 +24,7 @@ import { createComposerHandlers, type ComposerHandlerCtx } from "./handlers/comp
 import { createRecoveryHandlers, type RecoveryHandlerCtx } from "./handlers/recovery.js";
 import { createPanelPresentation, type ChildPresentationState } from "./panelPresentation.js";
 import { withPart } from "../presentation/messageParts.js";
+import { agentDisplayName, entryFor } from "../discovery/catalog.js";
 import { MESSAGE_CAP } from "../client/composerSubmission.js";
 import { createPanelClose } from "./panelClose.js";
 import {
@@ -140,8 +142,8 @@ export function createPanel(
       // and episode); everything else waits in the bar.
       if (frame.t === "message/set") {
         deps.nativeMessages?.show(frame.message, {
-          panelVisible: panelVisibleNow(),
-          chatShowing: (chatId) => coordinator.isDisplayed(chatId) && panelVisibleNow(),
+          panelVisible: surfaceVisible(),
+          chatShowing: (chatId) => coordinator.isDisplayed(chatId) && surfaceVisible(),
         });
       }
     },
@@ -154,7 +156,7 @@ export function createPanel(
   }
   /** 4G: command sentences. The panel has no project of its own, so they are app-scoped. */
   const notices = createPanelNoticePort({
-    panelOpen: () => panelOpenNow(),
+    panelOpen: () => surfaceVisible(),
     center: messageCenter,
     ...(deps.nativeMessages === undefined ? {} : { native: deps.nativeMessages }),
     diagnose: (outcome, detail) => logError("command", outcome, detail),
@@ -215,9 +217,8 @@ export function createPanel(
     facts: deps.facts,
     displayStore: viewContext.displayStore,
     opRouter,
-    agentDisplayName: (agentName) =>
-      deps.catalog().find((e) => e.name === agentName)?.agentDefinition.displayName ?? agentName,
-    panelVisible: () => panelVisibleNow(),
+    agentDisplayName: (agentName) => agentDisplayName(deps.catalog(), agentName),
+    panelVisible: () => surfaceVisible(),
     // Rung 3: persisted historyStore title as a read-only
     // projection input (§5.2 user > session > historical > ordinal).
     ...(deps.history?.isPinned === undefined ? {} : { pinnedOf: deps.history.isPinned }),
@@ -235,7 +236,7 @@ export function createPanel(
   // a recreated panel retires the previous one (dispose is idempotent).
   context.subscriptions.push({ dispose: () => coordinator.dispose() });
   const { attention, unsubscribe: unsubscribeAttention } = createPanelAttention({
-    deps, coordinator, panelVisibleNow, displayedTarget,
+    deps, coordinator, panelVisibleNow: surfaceVisible, displayedTarget,
     displayTitle: (chatId, agentName) => displayTitle(chatId, agentName),
   });
   context.subscriptions.push({ dispose: () => attention.dispose() });
@@ -300,7 +301,7 @@ export function createPanel(
     }
     // A view transition changes the strict display predicate —
     // hidden attention may become notify-worthy (and vice versa).
-    if (out.status === "applied") attention?.evaluate();
+    if (out.status === "applied") attention.evaluate();
     return out.status === "applied";
   }
 
@@ -408,17 +409,10 @@ export function createPanel(
     post({ t: "load/overlay", chatId, up, label: display.loadLabelOf(chatId) });
   }
 
-  /** Coarse "the panel is visible" hint for the attention/publication paths. */
-  function panelVisibleNow(): boolean {
-    if (deps.panelVisible !== undefined) return deps.panelVisible();
-    return surface.view === undefined ? true : surface.viewVisibleHint;
-  }
-
-  /** The panel is OPEN: a webview exists and is visible, so the bar can show a
-   * command sentence now. (Without a webview nothing would post; `visible` vetoes
-   * a view the host already reports as hidden.) */
-  function panelOpenNow(): boolean {
-    if (deps.panelVisible !== undefined) return deps.panelVisible();
+  /** The one visibility predicate: a webview is attached, its visibility hint is
+   * current, and the host has not reported it hidden. No attached surface is not
+   * open and not visible; nothing on screen can show a message. */
+  function surfaceVisible(): boolean {
     return surface.view !== undefined && surface.viewVisibleHint && surface.view.visible !== false;
   }
 
@@ -469,18 +463,38 @@ export function createPanel(
     return projectCatalog(deps.catalog());
   }
 
+  /** The one live host surface every collaborator reads from (built once;
+   * closures keep the flow, attention controller and composer height live). */
+  const host: PanelHost = {
+    deps,
+    flow: () => flow,
+    attention: () => attention,
+    composerHeight: () => uiState.composerHeight,
+    post,
+    applyFlow,
+    ui,
+    displayedTarget,
+    showsChat,
+    focusedChatId,
+    focusChat,
+    showWelcome,
+    refreshWelcome,
+  };
+
   const { mgmt, showAddForm } = createPanelAgentManagement({
-    deps, notices,
-    getFlow: () => flow,
-    panelVisible: () => deps.panelVisible?.() ?? surface.view?.visible === true,
-    applyFlow, post, ui, focusedChatId, retireChats: (chatIds) => retireChats(chatIds), focusChat, showWelcome, refreshWelcome,
+    ...host,
+    notices,
+    coordinator,
+    panelVisible: () => surfaceVisible(),
+    retireChats: (chatIds) => retireChats(chatIds),
   });
 
   const { beginChat, requestReconnectConsent, startChat, openExistingSession, presentOpenSessionOutcome } =
     createPanelChatStart({
-      deps, launch, coordinator, notices,
-      getFlow: () => flow,
-      applyFlow, post, ui, focusedChatId, showWelcome,
+      ...host,
+      launch,
+      coordinator,
+      notices,
     });
 
   // The coordinator is the SINGLE chatService presentation
@@ -596,7 +610,7 @@ export function createPanel(
   const operationDelivery = createSnapshotDelivery<Extract<import("../application/projectFacts.js").ProjectFactEvent, { type: "aggregate"; seam: "emit" | "onChildOp" }>>((event) => {
     if (event.seam === "emit") {
       const [env] = event.args;
-      if (surface.view !== undefined && panelVisibleNow() && showsChat(env.chatId) && opRouter.deliver(env)) {
+      if (surfaceVisible() && showsChat(env.chatId) && opRouter.deliver(env)) {
         // The first agent row of a turn proves it is under way; the receipt
         // line yields to it (4C), as the browser's own clear did.
         if (provesTurnUnderWay(env.op, (deps.registry.get(env.chatId)?.chat.state().turn.phase ?? "idle") !== "idle")) {
@@ -623,13 +637,10 @@ export function createPanel(
   }
 
   const presentation = createPanelPresentation({
-    deps, childState, messageCenter, presenter, operationDelivery, launch, display, coordinator, opRouter,
+    ...host,
+    childState, messageCenter, presenter, operationDelivery, launch, display, coordinator, opRouter,
     recoveryState, panelInitiatedClose, recoveryCtl, statusSink, viewContext, mgmt,
-    get attention() { return attention; },
-    get flow() { return flow; },
-    get composerHeight() { return uiState.composerHeight; },
-    focusedChatId, showsChat, applyFlow, post, updateLoadOverlayKey, focusChat, showWelcome,
-    ui, displayedTarget, refreshWelcome,
+    updateLoadOverlayKey,
   });
   const {
     presentChat, presentChild, childFactsOf, onChatState, postSessionMeta,
@@ -639,19 +650,17 @@ export function createPanel(
   } = presentation;
 
   const { closeChat, confirmStopAndClose, cancelCloseDecision, retireChats } = createPanelClose({
-    deps, stopGuard, coordinator, recoveryState, display, opRouter, statusSink, STATUS_ID,
-    panelInitiatedClose,
-    get flow() { return flow; },
-    stopCaptureOf, ui, focusedChatId, post, displayTitle,
-    clearAttachmentMessages: (chatId, kind) => attachmentLedger.clear(chatId, kind), logError, refreshWelcome, focusChat, showWelcome,
+    ...host,
+    stopGuard, coordinator, recoveryState, display, opRouter, statusSink, STATUS_ID,
+    panelInitiatedClose, stopCaptureOf, displayTitle,
+    clearAttachmentMessages: (chatId, kind) => attachmentLedger.clear(chatId, kind), logError,
   });
 
   const surfaceController = createPanelSurface({
-    context, deps, surface, uiState, viewState, messageCenter, viewContext, attention,
+    ...host,
+    context, surface, uiState, viewState, messageCenter,
     panelViewId: PANEL_VIEW_ID,
-    get flow() { return flow; },
-    setFocusKey, setPopupKey, updateLoadOverlayKey, post, ui, focusedChatId, focusChat, presentChild,
-    isDisplayedChild, showsChat, handleIntent,
+    setFocusKey, setPopupKey, updateLoadOverlayKey, presentChild, handleIntent,
   });
   const { replayCurrentView, location: chatLocation, clearWebviewState } = surfaceController;
 
@@ -672,14 +681,13 @@ export function createPanel(
 
   // --- Inbound intent handling (allow-list + host-state id checks). ---
 
-  const toolGlue = createPanelToolGlue({ deps, post, displayedTarget });
+  const toolGlue = createPanelToolGlue(host);
 
   const welcomeCtx: WelcomeHandlerCtx = {
-    deps, launch, mgmt, post, beginChat, startChat, reopenSession: openExistingSession,
-    refreshWelcome, showWelcome, focusChat, applyFlow, ui, showAddForm,
+    ...host, launch, mgmt, beginChat, startChat, reopenSession: openExistingSession, showAddForm,
   };
   const composerCtx: ComposerHandlerCtx = {
-    deps, display, statusSink, STATUS_ID, attachmentLedger, post, postAttachments,
+    ...host, display, statusSink, STATUS_ID, attachmentLedger, postAttachments,
     postQueuedPrompts, recoveryKindOf, titleOf: displayTitle,
   };
   /** Arms the restart confirmation lease under current launch authority (the shared pre-check,
@@ -691,34 +699,31 @@ export function createPanel(
     { catalog: deps.catalog(), consent: deps.consent },
     {
       postRefusal: refusal => {
-        deps.log.warn(`panel: ${source} refused (${refusal.reason})`);
+        deps.log.warn(panelLogLine.restartRequestRefused(source, refusal.reason));
         post(restartRefusedNotice(refusal, chatId));
       },
       requestRestart: target => recoveryCtl.requestRestart(target),
     },
   );
   const recoveryCtx: RecoveryHandlerCtx = {
-    deps, display, recoveryCtl, armRestart, recovery: recoveryState, post, postRecovery, postRestart, setLoadOverlayState,
-    focusChat, completeActivation: chatId => coordinator.completeActivation(chatId), beginChat, ui, focusedChatId,
+    ...host, display, recoveryCtl, armRestart, recovery: recoveryState, postRecovery, postRestart, setLoadOverlayState,
+    completeActivation: chatId => coordinator.completeActivation(chatId), beginChat,
   };
 
   const chatCtx: ChatHandlerCtx = {
-    deps, display, messageCenter, opRouter,
-    answerOwner, closeChat, confirmStopAndClose, cancelCloseDecision, focusChat,
-    focusedChatId, liveChat, post, postTurnHealth, repostFocusedInteractions,
-    requestReconnectConsent,
+    ...host, display, messageCenter, opRouter,
+    answerOwner, closeChat, confirmStopAndClose, cancelCloseDecision,
+    liveChat, postTurnHealth, repostFocusedInteractions, requestReconnectConsent,
     setPopupKey,
+    setPartialForm: owner => viewContext.setPartialForm({ kind: "present", ...owner }),
     completeActivation: chatId => coordinator.completeActivation(chatId),
     titleOf: (chatId, agentName) => coordinator.titleOf(chatId, agentName),
   };
-  const toolCtx: ToolHandlerCtx = { deps, ...toolGlue, displayedTarget };
-  const childCtx: ChildHandlerCtx = { deps, coordinator, post };
-  const uiCtx: UiHandlerCtx = { deps, display, mgmt, uiState, postDisplayDefaults };
-  const messageCtx: MessageHandlerCtx = { deps, messageCenter, messageActionTable };
-  const webviewCtx: WebviewHandlerCtx = {
-    uiState, post, replayCurrentView,
-    get flow() { return flow; },
-  };
+  const toolCtx: ToolHandlerCtx = { ...host, ...toolGlue };
+  const childCtx: ChildHandlerCtx = { ...host, coordinator };
+  const uiCtx: UiHandlerCtx = { ...host, display, mgmt, uiState, postDisplayDefaults };
+  const messageCtx: MessageHandlerCtx = { ...host, messageCenter, messageActionTable };
+  const webviewCtx: WebviewHandlerCtx = { ...host, uiState, replayCurrentView };
 
   const INTENT_HANDLERS = {
       ...createChatHandlers(chatCtx),
@@ -744,7 +749,7 @@ export function createPanel(
       // Validate identity/view synchronously, before any mutation or await.
       const verdict = validatePanelIntent(raw, hostState());
       if (!verdict.accepted) {
-        logRefusedCommand(deps.log, "panel: rejected webview intent", raw, verdict.reason, deps.registry.closedRecently);
+        logRefusedCommand(deps.log, PANEL_LOG_PREFIX.rejectedIntent, raw, verdict.reason, deps.registry.closedRecently);
         return undefined;
       }
       const intent = verdict.intent;
@@ -770,7 +775,7 @@ export function createPanel(
   /** One numbered error line in the client log; returns the number (the diagnosticRef). */
   function logError(command: string, what: string, text: string): number {
     const ref = ++diagnosticCounter;
-    deps.log.error(`panel: error #${ref} (${command}) ${what}: ${text}`);
+    deps.log.error(panelLogLine.error(ref, command, what, text));
     return ref;
   }
 
@@ -795,7 +800,8 @@ export function createPanel(
   context.subscriptions.push({ dispose: unsubscribeWelcome });
 
   const { commands } = createPanelCommands({
-    deps, coordinator, notices, messageCenter, optionsOf, post, focusChat, closeChat, showWelcome, openLauncher,
+    ...host,
+    coordinator, notices, messageCenter, optionsOf, closeChat, openLauncher,
   });
 
   const overview: PanelHandle["overview"] = {
@@ -822,6 +828,9 @@ export function createPanel(
     },
     rename: (chatId: string, title: string) => renameChat(chatId, title),
     markUnread: (chatId: string) => { if (deps.registry.get(chatId) !== undefined) display.flagUnread(chatId, null); },
+    markAllRead: () => {
+      for (const chatId of coordinator.markAllRead()) post({ t: "unseen", chatId, firstUnseen: null });
+    },
     pin: (chatId: string, pinned: boolean) => { if (deps.chatService.pinChat(chatId, pinned)) coordinator.refresh(); },
     cancelTurn: (chatId: string) => {
       void coordinator.cancelTurn(chatId);
@@ -864,6 +873,7 @@ export function createPanel(
       rename: overviewActions.rename,
       pin: overviewActions.pin,
       markUnread: overviewActions.markUnread,
+      markAllRead: overviewActions.markAllRead,
       cancelTurn: overviewActions.cancelTurn,
       restartRequest: overviewActions.restartRequest,
       closeRequest: overviewActions.closeRequest,
@@ -913,7 +923,7 @@ export function createPanel(
       return true;
     },
     requestConsent: (agentName: string) => {
-      const entry = deps.catalog().find((e) => e.name === agentName);
+      const entry = entryFor(deps.catalog(), agentName);
       if (entry === undefined) return;
       void beginChat(entry);
     },

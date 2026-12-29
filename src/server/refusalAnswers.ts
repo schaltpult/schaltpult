@@ -28,7 +28,7 @@ import { validateRelPath } from "../files/filesPath.js";
 import { openSessionOutcomeEffects } from "../sessionTree/openSession.js";
 import { newSessionStaleNotice } from "../application/chatCommands.js";
 
-export type RefusalAnswersCtx = {
+type RefusalAnswersCtx = {
   readonly conn: ConnectionState;
   readonly deps: Pick<ViewChannelDeps, "projects" | "catalogFor" | "messages">;
   readonly tabId: string;

@@ -1,7 +1,7 @@
 // The notice above the message box that the context window is nearly full.
 
 import { CONTEXT_NOTICE_COPY, type ContextNotice } from "../presentation/contextNotice.js";
-import { h } from "./dom.js";
+import { button, h } from "./dom.js";
 
 export type ContextNoticeBar = {
   readonly root: HTMLElement;
@@ -19,21 +19,15 @@ export function createContextNoticeBar(env: {
   root.hidden = true;
   const text = h("p", "context-notice-text");
   text.setAttribute("role", "status");
-  const button = (label: string, role: string, run: () => void): HTMLButtonElement => {
-    const el = h("button", "btn-secondary");
-    el.type = "button";
-    el.dataset.role = role;
-    el.textContent = label;
-    el.addEventListener("click", run);
-    return el;
-  };
+  const makeButton = (label: string, role: string, run: () => void): HTMLButtonElement =>
+    button(label, { className: "btn-secondary", role, onClick: run });
   let shown: ContextNotice | undefined;
-  const compact = button("", "context-compact", () => {
+  const compact = makeButton("", "context-compact", () => {
     if (shown?.compact === undefined) return;
     if (env.compact(shown.compact)) env.dismiss();
     else text.textContent = CONTEXT_NOTICE_COPY.boxInUse;
   });
-  root.append(text, compact, button(CONTEXT_NOTICE_COPY.newChat, "context-new-chat", env.newChat), button(CONTEXT_NOTICE_COPY.dismiss, "context-dismiss", env.dismiss));
+  root.append(text, compact, makeButton(CONTEXT_NOTICE_COPY.newChat, "context-new-chat", env.newChat), makeButton(CONTEXT_NOTICE_COPY.dismiss, "context-dismiss", env.dismiss));
   return {
     root,
     update(notice) {

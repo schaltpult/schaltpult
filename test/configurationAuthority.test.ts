@@ -4,13 +4,15 @@
 // payload could regress to a write without any test failing.
 
 import assert from "node:assert/strict";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { randomBytes } from "node:crypto";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts, CommandPayloads } from "../src/server/authority/types.js";
 import { validateAgentDefinitionSavePayload } from "../src/server/authority/payloads.js";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { tempDirs } from "./support/tempDir.js";
 import { createConfigurationStore } from "../src/server/configurationStore.js";
 import { resolveEffectiveSettings, settingsEntryRevision } from "../src/server/settings.js";
 import { createRecordingLog } from "./support/recordingLog.js";
@@ -19,37 +21,20 @@ import type { PanelHostState } from "../src/wire/intentValidator.js";
 const tabId = randomBytes(8).toString("hex");
 
 function facts(overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
-  return {
-    lease: () => "active",
+  return authorityFacts({
     tabId: () => tabId,
-    boundProjectId: () => undefined,
     projectExists: projectId => projectId === "p1" || projectId === "p2",
     chatExists: () => false,
     generationOf: () => undefined,
-    turnTokenOf: () => undefined,
-    requestOwnerOf: () => "unknown",
-    authRetryable: () => false,
-    authFlowState: () => undefined,
     ...overrides,
-  };
+  });
 }
 
 function state(): PanelHostState {
-  return {
-    view: "welcome",
-    chatId: "",
-    live: false,
-    crashed: false,
-    openChatIds: [],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
-    pendingInteractions: [],
-  };
+  return panelHostState({ view: "welcome", chatId: "", live: false, openChatIds: [] });
 }
 
-function saveEnvelope(agentDefinition: Record<string, unknown>, extra: Record<string, unknown> = {}): Record<string, unknown> {
+function saveEnvelope(agentDefinition: unknown, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     command: "configuration/agent-definition-save",
     projectId: "p1",
@@ -88,7 +73,7 @@ describe("configuration/agent-definition-save strict validation (CONF-01, T-42-0
 
   it("refuses unknown agent definition keys and a non-object agent definition", () => {
     for (const agentDefinition of [{ command: "/bin/a", cwd: "/tmp" }, null, [], "demo-agent"]) {
-      const result = validateAgentDefinitionSavePayload(saveEnvelope(agentDefinition as never));
+      const result = validateAgentDefinitionSavePayload(saveEnvelope(agentDefinition));
       assert.equal(result.ok, false, `agent definition ${JSON.stringify(agentDefinition)} must be refused`);
     }
   });
@@ -396,8 +381,11 @@ describe("logLevel scope authority", () => {
 });
 
 describe("configuration store scope enforcement", () => {
+  const temp = tempDirs();
+  afterEach(() => temp.cleanup());
+
   it("rejects a project-scoped logLevel save without writing", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-scope-state-"));
+    const stateDir = await temp.dir("acp-config-scope-state-");
     const store = createConfigurationStore({ stateDir, log: createRecordingLog().log });
     const rejected = await store.saveSetting({ projectId: "p1", key: "logLevel", value: "debug", expectedRevision: null });
     assert.equal(rejected.ok, false);
@@ -408,7 +396,7 @@ describe("configuration store scope enforcement", () => {
   });
 
   it("ignores a hand-written project logLevel in resolution and warns once at warn level", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-scope-state-"));
+    const stateDir = await temp.dir("acp-config-scope-state-");
     await writeFile(
       join(stateDir, "configuration.json"),
       JSON.stringify({
@@ -449,7 +437,7 @@ describe("configuration store scope enforcement", () => {
   });
 
   it("removeSetting can clean a hand-written project logLevel", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-scope-state-"));
+    const stateDir = await temp.dir("acp-config-scope-state-");
     await writeFile(
       join(stateDir, "configuration.json"),
       JSON.stringify({

@@ -4,6 +4,7 @@
 // file that is passed on. Rows come from the wire unchecked.
 
 import { fieldsOf } from "../util/guards.js";
+import { quoteBlock as quoted } from "./messageParts.js";
 
 export const SAVE_MARKDOWN_COPY = {
   action: "Save as Markdown…",
@@ -13,7 +14,6 @@ export const SAVE_MARKDOWN_COPY = {
 
 const textOf = (value: unknown): string => typeof value === "string" ? value : "";
 const lineOf = (value: unknown): string => textOf(value).replace(/\s+/g, " ").trim();
-const quoted = (text: string): string => text.split("\n").map(line => line === "" ? ">" : `> ${line}`).join("\n");
 
 /** Inline code that may itself hold backticks. */
 function code(text: string): string {
@@ -28,9 +28,16 @@ function attachmentsLine(value: unknown): string {
   return names.length === 0 ? "" : `Attached: ${names.map(code).join(", ")}`;
 }
 
+function diffPaths(diff: unknown): string[] {
+  const block = fieldsOf(diff);
+  const changes = Array.isArray(block.changes) ? block.changes : undefined;
+  const paths = changes === undefined ? [block.path] : changes.map(change => fieldsOf(change).path);
+  return paths.map(lineOf).filter(path => path !== "");
+}
+
 function toolLine(row: Record<string, unknown>): string {
   const status = lineOf(row.status);
-  const files = (Array.isArray(row.diffs) ? row.diffs : []).map(diff => lineOf(fieldsOf(diff).path)).filter(path => path !== "");
+  const files = (Array.isArray(row.diffs) ? row.diffs : []).flatMap(diffPaths);
   return `- ${code(lineOf(row.title) || "Tool")}${status === "" || status === "done" ? "" : ` (${status.replace(/-/g, " ")})`}`
     + (files.length === 0 ? "" : ` changed ${[...new Set(files)].map(code).join(", ")}`);
 }
@@ -86,6 +93,7 @@ export function hasMessages(items: readonly object[]): boolean {
 
 /** A name every file system takes, from a title an agent may have written. */
 export function markdownFileName(title: string): string {
-  const name = title.normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
+  const cleaned = title.normalize("NFC").replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "");
+  const name = Array.from(cleaned).slice(0, 60).join("").replace(/-+$/, "");
   return `${name === "" ? "chat" : name}.md`;
 }

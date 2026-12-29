@@ -10,8 +10,9 @@
 //   - a policy-locked value is a skip, not a failure.
 
 import type { ResetCollector, ResetSurface } from "../application/resetAll.js";
+import { errorMessage } from "../util/errorMessage.js";
 
-export type ConfigKeyInfo = {
+type ConfigKeyInfo = {
   /** Full key, e.g. "schaltpult.agents". */
   key: string;
   /** Contributed scope; "window" when absent. */
@@ -72,7 +73,7 @@ export function readContributedConfigKeys(packageJSON: unknown): ConfigKeyInfo[]
 }
 
 function isPolicyError(error: unknown): boolean {
-  return /polic/i.test(error instanceof Error ? error.message : String(error));
+  return /polic/i.test(errorMessage(error));
 }
 
 function layerValue(inspection: ConfigInspection | undefined, layer: ConfigLayer, language: boolean): unknown {

@@ -8,17 +8,16 @@
 // before rethrowing (AGENTS.md: never leak a child).
 
 import assert from "node:assert/strict";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import {rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startIsolatedStandalone, type IsolatedServer } from "./support/isolatedServer.js";
-import { createWaitForMarker, waitForChatReady as waitForChatReadyIn, createMarkerReader } from "./support/serverWaits.js";
+import { startStandaloneFixture, type IsolatedServer } from "./support/isolatedServer.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
-import { launchViaConsent } from "./support/standaloneApi.js";
-import { selectFreshProject } from "./support/standaloneApi.js";
-import { delay } from "./support/ticks.js";
+import { launchViaConsent, startConversationHost } from "./support/standaloneApi.js";
+import { waitFor } from "./support/waitFor.js";
+import { tabHarness } from "./support/tabHarness.js";
 
-const SMOKE_AGENT = join(process.cwd(), "test/browser/webapp/support/receiptSmokeAgent.ts");
-
+// Receipt agent: its release/refuse markers drive the queue-control cases.
+import { RECEIPT_SMOKE_AGENT as RECEIPT_SMOKE_AGENT } from "./support/smokeAgents.js";
 
 type Project = { projectId: string; canonicalDir: string };
 
@@ -39,89 +38,59 @@ type QueueServer = {
 };
 
 async function queueServer(): Promise<QueueServer> {
-  let markerPath = "";
   let releasePath = "";
   let release2Path = "";
   let agentDefinitionFor: ((displayName: string) => { command: string; args: string[]; displayName: string; env: Record<string, string> }) | undefined;
-  const runtime = await startIsolatedStandalone({
+  const server = await startStandaloneFixture({
     port: 0,
-    config: ({ root }) => ({ kind: "path", path: join(root, "agents.json") }),
-    prepare: async ({ root }) => {
-      markerPath = join(root, "smoke-marker.log");
-      releasePath = join(root, "smoke-release");
-      release2Path = join(root, "smoke-release-2");
+    prepare: async paths => {
+      releasePath = join(paths.root, "smoke-release");
+      release2Path = join(paths.root, "smoke-release-2");
+    },
+    agents: (_paths, markerPath) => {
       const env: Record<string, string> = {
         SMOKE_MARKER: markerPath,
         SMOKE_RELEASE: releasePath,
         SMOKE_RELEASE_2: release2Path,
       };
-      agentDefinitionFor = (displayName: string) => ({ command: process.execPath, args: [SMOKE_AGENT], displayName, env });
-      await writeFile(join(root, "agents.json"), JSON.stringify({ one: agentDefinitionFor("Agent One"), two: agentDefinitionFor("Agent Two") }));
+      agentDefinitionFor = (displayName: string) => ({ command: process.execPath, args: [RECEIPT_SMOKE_AGENT], displayName, env });
+      return { one: agentDefinitionFor("Agent One"), two: agentDefinitionFor("Agent Two") };
     },
   });
-  try {
-    const agentDefinition = agentDefinitionFor!;
-    const url = new URL(runtime.url);
-    const origin = url.origin;
-    const session = await fetch(`${origin}/api/session`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
-    });
-    assert.equal(session.status, 200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
-    const selectProject = (): Promise<Project> => selectFreshProject<Project>(origin, cookie, runtime.root);
-    const project = await selectProject();
-    const markerLines = createMarkerReader(markerPath);
-    const waitForMarker = createWaitForMarker(markerLines);
-    const chats = () => runtime.server.projects.get(project.projectId)?.application()?.registry.all() ?? [];
-    const waitForChatReady = (chatId: string): Promise<void> => waitForChatReadyIn(chats, chatId);
-    // A second live root of the same project, created host-side (an existing
-    // grant means no second consent card).
-    const startRoot = async (name: string): Promise<{ chatId: string }> => {
-      const projectRuntime = runtime.server.projects.get(project.projectId)!;
-      projectRuntime.consent.grant(name, agentDefinition(name));
-      const started = await projectRuntime.application()!.service.startConversation(
-        { name, agentDefinition: agentDefinition(name) },
-        { cwdDir: projectRuntime.canonicalDir },
-      );
-      assert.equal(started.status, "started");
-      return { chatId: (started as { chatId: string }).chatId };
-    };
-    return { runtime, origin, cookie, project, releasePath, release2Path, markerLines, waitForMarker, waitForChatReady, selectProject, agentDefinitionFor: agentDefinition, startRoot, dispose: runtime.dispose };
-  } catch (error) {
-    await runtime.dispose().catch(() => {});
-    throw error;
-  }
+  const agentDefinition = agentDefinitionFor!;
+  const project = server.project;
+  // A second live root of the same project, created host-side (an existing
+  // grant means no second consent card).
+  const startRoot = async (name: string): Promise<{ chatId: string }> => ({
+    chatId: await startConversationHost(server.runtime, project.projectId, name, agentDefinition(name), { grant: true }),
+  });
+  return {
+    runtime: server.runtime,
+    origin: server.origin,
+    cookie: server.cookie,
+    project,
+    releasePath,
+    release2Path,
+    markerLines: server.markerLines,
+    waitForMarker: server.waitForMarker,
+    waitForChatReady: server.waitForChatReady,
+    selectProject: () => server.selectProject(),
+    agentDefinitionFor: agentDefinition,
+    startRoot,
+    dispose: server.dispose,
+  };
 }
 
 type Server = Awaited<ReturnType<typeof queueServer>>;
 
+const tabContextsOf = (server: Server) =>
+  server.runtime.server.projects.get(server.project.projectId)!.tabContexts();
+
+const waitForTabRelease = (server: Server, token: string): Promise<void> =>
+  waitFor(() => tabContextsOf(server).get(token)?.owner === undefined, "the tab to disconnect", 5_000);
+
 const launch = (client: WsClient, server: Server, name: string): Promise<{ chatId: string }> =>
   launchViaConsent(client, server.project.projectId, name);
-
-/** Bind this connection to the project's launcher and return its resume token. */
-async function launcherTab(client: WsClient, server: Server, project = server.project): Promise<string> {
-  const from = client.frames.length;
-  client.send({ command: "webview/ready", projectId: project.projectId });
-  const resume = await client.waitFor(frame => frame.t === "tab/resume", "tab/resume", from);
-  await client.waitFor(frame => frame.t === "overview", "roots snapshot", from);
-  return String(resume.token);
-}
-
-const activate = (client: WsClient, server: Server, chatId: string): void =>
-  client.send({ command: "overview/activate", projectId: server.project.projectId, chatId });
-
-async function present(client: WsClient, server: Server, chatId: string): Promise<void> {
-  const from = client.frames.length;
-  activate(client, server, chatId);
-  await client.waitFor(
-    frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === chatId,
-    "presentation",
-    from,
-  );
-  await client.waitFor(frame => frame.t === "queued-prompts" && frame.chatId === chatId, "tail queue", from);
-}
 
 const sendPrompt = (client: WsClient, server: Server, chatId: string, text: string, actionId?: string): void =>
   client.send({
@@ -147,9 +116,9 @@ async function marker(client: WsClient, server: Server, chatId: string, label: s
 const queueFrames = (client: WsClient, chatId: string, from: number): Frame[] =>
   client.frames.slice(from).filter(frame => frame.t === "queued-prompts" && frame.chatId === chatId && frame.live === true);
 
-describe("51-08 shared queue controls over the real server (QUEUE-02, D-13)", () => {
+describe("51-08 shared queue controls over the real server (QUEUE-02, D-13)", function () {
+  this.timeout(120_000);
   it("lets any presenting tab remove and clear queued work, and every tab sees the same result", async function () {
-    this.timeout(120_000);
     const server = await queueServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -159,8 +128,9 @@ describe("51-08 shared queue controls over the real server (QUEUE-02, D-13)", ()
       await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
       await server.waitForChatReady(root.chatId);
       b = await connectClient(server.origin, server.cookie);
-      await launcherTab(b, server);
-      await present(b, server, root.chatId);
+      const tabB = tabHarness({ client: b, projectId: server.project.projectId });
+      await tabB.launcherTab({ awaitResume: true });
+      await tabB.present(root.chatId, { awaitQueue: true });
 
       const holdFrom = a.frames.length;
       sendPrompt(a, server, root.chatId, "hold one", "queue-hold-1");
@@ -227,9 +197,15 @@ describe("51-08 shared queue controls over the real server (QUEUE-02, D-13)", ()
       assert.equal(clearedA.count, 0);
       assert.equal(clearedB.count, 0);
 
+      const releaseFrom = a.frames.length;
       await writeFile(server.releasePath, "");
       await server.waitForMarker(lines => lines.includes("prompt-held"), "held turn settled");
-      await delay(300);
+      await a.waitFor(
+        frame => frame.t === "turn" && frame.chatId === root.chatId && frame.ready === true,
+        "the held turn settled",
+        releaseFrom,
+      );
+      await a.sync();
       const promptStarts = (await server.markerLines()).filter(line => line.startsWith("prompt-start:"));
       assert.deepEqual(promptStarts, ["prompt-start:hold one"], "cleared items are never delivered");
 
@@ -257,9 +233,9 @@ describe("51-08 shared queue controls over the real server (QUEUE-02, D-13)", ()
   });
 });
 
-describe("queued submissions never raise Sending… (queue-steer §5.4, §11.13)", () => {
+describe("queued submissions never raise Sending… (queue-steer §5.4, §11.13)", function () {
+  this.timeout(120_000);
   it("a queued browser submission while a turn is held keeps its accepted receipt and raises no Sending", async function () {
-    this.timeout(120_000);
     const server = await queueServer();
     let a: WsClient | undefined;
     try {
@@ -289,7 +265,7 @@ describe("queued submissions never raise Sending… (queue-steer §5.4, §11.13)
       );
       assert.equal(itemsOf(queued)[0]!.preview, "queued no sending");
       assert.equal(queued.live, true, "the membership change is live");
-      await delay(300);
+      await a.sync();
       const frames = a.frames.slice(from);
       assert.equal(
         frames.some(frame => frame.t === "message/set"
@@ -310,9 +286,9 @@ describe("queued submissions never raise Sending… (queue-steer §5.4, §11.13)
   });
 });
 
-describe("queued-message full text on demand over the real server", () => {
+describe("queued-message full text on demand over the real server", function () {
+  this.timeout(120_000);
   it("answers chat/queue-show only on the requesting connection, with present text or absent for forged ids", async function () {
-    this.timeout(120_000);
     const server = await queueServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -322,8 +298,9 @@ describe("queued-message full text on demand over the real server", () => {
       await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
       await server.waitForChatReady(root.chatId);
       b = await connectClient(server.origin, server.cookie);
-      await launcherTab(b, server);
-      await present(b, server, root.chatId);
+      const tabB = tabHarness({ client: b, projectId: server.project.projectId });
+      await tabB.launcherTab({ awaitResume: true });
+      await tabB.present(root.chatId, { awaitQueue: true });
 
       sendPrompt(a, server, root.chatId, "hold one", "show-hold-1");
       await a.waitFor(frame => frame.t === "receipt" && frame.actionId === "show-hold-1" && frame.outcome === "accepted", "hold accepted");
@@ -362,7 +339,8 @@ describe("queued-message full text on demand over the real server", () => {
         { status: "present", text: fullText },
         "present answer carries the exact full text",
       );
-      await delay(150);
+      await a.sync();
+      await b.sync();
       assert.deepEqual(a.frames.slice(showFromA).filter(frame => frame.t === "queued-prompt-text"), [],
         "the full text is never broadcast to the other connection");
       assert.deepEqual(
@@ -381,7 +359,7 @@ describe("queued-message full text on demand over the real server", () => {
       );
       assert.equal(absent.status, "absent");
       assert.equal("text" in absent, false, "absent carries no text field");
-      await delay(150);
+      await a.sync();
       assert.deepEqual(a.frames.slice(forgedFromA).filter(frame => frame.t === "queued-prompt-text"), [],
         "forged answers also stay on the requesting connection");
 
@@ -395,9 +373,9 @@ describe("queued-message full text on demand over the real server", () => {
   });
 });
 
-describe("51-08 delivering guard and stop clearance over the real server (QUEUE-02, D-12)", () => {
+describe("51-08 delivering guard and stop clearance over the real server (QUEUE-02, D-12)", function () {
+  this.timeout(120_000);
   it("never removes the delivering item and clears only the still-queued rows", async function () {
-    this.timeout(120_000);
     const server = await queueServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -407,8 +385,9 @@ describe("51-08 delivering guard and stop clearance over the real server (QUEUE-
       await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
       await server.waitForChatReady(root.chatId);
       b = await connectClient(server.origin, server.cookie);
-      await launcherTab(b, server);
-      await present(b, server, root.chatId);
+      const tabB = tabHarness({ client: b, projectId: server.project.projectId });
+      await tabB.launcherTab({ awaitResume: true });
+      await tabB.present(root.chatId, { awaitQueue: true });
 
       sendPrompt(a, server, root.chatId, "hold one", "deliver-hold-1");
       await a.waitFor(frame => frame.t === "receipt" && frame.actionId === "deliver-hold-1" && frame.outcome === "accepted", "hold accepted");
@@ -440,7 +419,8 @@ describe("51-08 delivering guard and stop clearance over the real server (QUEUE-
       const removeFromA = a.frames.length;
       const removeFromB = b.frames.length;
       b.send({ command: "chat/queue-remove", projectId: server.project.projectId, chatId: root.chatId, id: deliveringItem.id });
-      await delay(400);
+      await b.sync();
+      await a.sync();
       // The hand-over itself may still report "delivered" here.
       const removals = (client: WsClient, from: number) =>
         queueFrames(client, root.chatId, from).filter(frame => frame.lastDelta !== "delivered");
@@ -474,7 +454,6 @@ describe("51-08 delivering guard and stop clearance over the real server (QUEUE-
   });
 
   it("keeps the queue on a turn cancel and reports the stop clearance once per tab", async function () {
-    this.timeout(120_000);
     const server = await queueServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -484,8 +463,9 @@ describe("51-08 delivering guard and stop clearance over the real server (QUEUE-
       await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
       await server.waitForChatReady(root.chatId);
       b = await connectClient(server.origin, server.cookie);
-      await launcherTab(b, server);
-      await present(b, server, root.chatId);
+      const tabB = tabHarness({ client: b, projectId: server.project.projectId });
+      await tabB.launcherTab({ awaitResume: true });
+      await tabB.present(root.chatId, { awaitQueue: true });
 
       // One failed row the stop must preserve, produced by a direct refusal.
       const failFrom = a.frames.length;
@@ -522,7 +502,7 @@ describe("51-08 delivering guard and stop clearance over the real server (QUEUE-
         "turn cancel pauses the queue",
         cancelFrom,
       );
-      await delay(200);
+      await a.sync();
       assert.equal(queueFrames(a, root.chatId, cancelFrom).length, 1, "a turn cancel sends one paused projection");
       assert.equal(queueFrames(a, root.chatId, cancelFrom)[0]!.live, true);
 
@@ -552,9 +532,9 @@ describe("51-08 delivering guard and stop clearance over the real server (QUEUE-
   });
 });
 
-describe("51-08 failed work after chat stop (FAIL-01, D-06, A-P1)", () => {
+describe("51-08 failed work after chat stop (FAIL-01, D-06, A-P1)", function () {
+  this.timeout(120_000);
   it("keeps the stopping and ended-root tabs on the stopped surface with the failed rows reachable", async function () {
-    this.timeout(120_000);
     const server = await queueServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -566,8 +546,10 @@ describe("51-08 failed work after chat stop (FAIL-01, D-06, A-P1)", () => {
       await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
       await server.waitForChatReady(root.chatId);
       b = await connectClient(server.origin, server.cookie);
-      const token = await launcherTab(b, server);
-      await present(b, server, root.chatId);
+      const tabB = tabHarness({ client: b, projectId: server.project.projectId });
+      const token = await tabB.launcherTab({ awaitResume: true });
+      assert.ok(token !== undefined, "the launcher tab has a resume token");
+      await tabB.present(root.chatId, { awaitQueue: true });
 
       const failFrom = a.frames.length;
       sendPrompt(a, server, root.chatId, "refuse one", "stopped-refuse-1");
@@ -604,7 +586,7 @@ describe("51-08 failed work after chat stop (FAIL-01, D-06, A-P1)", () => {
       // stopped surface with the failed rows.
       b.ws.terminate();
       b = undefined;
-      await delay(200);
+      await waitForTabRelease(server, token);
       resumed = await connectClient(server.origin, server.cookie);
       const resumeFrom = resumed.frames.length;
       resumed.send({ command: "webview/ready", projectId: server.project.projectId, resumeToken: token });
@@ -638,7 +620,6 @@ describe("51-08 failed work after chat stop (FAIL-01, D-06, A-P1)", () => {
   });
 
   it("keeps the shipped successor navigation when the stopped chat has no failed rows", async function () {
-    this.timeout(120_000);
     const server = await queueServer();
     let a: WsClient | undefined;
     try {
@@ -666,9 +647,9 @@ describe("51-08 failed work after chat stop (FAIL-01, D-06, A-P1)", () => {
   });
 });
 
-describe("chat/queue-resume over the real server (queue-steer §5.5)", () => {
+describe("chat/queue-resume over the real server (queue-steer §5.5)", function () {
+  this.timeout(120_000);
   it("Send queued clears a Stop pause; the idle head drains and delivery continues", async function () {
-    this.timeout(120_000);
     const server = await queueServer();
     let a: WsClient | undefined;
     try {
@@ -732,9 +713,9 @@ describe("chat/queue-resume over the real server (queue-steer §5.5)", () => {
   });
 });
 
-describe("tab resume with queued records never re-raises Sending… (queue-steer §5.4)", () => {
+describe("tab resume with queued records never re-raises Sending… (queue-steer §5.4)", function () {
+  this.timeout(120_000);
   it("postReceipts excludes queued accepted records from the Sending claim", async function () {
-    this.timeout(120_000);
     const server = await queueServer();
     let a: WsClient | undefined;
     let c: WsClient | undefined;
@@ -788,7 +769,7 @@ describe("tab resume with queued records never re-raises Sending… (queue-steer
 
       a.ws.terminate();
       a = undefined;
-      await delay(200);
+      await waitForTabRelease(server, token);
       c = await connectClient(server.origin, server.cookie);
       const from = c.frames.length;
       c.send({
@@ -803,7 +784,7 @@ describe("tab resume with queued records never re-raises Sending… (queue-steer
         (receipts.receipts as Array<{ actionId?: string }>).some(entry => entry.actionId === "receipt-queued-1"),
         "the queued record still rides the receipts push",
       );
-      await delay(350);
+      await c.sync();
       const frames = c.frames.slice(from);
       assert.equal(
         frames.some(frame => frame.t === "message/set"

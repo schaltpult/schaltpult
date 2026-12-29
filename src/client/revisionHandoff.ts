@@ -15,12 +15,12 @@ import { childKey, classifyChildFrame, type ChildFrameClassifier } from "./child
 import type { RevisionTracker } from "./resumeInstall.js";
 
 /** The presented (chat, child) pair the handoff is tracked for. */
-export type HandoffPosition = {
+type HandoffPosition = {
   readonly chatId: string | undefined;
   readonly childId: string | undefined;
 };
 
-export type HandoffVerdict =
+type HandoffVerdict =
   | { readonly kind: "forward" }
   | { readonly kind: "drop" }
   /** Drop the frame and post `request` once for this gap. */
@@ -35,10 +35,12 @@ export type RevisionHandoff = {
 const FORWARD: HandoffVerdict = { kind: "forward" };
 const DROP: HandoffVerdict = { kind: "drop" };
 
-export function createRevisionHandoff(deps: {
+export type RevisionHandoffDeps = {
   readonly revisions: RevisionTracker;
   readonly childFrames: ChildFrameClassifier;
-}): RevisionHandoff {
+};
+
+export function createRevisionHandoff(deps: RevisionHandoffDeps): RevisionHandoff {
   const { revisions, childFrames } = deps;
   /** Roots with a silent resync outstanding for the current gap. */
   const resyncRequested = new Set<string>();

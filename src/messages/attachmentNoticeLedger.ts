@@ -17,9 +17,9 @@ export type AttachmentNoticeLedger = {
   clear(chatId: string, kind?: AttachmentNoticeKind): void;
 };
 
-export type AttachmentNoticeKind = "file" | "image";
+type AttachmentNoticeKind = "file" | "image";
 
-export type AttachmentNotAddedRefusal = {
+type AttachmentNotAddedRefusal = {
   chatId: string;
   kind: AttachmentNoticeKind;
   reason: string;

@@ -9,7 +9,7 @@
 // listener fan-out.
 
 import { createAuthFlowCore } from "../connection/authFlow.js";
-import type { AuthFlow, AuthFlowFailure, AuthFlowHandle, AuthFlowPhase } from "../connection/authFlow.js";
+import type { AuthFlow, AuthFlowFailure, AuthFlowHandle, AuthFlowPhase, AuthFlowRetryOutcome } from "../connection/authFlow.js";
 import type { AuthMethodView } from "../connection/initializeTypes.js";
 import { createEmitter } from "../util/emitter.js";
 import type { Log } from "../util/log.js";
@@ -36,7 +36,7 @@ export type StandaloneAuthDescription = {
   retainedEstablishment: boolean;
 };
 
-export type StandaloneAuthRetry = "retried" | "no-flow" | "in-flight" | "no-retained-establishment";
+type StandaloneAuthRetry = AuthFlowRetryOutcome;
 
 export type StandaloneAuthFlow = {
   notifyRpcError(handle: StandaloneAuthHandle, error: unknown): void;
@@ -63,7 +63,7 @@ export type StandaloneAuthFlow = {
   dispose(): void;
 };
 
-export type StandaloneAuthDeps = {
+type StandaloneAuthDeps = {
   isAuthIntent(error: unknown): boolean;
   log: Log;
 };
@@ -83,6 +83,7 @@ export function createStandaloneAuthFlow(deps: StandaloneAuthDeps): StandaloneAu
     {
       manualGuidance: true,
       onFailure: "keep-card",
+      cancel: "reset-attempt",
       autoRetryAfterSignIn: true,
     },
   );
@@ -99,111 +100,29 @@ export function createStandaloneAuthFlow(deps: StandaloneAuthDeps): StandaloneAu
     };
   }
 
-  const hasAgentMethods = (flow: AuthFlow): boolean => core.selectable(flow).length > 0;
-
   return {
     notifyRpcError: core.notifyRpcError,
     offer: core.offer,
     withdrawOffer: core.withdrawOffer,
     connectionReplaced(chatId) {
-      if (core.flowOf(chatId)?.state === "manual-waiting") core.retire(chatId);
+      if (core.describe(chatId)?.state === "manual-waiting") core.retire(chatId);
     },
 
     pick: core.select,
-
-    cancel(chatId) {
-      const flow = core.flowOf(chatId);
-      if (flow === undefined) return;
-      core.releaseAutoRetry(chatId);
-      if (flow.offered && flow.state !== "agent-running") {
-        core.retire(chatId); // nothing waits for this card
-        return;
-      }
-      switch (flow.state) {
-        case "agent-running":
-          core.invalidateAttempt(flow);
-          flow.state = hasAgentMethods(flow) ? "waiting-pick" : "manual-waiting";
-          core.publish(flow);
-          return;
-        case "auth-failed":
-          if (flow.failure === "method-failed" && hasAgentMethods(flow)) {
-            flow.state = "waiting-pick";
-            flow.failure = undefined;
-          }
-          core.publish(flow);
-          return;
-        default:
-          // waiting-pick / setup-failed / manual-waiting: re-project the same
-          // retryable projection; the flow and the chat survive.
-          core.publish(flow);
-      }
-    },
-
-    dismiss(chatId) {
-      const flow = core.flowOf(chatId);
-      if (flow === undefined || flow.dismissed) return;
-      if (flow.offered && flow.state !== "agent-running") {
-        core.retire(chatId);
-        return;
-      }
-      flow.dismissed = true;
-      core.publish(flow);
-    },
-
-    open(chatId) {
-      const flow = core.flowOf(chatId);
-      if (flow === undefined || !flow.dismissed) return;
-      flow.dismissed = false;
-      core.publish(flow);
-    },
-
-    retry(chatId) {
-      const flow = core.flowOf(chatId);
-      if (flow === undefined) return "no-flow";
-      if (flow.state === "agent-running") return "in-flight";
-      if (!core.retainedOf(flow)) return "no-retained-establishment";
-      const attempt = core.beginAttempt(flow);
-      core.releaseAutoRetry(chatId);
-      flow.failure = undefined;
-      flow.state = "agent-running";
-      core.publish(flow);
-      const failed = (error: unknown, level: "debug" | "error" = "debug"): void => {
-        if (!core.settles(flow, attempt)) return;
-        deps.log[level](`standaloneAuth: establishment retry failed: ${String(error)}`);
-        core.invalidateAttempt(flow);
-        flow.state = "auth-failed";
-        flow.failure = "establishment-failed";
-        core.publish(flow);
-      };
-      try {
-        const retrying = flow.handle.retryEstablishment?.(false);
-        if (retrying === undefined) {
-          failed(new Error("the handle cannot retry the establishment"), "error");
-        } else {
-          retrying.then(
-            () => {
-              if (!core.settles(flow, attempt)) return;
-              core.invalidateAttempt(flow);
-              core.retireFlow(flow);
-            },
-            failed,
-          );
-        }
-      } catch (error) {
-        failed(error);
-      }
-      return "retried";
-    },
+    cancel: core.cancel,
+    dismiss: core.dismiss,
+    open: core.open,
+    retry: core.retry,
 
     retire: core.retire,
 
     describe(chatId) {
-      const flow = core.flowOf(chatId);
+      const flow = core.describe(chatId);
       return flow === undefined ? undefined : describe(flow);
     },
 
     state(chatId) {
-      const flow = core.flowOf(chatId);
+      const flow = core.describe(chatId);
       if (flow === undefined) return undefined;
       return flow.dismissed ? "dismissed" : flow.state;
     },

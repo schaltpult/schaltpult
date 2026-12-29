@@ -25,14 +25,22 @@ export interface BackgroundHost {
   h: HostHarness;
   chat: Renderer;
   overview: OverviewRenderer;
-  /** Both renderer contexts (one per production document). */
-  contexts: [BrowserContext, BrowserContext];
+  /** The Chat document's context. */
+  chatContext: BrowserContext;
+  /** The overview document's context. */
+  overviewContext: BrowserContext;
   /** Forward all pending host posts + coordinator snapshots, then route every
    * new renderer intent back to the real host. Call after each host/view
    * action until output settles. */
   pump(): Promise<void>;
   /** Host action + pump until the renderer output settles (≥2 pumps). */
   settle(): Promise<void>;
+  /** Close the Chat context; idempotent. */
+  closeChat(): Promise<void>;
+  /** Close the overview context; idempotent. */
+  closeOverview(): Promise<void>;
+  /** Close both contexts; idempotent. */
+  close(): Promise<void>;
 }
 
 export async function openBackgroundHost(
@@ -44,65 +52,87 @@ export async function openBackgroundHost(
   // capture init-script, and two defineProperty("__messages") scripts in one
   // context collide (Cannot redefine property).
   const chatCtx = await browser.newContext();
-  const ovCtx = await browser.newContext();
-  const chat = await openRenderer(chatCtx);
-  const overview = await openOverviewRenderer(ovCtx);
-  const h = hostModule.loadHostPanel(agentOverrides ?? (() => ({})), undefined, opts);
+  let ovCtx: BrowserContext | undefined;
+  let chatClosed = false;
+  let overviewClosed = false;
+  const closeChat = async (): Promise<void> => {
+    if (chatClosed) return;
+    chatClosed = true;
+    await chatCtx.close().catch(() => undefined);
+  };
+  const closeOverview = async (): Promise<void> => {
+    if (overviewClosed || ovCtx === undefined) return;
+    overviewClosed = true;
+    await ovCtx.close().catch(() => undefined);
+  };
+  const close = async (): Promise<void> => {
+    await Promise.all([closeChat(), closeOverview()]);
+  };
+  try {
+    ovCtx = await browser.newContext();
+    const chat = await openRenderer(chatCtx);
+    const overview = await openOverviewRenderer(ovCtx);
+    const h = hostModule.loadHostPanel(agentOverrides ?? (() => ({})), undefined, opts);
 
-  // Coordinator snapshots → the real overview renderer document (the provider
-  // adapter role; the renderer sees exactly what VS Code would post it).
-  h.panel.overview.subscribe((snap) => {
-    void overview.snapshot(snap);
-  });
-  void overview.snapshot(h.panel.overview.snapshot());
+    // Coordinator snapshots → the real overview renderer document (the provider
+    // adapter role; the renderer sees exactly what VS Code would post it).
+    h.panel.overview.subscribe((snap) => {
+      void overview.snapshot(snap);
+    });
+    void overview.snapshot(h.panel.overview.snapshot());
 
-  let postIdx = 0;
-  let chatIdx = 0;
-  let overviewIdx = 0;
+    let postIdx = 0;
+    let chatIdx = 0;
+    let overviewIdx = 0;
 
-  const pump = async (): Promise<void> => {
-    for (; postIdx < h.posts.length; postIdx++) {
-      await chat.receive(h.posts[postIdx] as Record<string, unknown>);
-    }
-    // Chat renderer intents → the real panel controller.
-    const chatSent = await chat.sent();
-    for (; chatIdx < chatSent.length; chatIdx++) {
-      const m = chatSent[chatIdx]!;
-      if (typeof m.command !== "string") continue;
-      await h.receive(m as Record<string, unknown>);
+    const pump = async (): Promise<void> => {
       for (; postIdx < h.posts.length; postIdx++) {
         await chat.receive(h.posts[postIdx] as Record<string, unknown>);
       }
-    }
-    // Overview renderer intents → the real coordinator/actions entry points.
-    const overviewSent = await overview.sent();
-    for (; overviewIdx < overviewSent.length; overviewIdx++) {
-      const m = overviewSent[overviewIdx]!;
-      const command = m.command as string | undefined;
-      if (command === "overview/activate" && typeof m.chatId === "string") {
-        h.panel.activateChat(m.chatId, "overview");
-      } else if (command === "overview/next-input") {
-        h.panel.overviewActions.nextInput();
-      } else if (command === "overview/restart-request" && typeof m.chatId === "string") {
-        // 08-04: the narrow bridge routes through the shared recovery
-        // authority exactly like the provider does.
-        h.panel.overviewActions.restartRequest(m.chatId);
+      // Chat renderer intents → the real panel controller.
+      const chatSent = await chat.sent();
+      for (; chatIdx < chatSent.length; chatIdx++) {
+        const m = chatSent[chatIdx]!;
+        if (typeof m.command !== "string") continue;
+        await h.receive(m as Record<string, unknown>);
+        for (; postIdx < h.posts.length; postIdx++) {
+          await chat.receive(h.posts[postIdx] as Record<string, unknown>);
+        }
       }
-      // overview/ready + overview/local-ui are provider-local; the snapshot
-      // stream above already answers them.
-    }
-    // Answers the activation posted surface as snapshots for the overview doc.
-    await overview.snapshot(h.panel.overview.snapshot());
-  };
+      // Overview renderer intents → the real coordinator/actions entry points.
+      const overviewSent = await overview.sent();
+      for (; overviewIdx < overviewSent.length; overviewIdx++) {
+        const m = overviewSent[overviewIdx]!;
+        const command = m.command as string | undefined;
+        if (command === "overview/activate" && typeof m.chatId === "string") {
+          h.panel.activateChat(m.chatId, "overview");
+        } else if (command === "overview/next-input") {
+          h.panel.overviewActions.nextInput();
+        } else if (command === "overview/restart-request" && typeof m.chatId === "string") {
+          // 08-04: the narrow bridge routes through the shared recovery
+          // authority exactly like the provider does.
+          h.panel.overviewActions.restartRequest(m.chatId);
+        }
+        // overview/ready + overview/local-ui are provider-local; the snapshot
+        // stream above already answers them.
+      }
+      // Answers the activation posted surface as snapshots for the overview doc.
+      await overview.snapshot(h.panel.overview.snapshot());
+    };
 
-  const settle = async (): Promise<void> => {
-    await hostModule.flushTwice();
-    await pump();
-    await hostModule.flushTwice();
-    await pump();
-  };
+    const settle = async (): Promise<void> => {
+      await hostModule.flushTwice();
+      await pump();
+      await hostModule.flushTwice();
+      await pump();
+    };
 
-  return { h, chat, overview, contexts: [chatCtx, ovCtx], pump, settle };
+    return { h, chat, overview, chatContext: chatCtx, overviewContext: ovCtx, pump, settle, closeChat, closeOverview, close };
+  } catch (error) {
+    // A setup failure must not leak either manually created context.
+    await close();
+    throw error;
+  }
 }
 
 /** Start one chat through the real welcome flow and settle the renderers. */

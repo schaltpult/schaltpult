@@ -4,17 +4,18 @@ import { expect } from "@playwright/test";
 import { agentServer } from "./support/agentServer";
 import { openProject } from "./support/openChat";
 import { test } from "./support/serverHarness";
+import { SHORT } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SHORT });
 
 test("empty agents.json shows the rail message, Add agent opens agent management, and the pre-project rail stays collapsed", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await agentServer({
     configPrefix: "acp-agents-empty-config-",
     projectPrefix: "acp-agents-empty-project-",
     agents: [],
     cleanup: true,
   });
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -32,7 +33,6 @@ test("empty agents.json shows the rail message, Add agent opens agent management
     const drawer = page.locator("#shell-drawer");
     await expect(drawer).toBeVisible();
     await expect(drawer).toHaveAttribute("aria-label", "Agent management");
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }

@@ -9,6 +9,7 @@ import { createInputRound, waitingEntries, type WaitingEntry } from "../src/clie
 import { createMemoryStore } from "../src/tui/nodePorts.js";
 import type { WatchedChat } from "../src/presentation/chatEvents.js";
 import { createFinishedTurns, statusCards, programStatus, type StatusView } from "../src/tui/programStatus.js";
+import { card } from "./support/overviewFixtures.js";
 
 const PROJECTS = ["a", "b", "c"];
 const waits = { childId: "kid", title: "Kid", needsInput: true, asks: true as const, depth: 1 };
@@ -16,7 +17,7 @@ const waits = { childId: "kid", title: "Kid", needsInput: true, asks: true as co
 /** Three projects; `states` by "project/chat". The open one has its own cards. */
 function modelOf(open: string, states: Record<string, CardPrimaryState>, kids: readonly string[] = []) {
   const cards = (projectId: string) => Object.entries(states).filter(([key]) => key.startsWith(`${projectId}/`)).map(([key, primary]) => ({
-    chatId: key.slice(2), title: key, agentDisplayName: "Echo", primary,
+    ...card({ chatId: key.slice(2), title: key, agentDisplayName: "Echo", primary }),
     ...(kids.includes(key) ? { activeChildren: [waits], children: [waits] } : {}),
   }));
   const feed: ProjectGroup[] = PROJECTS.map(projectId => ({ projectId, name: projectId, directory: `/${projectId}`, cards: cards(projectId) })).filter(group => group.cards.length > 0);

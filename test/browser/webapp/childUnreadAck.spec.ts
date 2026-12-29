@@ -6,60 +6,40 @@
 // revision. A hidden tab, a row display, a root interaction and newer content
 // never clear what the user has not seen, and the other tab's draft, scroll and
 // viewport stay untouched.
+import { READY } from "../support/copy.js";
 import { expect, type Page } from "@playwright/test";
 import { receivedFrames as sharedReceivedFrames, sentFrames, type WireFrame } from "./support/frames";
-import { openChat, openProject } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
+import { openChat, openProjectTab, presentRoot as presentRootShared } from "./support/openChat";
+import { test } from "./support/serverHarness";
 import { otherTabMessageFrames } from "../support/messageBar";
 import { startSubagentServer } from "./support/subagentServer";
 import { collectErrors } from "./support/pageErrors";
+import { installVisibilityShim, setVisibility } from "./support/visibility";
+import { composer, typePrompt } from "./support/composer";
+import { SLOW } from "./support/timeouts";
+import { flushPageTasks, nextFrames } from "../support/waits.js";
 
-test.setTimeout(240_000);
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SLOW });
 
-type Ctx = {
-  server: Awaited<ReturnType<typeof startServerWith>>;
-  project: string;
-  markerLines: () => Promise<string[]>;
-  release: () => Promise<void>;
-  waitForMarker: (prefix: string, minCount: number) => Promise<void>;
-  dispose: () => Promise<void>;
-};
 
-async function childServer(prefix: string): Promise<Ctx> {
+
+function childServer(prefix: string) {
   return startSubagentServer({ prefix: `acp-${prefix}`, release: true });
 }
 
-/** Headless Chromium never hides a page; the shim owns the truth the app reads
- * (the same one unreadAck.spec uses, including queued rAF while hidden). */
-const VISIBILITY_SHIM = `(() => {
-  let state = document.visibilityState;
-  const realRaf = window.requestAnimationFrame.bind(window);
-  const queued = [];
-  window.requestAnimationFrame = callback => {
-    if (state !== "visible") { queued.push(callback); return queued.length; }
-    return realRaf(callback);
-  };
-  Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
-  Object.defineProperty(document, "hidden", { configurable: true, get: () => state === "hidden" });
-  window.__setVisibility = next => {
-    state = next;
-    document.dispatchEvent(new Event("visibilitychange"));
-    if (next === "visible") for (const callback of queued.splice(0)) realRaf(callback);
-  };
-})();`;
 
 const receivedFrames = (page: Page): WireFrame[] => sharedReceivedFrames<WireFrame>(page, { binary: true });
 
 const childAcks = (frames: WireFrame[]): WireFrame[] =>
   frames.filter(frame => frame.command === "roots/ack" && typeof frame.childId === "string");
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
-const card = (page: Page) => page.locator("#running-region .card").first();
-const rollup = (page: Page) => card(page).locator(".card-descendant");
-const childRows = (page: Page) => page.locator("#running-region .card .child-row[data-child-id]");
+const card = (page: Page) => page.locator("#running-region [data-role='running-card']").first();
+const rollup = (page: Page) => card(page).locator("[data-role='card-descendant']");
+const childRows = (page: Page) => page.locator("#running-region [data-role='running-card'] [data-role='child-row'][data-child-id]");
 const rowByTitle = (page: Page, title: string) =>
-  childRows(page).filter({ has: page.locator(".child-title", { hasText: title }) }).first();
-const rowDot = (page: Page, title: string) => rowByTitle(page, title).locator(".unread-dot");
+  childRows(page).filter({ has: page.locator("[data-role='child-title']", { hasText: title }) }).first();
+const rowDot = (page: Page, title: string) => rowByTitle(page, title).locator("[data-role='unread-dot']");
 const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent conversation']");
 const rootTimeline = (page: Page) => page.locator("[data-role='timeline']").first();
 const designation = (page: Page) => page.locator("[data-role='child-designation']");
@@ -67,11 +47,6 @@ const breadcrumb = (page: Page) => page.locator("[data-role='child-breadcrumb']"
 
 const expectRowUnread = (page: Page, title: string) => expect(rowDot(page, title)).not.toHaveAttribute("hidden", /.*/);
 const expectRowRead = (page: Page, title: string) => expect(rowDot(page, title)).toHaveAttribute("hidden", /.*/);
-
-async function send(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
 
 /** A delegated interaction inside the chat mount; the only thing that opens
  * the ack gate (never a focus restore or a background frame). */
@@ -83,39 +58,28 @@ async function interact(page: Page): Promise<void> {
 }
 
 async function selectChild(page: Page, title: string): Promise<void> {
-  await rowByTitle(page, title).locator(".child-row-main").click();
+  await rowByTitle(page, title).locator("[data-role='child-row-main']").click();
   await expect(designation(page)).toContainText(title, { timeout: 20_000 });
   await expect(page.locator("#chat-region")).toHaveAttribute("data-display", "live");
 }
 
 async function backToRoot(page: Page): Promise<void> {
-  await breadcrumb(page).locator(".crumb").first().click();
+  await breadcrumb(page).locator("[data-role='crumb']").first().click();
   await expect(page.locator("#chat-region")).toHaveAttribute("data-display", "live");
 }
 
 async function secondTab(
   context: { newPage(): Promise<Page> },
-  url: string,
-  project: string,
-  errors: string[],
+  ctx: { server: { url: string }; project: string },
   consoleErrors: string[],
   beforeNavigate?: (page: Page) => Promise<void>,
 ): Promise<Page> {
-  const second = await context.newPage();
-  if (beforeNavigate !== undefined) await beforeNavigate(second);
-  second.on("pageerror", error => errors.push(error.message));
-  second.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
-  // The hash token is single-use: a second tab shares this context's session
-  // cookie and must not replay it (a replayed token would 401 on boot).
-  await second.goto(`${new URL(url).origin}/`);
-  await openProject(second, url, project);
-  return second;
+  return openProjectTab(context, ctx, { install: beforeNavigate, consoleErrors });
 }
 
 /** Open the project's one live root from the rail (never a new launch). */
 async function presentRoot(page: Page, title: string): Promise<void> {
-  if (await page.locator("#shell-drawer").isVisible()) await page.locator("#shell-drawer-close").click();
-  await card(page).locator(".card-main").click();
+  await presentRootShared(page, 0);
   await expect(page.locator("#chat-region-title")).toHaveText(title, { timeout: 20_000 });
   await expect(page.locator("#chat-region")).toHaveAttribute("data-display", "live");
 }
@@ -126,18 +90,18 @@ test("two tabs see the child dot and the parent rollup; only a visible displayed
   const sentA = sentFrames<WireFrame>(page);
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await expect(card(page).locator(".card-state")).toHaveText("Ready", { timeout: 30_000 });
-    const title = (await card(page).locator(".card-title").textContent() ?? "").trim();
+    await expect(card(page).locator("[data-role='card-state']")).toHaveText(READY, { timeout: 30_000 });
+    const title = (await card(page).locator("[data-role='card-title']").textContent() ?? "").trim();
 
     // Both tabs exist before anything streams: unread is a per-connection
     // fact of appends this connection was live for.
-    const b = await secondTab(context, ctx.server.url, ctx.project, errors.pageErrors, errors.consoleErrors);
+    const b = await secondTab(context, ctx, errors.consoleErrors);
     const receivedB = receivedFrames(b);
     const sentB = sentFrames<WireFrame>(b);
     await presentRoot(b, title);
 
     // (1) Two children stream with neither tab displaying a child.
-    await send(page, "child:recovery");
+    await typePrompt(page, "child:recovery");
     await expect(rowByTitle(page, "Researcher")).toHaveCount(1, { timeout: 30_000 });
     await expectRowUnread(page, "Researcher");
     await expectRowUnread(page, "Reader");
@@ -171,7 +135,7 @@ test("two tabs see the child dot and the parent rollup; only a visible displayed
 
     // B was never acknowledged: its dot, rollup, draft, scroll and view are
     // exactly what they were.
-    await b.waitForTimeout(400);
+    await nextFrames(b, 2);
     await expectRowUnread(b, "Researcher");
     await expectRowUnread(b, "Reader");
     await expect(rollup(b)).toHaveText("2 with new activity");
@@ -189,9 +153,9 @@ test("newer child content returns the dot and a root display never clears the ch
   const sent = sentFrames<WireFrame>(page);
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await expect(card(page).locator(".card-state")).toHaveText("Ready", { timeout: 30_000 });
+    await expect(card(page).locator("[data-role='card-state']")).toHaveText(READY, { timeout: 30_000 });
 
-    await send(page, "child:recovery");
+    await typePrompt(page, "child:recovery");
     await expectRowUnread(page, "Researcher");
     await selectChild(page, "Researcher");
     await interact(page);
@@ -200,7 +164,7 @@ test("newer child content returns the dot and a root display never clears the ch
 
     // (3) Newer content for the same child arrives while it is displayed.
     await backToRoot(page);
-    await send(page, "hold child:stream:3");
+    await typePrompt(page, "hold child:stream:3");
     await ctx.waitForMarker("prompt-hold", 1);
     await selectChild(page, "Researcher");
     await ctx.release();
@@ -216,11 +180,13 @@ test("newer child content returns the dot and a root display never clears the ch
     await expectRowRead(page, "Researcher");
 
     // (4) A root display and a root interaction never clear the child.
+    const rootAcksBefore = sent.filter(frame => frame.command === "roots/ack" && typeof frame.childId !== "string").length;
     await backToRoot(page);
     await interact(page);
-    await page.waitForTimeout(300);
-    // Reader kept its unread throughout; the root interaction acknowledged only
-    // the root's own revision space.
+    // The root interaction acks the root's own revision space; wait for that
+    // explicit frame before reading the child's retained unread row.
+    await expect.poll(() => sent.filter(frame => frame.command === "roots/ack" && typeof frame.childId !== "string").length)
+      .toBeGreaterThan(rootAcksBefore);
     await expectRowUnread(page, "Reader");
     await expect(rollup(page)).toHaveText("1 with new activity");
     expect(errors.pageErrors).toEqual([]);
@@ -233,30 +199,32 @@ test("a hidden tab never acknowledges the child it displays", async ({ page, con
   const errors = collectErrors(page);
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await expect(card(page).locator(".card-state")).toHaveText("Ready", { timeout: 30_000 });
-    const title = (await card(page).locator(".card-title").textContent() ?? "").trim();
+    await expect(card(page).locator("[data-role='card-state']")).toHaveText(READY, { timeout: 30_000 });
+    const title = (await card(page).locator("[data-role='card-title']").textContent() ?? "").trim();
 
-    const b = await secondTab(context, ctx.server.url, ctx.project, errors.pageErrors, errors.consoleErrors, async target => {
-      await target.addInitScript({ content: VISIBILITY_SHIM });
+    const b = await secondTab(context, ctx, errors.consoleErrors, async target => {
+      await installVisibilityShim(target);
     });
     await presentRoot(b, title);
     const sentB = sentFrames<WireFrame>(b);
 
-    await send(page, "child:recovery");
+    await typePrompt(page, "child:recovery");
     await expectRowUnread(b, "Researcher");
     await selectChild(b, "Researcher");
     // The child is installed and displayed, then the document goes hidden.
-    await b.evaluate(() => (window as unknown as { __setVisibility(s: string): void }).__setVisibility("hidden"));
+    await setVisibility(b, "hidden");
     await interact(b);
-    await b.waitForTimeout(500);
+    await flushPageTasks(b);
     expect(childAcks(sentB)).toEqual([]);
 
     // New content arrives while B is hidden and B never becomes visible again.
-    await send(page, "hold child:stream:1");
+    await typePrompt(page, "hold child:stream:1");
     await ctx.waitForMarker("prompt-hold", 1);
     await ctx.release();
     await ctx.waitForMarker("child-stream:1", 1);
-    await b.waitForTimeout(500);
+    // The frame reached the hidden page (DOM updated) without becoming an ack.
+    await expect(childTimeline(b)).toContainText("child chunk 1", { timeout: 20_000 });
+    await flushPageTasks(b);
     expect(childAcks(sentB)).toEqual([]);
     await expectRowUnread(b, "Researcher");
     expect(errors.pageErrors).toEqual([]);

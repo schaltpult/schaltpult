@@ -3,6 +3,8 @@
 // of the owning chat in the displayed child view; every refusal produces zero
 // effects.
 import assert from "node:assert/strict";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
 import { messageText } from "../src/messages/catalog.js";
@@ -23,39 +25,27 @@ function spy(): Spy {
 }
 
 function facts(overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
-  return {
-    lease: () => "active",
+  return authorityFacts({
     tabId: () => tabId,
     boundProjectId: () => "p1",
     projectExists: projectId => projectId === "p1" || projectId === "p2",
     chatExists: (projectId, chatId) => projectId === "p1" && (chatId === "c1" || chatId === "c2"),
     generationOf: () => 3,
-    turnTokenOf: () => undefined,
-    requestOwnerOf: () => "unknown",
-    authRetryable: () => false,
-    authFlowState: () => undefined,
     openChatIds: projectId => (projectId === "p1" ? ["c1", "c2"] : []),
     childIdsByChat: (projectId): Record<string, readonly string[]> =>
       (projectId === "p1" ? { c1: [CHILD, OTHER_CHILD], c2: ["k-other"] } : {}),
     ...overrides,
-  };
+  });
 }
 
 function childState(overrides: Partial<PanelHostState> = {}): PanelHostState {
-  return {
+  return panelHostState({
     view: "show-child",
-    chatId: "c1",
     live: false,
-    crashed: false,
     openChatIds: ["c1", "c2"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
-    pendingInteractions: [],
     childIdsByChat: { c1: [CHILD, OTHER_CHILD], c2: ["k-other"] },
     ...overrides,
-  };
+  });
 }
 
 function verdictFor(envelope: Record<string, unknown>, overrides: {

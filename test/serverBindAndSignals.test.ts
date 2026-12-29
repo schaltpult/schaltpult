@@ -2,12 +2,11 @@
 // terminal (SIGHUP) must run the same retirement as SIGINT/SIGTERM.
 
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
-import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startIsolatedStandalone } from "./support/isolatedServer.js";
+import { runStandalone, startIsolatedStandalone } from "./support/isolatedServer.js";
 
 describe("standalone bind address and signals", () => {
   for (const host of ["[::1]"]) {
@@ -21,48 +20,36 @@ describe("standalone bind address and signals", () => {
     });
   }
 
-  it("retires and reports on SIGHUP", async function () {
-    if (process.platform === "win32") this.skip();
-    const root = await mkdtemp(join(tmpdir(), "acp-sighup-"));
-    const child = spawn(process.execPath, [join(__dirname, "..", "src", "server", "main.js")], {
-      env: { ...process.env, SCHALTPULT_STATE_DIR: root },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const exited = once(child, "exit");
+  it("refuses an empty bracketed --host before binding", () => {
+    const root = mkdtempSync(join(tmpdir(), "acp-empty-host-"));
     try {
-      let stderr = "";
-      child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-      await once(child.stdout, "data");
-      child.kill("SIGHUP");
-      const [code, signal] = await exited;
-      assert.equal(signal, null, stderr);
-      assert.equal(code, 0, stderr);
-      assert.match(stderr, /shutdown: /);
+      const result = spawnSync(process.execPath, [join(__dirname, "..", "src", "server", "main.js"), "--host", "[]"], {
+        env: { ...process.env, SCHALTPULT_STATE_DIR: root },
+        encoding: "utf8",
+        timeout: 5_000,
+      });
+      assert.equal(result.signal, null, result.stderr);
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /Invalid host/);
     } finally {
-      child.kill("SIGKILL");
-      await rm(root, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   });
 
+  it("retires and reports on SIGHUP", async function () {
+    if (process.platform === "win32") this.skip();
+    const { code, signal, stderr } = await runStandalone([], "SIGHUP", { tmpPrefix: "acp-sighup-" });
+    assert.equal(signal, null, stderr);
+    assert.equal(code, 0, stderr);
+    assert.match(stderr, /shutdown: /);
+  });
+
   it("warns on stderr when bound to a non-loopback host", async () => {
-    const root = await mkdtemp(join(tmpdir(), "acp-network-warning-"));
-    const child = spawn(process.execPath, [join(__dirname, "..", "src", "server", "main.js"), "--host", "0.0.0.0", "--port", "0"], {
-      env: { ...process.env, SCHALTPULT_STATE_DIR: root },
-      stdio: ["ignore", "pipe", "pipe"],
+    const { code, signal, stderr } = await runStandalone(["--host", "0.0.0.0", "--port", "0"], "SIGTERM", {
+      tmpPrefix: "acp-network-warning-",
     });
-    const exited = once(child, "exit");
-    try {
-      let stderr = "";
-      child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-      await once(child.stdout, "data");
-      child.kill("SIGTERM");
-      const [code, signal] = await exited;
-      assert.equal(code, 0, stderr);
-      assert.equal(signal, null, stderr);
-      assert.match(stderr, /warning: listening on non-loopback address 0\.0\.0\.0;/);
-    } finally {
-      child.kill("SIGKILL");
-      await rm(root, { recursive: true, force: true });
-    }
+    assert.equal(code, 0, stderr);
+    assert.equal(signal, null, stderr);
+    assert.match(stderr, /warning: listening on non-loopback address 0\.0\.0\.0;/);
   });
 });

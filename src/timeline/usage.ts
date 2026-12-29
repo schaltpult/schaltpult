@@ -1,7 +1,7 @@
 // Usage patches: the op parser and the cumulative resolver. Split from
 // reducer.ts unchanged.
 
-import type { NormalizedUsage, Patch } from "../protocol/normalized.js";
+import { applyPatch, type NormalizedUsage, type Patch } from "../protocol/normalized.js";
 import { isObjectLike } from "../util/guards.js";
 import type { UsageInfo, UsageOp } from "./types.js";
 
@@ -28,13 +28,11 @@ function costOf(raw: unknown): UsageInfo["cost"] {
  * clear → absent, set → value. A malformed `set` cost counts as keep,
  * matching the v2 adapter's salvage. */
 export function resolveUsage(previous: UsageInfo | undefined, op: UsageOp): UsageInfo {
-  const fold = <T>(patch: Patch<T>, last: T | undefined): T | undefined => {
-    if (patch.kind === "set") return patch.value;
-    return patch.kind === "clear" ? undefined : last;
-  };
-  const used = fold(op.used, previous?.used);
-  const size = fold(op.size, previous?.size);
-  const cost = op.cost.kind === "set" ? (costOf(op.cost.value) ?? previous?.cost) : fold(op.cost, previous?.cost);
+  const used = applyPatch(previous?.used, op.used);
+  const size = applyPatch(previous?.size, op.size);
+  const cost = op.cost.kind === "set"
+    ? (costOf(op.cost.value) ?? previous?.cost)
+    : applyPatch(previous?.cost, op.cost);
   return {
     ...(used !== undefined ? { used } : {}),
     ...(size !== undefined ? { size } : {}),

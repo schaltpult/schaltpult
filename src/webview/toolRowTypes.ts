@@ -1,13 +1,12 @@
 // The tool row's shared type declarations, extracted from toolRow.ts so the
 // split children do not import their contract back from the parent.
 
-import type { VisibilityKey } from "./chatVisibility.js";
+import type { VisibilityReader } from "./chatVisibility.js";
 import type { ViewPreferences } from "./viewPreferences.js";
-import type { VisibilityMode } from "../wire/visibilityMode.js";
 
 export type ToolRowItem = Record<string, unknown> & { id?: string };
 
-export type ToolIntent =
+type ToolIntent =
   | { t: "open-location"; toolCallId: string; locationIndex: number }
   | { t: "copy-raw"; toolCallId: string; field: "input" | "output" }
   | { t: "review-diff"; toolCallId: string; diffIndex: number }
@@ -25,7 +24,7 @@ export interface ToolRowEnv {
   emit(intent: ToolIntent): void;
   /** The transcript's tool-call display mode. Absent means Auto-collapse,
    * so a mount without the store resolves exactly as before. */
-  visibility?: { toolMode(k: VisibilityKey): VisibilityMode };
+  visibility?: Pick<VisibilityReader, "toolMode">;
   /** Browser rows wait for a host copy outcome; VSIX
    * rows keep their immediate feedback. Absent means native. */
   hostConfirmedCopy?: boolean;

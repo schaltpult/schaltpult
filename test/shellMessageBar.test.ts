@@ -4,9 +4,8 @@
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { createEscapeStack } from "../src/webapp/escapeStack.js";
 import { severityByChat } from "../src/webapp/messagePointers.js";
-import { statusMessage } from "../src/webview/legacyMessages.js";
+import { statusMessage } from "../src/messages/legacyMessages.js";
 import { LOCAL_KEYS } from "../src/client/localMessages.js";
 import { createMemoryDismissalStore } from "./support/memoryDismissals.js";
 import { createMessageCenter } from "../src/messages/messageCenter.js";
@@ -15,6 +14,7 @@ import { raiseTabNotice, tabNoticeChatId, tabNoticeKey } from "../src/messages/t
 import type { UserMessage } from "../src/messages/model.js";
 import { Element, loadWebviewModule, minimalContext } from "./support/fakeDom.js";
 import { barEntries, barLine } from "./support/messageBarDom.js";
+import { createEscapeStack, createShellStub } from "./support/featureHarness.js";
 
 const msg = (key: string, over: Partial<UserMessage> = {}): UserMessage => ({
   key, code: "overview.announcement", text: key, scope: { kind: "chat", chatId: "c1" },
@@ -80,7 +80,7 @@ describe("web app message bar pieces (2D)", () => {
     const mod = loadWebviewModule(env.context, join(__dirname, "..", "src", "webapp", "sectionMessages.js")) as {
       createSectionMessages(a: Record<string, unknown>): { sync(): void; dispose(): void };
     };
-    const pointers = mod.createSectionMessages({ shell: { regions, messages }, session: { currentChatId: "c1" } });
+    const pointers = mod.createSectionMessages({ shell: { ...createShellStub(regions), messages }, session: { currentChatId: "c1" } });
     assert.equal(messages.entries().length, 0, "empty sections say nothing");
 
     regions.failedWork.hidden = false;

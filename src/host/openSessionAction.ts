@@ -6,7 +6,7 @@
 import type { OpenSessionRef } from "../sessionTree/model.js";
 import { openSessionOutcomeEffects, type OpenSessionMessageKey } from "../sessionTree/openSession.js";
 
-export type OpenSessionActionDeps = {
+type OpenSessionActionDeps = {
   /** Current-host authorization (historyDiscoveryCoordinator.openSessionAllowed). */
   allowed(ref: OpenSessionRef): boolean;
   /** Downstream effect — reachable only after `allowed` returned true. */

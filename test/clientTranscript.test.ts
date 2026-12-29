@@ -2,9 +2,10 @@
 
 import assert from "node:assert/strict";
 import { createTranscript } from "../src/client/transcript.js";
+import type { TimelineItem } from "../src/timeline/types.js";
 
 type Frame = Parameters<ReturnType<typeof createTranscript>["replace"]>[0];
-const row = (id: string, text = id): Frame["items"][number] => ({ type: "agent", id, text, html: "" }) as Frame["items"][number];
+const row = (id: string, text = id): TimelineItem => ({ type: "agent", id, text, html: "" });
 
 describe("client transcript", () => {
   it("appends, patches and removes by id and keeps the arrival order", () => {
@@ -28,13 +29,14 @@ describe("client transcript", () => {
 
   it("replaces a whole row on a typed patch and merges a partial patch", () => {
     const transcript = createTranscript();
-    transcript.replace({
-      items: [{ type: "plan", id: "p", entries: [], emptyLabel: "No plan items", markdownHtml: "<p>old</p>" } as never],
-    });
-    transcript.apply({ kind: "patch", id: "p", patch: { type: "plan", id: "p", entries: [], emptyLabel: "No plan items" } as never });
+    const plan: TimelineItem = { type: "plan", id: "p", entries: [], emptyLabel: "No plan items", markdownHtml: "<p>old</p>" };
+    const planPatch: Partial<TimelineItem> = { type: "plan", id: "p", entries: [], emptyLabel: "No plan items" };
+    transcript.replace({ items: [plan] });
+    transcript.apply({ kind: "patch", id: "p", patch: planPatch });
     assert.equal(transcript.get("p")!.type, "plan");
     assert.equal("markdownHtml" in transcript.get("p")!, false, "a field the reducer deleted does not stay");
-    transcript.apply({ kind: "patch", id: "p", patch: { turnMs: 5 } as never });
+    const stampPatch: Partial<TimelineItem> = { turnMs: 5 };
+    transcript.apply({ kind: "patch", id: "p", patch: stampPatch });
     assert.equal((transcript.get("p") as { turnMs?: number }).turnMs, 5);
     assert.deepEqual((transcript.get("p") as { entries?: unknown }).entries, [], "a partial patch still merges");
   });

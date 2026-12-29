@@ -3,11 +3,11 @@
 // while the server has no draft of its own.
 
 import assert from "node:assert/strict";
-import type { TUI } from "@earendil-works/pi-tui";
 import { createChatFeed } from "../src/client/chatFeed.js";
 import { createKeymap } from "../src/tui/keymap.js";
 import { createTheme } from "../src/tui/theme.js";
 import { ComposerView } from "../src/tui/views/composerView.js";
+import { tuiStub } from "./support/tuiStubs.js";
 import type { HostMessage } from "../src/wire/protocol.js";
 
 type Sent = { command: string; extra?: Readonly<Record<string, unknown>> };
@@ -15,10 +15,7 @@ type Sent = { command: string; extra?: Readonly<Record<string, unknown>> };
 function setup() {
   const feed = createChatFeed();
   const sent: Sent[] = [];
-  const tui = {
-    requestRender: () => {},
-    terminal: { rows: 30, columns: 80 },
-  } as unknown as TUI;
+  const tui = tuiStub({ rows: 30, columns: 80 });
   const composer = new ComposerView({
     theme: createTheme({}),
     keys: createKeymap(),

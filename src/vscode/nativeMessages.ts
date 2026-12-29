@@ -32,7 +32,7 @@ export type NativeMessageContext = {
   chatShowing(chatId: string): boolean;
 };
 
-export type NativeMessageOptions = {
+type NativeMessageOptions = {
   window: NativeWindow;
   /** The "Open chat" button: reveal the panel and activate the chat. */
   openChat(chatId: string): void;
@@ -177,7 +177,7 @@ export function createConfirmPort(window: Pick<NativeWindow, "showWarningMessage
 /** A blocking error sheet (`showErrorMessage(..., { modal: true })`). Resolves on any
  * button or dismissal; used where a command must be acknowledged before it goes on
  * (reset-all). */
-export type ModalErrorPort = {
+type ModalErrorPort = {
   show(text: string): Promise<void>;
 };
 

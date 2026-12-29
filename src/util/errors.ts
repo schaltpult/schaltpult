@@ -112,7 +112,7 @@ export function isPromptFailureLogged(error: unknown): boolean {
   return typeof error === "object" && error !== null && loggedPromptFailures.has(error);
 }
 
-export type PromptFailureClassification =
+type PromptFailureClassification =
   | {
       outcome: "failed";
       failureKind: "agent-refused" | "auth-required" | "session-gone" | "pre-delivery";

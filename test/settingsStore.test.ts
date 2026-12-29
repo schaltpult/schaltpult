@@ -3,15 +3,18 @@
 // the config directory (beside agents.json), never in the application state dir.
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { createSettingsStore, settingsPathFor } from "../src/server/settingsStore.js";
 import { resolveEffectiveSettings, settingsEntryRevision } from "../src/server/settings.js";
 import { createRecordingLog } from "./support/recordingLog.js";
+import { tempDirs } from "./support/tempDir.js";
+
+const temp = tempDirs();
+afterEach(temp.afterEachCleanup);
 
 async function configDir(): Promise<string> {
-  return mkdtemp(join(tmpdir(), "acp-settings-config-"));
+  return temp.dir("acp-settings-config-");
 }
 
 describe("global settings document placement", () => {
@@ -47,7 +50,7 @@ describe("global settings document placement", () => {
   });
 
   it("writes the versioned document into the config dir and nothing into the state dir", async () => {
-    const root = await mkdtemp(join(tmpdir(), "acp-settings-roots-"));
+    const root = await temp.dir("acp-settings-roots-");
     const config = join(root, "config");
     const state = join(root, "state");
     await mkdir(state, { recursive: true });

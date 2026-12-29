@@ -22,7 +22,7 @@ const MAX_LIMITS_IN_A_ROW = 3;
  * the computer sleeps, and the clock can be changed. */
 const SCHEDULE_CHECK_MS = 30_000;
 
-export type PromptScheduleCtx = {
+type PromptScheduleCtx = {
   readonly chatId: string;
   readonly deps: Pick<ChatAggregateDeps, "wakeAfter" | "now" | "log">;
   readonly queue: Pick<
@@ -39,7 +39,7 @@ export type PromptScheduleCtx = {
   dueRow(item: QueuedPromptItem): void;
 };
 
-export type PromptSchedule = {
+type PromptSchedule = {
   add(submission: Submission, sendAt: number): void;
   updateScheduled(id: string, change: { text?: string; sendAt?: number }): boolean;
   /** The scheduled rows changed: set the clock for the next one. */

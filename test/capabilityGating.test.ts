@@ -8,45 +8,20 @@ import {
   RequestError,
   type InitializeResponse,
 } from "@agentclientprotocol/sdk/unstable";
-import type { ChildProcess } from "node:child_process";
 import { mapAgentCapabilities } from "../src/connection/connection.js";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatAggregate, OutEnvelope } from "../src/chat/chatTypes.js";
 import { isAuthRequired } from "../src/util/errors.js";
-import type { AgentDefinition, SpawnedAgent, CrashInfo } from "../src/connection/spawnTypes.js";
+import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import { createMockAgent, type MockAgent } from "./mocks/agent.js";
 import { connectMockAgent } from "./support/agentFixtures.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { settle } from "./support/ticks.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 const agentDefinition: AgentDefinition = { command: "mock", args: [] };
-
-function fakeSpawned() {
-  const stderrCbs: Array<(line: string) => void> = [];
-  const crashCbs: Array<(info: CrashInfo) => void> = [];
-  const spawned = {
-    child: {} as ChildProcess,
-    mechanism: "posix" as const,
-    exited: new Promise<never>(() => {}),
-    killCount: 0,
-    async kill() {
-      this.killCount++;
-    },
-    // Required force signature ahead of the public contract (28-05).
-    forceKill() {
-      this.killCount++;
-    },
-    onStderrLine(cb: (line: string) => void) {
-      stderrCbs.push(cb);
-    },
-    onCrash(cb: (info: CrashInfo) => void) {
-      crashCbs.push(cb);
-    },
-  } satisfies SpawnedAgent & { forceKill(): void; killCount: number };
-  return spawned;
-}
 
 type Fixture = {
   chat: ChatAggregate;
@@ -65,7 +40,7 @@ function makeFixture(mock: MockAgent): Fixture {
     initialize: (peer: AcpPeer) => peer.initialize(),
     isAuthIntent: isAuthRequired,
     isAuthRequired,
-    log: collectLog((line) => logs.push(line)),
+    log: sinkLog((line) => logs.push(line)),
     emit: (e: OutEnvelope) => envelopes.push(e),
     onStateChange: () => {},
   };

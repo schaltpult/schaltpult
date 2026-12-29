@@ -381,13 +381,11 @@ describe("timelineView thought rows (25-03 FIX-03)", () => {
     const row = thoughtRow(r);
     const toggle = row.querySelector(".thought-toggle")!;
     toggle.click();
-    (toggle as unknown as Record<string, unknown>).__p25mark = true;
     patchThought(r, { html: "<p>streamed</p>", createdAt: Date.now() });
     const after = thoughtRow(r);
-    assert.ok(after === row, "row root updated in place");
+    assert.equal(after, row, "row root updated in place");
     const sameToggle = after.querySelector(".thought-toggle")!;
-    assert.ok(sameToggle === toggle, "toggle node identity preserved");
-    assert.equal((sameToggle as unknown as Record<string, unknown>).__p25mark, true);
+    assert.equal(sameToggle, toggle, "toggle node identity preserved");
     assert.equal(after.querySelector(".thought-body")!.innerHTML, "<p>streamed</p>");
   });
 

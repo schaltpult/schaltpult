@@ -1,3 +1,14 @@
+import type { ConnectionIdentity } from "../domain/connectionIdentity.js";
+import type { TurnIdentity, TurnState } from "../domain/turn.js";
+import type { QueuedPromptProjection } from "../chat/promptQueue.js";
+import type { AuthAccountView, BackgroundItemView, ChatHeaderView, QuotaView, UsageView } from "../wire/protocol.js";
+import { ownerInScope, type AnsweredElicitation, type AnsweredPermission, type PendingInteraction } from "../wire/interactionTypes.js";
+import type { UsageInfo } from "../timeline/types.js";
+import type { SlashCommandView, SessionOptionsView } from "../domain/acpProjection.js";
+import { backgroundFactOf } from "./backgroundText.js";
+import { projectPendingInteractions, projectSettledPermissions, projectSettledElicitations } from "../wire/interactionPresenter.js";
+import { hideSessionOptions, prefillSessionOptions } from "./sessionOptions.js";
+
 export type ReplaySteps = {
   auth(): void;
   interactions(): void;
@@ -68,20 +79,47 @@ export function accountFactsOf(state: AccountFacts | undefined): AccountFacts {
   };
 }
 
-export function projectTurn(chatId: string, state: { turn: { phase: TurnState["phase"] }; lifecycle: { phase: string }; turnIdentity?: TurnIdentity; sendNowOffered?: boolean; sendNowDefault?: boolean; forkOffered?: boolean } & AccountFacts, stateWord: string | null) {
+export type TurnFacts = {
+  turn: { phase: TurnState["phase"] };
+  lifecycle: { phase: string };
+  turnIdentity?: TurnIdentity;
+  sendNowOffered?: boolean;
+  sendNowDefault?: boolean;
+  forkOffered?: boolean;
+} & AccountFacts;
+
+export type TurnProjectionOptions = {
+  /** The chat's reported background work; carried only once it ever reported any. */
+  background?: readonly BackgroundItemView[];
+  hadBackground?: boolean;
+  /** Live send-now reads used when the state carries no explicit fact. */
+  sendNow?: { sendNowOffered(): boolean | undefined; sendNowDefault(): boolean | undefined };
+};
+
+export function projectTurn(
+  chatId: string,
+  state: TurnFacts,
+  stateWord: string | null,
+  options?: TurnProjectionOptions,
+) {
   // The captured-cancel identity rides the turn facts —
   // the renderer captures it at action construction, never re-derives it.
   const identity = state.turnIdentity?.status === "active"
     ? { generation: state.turnIdentity.generation, turnToken: state.turnIdentity.turnToken }
     : null;
+  const background = options === undefined ? undefined : backgroundFactOf(options.background);
+  const backgroundFacts = background !== undefined && (background.backgroundText.length > 0 || options?.hadBackground === true)
+    ? background
+    : {};
   return {
     t: "turn" as const,
     chatId,
     phase: state.turn.phase,
     ready: state.lifecycle.phase === "ready",
     stateWord,
+    ...backgroundFacts,
     identity,
-    ...sendNowFactsOf(undefined, state),
+    ...sendNowFactsOf(options?.sendNow, state),
     ...forkFactOf(state),
     ...accountFactsOf(state),
   };
@@ -108,14 +146,9 @@ export function projectQueuedPrompts(
   };
 }
 
-import type { ConnectionIdentity } from "../domain/connectionIdentity.js";
-import type { TurnIdentity, TurnState } from "../domain/turn.js";
-import type { QueuedPromptProjection } from "../chat/promptQueue.js";
-import type { AnsweredElicitation, AnsweredPermission, PendingInteraction } from "../wire/interactionTypes.js";
-import type { UsageInfo } from "../timeline/types.js";
 
 /** The chat reads the presentation projections need — the chat aggregate satisfies it structurally. */
-export type ChatPresentationSource = {
+type ChatPresentationSource = {
   pendingInteractions(): PendingInteraction[];
   answeredPermissions(): AnsweredPermission[];
   answeredElicitations(): AnsweredElicitation[];
@@ -125,7 +158,6 @@ export type ChatPresentationSource = {
   availableCommands(): SlashCommandView[] | undefined;
   latestUsage(): UsageInfo | undefined;
 };
-import { projectPendingInteractions, projectSettledPermissions, projectSettledElicitations } from "../wire/interactionPresenter.js";
 
 export function projectChatInteractions(chatId: string, chat: ChatPresentationSource | undefined, childId?: string) {
   const permissions = chat?.answeredPermissions();
@@ -134,8 +166,8 @@ export function projectChatInteractions(chatId: string, chat: ChatPresentationSo
     t: "interactions" as const,
     chatId,
     interactions: projectPendingInteractions(chat?.pendingInteractions(), childId === undefined ? {} : { childId }),
-    settled: projectSettledPermissions(childId === undefined ? permissions : permissions?.filter((c) => c.child?.childId === childId)),
-    settledElicitations: projectSettledElicitations(childId === undefined ? elicitations : elicitations?.filter((c) => c.child?.childId === childId)),
+    settled: projectSettledPermissions(permissions?.filter((c) => ownerInScope(c, childId))),
+    settledElicitations: projectSettledElicitations(elicitations?.filter((c) => ownerInScope(c, childId))),
     autoApprove: childId === undefined ? chat?.autoApprove() ?? false : false,
     // The owning connection generation of the pending root cards —
     // the standalone answer authority compares the echoed generation against
@@ -144,8 +176,6 @@ export function projectChatInteractions(chatId: string, chat: ChatPresentationSo
   };
 }
 
-import { hideSessionOptions, prefillSessionOptions } from "./sessionOptions.js";
-import type { SlashCommandView, SessionOptionsView } from "../domain/acpProjection.js";
 
 export function projectChatOptions(
   chat: Pick<ChatPresentationSource, "sessionOptions"> | undefined,
@@ -160,28 +190,61 @@ export function projectChatCommands(chat: ChatPresentationSource | undefined, ca
   return chat?.availableCommands() ?? cached ?? null;
 }
 
-import type { AuthAccountView, ChatHeaderView, QuotaView, UsageView } from "../wire/protocol.js";
 
 /** The complete session meta every presentation tail carries.
  * The same values ride `view show-chat`; this frame lets an in-place install
  * (no re-mount) receive them without a second presentation path. */
-export function projectSessionMeta(
-  chatId: string,
+export type SessionMetaFacts = {
+  bannerTitle: string;
+  usage: UsageView | null;
+  availableCommands: SlashCommandView[] | null;
+  sessionOptions: SessionOptionsView | null;
+  autoApprove: boolean;
+  header: ChatHeaderView | null;
+};
+
+export function sessionMetaFactsOf(
   chat: ChatPresentationSource | undefined,
   displayTitle: string,
   header: ChatHeaderView | null,
   cachedOptions?: SessionOptionsView,
   cachedCommands?: SlashCommandView[],
   hiddenOptions?: readonly string[],
-) {
+): SessionMetaFacts {
+  return {
+    usage: (chat?.latestUsage() as UsageView | undefined) ?? null,
+    bannerTitle: displayTitle,
+    header,
+    autoApprove: chat?.autoApprove() ?? false,
+    availableCommands: projectChatCommands(chat, cachedCommands),
+    sessionOptions: projectChatOptions(chat, cachedOptions, hiddenOptions),
+  };
+}
+
+export function sessionMetaFrame(chatId: string, facts: SessionMetaFacts) {
   return {
     t: "session-meta" as const,
     chatId,
-    bannerTitle: displayTitle,
-    usage: (chat?.latestUsage() as UsageView | undefined) ?? null,
-    availableCommands: projectChatCommands(chat, cachedCommands),
-    sessionOptions: projectChatOptions(chat, cachedOptions, hiddenOptions),
-    autoApprove: chat?.autoApprove() ?? false,
-    header,
+    bannerTitle: facts.bannerTitle,
+    usage: facts.usage,
+    availableCommands: facts.availableCommands,
+    sessionOptions: facts.sessionOptions,
+    autoApprove: facts.autoApprove,
+    header: facts.header,
   };
+}
+
+export type ProjectSessionMetaOptions = {
+  chatId: string;
+  chat: ChatPresentationSource | undefined;
+  displayTitle: string;
+  header: ChatHeaderView | null;
+  cachedOptions?: SessionOptionsView;
+  cachedCommands?: SlashCommandView[];
+  hiddenOptions?: readonly string[];
+};
+
+export function projectSessionMeta(options: ProjectSessionMetaOptions) {
+  const { chatId, chat, displayTitle, header, cachedOptions, cachedCommands, hiddenOptions } = options;
+  return sessionMetaFrame(chatId, sessionMetaFactsOf(chat, displayTitle, header, cachedOptions, cachedCommands, hiddenOptions));
 }

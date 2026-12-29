@@ -46,6 +46,3 @@ export function manualPorts(startMs = 0): ManualTimer {
     },
   } as ManualTimer;
 }
-
-/** One event-loop turn — lets in-flight ACP frames reach the aggregate. */
-export const settleTick = (): Promise<void> => new Promise((r) => setImmediate(r));

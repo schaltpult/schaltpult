@@ -11,7 +11,7 @@ import type { ProjectRuntimes } from "./projects.js";
 import { settingsSnapshotRevision, toSettingsProjection, type SettingsKey } from "./settings.js";
 import { advertisedOptionsField } from "./advertisedOptions.js";
 
-export type ConfigurationBroadcastCtx = {
+type ConfigurationBroadcastCtx = {
   readonly deps: {
     readonly projects: ProjectRuntimes;
     readonly projectEvents: ProjectEvents;

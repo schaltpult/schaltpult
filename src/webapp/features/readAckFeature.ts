@@ -3,23 +3,23 @@
 // No module-scope mutable state. The files half of the visibility transition is
 // the files feature's callback; this module keeps main's original branch order.
 
-import type { ClientCommand } from "../../wire/clientCommands.js";
-import { visibleRatio, type AckInputs, type ChatDisplay, type Rect } from "../../client/ackGate.js";
+import {
+  visibleRatio,
+  type AckInputs,
+  type ChatDisplay,
+  type Rect,
+} from "../../client/ackGate.js";
 import { createReadAcks } from "../../client/readAcks.js";
 import { childKey } from "../../client/childFrames.js";
 import type { ConnectionState } from "../../client/reconnect.js";
-import type { ShellController } from "../shell.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
+import type { ShellSessionPort, HostPort } from "../featurePorts.js";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. `childFrames`/`childResyncRequested` stay in main; the two narrow
  * setters forget the displayed child's base. */
-export type ReadAckFeatureCtx = {
+type ReadAckFeatureCtx = ShellSessionPort & HostPort & {
   /** Ends the listeners outside the shell. */
   readonly signal: AbortSignal;
-  readonly shell: ShellController;
-  readonly session: Pick<ViewSessionState, "currentChatId" | "currentChildId">;
   reconnectState(): ConnectionState | undefined;
-  postToHost(message: ClientCommand): void;
   onVisibilityChange(): void;
   forgetChildFrame(chatId: string, childId: string): void;
   forgetChildResync(key: string): void;

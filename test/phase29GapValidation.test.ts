@@ -19,19 +19,17 @@ import { appendClientFile } from "../src/attachments/clientFile.js";
 import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
 import { AttachmentSendError } from "../src/attachments/blockBuilder.js";
 import { createMockAgent } from "./mocks/agent.js";
-import { lastPostedMessage, loadHostPanel, startChat, waitFor } from "./support/panelHostHarness.js";
-import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
+import { lastAttachments, lastPostedMessage, loadHostPanel, startChat, waitUntil, waitForValue } from "./support/panelHostHarness.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
+import { testV1Connection } from "./support/testInitialize.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { noopLog } from "../src/util/log.js";
+import { b64, PNG_1X1 } from "./support/png.js";
 
 
 const MIB = 1024 * 1024;
 
 // ---------------------------------------------------------------- audio bytes
-const PNG_1X1 = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-  "base64",
-);
 const TEXT = Buffer.from("this is not audio, it is a sentence\n", "utf8");
 const wav = (): Buffer => Buffer.concat([Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt "), Buffer.alloc(32)]);
 const flac = (): Buffer => Buffer.concat([Buffer.from("fLaC"), Buffer.alloc(64)]);
@@ -58,29 +56,6 @@ const repeatedId3Headers = (byteLength: number, tail?: Buffer): Buffer => {
 
 const MISMATCH = "The file contents do not match an audio file.";
 const UNSUPPORTED = "This file is not a supported audio file (MP3, WAV, OGG, FLAC, M4A, AAC or Opus).";
-
-const b64 = (buf: Uint8Array): string => Buffer.from(buf).toString("base64");
-const lastAttachments = (
-  posts: Record<string, unknown>[],
-  chatId: string,
-): { attachments: { id: string }[]; notices?: { id?: string; text: string }[] } =>
-  (posts.filter((p) => p.t === "chat-attachments") as { chatId?: string }[])
-    .filter((p) => p.chatId === chatId)
-    .pop() as { attachments: { id: string }[]; notices?: { id?: string; text: string }[] };
-
-// ------------------------------------------------------------------- fixtures
-function fakeSpawned() {
-  const spawned = {
-    child: {} as ChildProcess,
-    mechanism: "posix" as const,
-    exited: new Promise<never>(() => {}),
-    async kill() {},
-    forceKill() {},
-    onStderrLine() {},
-    onCrash() {},
-  };
-  return spawned;
-}
 
 /** A real aggregate over the mock agent with the media capabilities advertised. */
 async function startAggregate() {
@@ -158,24 +133,19 @@ describe("FIX-19 gap: 20 MiB of images and 8 MiB of text files", () => {
 
 // ============================================================================
 describe("FIX-20 gap: every advertised audio family through ACCEPT", () => {
-  const accepted: [string, string, () => Buffer, string][] = [
-    ["ID3 chain + FLAC payload", "clip.mp3", () => repeatedId3Headers(100 * 1024, flac()), "audio/flac"],
-  ];
-
-  for (const [label, fileName, bytes, expected] of accepted) {
-    it(`accepts ${label} with the host-sniffed ${expected}, ignoring the declared MIME`, () => {
-      const { list, accepted: draft, rejection } = appendClientFile([], {
-        bytes: bytes(),
-        fileName,
-        // A lying declared MIME must not survive; the sniffed value wins.
-        declaredMime: "audio/mpeg",
-      });
-      assert.equal(rejection, undefined, `${label}: unexpected rejection ${rejection}`);
-      assert.equal(draft?.kind, "audio", `${label}: kind`);
-      assert.equal(draft?.mimeType, expected, `${label}: sniffed MIME`);
-      assert.equal(list.length, 1, `${label}: exactly one draft kept`);
+  it("accepts ID3 chain + FLAC payload with the host-sniffed audio/flac, ignoring the declared MIME", () => {
+    const label = "ID3 chain + FLAC payload";
+    const { list, accepted: draft, rejection } = appendClientFile([], {
+      bytes: repeatedId3Headers(100 * 1024, flac()),
+      fileName: "clip.mp3",
+      // A lying declared MIME must not survive; the sniffed value wins.
+      declaredMime: "audio/mpeg",
     });
-  }
+    assert.equal(rejection, undefined, `${label}: unexpected rejection ${rejection}`);
+    assert.equal(draft?.kind, "audio", `${label}: kind`);
+    assert.equal(draft?.mimeType, "audio/flac", `${label}: sniffed MIME`);
+    assert.equal(list.length, 1, `${label}: exactly one draft kept`);
+  });
 
   const rejected: [string, string, () => Buffer, string][] = [
     ["Ogg Theora", "movie.ogg", () => ogg("\x80theora"), UNSUPPORTED],
@@ -213,7 +183,7 @@ describe("FIX-20 gap: the visible rejection reaches the host panel", () => {
       name: "clip.mp3",
       mimeType: "audio/mpeg",
     });
-    await waitFor(() => [...h.posts].reverse().find((p) => p.t === "chat-attachments"));
+    await waitForValue(() => [...h.posts].reverse().find((p) => p.t === "chat-attachments"));
     const dto = lastAttachments(h.posts, chatId);
     assert.equal(dto.attachments.length, 0, "no chip for rejected audio");
     assert.equal(
@@ -230,7 +200,7 @@ describe("FIX-20 gap: the visible rejection reaches the host panel", () => {
       name: "clip.mp3",
       mimeType: "audio/mpeg",
     });
-    await waitFor(() => lastAttachments(h.posts, chatId).attachments.length === 1);
+    await waitUntil(() => lastAttachments(h.posts, chatId).attachments.length === 1);
     assert.equal(lastAttachments(h.posts, chatId).attachments.length, 1, "valid audio still accepted");
   });
 

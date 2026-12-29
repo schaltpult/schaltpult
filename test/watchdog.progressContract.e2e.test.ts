@@ -2,65 +2,25 @@
 // execution suites left only structurally pinned — one shared timer (C-7),
 // every accepted announcement field counting as changed state (C-2).
 import assert from "node:assert/strict";
-import type { PromptResponse, SessionUpdate } from "@agentclientprotocol/sdk/unstable";
-import { makeTreeFixture, waitFor, type TreeFixture } from "./support/sessionTreeHarness.js";
-import { createMockAgent } from "./mocks/agent.js";
-import { manualPorts, settleTick, type ManualTimer } from "./support/manualTimer.js";
+import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
+import { waitFor } from "./support/sessionTreeHarness.js";
 import {
-  createTurnWatchdog,
-  DEFAULT_INACTIVITY_WARNING_SECONDS,
-  type TurnHealth,
-} from "../src/host/turnWatchdog.js";
-
-const THRESHOLD_MS = DEFAULT_INACTIVITY_WARNING_SECONDS * 1000;
-
-type Fixture = { f: TreeFixture; ports: ManualTimer; health: TurnHealth[] };
-
-function fixture(name: string): Fixture {
-  const ports = manualPorts();
-  const health: TurnHealth[] = [];
-  const f = makeTreeFixture(
-    createMockAgent({ prompt: (): Promise<PromptResponse> => new Promise(() => {}) }),
-    name,
-    {
-      createWatchdog: ({ onHealthChange }: { onHealthChange(h: TurnHealth): void }) =>
-        createTurnWatchdog(ports, onHealthChange),
-      onTurnHealth: (h: TurnHealth) => health.push(h),
-    },
-  );
-  return { f, ports, health };
-}
-
-async function flushFrames(): Promise<void> {
-  await settleTick();
-  await settleTick();
-  await settleTick();
-}
-
-async function startRunning(f: TreeFixture): Promise<void> {
-  await f.chat.start();
-  const sent = f.chat.prompt("root work");
-  void sent.catch(() => {});
-  await flushFrames();
-}
-
-async function announce(f: TreeFixture, sessionId: string, fields: Record<string, unknown>, expected: number): Promise<void> {
-  f.mock.announceSubagent("s1", sessionId, fields);
-  await waitFor(() => f.chat.childNodes().length === expected, `announcement ${sessionId}`);
-}
-
-const stalled = (health: TurnHealth[]): number => health.filter((h) => h.state === "possibly-stalled").length;
-
-const chunk = (text: string, messageId: string): SessionUpdate =>
-  ({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } }) as SessionUpdate;
+  announceChild,
+  chunk,
+  flushFrames,
+  makeSubagentWatchdogFixture,
+  stalledCount as stalled,
+  startRunning,
+  THRESHOLD_MS,
+} from "./support/watchdogFixture.js";
 
 describe("watchdog contract gaps (32 gap audit)", () => {
   it("C-7: child activity keeps exactly one shared timer", async () => {
-    const { f, ports, health } = fixture("gap-single-timer");
+    const { f, ports, health } = makeSubagentWatchdogFixture({ chatId: "gap-single-timer" });
     try {
       await startRunning(f);
-      await announce(f, "child-1", {}, 1);
-      await announce(f, "child-2", {}, 2);
+      await announceChild(f, "child-1", {}, 1);
+      await announceChild(f, "child-2", {}, 2);
       assert.equal(ports.scheduled.length, 1, "two announced children still share one timer");
 
       ports.advance(100_000);
@@ -102,10 +62,10 @@ describe("watchdog contract gaps (32 gap audit)", () => {
     ["description", "first role", "second role"],
   ] as const) {
     it(`C-2: a changed announcement ${field} resets the budget`, async () => {
-      const { f, ports, health } = fixture(`gap-ann-${field}`);
+      const { f, ports, health } = makeSubagentWatchdogFixture({ chatId: `gap-ann-${field}` });
       try {
         await startRunning(f);
-        await announce(f, "child-1", { [field]: first }, 1);
+        await announceChild(f, "child-1", { [field]: first }, 1);
 
         ports.advance(250_000);
         f.mock.announceSubagent("s1", "child-1", { [field]: second });
@@ -123,7 +83,7 @@ describe("watchdog contract gaps (32 gap audit)", () => {
   }
 
   it("changed structured tool output resets the budget; an identical repeat does not", async () => {
-    const { f, ports, health } = fixture("gap-tool-output");
+    const { f, ports, health } = makeSubagentWatchdogFixture({ chatId: "gap-tool-output" });
     const update = (rawOutput: unknown): void => f.mock.sendChildUpdate("s1", {
       sessionUpdate: "tool_call_update", toolCallId: "t1", status: "in_progress", rawOutput,
     } as SessionUpdate);

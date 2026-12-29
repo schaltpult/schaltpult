@@ -28,6 +28,11 @@ export type AttachmentDescriptor = {
 /** Why a submission definitely did not execute. */
 export type FailureKind = "agent-refused" | "auth-required" | "session-gone" | "pre-delivery" | "busy";
 
+/** The server-minted action id, or the explicit exhaustion state. */
+export type ActionIdMint =
+  | { readonly kind: "minted"; readonly actionId: string }
+  | { readonly kind: "exhausted" };
+
 export type SubmissionOutcome = "accepted" | "sent" | "failed" | "uncertain";
 
 /** The immutable capture — frozen at accept time; only `outcome` settles. */
@@ -43,6 +48,8 @@ export type SubmissionAcceptanceRecord = {
   readonly idempotencyKey?: string;
   /** Explicit submission mode; v1 busy send-now is recorded as queue. */
   readonly mode: SubmissionMode;
+  /** The mode the caller asked for before busy routing; replay identity. */
+  readonly requestedMode: SubmissionMode;
   outcome: SubmissionOutcome;
   error?: string;
   failureKind?: FailureKind;
@@ -75,6 +82,7 @@ export type SubmissionTombstone = {
   readonly actionId: string;
   readonly outcome: SubmissionOutcome;
   readonly digest: string;
+  /** Digest of the attachment ids only — names and sizes stay off the tombstone. */
   readonly attachmentsDigest: string;
   /** The failed-work owner now holds the payload, so this
    * tombstone is a replay guard only and must not be re-projected. */
@@ -86,7 +94,7 @@ type AckOutcome =
   | { kind: "in-flight" }
   | { kind: "unknown" };
 
-export type AcceptanceDeps = {
+type AcceptanceDeps = {
   /** Live busy truth for the chat (turn running OR first send in flight). */
   busy(chatId: string): boolean;
   log: Log;
@@ -102,6 +110,7 @@ const MAX_ATTACHMENT_NAME_CHARS = 512;
 const MAX_ATTACHMENT_KIND_CHARS = 64;
 
 const EMPTY_ATTACHMENTS: readonly AttachmentDescriptor[] = Object.freeze([]);
+const EMPTY_ATTACHMENT_IDS: readonly string[] = Object.freeze([]);
 
 function boundedString(value: unknown, maxChars: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= maxChars;
@@ -150,9 +159,20 @@ function payloadDigest(text: string): string {
   return createHash("sha256").update(Buffer.from(text, "utf8")).digest("hex");
 }
 
-/** Descriptor digest — field order {id, name, kind, size}; names stay host-local. */
-function descriptorsDigest(descriptors: readonly AttachmentDescriptor[]): string {
-  return createHash("sha256").update(Buffer.from(JSON.stringify(descriptors), "utf8")).digest("hex");
+/** Attachment id digest in order — the tombstone's replay identity. */
+function attachmentIdsDigest(ids: readonly string[]): string {
+  return createHash("sha256").update(Buffer.from(JSON.stringify(ids), "utf8")).digest("hex");
+}
+
+function normalizeAttachmentIds(input: readonly string[] | undefined): readonly string[] | "malformed" {
+  if (input === undefined) return EMPTY_ATTACHMENT_IDS;
+  if (!Array.isArray(input) || input.length > MAX_ATTACHMENT_DESCRIPTORS) return "malformed";
+  const out: string[] = [];
+  for (const id of input) {
+    if (!boundedString(id, MAX_ATTACHMENT_ID_CHARS)) return "malformed";
+    out.push(id);
+  }
+  return Object.freeze(out);
 }
 
 type AcceptanceRequest = {
@@ -161,9 +181,13 @@ type AcceptanceRequest = {
   text: string;
   draftRevision: number;
   attachments?: readonly AttachmentDescriptor[];
+  /** Attachment ids for a replay whose descriptors cannot be re-resolved. */
+  attachmentIds?: readonly string[];
   /** Host-minted, never client-supplied. */
   idempotencyKey?: string;
   mode?: SubmissionMode;
+  /** The caller-requested mode; defaults to `mode`. */
+  requestedMode?: SubmissionMode;
 };
 
 type ValidatedRequest = {
@@ -171,8 +195,10 @@ type ValidatedRequest = {
   actionId: string;
   draftRevision: number;
   attachments: readonly AttachmentDescriptor[];
+  attachmentIds: readonly string[];
   idempotencyKey?: string;
   mode: SubmissionMode;
+  requestedMode: SubmissionMode;
 };
 
 /** The schema's 1–255 bound for `idempotencyKey`. */
@@ -183,10 +209,12 @@ function validate(request: AcceptanceRequest): ValidatedRequest | { refusal: Acc
   if (typeof request.text !== "string") return { refusal: "malformed-text" };
   const attachments = normalizeAttachments(request.attachments);
   if (attachments === "malformed") return { refusal: "malformed-attachments" };
+  const rawAttachmentIds = normalizeAttachmentIds(request.attachmentIds);
+  if (rawAttachmentIds === "malformed") return { refusal: "malformed-attachments" };
   // Empty: whitespace-only text is nothing to send unless an
   // attachment descriptor rides the submission;
   // the text itself is never normalized.
-  if ((request.text.length === 0 || request.text.trim().length === 0) && attachments.length === 0) {
+  if ((request.text.length === 0 || request.text.trim().length === 0) && attachments.length === 0 && rawAttachmentIds.length === 0) {
     return { refusal: "empty-text" };
   }
   if (request.text.length > MAX_ACCEPTANCE_TEXT_CHARS) return { refusal: "text-too-large" };
@@ -196,6 +224,13 @@ function validate(request: AcceptanceRequest): ValidatedRequest | { refusal: Acc
   if (request.mode !== undefined && request.mode !== "queue" && request.mode !== "send-now") {
     return { refusal: "malformed-mode" };
   }
+  if (request.requestedMode !== undefined && request.requestedMode !== "queue" && request.requestedMode !== "send-now") {
+    return { refusal: "malformed-mode" };
+  }
+  const mode = request.mode ?? "queue";
+  const attachmentIds = request.attachments !== undefined
+    ? attachments.map(attachment => attachment.id)
+    : rawAttachmentIds;
   // Backstop: revision values beyond safe integers cannot alias.
   if (!Number.isSafeInteger(request.draftRevision) || request.draftRevision < 0) {
     return { refusal: "draft-revision-out-of-range" };
@@ -213,8 +248,10 @@ function validate(request: AcceptanceRequest): ValidatedRequest | { refusal: Acc
     actionId: request.actionId,
     draftRevision: request.draftRevision,
     attachments,
+    attachmentIds,
     idempotencyKey,
-    mode: request.mode ?? "queue",
+    mode,
+    requestedMode: request.requestedMode ?? mode,
   };
 }
 
@@ -228,10 +265,10 @@ export function createSubmissionAcceptance(deps: AcceptanceDeps) {
     `${identity.runtimeId}|${identity.projectId}|${identity.chatId}|${actionId}`;
 
   /** Server-minted action ids; the counter cannot alias at precision limits. */
-  function mintActionId(): string | "counter-exhausted" {
-    if (counter >= Number.MAX_SAFE_INTEGER) return "counter-exhausted";
+  function mintActionId(): ActionIdMint {
+    if (counter >= Number.MAX_SAFE_INTEGER) return { kind: "exhausted" };
     counter += 1;
-    return `action-${counter}`;
+    return { kind: "minted", actionId: `action-${counter}` };
   }
 
   /** Replace a settled live record with its payload-free tombstone. */
@@ -245,7 +282,7 @@ export function createSubmissionAcceptance(deps: AcceptanceDeps) {
       actionId: record.actionId,
       outcome: record.outcome,
       digest: payloadDigest(record.text),
-      attachmentsDigest: descriptorsDigest(record.attachments),
+      attachmentsDigest: attachmentIdsDigest(record.attachments.map(attachment => attachment.id)),
       ...(transferred ? { transferred: true as const } : {}),
     });
     records.delete(recordKey);
@@ -269,7 +306,7 @@ export function createSubmissionAcceptance(deps: AcceptanceDeps) {
     if (previous !== undefined) {
       if (
         previous.digest === payloadDigest(validated.text)
-        && previous.attachmentsDigest === descriptorsDigest(validated.attachments)
+        && previous.attachmentsDigest === attachmentIdsDigest(validated.attachmentIds)
       ) {
         return { status: "replayed-tombstone", tombstone: previous };
       }
@@ -283,7 +320,7 @@ export function createSubmissionAcceptance(deps: AcceptanceDeps) {
       if (
         existing.text === validated.text
         && existing.draftRevision === validated.draftRevision
-        && existing.mode === validated.mode
+        && existing.requestedMode === validated.requestedMode
         && sameDescriptors(existing.attachments, validated.attachments)
       ) {
         return { status: "replayed", record: existing };
@@ -301,6 +338,7 @@ export function createSubmissionAcceptance(deps: AcceptanceDeps) {
       attachments: validated.attachments,
       ...(validated.idempotencyKey !== undefined ? { idempotencyKey: validated.idempotencyKey } : {}),
       mode: validated.mode,
+      requestedMode: validated.requestedMode,
       outcome: "accepted",
     };
     records.set(recordKey, record);

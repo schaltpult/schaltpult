@@ -3,7 +3,7 @@
 
 import { matchesTokens } from "./textFilter.js";
 
-export type TreeEntry = {
+type TreeEntry = {
   /** The entry belongs to the last one before it with a lower level. */
   readonly level: number;
   readonly words: string;
@@ -11,7 +11,7 @@ export type TreeEntry = {
   readonly unlisted?: boolean;
 };
 
-export type TreeFound = {
+type TreeFound = {
   /** By position: whether the entry is shown. */
   readonly shown: readonly boolean[];
   /** The position of the first entry that was found itself. */

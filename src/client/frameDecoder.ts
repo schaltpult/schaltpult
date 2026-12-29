@@ -6,7 +6,7 @@
 import type { ServerFrame } from "../wire/standaloneFrames.js";
 import { isPlainObject } from "../util/guards.js";
 
-export type DecodedFrame =
+type DecodedFrame =
   | { readonly kind: "frame"; readonly frame: ServerFrame }
   | { readonly kind: "ignored" };
 

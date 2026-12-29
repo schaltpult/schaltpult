@@ -7,6 +7,7 @@ import type { SubagentTreeRow } from "../agentOverview/treeProjection.js";
 import type { BackgroundTerminalFacts, BackgroundToolFacts } from "../timeline/types.js";
 import { boundedKeyPart } from "../messages/keyPart.js";
 import { isPlainObject } from "../util/guards.js";
+import { truncateWithEllipsis } from "../util/truncate.js";
 
 const LABEL_LIMIT = 200;
 
@@ -19,7 +20,7 @@ export type BackgroundSource = {
 function oneLine(text: string | undefined, fallback: string): string {
   const line = (text ?? "").replace(/\s+/g, " ").trim();
   if (line.length === 0) return fallback;
-  return line.length > LABEL_LIMIT ? `${line.slice(0, LABEL_LIMIT - 1)}…` : line;
+  return truncateWithEllipsis(line, LABEL_LIMIT);
 }
 
 /** The agent's own status word; listed work without one is running. */

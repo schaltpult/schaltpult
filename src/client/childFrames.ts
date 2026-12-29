@@ -9,15 +9,16 @@
 // child's base.
 
 import { createRevisionTracker, type RevisionTracker } from "./resumeInstall.js";
+import { chatChildKey } from "../util/chatChildKey.js";
 
 export type ChildTarget = { chatId: string; childId: string };
 
 /** An inbound host frame; every field is read structurally (never trusted). */
-export type ChildFrameMessage = Record<string, unknown>;
+type ChildFrameMessage = Record<string, unknown>;
 
 /** `forward` = hand to the renderer, `drop` = ignore, `gap` = ask for one
  * re-presentation, `root` = the existing root path owns the frame. */
-export type ChildFrameVerdict = "forward" | "drop" | "gap" | "root";
+type ChildFrameVerdict = "forward" | "drop" | "gap" | "root";
 
 export type ChildFrameClassifier = {
   classify(displayed: ChildTarget | undefined, message: ChildFrameMessage): ChildFrameVerdict;
@@ -27,7 +28,7 @@ export type ChildFrameClassifier = {
 /** The composite revision key: the same numeric rev in two children never
  * shares a base, and neither do two chats. */
 export function childKey(chatId: string, childId: string): string {
-  return `${chatId}\u0000${childId}`;
+  return chatChildKey(chatId, childId);
 }
 
 export function createChildFrameClassifier(tracker: RevisionTracker = createRevisionTracker()): ChildFrameClassifier {

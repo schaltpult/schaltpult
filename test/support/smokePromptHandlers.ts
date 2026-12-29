@@ -1,6 +1,5 @@
-// Prompt-handler branches shared by the installed and navigation smoke agents,
-// plus the explicit differences between them: the after-cancel settle step and
-// the start markers.
+// Prompt-handler branches shared by the smoke agent's default and navigation
+// modes, plus the explicit after-cancel settle step and start markers.
 
 import { methods, type AgentConnection } from '@agentclientprotocol/sdk/unstable';
 

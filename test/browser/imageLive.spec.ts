@@ -5,22 +5,17 @@
 // img.image-frame that actually decodes (naturalWidth > 0). The blocks are
 // delivered through toolsFor().deliver (the connection seam); the mock-agent
 // fixture corpus (test/mocks/agent.ts) is owned by 15-04.
-import { test, expect } from "@playwright/test";
-import { openBackgroundHost, startBrowserChat } from "./support/backgroundHostHarness.js";
-
-// Real 1×1 PNG (same encoder output class as the Phase-14/10-02 fixtures).
-const PNG_B64 =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+import { expect, test } from "./support/fixtures.js";
+import { startBrowserChat } from "./support/backgroundHostHarness.js";
+import { PNG_70_B64 } from "./support/clipboardFixtures.js";
 
 const imageChunk = (kind: "agent_message_chunk" | "user_message_chunk", messageId: string) => ({
   sessionUpdate: kind,
   messageId,
-  content: { type: "image" as const, data: PNG_B64, mimeType: "image/png" },
+  content: { type: "image" as const, data: PNG_70_B64, mimeType: "image/png" },
 });
 
-test("live message path: image blocks in both chunk kinds render inline and decode", async ({ browser }) => {
-  const host: BackgroundHost = await openBackgroundHost(browser);
-  try {
+test("live message path: image blocks in both chunk kinds render inline and decode", async ({ backgroundHost: host }) => {
     const chatId = await startBrowserChat(host);
     // A session must exist before agent updates route (chat/send spawns it
     // through the real composer → panel → aggregate path).
@@ -43,8 +38,4 @@ test("live message path: image blocks in both chunk kinds render inline and deco
       )
       .toEqual([1, 1]);
     expect(host.chat.pageErrors(), host.chat.pageErrors().join("\n")).toEqual([]);
-  } finally {
-    await host.contexts[0].close();
-    await host.contexts[1].close();
-  }
 });

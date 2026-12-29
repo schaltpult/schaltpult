@@ -12,18 +12,18 @@ import type { ConsentPending } from "./handlers/launchConsent.js";
 import type { ActivationPorts } from "./projectTypes.js";
 import type { ProjectRuntime } from "./projectTypes.js";
 import type { ConsentPurpose } from "./tabContext.js";
-import type { CatalogEntry } from "../discovery/catalog.js";
+import { entryFor, type CatalogEntry } from "../discovery/catalog.js";
 import type { HostMessage } from "../wire/protocol.js";
-import type { ConsentLaunchTuple } from "../storage/consentIdentity.js";
+import { launchTupleOf, type ConsentLaunchTuple } from "../storage/consentIdentity.js";
 import { reconnectConsentDecision, flushConsentDurably } from "../application/chatCommands.js";
 import { sameLaunchIdentity } from "../discovery/consent.js";
 import { consentViewFrame } from "../host/consentView.js";
 import { noticeFrame } from "../messages/noticeFrames.js";
 import { errorMessage } from "../util/errorMessage.js";
 
-export type StartGranted = (runtime: ProjectRuntime, entry: CatalogEntry, startId?: string) => Promise<void>;
+type StartGranted = (runtime: ProjectRuntime, entry: CatalogEntry, startId?: string) => Promise<void>;
 
-export type ConsentSurfaceCtx = {
+type ConsentSurfaceCtx = {
   readonly conn: ConnectionState;
   readonly deps: {
     catalogFor(projectId: string | undefined): CatalogEntry[];
@@ -55,11 +55,7 @@ export function createConsentSurface(ctx: ConsentSurfaceCtx) {
       chatId: surface.chatId,
       projectId: conn.context.projectId,
       agentName: surface.agentName,
-      agentDefinition: {
-        command: surface.agentDefinition.command,
-        args: [...(surface.agentDefinition.args ?? [])],
-        ...(surface.agentDefinition.env !== undefined ? { env: { ...surface.agentDefinition.env } } : {}),
-      },
+      agentDefinition: launchTupleOf(surface.agentDefinition),
       purpose: surface.purpose.kind === "reconnect"
         ? { kind: "reconnect", chatId: surface.purpose.chatId }
         : { kind: "launch", ...(surface.purpose.startId !== undefined ? { startId: surface.purpose.startId } : {}) },
@@ -69,7 +65,7 @@ export function createConsentSurface(ctx: ConsentSurfaceCtx) {
   /** The consent view DTO built from the stored pending identity and the live
    * catalog (the agent definition tuple is re-checked by every accept and on resume). */
   function consentMessage(runtime: ProjectRuntime, pending: ConsentPending): HostMessage & { t: "view"; view: "consent" } {
-    const entry = deps.catalogFor(runtime.projectId).find(candidate => candidate.name === pending.agentName);
+    const entry = entryFor(deps.catalogFor(runtime.projectId), pending.agentName);
     return consentViewFrame({
       chatId: pending.chatId,
       agentName: pending.agentName,
@@ -103,11 +99,7 @@ export function createConsentSurface(ctx: ConsentSurfaceCtx) {
       kind: "consent",
       chatId,
       agentName: entry.name,
-      agentDefinition: {
-        command: entry.agentDefinition.command,
-        args: [...(entry.agentDefinition.args ?? [])],
-        ...(entry.agentDefinition.env !== undefined ? { env: { ...entry.agentDefinition.env } } : {}),
-      },
+      agentDefinition: launchTupleOf(entry.agentDefinition),
       purpose,
     });
     const pending = consentPending();

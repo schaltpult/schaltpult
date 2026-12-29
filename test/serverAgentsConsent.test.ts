@@ -12,44 +12,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONSENT_LOCAL_CODE_WARNING } from "../src/discovery/consent.js";
 import { pidsOf } from "./support/serverWaits.js";
-import { startUploadServer, type UploadFrame, type UploadClient, type UploadServer } from "./support/uploadServerHarness.js";
+import { type UploadFrame, type UploadClient } from "./support/uploadServerHarness.js";
 import { delay } from "./support/ticks.js";
-
-const HISTORY_AGENT = join(process.cwd(), "test/support/historyAgent.ts");
-const AGENT = "smoke";
+import { waitGone } from "./support/pids.js";
+import {
+  AGENTS_AGENT_NAME as AGENT,
+  agentsRows as rowsOf,
+  consentRow,
+  launchedAgentsTab,
+  sessionRows,
+  statusOf,
+  type AgentsTab,
+} from "./support/agentsChannelFixture.js";
 
 const CONSENT_PROMPT = "Allow this agent to list its saved sessions?";
 const CONFIRM_LABEL = "Grant discovery access";
 const CANCEL_LABEL = "Cancel grant";
 const SUPERSEDED_STATUS = "The agent's command changed. Review it again before granting.";
 const FAILED_STATUS = "Discovery access could not be saved. Try again.";
-
-
-async function waitForPidExit(pid: number, timeoutMs = 10_000): Promise<void> {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    try {
-      process.kill(pid, 0);
-    } catch {
-      return;
-    }
-    await delay(25);
-  }
-  throw new Error(`pid ${pid} is still alive`);
-}
-
-function rowsOf(frame: UploadFrame): Array<Record<string, unknown>> {
-  const snapshot = frame.snapshot as { rows?: unknown } | undefined;
-  return Array.isArray(snapshot?.rows) ? snapshot!.rows as Array<Record<string, unknown>> : [];
-}
-
-function sessionRows(rows: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
-  return rows.filter(row => row.type === "session");
-}
-
-function consentRow(rows: Array<Record<string, unknown>>): Record<string, unknown> | undefined {
-  return rows.find(row => row.id === `agent:${AGENT}:consent`);
-}
 
 function confirmOf(row: Record<string, unknown>): Record<string, unknown> {
   const confirm = row.confirm as Record<string, unknown> | undefined;
@@ -63,14 +43,6 @@ function revisionOf(rows: Array<Record<string, unknown>>): string {
   const revision = confirmOf(row!).revision;
   assert.equal(typeof revision, "string");
   return revision as string;
-}
-
-function statusOf(rows: Array<Record<string, unknown>>): string | undefined {
-  for (const row of rows) {
-    const status = row.status as { text?: unknown } | undefined;
-    if (status !== undefined && typeof status.text === "string") return status.text;
-  }
-  return undefined;
 }
 
 /** Frames that would prove a chat consent card, a chat surface or an auth
@@ -90,31 +62,16 @@ async function consentFileText(root: string): Promise<string | undefined> {
   }
 }
 
-type Fixture = { server: UploadServer; client: UploadClient };
-
 /** A launched chat establishes the capability record and the exact agent definition
  * grant; the returned client is a fresh, bound browser tab. */
-async function launched(root: string): Promise<Fixture> {
-  const server = await startUploadServer({
-    agentScript: HISTORY_AGENT,
+async function launched(root: string): Promise<AgentsTab> {
+  return launchedAgentsTab({
     root,
-    env: {
-      HISTORY_MARKER: join(root, "upload-marker.log"),
-      HISTORY_CAPS: "list,load,resume",
-      HISTORY_SESSIONS: "3",
-      HISTORY_PAGE: "2",
-    },
+    env: { HISTORY_CAPS: "list,load,resume", HISTORY_SESSIONS: "3", HISTORY_PAGE: "2" },
   });
-  const chatClient = await server.connect();
-  const { chatId } = await server.launch(chatClient);
-  await server.waitForMarker(lines => lines.includes("initialize"), "chat initialize");
-  await server.waitForChatReady(chatId);
-  const client = await server.connect();
-  await server.bindFresh(client);
-  return { server, client };
 }
 
-function consentTarget(fixture: Fixture) {
+function consentTarget(fixture: AgentsTab) {
   const runtime = fixture.server.runtime.server.projects.get(fixture.server.project.projectId)!;
   const entry = runtime.catalog().find(candidate => candidate.name === AGENT)!;
   return { runtime, entry };
@@ -125,7 +82,7 @@ describe("serverAgentsConsent: inline durable discovery consent (57-06)", functi
 
   it("the inline block shows the exact argv and grants durably before the tab's listing starts", async () => {
     const root = await mkdtemp(join(tmpdir(), "acp-agents-consent-"));
-    let server: UploadServer | undefined;
+    let server: Awaited<ReturnType<typeof launched>>["server"] | undefined;
     try {
       const fixture = await launched(root);
       server = fixture.server;
@@ -199,7 +156,7 @@ describe("serverAgentsConsent: inline durable discovery consent (57-06)", functi
 
   it("an agent definition change between display and grant refuses the old revision and accepts the new one", async () => {
     const root = await mkdtemp(join(tmpdir(), "acp-agents-consent-superseded-"));
-    let server: UploadServer | undefined;
+    let server: Awaited<ReturnType<typeof launched>>["server"] | undefined;
     try {
       const fixture = await launched(root);
       server = fixture.server;
@@ -272,7 +229,7 @@ describe("serverAgentsConsent: inline durable discovery consent (57-06)", functi
 
   it("a missing or foreign revision is refused and grants nothing", async () => {
     const root = await mkdtemp(join(tmpdir(), "acp-agents-consent-refuse-"));
-    let server: UploadServer | undefined;
+    let server: Awaited<ReturnType<typeof launched>>["server"] | undefined;
     try {
       const fixture = await launched(root);
       server = fixture.server;
@@ -322,7 +279,7 @@ describe("serverAgentsConsent: inline durable discovery consent (57-06)", functi
 
   it("an undurable grant starts nothing and withdraws the in-memory grant", async () => {
     const root = await mkdtemp(join(tmpdir(), "acp-agents-consent-undurable-"));
-    let server: UploadServer | undefined;
+    let server: Awaited<ReturnType<typeof launched>>["server"] | undefined;
     try {
       const fixture = await launched(root);
       server = fixture.server;
@@ -378,7 +335,7 @@ describe("serverAgentsConsent: inline durable discovery consent (57-06)", functi
 
   it("a repeated grant with the same revision starts no second operation", async () => {
     const root = await mkdtemp(join(tmpdir(), "acp-agents-consent-idempotent-"));
-    let server: UploadServer | undefined;
+    let server: Awaited<ReturnType<typeof launched>>["server"] | undefined;
     try {
       const fixture = await launched(root);
       server = fixture.server;
@@ -421,7 +378,7 @@ describe("serverAgentsConsent: inline durable discovery consent (57-06)", functi
 
   it("a grant in one tab reaches another expanded tab only, never a collapsed one", async () => {
     const root = await mkdtemp(join(tmpdir(), "acp-agents-consent-tabs-"));
-    let server: UploadServer | undefined;
+    let server: Awaited<ReturnType<typeof launched>>["server"] | undefined;
     try {
       const fixture = await launched(root);
       server = fixture.server;
@@ -486,7 +443,7 @@ describe("serverAgentsConsent: inline durable discovery consent (57-06)", functi
 
   it("revoking consent releases the tab's operation and falls back to the consent row", async () => {
     const root = await mkdtemp(join(tmpdir(), "acp-agents-consent-revoke-"));
-    let server: UploadServer | undefined;
+    let server: Awaited<ReturnType<typeof launched>>["server"] | undefined;
     try {
       // Consent is present from the launch, so the expansion starts a listing.
       const fixture = await launched(root);
@@ -520,7 +477,7 @@ describe("serverAgentsConsent: inline durable discovery consent (57-06)", functi
       const localAfter = sessionRows(rowsOf(reconciled));
       assert.ok(localAfter.length > 0, "the local row survives the revoke");
       assert.equal(localAfter.every(row => row.source === "local"), true);
-      await waitForPidExit(discoveryPid);
+      await waitGone(discoveryPid);
     } finally {
       await server?.dispose().catch(() => {});
       await rm(root, { recursive: true, force: true });

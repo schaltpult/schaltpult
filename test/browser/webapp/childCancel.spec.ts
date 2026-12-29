@@ -6,63 +6,44 @@
 // ancestor never touches its descendant, a fresh episode re-authorizes, and
 // closing the root retires the tree while other roots stay usable.
 // No DOM stubs, no route interception.
+import { CANCEL_CURRENT_WORK, designationFor } from "../support/copy.js";
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { sentFrames } from "./support/frames";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
 import { tokenColor } from "./support/styles";
 import { card, designation, openRoot } from "./support/childPage";
-import { createMarkerReader } from "../../support/serverWaits.js";
+import { startSubagentServer } from "./support/subagentServer";
+import { typePrompt } from "./support/composer";
+import { SLOW } from "./support/timeouts";
+import { settleWindow } from "../support/waits.js";
 
-const SUBAGENT_AGENT = join(process.cwd(), "test/browser/webapp/support/subagentSmokeAgent.ts");
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SLOW });
 const RESEARCHER_SESSION = "smoke-child-researcher";
 const READER_SESSION = "smoke-child-reader";
 
 type WireFrame = { command?: string; chatId?: string; childId?: string; [key: string]: unknown };
 
 async function childServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-child-cancel-"));
-  const configPath = join(configDir, "agents.json");
-  const markerPath = join(configDir, "subagent-marker.log");
-  const project = await mkdtemp(join(tmpdir(), "acp-child-cancel-project-"));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SUBAGENT_AGENT],
-      displayName: "Subagent Agent",
-      // No release token: a hold/cancel lifecycle is driven by session/cancel,
-      // and child:request parks until the host settles it.
-      env: { SUB_MARKER: markerPath, UPLOAD_MARKER: markerPath },
-    },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  const markerLines = createMarkerReader(markerPath);
+  const ctx = await startSubagentServer({ prefix: "acp-child-cancel" });
   return {
-    server,
-    project,
-    markerLines,
+    ...ctx,
     cancels: async (sessionId: string): Promise<string[]> =>
-      (await markerLines()).filter(line => line === `session-cancel:${sessionId}`),
-    dispose: () => server.dispose(),
+      (await ctx.markerLines()).filter(line => line === `session-cancel:${sessionId}`),
   };
 }
 
-type Ctx = Awaited<ReturnType<typeof childServer>>;
-
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 const childRow = (page: Page, title: string) =>
-  card(page).locator(".card-children .child-row").filter({
-    has: page.locator(".child-title", { hasText: new RegExp(`^${title.replace(/[()]/g, "\\$&")}$`) }),
+  card(page).locator("[data-role='child-row']").filter({
+    has: page.locator("[data-role='child-title']", { hasText: new RegExp(`^${title.replace(/[()]/g, "\\$&")}$`) }),
   });
-const rowState = (page: Page, title: string) => childRow(page, title).locator(".child-state");
+const rowState = (page: Page, title: string) => childRow(page, title).locator("[data-role='child-state']");
 const cancelControl = (page: Page) => page.locator("[data-role='child-cancel']");
 const cancelling = (page: Page) => page.locator("[data-role='child-cancelling']");
 const timeline = (page: Page) => page.locator("[data-role='timeline']");
-const confirmBox = (page: Page) => page.locator(".child-cancel-confirm");
-const confirmStop = (page: Page) => page.locator(".child-cancel-confirm-stop");
-const confirmKeep = (page: Page) => page.locator(".child-cancel-confirm-keep");
+const confirmBox = (page: Page) => page.locator("[data-role='child-cancel-confirm']");
+const confirmStop = (page: Page) => page.locator("[data-role='child-cancel-confirm-stop']");
+const confirmKeep = (page: Page) => page.locator("[data-role='child-cancel-confirm-keep']");
 
 /** 56-16 (§10/§13.1): the control reveals the host confirmation first. */
 async function confirmCancel(page: Page): Promise<void> {
@@ -71,21 +52,16 @@ async function confirmCancel(page: Page): Promise<void> {
   await confirmStop(page).click();
 }
 
-async function send(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
-
 /** Present a child by its host row (selection only — zero ACP calls). */
 async function openChild(page: Page, title: string): Promise<void> {
   await expect(childRow(page, title)).toBeVisible({ timeout: 30_000 });
-  await childRow(page, title).locator(".child-row-main").click();
+  await childRow(page, title).locator("[data-role='child-row-main']").click();
   await expect(designation(page)).toHaveText(`Subagent · ${title}`, { timeout: 20_000 });
 }
 
 /** The root breadcrumb returns to the presented conversation. */
 async function backToRoot(page: Page): Promise<void> {
-  await page.locator("[data-role='child-breadcrumb'] .crumb").first().click();
+  await page.locator("[data-role='child-breadcrumb'] [data-role='crumb']").first().click();
   await expect(designation(page)).toHaveCount(0, { timeout: 20_000 });
 }
 
@@ -115,21 +91,18 @@ const KNOWN_COMMANDS = new Set([
 ]);
 
 test("Cancel current work sends one host-validated cancel and Cancelling… gives way to the reported outcome", async ({ page }) => {
-  test.setTimeout(240_000);
   const ctx = await childServer();
   const sent = sentFrames<WireFrame>(page);
-  const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
   try {
     await openRoot(page, ctx);
-    await send(page, "child:hold");
+    await typePrompt(page, "child:hold");
     await expect(rowState(page, "Researcher")).toHaveText("Running", { timeout: 30_000 });
     await openChild(page, "Researcher");
 
     // The host's cancelPermitted fact is the only reason the control exists.
-    await expect(cancelControl(page)).toHaveText("Cancel current work");
+    await expect(cancelControl(page)).toHaveText(CANCEL_CURRENT_WORK);
     await expect(cancelling(page)).toHaveCount(0);
 
     // 56-19 (UI-SPEC §3/§5): the strip's destructive control keeps the
@@ -153,7 +126,7 @@ test("Cancel current work sends one host-validated cancel and Cancelling… give
     await expect(confirmBox(page)).toHaveCSS("border-top-style", "solid");
     await expect(confirmBox(page)).toHaveCSS("border-top-width", "1px");
     await expect(confirmBox(page)).toHaveCSS("border-top-color", warningBorder);
-    const confirmText = confirmBox(page).locator(".child-cancel-confirm-text");
+    const confirmText = confirmBox(page).locator("[data-role='child-cancel-confirm-text']");
     await expect(confirmText).toHaveCSS("font-size", "12px");
     expect(await confirmText.evaluate((el) => getComputedStyle(el).color)).not.toBe("rgba(0, 0, 0, 0)");
     for (const button of [confirmStop(page), confirmKeep(page)]) {
@@ -163,7 +136,7 @@ test("Cancel current work sends one host-validated cancel and Cancelling… give
       expect(box).not.toBeNull();
       expect(box!.height).toBeGreaterThanOrEqual(24);
     }
-    await expect(confirmBox(page).locator(".child-cancel-confirm-text")).toHaveText("Stop this subagent's current work?");
+    await expect(confirmBox(page).locator("[data-role='child-cancel-confirm-text']")).toHaveText("Stop this subagent's current work?");
     await expect(confirmStop(page)).toHaveText("Cancel work");
     await expect(confirmKeep(page)).toHaveText("Keep waiting");
     await expect(cancelControl(page)).toHaveCount(0);
@@ -172,7 +145,7 @@ test("Cancel current work sends one host-validated cancel and Cancelling… give
     // Keep waiting dismisses without a frame and restores the button.
     await confirmKeep(page).click();
     await expect(confirmBox(page)).toHaveCount(0);
-    await expect(cancelControl(page)).toHaveText("Cancel current work");
+    await expect(cancelControl(page)).toHaveText(CANCEL_CURRENT_WORK);
     expect(await ctx.cancels(RESEARCHER_SESSION)).toEqual([]);
 
     // Escape dismisses the same way.
@@ -195,7 +168,7 @@ test("Cancel current work sends one host-validated cancel and Cancelling… give
     // A forced second activation while pending has no control to hit.
     await expect(confirmStop(page)).toHaveCount(0);
     await expect(cancelControl(page)).toHaveCount(0);
-    await page.waitForTimeout(400);
+    await settleWindow(page, 400, "a pending cancel sends no second cancel");
     expect((await ctx.cancels(RESEARCHER_SESSION)).length).toBe(1);
 
     // The child's own cancelled idle removes the control; a focused removal
@@ -215,19 +188,15 @@ test("Cancel current work sends one host-validated cancel and Cancelling… give
     for (const frame of sent.filter(f => f.command === "child/cancel-work")) {
       expect(Object.keys(frame).sort()).toEqual(["chatId", "childId", "command", "projectId"]);
     }
-    expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("an ordinary finish clears pending and is never reported as a cancellation", async ({ page }) => {
-  test.setTimeout(240_000);
   const ctx = await childServer();
-  const pageErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   try {
     await openRoot(page, ctx);
-    await send(page, "child:hold:end");
+    await typePrompt(page, "child:hold:end");
     await openChild(page, "Researcher");
     await expect(cancelControl(page)).toBeVisible({ timeout: 20_000 });
     await confirmCancel(page);
@@ -235,38 +204,30 @@ test("an ordinary finish clears pending and is never reported as a cancellation"
     await expect(cancelControl(page)).toHaveCount(0, { timeout: 20_000 });
     await backToRoot(page);
     await expect(rowState(page, "Researcher")).toHaveText("Idle · finished", { timeout: 20_000 });
-    expect(pageErrors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("a non-plain cancel grant never shows the control and posts no cancel", async ({ page }) => {
-  test.setTimeout(240_000);
   const ctx = await childServer();
   const sent = sentFrames<WireFrame>(page);
-  const pageErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   try {
     await openRoot(page, ctx);
-    await send(page, "child:grant:array");
+    await typePrompt(page, "child:grant:array");
     await expect(rowState(page, "Researcher")).toHaveText("Running", { timeout: 30_000 });
     await openChild(page, "Researcher");
-    await expect(designation(page)).toHaveText("Subagent · Researcher");
+    await expect(designation(page)).toHaveText(designationFor("Researcher"));
     await expect(cancelControl(page)).toHaveCount(0);
     await expect(cancelling(page)).toHaveCount(0);
     expect(sent.filter(frame => frame.command === "child/cancel-work")).toHaveLength(0);
     expect(await ctx.cancels(RESEARCHER_SESSION)).toEqual([]);
-    expect(pageErrors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("cancelling an ancestor leaves the descendant running with its own grant", async ({ page }) => {
-  test.setTimeout(240_000);
   const ctx = await childServer();
-  const pageErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   try {
     await openRoot(page, ctx);
-    await send(page, "child:nested:hold");
+    await typePrompt(page, "child:nested:hold");
     await expect(rowState(page, "Reader")).toHaveText("Running", { timeout: 30_000 });
     await openChild(page, "Researcher");
     await expect(cancelControl(page)).toBeVisible({ timeout: 20_000 });
@@ -281,18 +242,14 @@ test("cancelling an ancestor leaves the descendant running with its own grant", 
     expect(await ctx.cancels(READER_SESSION)).toEqual([]);
     await openChild(page, "Reader");
     await expect(cancelControl(page)).toBeVisible({ timeout: 20_000 });
-    expect(pageErrors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("a fresh observed episode re-authorizes one more cancel", async ({ page }) => {
-  test.setTimeout(240_000);
   const ctx = await childServer();
-  const pageErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   try {
     await openRoot(page, ctx);
-    await send(page, "child:episode");
+    await typePrompt(page, "child:episode");
     await openChild(page, "Researcher");
     await expect(cancelControl(page)).toBeVisible({ timeout: 20_000 });
     await confirmCancel(page);
@@ -306,38 +263,30 @@ test("a fresh observed episode re-authorizes one more cancel", async ({ page }) 
     await expect(cancelControl(page)).toHaveCount(0, { timeout: 20_000 });
     await backToRoot(page);
     await expect(rowState(page, "Researcher")).toHaveText("Idle · cancelled", { timeout: 20_000 });
-    expect(pageErrors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("closing the root retires the child tree once and leaves the project usable", async ({ page, context }) => {
-  test.setTimeout(240_000);
   const ctx = await childServer();
-  const sent = sentFrames<WireFrame>(page);
-  const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
   try {
     await openRoot(page, ctx);
-    await send(page, "child:request");
-    await expect(card(page).locator(".card-descendant")).toHaveText("1 subagent needs input", { timeout: 30_000 });
+    await typePrompt(page, "child:request");
+    await expect(card(page).locator("[data-role='card-descendant']")).toHaveText("1 subagent needs input", { timeout: 30_000 });
 
     // Close the root from the overview card menu and its inline confirmation.
-    await card(page).locator(".card-menu").click();
-    await page.locator(".card-menu-popup .card-menu-item", { hasText: "Stop and close conversation" }).click();
-    await page.locator(".card-confirm-stop", { hasText: "Stop and close" }).click();
-    await expect(page.locator("#running-region .card")).toHaveCount(0, { timeout: 30_000 });
+    await card(page).locator("[data-role='card-menu']").click();
+    await page.locator("[data-role='card-menu-popup'] [data-role='card-menu-item']", { hasText: "Stop and close conversation" }).click();
+    await page.locator("[data-role='card-confirm-stop']", { hasText: "Stop and close" }).click();
+    await expect(page.locator("#running-region [data-role='running-card']")).toHaveCount(0, { timeout: 30_000 });
 
     // Another root in the same project still answers a prompt: a second tab
     // opens its own conversation on the same project through the proven path.
     const beside = await context.newPage();
-    beside.on("pageerror", error => pageErrors.push(error.message));
     await openRoot(beside, ctx);
-    await composer(beside).fill("hello again");
-    await composer(beside).press("Enter");
-    await expect(beside.locator("#app .row.md", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 30_000 });
-    expect(pageErrors).toEqual([]);
+    await typePrompt(beside, "hello again");
+    await expect(beside.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1." })).toHaveCount(1, { timeout: 30_000 });
     expect(consoleErrors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

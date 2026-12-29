@@ -6,20 +6,15 @@
 import { SOCKET_OPEN, type ClientSocket } from "../../client/ports.js";
 import { createDuplicateAction } from "../duplicateAction.js";
 import type { StatusSink } from "../../messages/deliveryMessages.js";
-import type { ShellController } from "../shell.js";
 import { LOCAL_KEYS } from "../../client/localMessages.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
-type State = "connecting" | "authorized" | "unauthorized" | "disconnected";
+import type { ShellSessionPort, ConnectionPort } from "../featurePorts.js";
 
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. */
-export type DuplicateFeatureCtx = {
-  readonly shell: ShellController;
-  readonly session: Pick<ViewSessionState, "selection">;
+type DuplicateFeatureCtx = ShellSessionPort
+  & Pick<ConnectionPort, "connectionState" | "connectionIsLive"> & {
   socket(): ClientSocket | undefined;
   flushChatAnchor(): void;
-  connectionState(): State;
-  connectionIsLive(): boolean;
   /** The browser's own keyed messages (4C). */
   readonly localStatus: StatusSink;
 };

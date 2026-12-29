@@ -6,37 +6,30 @@
 // same file with the authority, retry and continuity cases.
 
 import assert from "node:assert/strict";
-import { createServer, type Server } from "node:http";
-import { mkdtemp, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { client, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
-import type { ChildProcess } from "node:child_process";
-import { createRuntimeAuthorization } from "../src/server/auth.js";
-import { createViewChannel } from "../src/server/channel.js";
-import { createProjectEvents } from "../src/server/projectEvents.js";
-import { createProjectRuntimes, type ProjectRuntimes } from "../src/server/projects.js";
 import type { ActivationPorts } from "../src/server/projectTypes.js";
-import { createProjectCatalog } from "../src/server/projectCatalog.js";
+import type { ProjectRuntimes } from "../src/server/projects.js";
 import { createStandaloneAuthFlow } from "../src/server/standaloneAuth.js";
-import { createStandalonePorts, settleUnsupportedBrowserElicitations } from "../src/server/standalonePorts.js";
+import { settleUnsupportedBrowserElicitations } from "../src/server/standalonePorts.js";
 import { registerAgentRequestHandlers } from "../src/connection/connection.js";
-import type { SpawnedAgent } from "../src/connection/spawnTypes.js";
 import type { HostAggregateDeps } from "../src/application/chatService.js";
 import { createMockAgent, type MockAgent } from "./mocks/agent.js";
 import { openView, type View } from "./support/openView.js";
-import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
+import { testV1Connection } from "./support/testInitialize.js";
 import { registerSessionUpdateListener } from "../src/protocol/sessionUpdateListener.js";
 import { isAuthIntent, isAuthRequired } from "../src/util/errors.js";
 import type { HostMessage } from "../src/wire/protocol.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { noopLog } from "../src/util/log.js";
+import { settleTicks } from "./support/ticks.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
+import { catalogEntry } from "./support/agentFixtures.js";
+import { startInProcessChannel } from "./support/inProcessChannel.js";
 
-
-const AUTH_ENTRY = { name: "auth", agentDefinition: { command: "mock" } } as unknown as CatalogEntry;
-const PLAIN_ENTRY = { name: "plain", agentDefinition: { command: "mock" } } as unknown as CatalogEntry;
-const LOAD_ENTRY = { name: "loadauth", agentDefinition: { command: "mock" } } as unknown as CatalogEntry;
+const AUTH_ENTRY = catalogEntry("auth");
+const PLAIN_ENTRY = catalogEntry("plain");
+const LOAD_ENTRY = catalogEntry("loadauth");
 const ENTRIES = [AUTH_ENTRY, PLAIN_ENTRY, LOAD_ENTRY];
 
 /** Two agent methods: a single method would auto-start (native parity). */
@@ -51,14 +44,9 @@ type Fixture = {
   cookie: string;
   ports: ActivationPorts;
   agent(name: string): MockAgent;
+  projectDir(prefix?: string): Promise<string>;
   dispose(): Promise<void>;
 };
-
-function settle(ticks = 16): Promise<void> {
-  let p = Promise.resolve();
-  for (let i = 0; i < ticks; i++) p = p.then(() => new Promise<void>(r => setImmediate(r)));
-  return p;
-}
 
 function mockFor(name: string): MockAgent {
   if (name === "auth") return createMockAgent({ auth: { methods: METHODS, gated: ["session/new"] } });
@@ -77,70 +65,40 @@ function mockFor(name: string): MockAgent {
 }
 
 async function fixture(): Promise<Fixture> {
-  const auth = createRuntimeAuthorization();
-  const cookie = `schaltpult_session=${auth.redeem(auth.bootstrapToken)!}`;
   const agents = new Map<string, MockAgent>();
-  const projects = createProjectRuntimes(createProjectCatalog({ stateDir: await mkdtemp(join(tmpdir(), "acp-auth-catalog-")), log: noopLog }), {
-    catalogFor: () => ENTRIES,
-    authFor: () => createStandaloneAuthFlow({ isAuthIntent, log: noopLog }),
-  });
-
-  const basePorts = createStandalonePorts({ log: noopLog, clientVersion: "0.0.0-test" });
-  const createHostDeps = (agentName: string): HostAggregateDeps => ({
-    spawnAgent: (() => ({
-      child: {} as ChildProcess,
-      mechanism: "posix" as const,
-      exited: new Promise<never>(() => {}),
-      kill: async () => {},
-      forceKill() {},
-      onStderrLine: () => {},
-      onCrash: () => {},
-    } satisfies SpawnedAgent)),
-    createConnection: (_child: unknown, hooks: Parameters<typeof registerAgentRequestHandlers>[1]) => {
-      const mock = mockFor(agentName);
-      agents.set(agentName, mock);
-      const settled = settleUnsupportedBrowserElicitations(hooks as never, noopLog);
-      const app = registerAgentRequestHandlers(registerSessionUpdateListener(client({ name: "auth-test" }), settled), settled);
-      const conn: ClientConnection = app.connect(mock.app);
-      return testV1Connection(conn, basePorts.browserClientProfile());
-    },
-    initialize: (peer: AcpPeer) => peer.initialize(),
-    isAuthIntent,
-    isAuthRequired,
-    log: noopLog,
-  });
-  const ports: ActivationPorts = {
-    catalog: () => ENTRIES,
-    createHostDeps: agentName => createHostDeps(agentName),
-    log: noopLog,
-  };
-
-  const server = createServer() as Server;
-  const channel = createViewChannel(server, auth, {
-    projects,
-    ports: { ...basePorts, createHostDeps: (agentName: string) => createHostDeps(agentName) },
+  const channel = await startInProcessChannel({
     runtimeId: "auth-runtime",
-    catalogFor: () => ENTRIES,
-    saveAgentDefinition: async () => ({ ok: false, reason: "invalid", scope: "global", entryRevision: null, revision: null, current: null }),
-    removeAgentDefinition: async () => ({ ok: false, reason: "invalid", scope: "global", entryRevision: null, revision: null, current: null }),
-    snapshotFor: async () => [],
-    projectEvents: createProjectEvents(),
-    log: noopLog,
+    entries: ENTRIES,
+    projectCatalogFor: () => ENTRIES,
+    projectAuthFor: () => createStandaloneAuthFlow({ isAuthIntent, log: noopLog }),
+    createHostDeps: ({ agentName, browserClientProfile }): HostAggregateDeps => ({
+      spawnAgent: () => fakeSpawned(),
+      createConnection: (_child: unknown, hooks: Parameters<typeof registerAgentRequestHandlers>[1]) => {
+        const mock = mockFor(agentName);
+        agents.set(agentName, mock);
+        const settled = settleUnsupportedBrowserElicitations(hooks, noopLog);
+        const app = registerAgentRequestHandlers(registerSessionUpdateListener(client({ name: "auth-test" }), settled), settled);
+        const conn: ClientConnection = app.connect(mock.app);
+        return testV1Connection(conn, browserClientProfile);
+      },
+      initialize: (peer: AcpPeer) => peer.initialize(),
+      isAuthIntent,
+      isAuthRequired,
+      log: noopLog,
+    }),
   });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   return {
-    projects, origin, cookie, ports,
+    projects: channel.projects,
+    origin: channel.origin,
+    cookie: channel.cookie,
+    ports: channel.ports,
     agent(name: string) {
       const found = agents.get(name);
       if (!found) throw new Error(`agent ${name} not connected`);
       return found;
     },
-    dispose: async () => {
-      channel.dispose();
-      server.closeAllConnections();
-      await new Promise<void>(resolve => server.close(() => resolve()));
-    },
+    projectDir: (prefix?: string) => channel.projectDir(prefix),
+    dispose: () => channel.dispose(),
   };
 }
 
@@ -155,7 +113,7 @@ function lastAuthCard(view: View, chatId: string): AuthCard | undefined {
 }
 
 async function startChat(fx: Fixture, name = "auth"): Promise<{ projectId: string; chatId: string; entry: CatalogEntry }> {
-  const selection = await fx.projects.select(await realpath(await mkdtemp(join(tmpdir(), `acp-auth-${name}-`))));
+  const selection = await fx.projects.select(await fx.projectDir(`auth-${name}-`));
   if (!selection.ok) throw new Error(`selection failed: ${selection.reason}`);
   const runtime = fx.projects.get(selection.projectId)!;
   const entry = ENTRIES.find(candidate => candidate.name === name)!;
@@ -177,12 +135,12 @@ async function promptChat(fx: Fixture, projectId: string, chatId: string, text: 
     draftRevision: 1,
     identity: { runtimeId: projectId, projectId, tabId: "t-native" },
   });
-  await settle(25);
+  await settleTicks(25);
 }
 
 async function present(view: View, projectId: string, chatId: string): Promise<void> {
   view.send({ command: "webview/ready", projectId, restoreChatId: chatId });
-  await settle(8);
+  await settleTicks(8);
 }
 
 describe("standalone auth flow: shared projection and card push (46-03)", () => {
@@ -283,7 +241,7 @@ describe("standalone auth flow: sharing, retry authority and continuity (46-03)"
       // Both tabs answer at once; the flow admits exactly one authenticate.
       view1.send({ command: "chat/auth-pick", projectId: chat.projectId, chatId: chat.chatId, methodId: "m1" });
       view2.send({ command: "chat/auth-pick", projectId: chat.projectId, chatId: chat.chatId, methodId: "m1" });
-      await settle(40);
+      await settleTicks(40);
 
       const mock = fx.agent("auth");
       assert.equal(mock.received.authenticate.length, 1, "exactly one authenticate");
@@ -312,7 +270,7 @@ describe("standalone auth flow: sharing, retry authority and continuity (46-03)"
       const before = frames(mock);
 
       view.send({ command: "chat/auth-retry", projectId: chat.projectId, chatId: chat.chatId });
-      await settle(20);
+      await settleTicks(20);
 
       assertNoNewFrames(mock, before, "retry without retention");
       assert.equal(lastAuthCard(view, chat.chatId)?.state, "waiting-pick", "the flow is untouched");
@@ -325,7 +283,7 @@ describe("standalone auth flow: sharing, retry authority and continuity (46-03)"
     const fx = await fixture();
     try {
       const chat = await startChat(fx);
-      const foreign = await fx.projects.select(await realpath(await mkdtemp(join(tmpdir(), "acp-auth-foreign-"))));
+      const foreign = await fx.projects.select(await fx.projectDir("auth-foreign-"));
       if (!foreign.ok) throw new Error("foreign selection failed");
       const view = await openView(fx);
       await present(view, chat.projectId, chat.chatId);
@@ -334,7 +292,7 @@ describe("standalone auth flow: sharing, retry authority and continuity (46-03)"
       const before = frames(mock);
 
       view.send({ command: "chat/auth-retry", projectId: foreign.projectId, chatId: chat.chatId });
-      await settle(12);
+      await settleTicks(12);
 
       assertNoNewFrames(mock, before, "foreign retry");
       assert.equal(lastAuthCard(view, chat.chatId)?.state, "waiting-pick");
@@ -346,7 +304,7 @@ describe("standalone auth flow: sharing, retry authority and continuity (46-03)"
   it("retries once when a load-gated auth-required retains the establishment", async () => {
     const fx = await fixture();
     try {
-      const selection = await fx.projects.select(await realpath(await mkdtemp(join(tmpdir(), "acp-auth-load-"))));
+      const selection = await fx.projects.select(await fx.projectDir("auth-load-"));
       if (!selection.ok) throw new Error("selection failed");
       const runtime = fx.projects.get(selection.projectId)!;
       runtime.consent.grant(LOAD_ENTRY.name, LOAD_ENTRY.agentDefinition);
@@ -360,7 +318,7 @@ describe("standalone auth flow: sharing, retry authority and continuity (46-03)"
       assert.equal(opened.status, "kept");
       if (opened.status !== "kept") throw new Error("load-open was not kept");
       const chatId = opened.chatId;
-      await settle(10);
+      await settleTicks(10);
 
       const view = await openView(fx);
       await present(view, runtime.projectId, chatId);
@@ -372,7 +330,7 @@ describe("standalone auth flow: sharing, retry authority and continuity (46-03)"
       const before = frames(mock);
       mock.clearAuthGate(); // the user signed in outside the browser
       view.send({ command: "chat/auth-retry", projectId: runtime.projectId, chatId });
-      await settle(40);
+      await settleTicks(40);
 
       assert.equal(frames(mock).sessionLoad - before.sessionLoad, 1, "exactly one establishment retry");
       assert.equal(frames(mock).prompt - before.prompt, 0, "never a prompt replay");
@@ -394,7 +352,7 @@ describe("standalone auth flow: sharing, retry authority and continuity (46-03)"
       await promptChat(fx, chat.projectId, chat.chatId, "hello");
 
       view1.send({ command: "chat/auth-dismiss", projectId: chat.projectId, chatId: chat.chatId });
-      await settle(10);
+      await settleTicks(10);
       for (const view of [view1, view2]) {
         const card = lastAuthCard(view, chat.chatId)!;
         assert.equal(card.state, "dismissed");
@@ -403,7 +361,7 @@ describe("standalone auth flow: sharing, retry authority and continuity (46-03)"
       assert.ok(fx.projects.get(chat.projectId)!.application()!.registry.get(chat.chatId), "dismissal never closes the chat");
 
       view2.send({ command: "chat/auth-open", projectId: chat.projectId, chatId: chat.chatId });
-      await settle(10);
+      await settleTicks(10);
       for (const view of [view1, view2]) assert.equal(lastAuthCard(view, chat.chatId)?.state, "waiting-pick");
     } finally {
       await fx.dispose();
@@ -453,11 +411,11 @@ describe("standalone auth flow: sharing, retry authority and continuity (46-03)"
 
       const runtime = fx.projects.get(chat.projectId)!;
       await runtime.application()!.registry.close(chat.chatId);
-      await settle(30);
+      await settleTicks(30);
 
       assert.equal(runtime.auth()!.describe(chat.chatId), undefined, "closing the chat retires the flow");
       const afterClose = authCards(view2, chat.chatId).length;
-      await settle(30);
+      await settleTicks(30);
       assert.equal(authCards(view2, chat.chatId).length, afterClose, "a late settlement produces no further card");
     } finally {
       await fx.dispose();
@@ -497,10 +455,10 @@ describe("standalone auth flow: sharing, retry authority and continuity (46-03)"
 
       assert.equal(runtime.auth(), undefined, "dispose releases the runtime-owned flow");
       assert.equal(flow.describe(chat.chatId), undefined, "the retired flow projects nothing");
-      await settle(30);
+      await settleTicks(30);
       assert.equal(lastAuthCard(view, chat.chatId)?.state, "none", "dispose pushes an explicit retired projection");
       const afterDispose = authCards(view, chat.chatId).length;
-      await settle(30);
+      await settleTicks(30);
       assert.equal(authCards(view, chat.chatId).length, afterDispose, "no further card after retirement");
     } finally {
       await fx.dispose();

@@ -9,7 +9,7 @@ import type { FailedWorkRowView, HostMessage } from "../wire/protocol.js";
 
 export type FailedIntent = "recover" | "discard" | "retry";
 
-export type FailedTarget = {
+type FailedTarget = {
   readonly chatId: string;
   readonly itemId: string;
   readonly recoveryId: string;
@@ -26,7 +26,7 @@ type Request = {
   lookup?: "due" | "asked";
 };
 
-export type SettledRequest = {
+type SettledRequest = {
   readonly chatId?: string;
   readonly itemId: string;
   readonly intent?: FailedIntent;
@@ -34,7 +34,7 @@ export type SettledRequest = {
   readonly wasLookup: boolean;
 };
 
-export type FailedWorkTracker = {
+type FailedWorkTracker = {
   /** Remember a request before it is sent. */
   begin(target: FailedTarget, intent: FailedIntent): void;
   send(target: FailedTarget, intent: FailedIntent): void;

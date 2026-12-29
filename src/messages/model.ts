@@ -1,5 +1,7 @@
 // The message value shared by both hosts and both surfaces. Pure: no DOM, no vscode.
 
+import type { CatalogParams } from "./catalogParams.js";
+
 export type Severity = "info" | "success" | "warning" | "error";
 export type Lifetime = "record" | "sticky" | "transient";
 
@@ -19,195 +21,9 @@ export type MessageScope =
 /** A bar button. Intent routing is added in a later task. */
 export type MessageAction = { id: string; label: string };
 
-/** Catalog code: one per message. The copy lives in `catalog.ts`. */
-export type MessageCode =
-  | "internal.unexpected"
-  // child notices (browser-only host notices for subagent targets)
-  | "child.stale-action"
-  | "child.target-refused"
-  | "child.cancel-send-failed"
-  | "child.partial-invalidated"
-  // recovery card copy
-  | "recovery.consequence-retry"
-  | "recovery.consequence-start-new"
-  | "recovery.confirm-new-session"
-  | "recovery.open-failed"
-  | "recovery.restore-failed"
-  | "recovery.unsupported"
-  | "recovery.gone"
-  // card headlines raised by the host (4D)
-  | "restart.confirm"
-  | "auth.card"
-  | "auth.signed-out"
-  | "auth.sign-out-failed"
-  | "child.recovery"
-  // another tab
-  | "tab.created"
-  | "tab.renamed"
-  | "tab.answered"
-  | "tab.stopped"
-  | "tab.superseded"
-  | "tab.evicted"
-  | "tab.stale"
-  | "tab.ended-while-away"
-  | "tab.ended-with-title"
-  // turn end and health
-  | "stop.refusal"
-  | "stop.max-tokens"
-  | "stop.max-turn-requests"
-  | "turn.stalled"
-  | "turn.cancelled"
-  // connection
-  | "connection.connecting"
-  | "connection.not-authorized"
-  | "connection.disconnected"
-  | "connection.reconnecting"
-  | "connection.unreachable"
-  // clone and duplicate
-  | "clone.used"
-  | "clone.expired"
-  | "duplicate.opening"
-  | "duplicate.blocked"
-  | "duplicate.opened"
-  | "duplicate.retry"
-  | "duplicate.expired"
-  | "duplicate.failed"
-  // chat loading, delivery and receipts
-  | "chat.loading"
-  | "delivery.sending"
-  | "delivery.accepted"
-  | "delivery.not-accepted"
-  | "delivery.unconfirmed-acceptance"
-  | "delivery.uncertain"
-  | "delivery.uncertain-not-restored"
-  | "delivery.uncertain-ran"
-  | "delivery.failed"
-  | "restore.success"
-  | "restore.refused-draft"
-  | "restore.origin-gone"
-  | "restore.origin-ended"
-  // attachments
-  | "send.whole-refusal"
-  | "attachment.uri-only"
-  | "attachment.restart-unavailable"
-  | "send.restart-unavailable"
-  | "attachment.snapshot-unavailable"
-  | "attachment.bytes-unavailable"
-  | "attachment.stop-bytes-unavailable"
-  // stop outcomes
-  | "stop.conversation-stopped"
-  | "stop.successor"
-  | "stop.successor-launcher"
-  | "item.not-stoppable"
-  | "item.stop-not-accepted"
-  // agent / session notices (timeline records)
-  | "prompt.failed"
-  | "prompt.not-sent"
-  | "prompt.uncertain"
-  | "stop.unknown"
-  | "agent.crashed"
-  | "agent.notice"
-  | "agent.v1-fallback"
-  // classified agent errors (messages/errorClassification.ts classifyError)
-  | "agent.auth-required"
-  | "agent.session-gone"
-  | "agent.cancelled"
-  | "agent.rejected-request"
-  | "agent.quota-exceeded"
-  | "agent.quota-warning"
-  | "agent.unsupported"
-  | "agent.protocol-mismatch"
-  | "agent.error"
-  | "load.cancelled"
-  | "queue.cleared-closed"
-  | "queue.cleared-next"
-  | "session.earlier-unavailable"
-  | "session.earlier-unavailable-detail"
-  | "session.gone-open"
-  | "session.open-failed"
-  | "session.gone-restore"
-  | "session.restore-failed"
-  | "session.title-not-stored"
-  | "session.fork-failed"
-  | "session.rewind-failed"
-  | "session.rewound-unplaced"
-  | "session.restore-cancelled"
-  | "session.restore-unsupported"
-  | "session.reopen-unsupported-v1"
-  | "session.reopen-unsupported-v2"
-  | "session.resume-unsupported"
-  | "session.list-only"
-  // VS Code native messages
-  | "agents.remove-hint"
-  | "log.traffic-disabled"
-  | "chat.stop-close-failed"
-  | "options.none-session"
-  | "options.none-model"
-  | "options.hidden-session"
-  | "options.hidden-model"
-  | "chat.already-closed"
-  // Agents-view history commands (4G, src/host/historyCommands.ts)
-  | "history.forget-live"
-  | "history.forget-needs-row"
-  | "history.forget-stale"
-  | "history.copy-needs-row"
-  | "history.delete-refused"
-  | "history.delete-failed"
-  | "history.copy-failed"
-  | "history.load-more-needs-row"
-  | "history.load-more-stale"
-  | "history.load-more-unavailable"
-  // agent-management notices (4G, src/vscode/agentManagementController.ts)
-  | "agents.edit-not-found"
-  | "agents.edit-bad-args"
-  | "agents.added"
-  | "agents.saved"
-  | "agents.remove-not-found"
-  | "agents.save-failed"
-  | "agents.remove-failed"
-  | "agents.removed"
-  // field-scoped option / favorite write failures
-  | "option.rejected"
-  | "favorite.not-saved"
-  | "permission-rule.not-saved"
-  | "chats.none-open"
-  | "chat.message-full"
-  // files drawer, captured bodies and attachment/paste/upload refusals (4F)
-  | "files.refused"
-  | "captured.copy-failed"
-  | "attachment.not-added"
-  | "attachment.upload-cap"
-  | "attachment.unknown"
-  // `notice` frames (src/messages/noticeFrames.ts): bar notices (info, transient)
-  | "launch.failed"
-  | "launch.already-starting"
-  | "launch.connection-lost"
-  | "consent.identity-changed"
-  | "consent.not-saved"
-  | "chat.previous-not-live"
-  | "overview.none-need-input"
-  | "overview.announcement"
-  | "agents.session-stale"
-  | "agents.open-unknown-agent"
-  | "agents.open-gone"
-  | "configuration.missing-agent-definition"
-  | "configuration.file-problem"
-  | "boundary.failure"
-  | "restore.previous-unavailable"
-  | "project.refused"
-  // `notice` frames that become one timeline row (a tone and a chat)
-  | "recovery.reconnect-failed"
-  | "recovery.restart-failed"
-  | "recovery.retry-failed"
-  | "recovery.restart-refused"
-  | "recovery.restart-stale"
-  | "recovery.new-session-stale"
-  | "recovery.new-session-failed"
-  // timeline records and the web app's form-section pointers (src/webview/legacyMessages.ts)
-  | "timeline.record"
-  | "section.delivery"
-  | "section.rejected-work"
-  | "section.failed-work";
+/** Catalog code: one per message. The copy lives in `catalog.ts`; the
+ * declaration of every code lives in its `CatalogParams` entry. */
+export type MessageCode = keyof CatalogParams;
 
 export type MessageAnchor =
   | { kind: "timeline"; rowId: string }
@@ -258,7 +74,7 @@ export const SEVERITY_RANK: Record<Severity, number> = {
   error: 3,
 };
 
-export type LineOrder = Pick<UserMessage, "severity" | "createdAt">;
+type LineOrder = Pick<UserMessage, "severity" | "createdAt">;
 
 /** Sort comparator: higher severity first, newer first within one severity. */
 export function compareForLine(a: LineOrder, b: LineOrder): number {

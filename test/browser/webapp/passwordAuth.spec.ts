@@ -5,12 +5,12 @@
 
 import { expect, type Page } from "@playwright/test";
 import { randomBytes, scryptSync } from "node:crypto";
-import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startServerWith, test } from "./support/serverHarness";
+import { startServerWith, test, tempDir } from "./support/serverHarness";
 import { expectNoStatus, statusLine } from "../support/messageBar";
 import { openChat, openProject } from "./support/openChat";
+import { settleWindow } from "../support/waits.js";
 
 const SMOKE_AGENT = join(process.cwd(), "test/browser/webapp/support/authSmokeAgent.ts");
 
@@ -26,7 +26,7 @@ function passwordHash(password: string): string {
 }
 
 async function createAuthFixture() {
-  const root = await mkdtemp(join(tmpdir(), "schaltpult-auth-"));
+  const root = await tempDir("schaltpult-auth-");
   const home = join(root, "home");
   await mkdir(home, { recursive: true });
   const authFile = join(root, "auth.json");
@@ -46,11 +46,21 @@ async function createAuthFixture() {
 
 type AuthServer = Awaited<ReturnType<typeof startAuthServer>>;
 
-async function startAuthServer() {
+async function startAuthServer(options: { agents?: Record<string, unknown>; env?: Record<string, string> } = {}) {
   const fixture = await createAuthFixture();
+  let configDir: string | undefined;
   try {
+    if (options.agents !== undefined) {
+      configDir = await tempDir("schaltpult-auth-config-");
+      await writeFile(join(configDir, "agents.json"), JSON.stringify(options.agents));
+    }
     const server = await startServerWith({
-      env: { HOME: fixture.home, SCHALTPULT_AUTH_FILE: fixture.authFile },
+      env: {
+        HOME: fixture.home,
+        SCHALTPULT_AUTH_FILE: fixture.authFile,
+        ...(configDir === undefined ? {} : { SCHALTPULT_CONFIG: join(configDir, "agents.json") }),
+        ...options.env,
+      },
     });
     return {
       fixture,
@@ -58,10 +68,12 @@ async function startAuthServer() {
       origin: new URL(server.url).origin,
       dispose: async () => {
         await server.dispose();
+        if (configDir !== undefined) await rm(configDir, { recursive: true, force: true });
         await fixture.dispose();
       },
     };
   } catch (error) {
+    if (configDir !== undefined) await rm(configDir, { recursive: true, force: true }).catch(() => {});
     await fixture.dispose().catch(() => {});
     throw error;
   }
@@ -79,8 +91,6 @@ const passwordPost = (page: Page) =>
 
 test("bare origin shows the sign-in form: wrong credentials stay on the form, right credentials authorize", async ({ page, context }) => {
   const ctx: AuthServer = await startAuthServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await expect.poll(() => ctx.server.stderr().join("\n")).toContain("password sign-in enabled");
     await page.goto(ctx.origin);
@@ -126,7 +136,6 @@ test("bare origin shows the sign-in form: wrong credentials stay on the form, ri
     await expect(page.locator("#chat-body")).toBeVisible();
     await expect(page.locator("[data-role='chat-empty']")).toBeVisible();
     await expectNoStatus(page);
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
@@ -134,8 +143,6 @@ test("bare origin shows the sign-in form: wrong credentials stay on the form, ri
 
 test("the throttle answers 429 with the rate-limit copy and a later attempt succeeds", async ({ page }) => {
   const ctx: AuthServer = await startAuthServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(ctx.origin);
     await expect(page.locator("[data-role='login']")).toBeVisible();
@@ -164,12 +171,12 @@ test("the throttle answers 429 with the rate-limit copy and a later attempt succ
     await expect(page.locator("#app")).toHaveAttribute("data-state", "unauthorized");
     await expect(password).toHaveValue(PASSWORD);
 
-    await page.waitForTimeout(1_150);
+    // The server throttle is a real 1 s window; wait it out deterministically.
+    await settleWindow(page, 1_150, "password auth 1 s rate-limit window");
     const fourth = passwordPost(page);
     await submit.click();
     expect((await fourth).status()).toBe(200);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
@@ -177,9 +184,6 @@ test("the throttle answers 429 with the rate-limit copy and a later attempt succ
 
 test("reload, a new tab and a second browser context each work; the second sign-in does not invalidate the first", async ({ page, context, browser }) => {
   const ctx: AuthServer = await startAuthServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  context.on("page", tab => tab.on("pageerror", error => errors.push(error.message)));
   try {
     await page.goto(ctx.origin);
     await signIn(page);
@@ -195,7 +199,6 @@ test("reload, a new tab and a second browser context each work; the second sign-
     const second = await browser.newContext();
     try {
       const page2 = await second.newPage();
-      page2.on("pageerror", error => errors.push(error.message));
       await page2.goto(ctx.origin);
       await expect(page2.locator("#app")).toHaveAttribute("data-state", "unauthorized");
       await expect(page2.locator("[data-role='login']")).toBeVisible();
@@ -218,7 +221,6 @@ test("reload, a new tab and a second browser context each work; the second sign-
     } finally {
       await second.close();
     }
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
@@ -226,8 +228,6 @@ test("reload, a new tab and a second browser context each work; the second sign-
 
 test("logout revokes the session and the old token, shows the form again, and password sign-in works once more", async ({ page }) => {
   const ctx: AuthServer = await startAuthServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     const tokenUrl = ctx.server.url;
     const token = new URL(tokenUrl).hash.slice(1);
@@ -256,51 +256,38 @@ test("logout revokes the session and the old token, shows the form again, and pa
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     await expect(page.locator("[data-role='login']")).toBeHidden();
     expect(await page.evaluate(() => location.hash)).toBe("");
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("a logout from another client then sign-in in the same tab shows the mounted chat again without reload", async ({ page, browser }) => {
-  const configDir = await mkdtemp(join(tmpdir(), "schaltpult-auth-config-"));
-  const projectDir = await realpath(await mkdtemp(join(tmpdir(), "schaltpult-auth-project-")));
-  const fixture = await createAuthFixture();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  let server: Awaited<ReturnType<typeof startServerWith>> | undefined;
-  let other: Awaited<ReturnType<typeof browser.newContext>> | undefined;
-  try {
-    const configPath = join(configDir, "agents.json");
-    await writeFile(configPath, JSON.stringify({
+  const projectDir = await realpath(await tempDir("schaltpult-auth-project-"));
+  const ctx = await startAuthServer({
+    agents: {
       smoke: {
         command: process.execPath,
         args: [SMOKE_AGENT],
         displayName: "Auth Smoke",
         env: { SMOKE_AUTH_MODE: "none" },
       },
-    }));
-    server = await startServerWith({
-      env: {
-        HOME: fixture.home,
-        SCHALTPULT_AUTH_FILE: fixture.authFile,
-        SCHALTPULT_CONFIG: configPath,
-      },
-    });
-    const origin = new URL(server.url).origin;
-    await page.goto(origin);
+    },
+  });
+  let other: Awaited<ReturnType<typeof browser.newContext>> | undefined;
+  try {
+    await page.goto(ctx.origin);
     await expect(page.locator("[data-role='login']")).toBeVisible();
     await signIn(page);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
 
-    await openChat(page, origin, projectDir, "smoke");
+    await openChat(page, ctx.origin, projectDir, "smoke");
     const chatMount = page.locator("[data-role='chat-mount']");
     await expect(chatMount).toBeVisible();
     await expect(page.locator("#stop-chat")).toBeVisible();
 
     other = await browser.newContext();
     const otherPage = await other.newPage();
-    await otherPage.goto(origin);
+    await otherPage.goto(ctx.origin);
     await expect(otherPage.locator("[data-role='login']")).toBeVisible();
     await signIn(otherPage);
     await expect(otherPage.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -315,12 +302,9 @@ test("a logout from another client then sign-in in the same tab shows the mounte
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     await expect(chatMount).toBeVisible();
     await expect(page.locator("#stop-chat")).toBeVisible();
-    expect(errors).toEqual([]);
   } finally {
     if (other !== undefined) await other.close().catch(() => {});
-    if (server !== undefined) await server.dispose().catch(() => {});
-    await fixture.dispose().catch(() => {});
-    await rm(configDir, { recursive: true, force: true }).catch(() => {});
+    await ctx.dispose().catch(() => {});
     await rm(projectDir, { recursive: true, force: true }).catch(() => {});
   }
 });
@@ -344,7 +328,7 @@ test("a logout after a change of project shows the sign-in form", async ({ page 
     page.on("request", request => { if (request.url().endsWith("/api/session")) probes.push(request.method()); });
     const switched = page.waitForEvent("websocket");
     await page.locator("#projects-toggle").click();
-    await page.locator(`#recents li[data-project-id="${first}"] .open-recent`).click();
+    await page.locator(`#recents li[data-project-id="${first}"] [data-role='open-recent']`).click();
     await switched;
     await expect(page.locator("#app")).toHaveAttribute("data-project", first!, { timeout: 15_000 });
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -359,12 +343,10 @@ test("a logout after a change of project shows the sign-in form", async ({ page 
 });
 
 test("a server without an auth file keeps the empty unauthorized surface and advertises no login methods", async ({ page }) => {
-  const root = await mkdtemp(join(tmpdir(), "schaltpult-no-auth-"));
+  const root = await tempDir("schaltpult-no-auth-");
   const home = join(root, "home");
   await mkdir(home, { recursive: true });
   const server = await startServerWith({ env: { HOME: home } });
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(new URL(server.url).origin);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "unauthorized");
@@ -381,7 +363,6 @@ test("a server without an auth file keeps the empty unauthorized surface and adv
       body: JSON.stringify({ username: "alice", password: "not-a-real-password" }),
     })).status)).toBe(404);
     expect(server.stderr().join("\n")).not.toContain("password sign-in enabled");
-    expect(errors).toEqual([]);
   } finally {
     await server.dispose();
     await rm(root, { recursive: true, force: true });

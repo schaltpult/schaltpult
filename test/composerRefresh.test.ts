@@ -3,7 +3,9 @@
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { loadWebviewModule, minimalContext, textOf, type Element } from "./support/fakeDom.js";
+import type { InteractionCapabilities } from "../src/webview/capabilities.js";
+import { disposeChatMounts, mountChatViewHarness } from "./support/chatMountHarness.js";
+import { byRole, loadWebviewModule, minimalContext, textOf, type Element } from "./support/fakeDom.js";
 
 type ComposerState = Record<string, unknown>;
 interface MountedComposer {
@@ -47,8 +49,6 @@ function mount(opts: Record<string, unknown> = {}): { composer: MountedComposer;
   return { composer, heights };
 }
 
-const byRole = (root: Element, role: string): Element | undefined => root.find((el) => el.dataset.role === role);
-
 describe("composer refresh (UI refresh stage 4)", () => {
 
   it("auto-grow follows the content up to the cap, then an explicit resize wins for good", () => {
@@ -78,19 +78,11 @@ describe("composer refresh (UI refresh stage 4)", () => {
   });
 });
 
-function mountChat(capabilities: Record<string, unknown>): { view: { update(message: unknown): void }; root: Element } {
-  const env = minimalContext();
-  const module = loadWebviewModule(env.context, join(__dirname, "..", "src", "webview", "chatMount.js"));
-  const view = (module.mountChatView as (o: unknown) => { update(message: unknown): void })({
-    root: env.root,
-    bridge: {
-      post: () => {},
-      subscribe: () => () => undefined,
-      ready: () => undefined,
-    },
-    capabilities,
-  });
-  return { view, root: env.root };
+afterEach(disposeChatMounts);
+
+function mountChat(capabilities: InteractionCapabilities = {}): { view: { update(message: unknown): void }; root: Element } {
+  const harness = mountChatViewHarness({ capabilities });
+  return { view: harness.view, root: harness.root };
 }
 
 const showChat = (view: { update(message: unknown): void }): void => {

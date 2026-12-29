@@ -13,6 +13,9 @@ import {
 import type { WorkspaceStateLike } from "../src/discovery/consent.js";
 import { memoryState } from "./support/memoryState.js";
 
+// Restore sinon's clock/spies even when a timer test throws mid-assertion.
+afterEach(() => sinon.restore());
+
 function entry(n: number, agentName = "demo-agent", cwd = "/ws") {
   return {
     agentName,
@@ -106,8 +109,6 @@ describe("historyStore: upsert (HIST-03)", () => {
 });
 
 describe("historyStore: trailing-edge debounce (HIST-03, §4.4)", () => {
-  beforeEach(() => sinon.restore());
-
   it("N activity updates inside one flushMs window produce exactly ONE state.update call", () => {
     const clock = sinon.useFakeTimers();
     const state = memoryState();
@@ -125,11 +126,10 @@ describe("historyStore: trailing-edge debounce (HIST-03, §4.4)", () => {
     clock.tick(1000);
     assert.equal(state.writes.length, 2);
     store.dispose();
-    clock.restore();
   });
 
   it("the debounce timer is unref'd and dispose() flushes pending immediately", () => {
-    const clock = sinon.useFakeTimers();
+    sinon.useFakeTimers();
     const unrefSpy = sinon.spy();
     const state = memoryState();
     const store = createHistoryStore(state, {
@@ -153,7 +153,6 @@ describe("historyStore: trailing-edge debounce (HIST-03, §4.4)", () => {
     assert.equal(state.writes.length, 0);
     store.dispose();
     assert.equal(state.writes.length, 1, "dispose flushes the pending window");
-    clock.restore();
   });
 });
 

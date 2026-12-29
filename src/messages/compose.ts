@@ -49,23 +49,27 @@ export function scopeKey(scope: MessageScope): string {
   }
 }
 
-/** Compose one message from its catalog entry; the caller supplies the clock. */
-export function composeMessage<C extends MessageCode>(
+/** The default key of one message: code and scope identity. */
+export function defaultKey(code: MessageCode, scope: MessageScope): string {
+  return `${code}:${scopeKey(scope)}`;
+}
+
+function composeEntry<C extends MessageCode>(
   code: C,
   scope: MessageScope,
-  params: CatalogParams[C],
+  text: string,
   opts: MessageOptions | undefined,
   now: number,
 ): UserMessage {
-  const entry = CATALOG[code] as CatalogEntry<CatalogParams[C]>;
+  const entry = CATALOG[code] as CatalogEntry<unknown>;
   const needsAction = opts?.needsAction ?? entry.needsAction;
   return {
-    key: opts?.key ?? `${code}:${scopeKey(scope)}`,
+    key: opts?.key ?? defaultKey(code, scope),
     code,
     scope,
     severity: opts?.severity ?? entry.severity,
     lifetime: entry.lifetime,
-    text: entry.text(params),
+    text,
     ...(opts?.detail === undefined ? {} : { detail: opts.detail }),
     ...(opts?.actions === undefined ? {} : { actions: opts.actions }),
     ...(needsAction === true ? { needsAction: true } : {}),
@@ -78,4 +82,27 @@ export function composeMessage<C extends MessageCode>(
     ...(opts?.silent === true ? { silent: true } : {}),
     ...(opts?.owner === undefined ? {} : { owner: opts.owner }),
   };
+}
+
+/** Compose one message from its catalog entry; the caller supplies the clock. */
+export function composeMessage<C extends MessageCode>(
+  code: C,
+  scope: MessageScope,
+  params: CatalogParams[C],
+  opts: MessageOptions | undefined,
+  now: number,
+): UserMessage {
+  const entry = CATALOG[code] as CatalogEntry<CatalogParams[C]>;
+  return composeEntry(code, scope, entry.text(params), opts, now);
+}
+
+/** Compose one message from an already-resolved sentence (a notice frame brings its own text). */
+export function composeFromText(
+  code: MessageCode,
+  scope: MessageScope,
+  text: string,
+  opts: MessageOptions | undefined,
+  now: number,
+): UserMessage {
+  return composeEntry(code, scope, text, opts, now);
 }

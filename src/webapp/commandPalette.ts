@@ -7,8 +7,9 @@
 // Escape: it exposes close() and asks for it through onRequestClose.
 
 import { isImeComposing } from "../webview/ime.js";
+import { createModal } from "./modal.js";
 
-export type PaletteKind = "project" | "conversation" | "new-conversation" | "panel" | "theme";
+type PaletteKind = "project" | "conversation" | "new-conversation" | "panel" | "theme";
 
 export type PaletteEntry = {
   /** Stable and unique; the suffix is the value the activation path consumes. */
@@ -22,7 +23,7 @@ export type PaletteEntry = {
   keywords?: string;
 };
 
-export type FuzzyMatch = {
+type FuzzyMatch = {
   score: number;
   /** UTF-16 indices covered by the matched characters (both halves of a
    * surrogate pair). */
@@ -61,7 +62,7 @@ export function fuzzyMatch(query: string, text: string): FuzzyMatch | null {
       spans.push({ start: contiguousAt + offset, length: char.length });
       offset += char.length;
     }
-    return scoreMatch(haystack, spans);
+    return scoreMatch(haystack, spans, text);
   }
   // Acronym/initial style: every run starts at a word boundary; a run grows
   // only on the adjacent character, otherwise the next character starts a
@@ -90,10 +91,29 @@ export function fuzzyMatch(query: string, text: string): FuzzyMatch | null {
     spans.push({ start: found, length: char.length });
     from = found + char.length;
   }
-  return scoreMatch(haystack, spans);
+  return scoreMatch(haystack, spans, text);
 }
 
-function scoreMatch(haystack: string, spans: readonly { start: number; length: number }[]): FuzzyMatch {
+/** Maps lower-cased UTF-16 indices back to the original text's UTF-16 units;
+ * lower-casing can expand one character into several code units (İ → i̇). */
+function originalPositions(text: string, positions: readonly number[]): number[] {
+  if (positions.length === 0) return [];
+  const sources: number[][] = [];
+  let offset = 0;
+  for (const char of text) {
+    const units = Array.from({ length: char.length }, (_, unit) => offset + unit);
+    const loweredLength = char.toLowerCase().length;
+    for (let unit = 0; unit < loweredLength; unit += 1) sources.push(units);
+    offset += char.length;
+  }
+  const marked = new Set<number>();
+  for (const position of positions) {
+    for (const unit of sources[position] ?? []) marked.add(unit);
+  }
+  return [...marked].sort((a, b) => a - b);
+}
+
+function scoreMatch(haystack: string, spans: readonly { start: number; length: number }[], text: string): FuzzyMatch {
   // Contiguity dominates: a run of adjacent characters is a stronger signal
   // than a word start, so a dashed-out pattern never beats a contiguous one.
   let score = spans.length;
@@ -107,10 +127,10 @@ function scoreMatch(haystack: string, spans: readonly { start: number; length: n
   for (const span of spans) {
     for (let unit = 0; unit < span.length; unit += 1) positions.push(span.start + unit);
   }
-  return { score: score - spans[0]!.start, positions };
+  return { score: score - spans[0]!.start, positions: originalPositions(text, positions) };
 }
 
-export type RankedEntry = {
+type RankedEntry = {
   entry: PaletteEntry;
   /** 0 = the title matched, 1 = only the secondary text did. */
   tier: 0 | 1;
@@ -161,7 +181,7 @@ const KIND_LABELS: Readonly<Record<PaletteKind, string>> = {
   theme: "Theme",
 };
 
-export type CommandPaletteOptions = {
+type CommandPaletteOptions = {
   /** Read on every open and after every keystroke: the caller's facts move. */
   entries: () => readonly PaletteEntry[];
   /** The caller may leave the palette open; the activation path decides. */
@@ -170,7 +190,7 @@ export type CommandPaletteOptions = {
   onRequestClose: () => void;
 };
 
-export type CommandPalette = {
+type CommandPalette = {
   /** It lives outside the shell. */
   dispose(): void;
   readonly element: HTMLElement;
@@ -210,18 +230,19 @@ function appendHighlighted(doc: Document, node: HTMLElement, text: string, posit
 
 export function createCommandPalette(options: CommandPaletteOptions): CommandPalette {
   const doc = document;
-  const backdrop = doc.createElement("div");
-  backdrop.className = "palette-backdrop";
-  backdrop.dataset.role = "palette";
-  backdrop.hidden = true;
+  let input: HTMLInputElement;
+  const modal = createModal({
+    role: "dialog",
+    backdropClassName: "palette-backdrop",
+    backdropRole: "palette",
+    dialogClassName: "palette",
+    ariaLabel: "Command palette",
+    preloaded: true,
+    onRequestClose: () => options.onRequestClose(),
+    tabStops: () => [input],
+  });
 
-  const dialog = doc.createElement("div");
-  dialog.className = "palette";
-  dialog.setAttribute("role", "dialog");
-  dialog.setAttribute("aria-modal", "true");
-  dialog.setAttribute("aria-label", "Command palette");
-
-  const input = doc.createElement("input");
+  input = doc.createElement("input");
   input.type = "text";
   input.id = "palette-input";
   input.className = "palette-input";
@@ -246,14 +267,10 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
   empty.setAttribute("role", "status");
   empty.textContent = "No matching commands.";
 
-  dialog.append(input, list, empty);
-  backdrop.append(dialog);
-  doc.body.append(backdrop);
+  modal.dialog.append(input, list, empty);
 
-  let opened = false;
   let active = 0;
   let ranked: readonly RankedEntry[] = [];
-  let restoreTarget: HTMLElement | undefined;
 
   function optionNodes(): HTMLElement[] {
     return Array.from(list.children) as HTMLElement[];
@@ -346,45 +363,27 @@ export function createCommandPalette(options: CommandPaletteOptions): CommandPal
     }
   });
 
-  // The input is the only tabbable node inside the modal; keep Tab from
-  // walking into the page behind it.
-  dialog.addEventListener("keydown", event => {
-    if (event.key !== "Tab") return;
-    event.preventDefault();
-    input.focus();
-  });
-
-  backdrop.addEventListener("click", event => {
-    if (event.target === backdrop) options.onRequestClose();
-  });
-
   return {
-    dispose: () => backdrop.remove(),
-    element: backdrop,
+    dispose: () => modal.element.remove(),
+    element: modal.element,
     open() {
-      if (opened) return;
-      opened = true;
-      restoreTarget = doc.activeElement instanceof HTMLElement ? doc.activeElement : undefined;
+      if (modal.isOpen()) return;
       input.value = "";
       render();
-      backdrop.hidden = false;
+      modal.open();
       input.focus();
     },
     close(restoreFocus = true) {
-      if (!opened) return;
-      opened = false;
-      backdrop.hidden = true;
+      if (!modal.isOpen()) return;
       list.replaceChildren();
       ranked = [];
       empty.hidden = true;
       input.value = "";
       input.removeAttribute("aria-activedescendant");
-      const target = restoreTarget;
-      restoreTarget = undefined;
-      if (restoreFocus && target !== undefined && target.isConnected) target.focus();
+      modal.close(restoreFocus);
     },
     isOpen() {
-      return opened;
+      return modal.isOpen();
     },
   };
 }

@@ -4,8 +4,8 @@
 import { isObjectLike, isPlainObject } from "../util/guards.js";
 import { lineDiff, type LineDiffResult, type LineDiffTooLarge } from "./lineDiff.js";
 
-export type StructuredHunkLine = { op: " " | "+" | "-"; text: string; oldNo?: number; newNo?: number };
-export type StructuredHunk = { header?: string; lines: StructuredHunkLine[] };
+type StructuredHunkLine = { op: " " | "+" | "-"; text: string; oldNo?: number; newNo?: number };
+type StructuredHunk = { header?: string; lines: StructuredHunkLine[] };
 export type StructuredFile = { path?: string; oldPath?: string; operation?: string; hunks: StructuredHunk[] };
 export type StructuredChange = { operation?: string; label?: string; path?: string; oldPath?: string; fileType?: string };
 

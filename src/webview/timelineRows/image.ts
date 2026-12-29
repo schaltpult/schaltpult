@@ -3,7 +3,8 @@
 // replaces the row through `rebuild`.
 
 import { h } from "../dom.js";
-import type { Item, RowCacheState, RowHandle } from "../timelineView.js";
+import type { Item, RowCacheState, RowHandle } from "../timelineTypes.js";
+import { rowId } from "../timelineTypes.js";
 
 /** An inline image row, or the click-to-play gate for a GIF under reduced motion. */
 export function buildImageRow(
@@ -12,7 +13,7 @@ export function buildImageRow(
   reducedMotion: () => boolean,
   rebuild: (row: HTMLElement, item: Item) => void,
 ): RowHandle {
-  const id = typeof item.id === "string" ? item.id : "";
+  const id = rowId(item);
   // Under reduced motion a GIF gates behind a native
   // click-to-play button; activation swaps in the img one-way. Keys off
   // the host-built item.animated only — the renderer never parses src.

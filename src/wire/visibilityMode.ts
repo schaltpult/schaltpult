@@ -38,7 +38,7 @@ export function displayModeCycleOf(raw: unknown): { kind: DisplayModeKind; mode:
 }
 
 /** The `HostMessage` members `carriesDisplayDefaults` selects. */
-export type DisplayDefaultsCarrier = Extract<
+type DisplayDefaultsCarrier = Extract<
   HostMessage,
   { t: "session-meta" } | { t: "view"; view: "show-chat" } | { t: "view"; view: "show-child" }
 >;

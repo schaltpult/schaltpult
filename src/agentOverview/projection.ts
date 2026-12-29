@@ -7,9 +7,10 @@
 import type { LifecycleState } from "../connection/lifecycle.js";
 import type { SessionBinding } from "../connection/sessionBinding.js";
 import { detectPathFamily, type PathFamily } from "../util/pathFamily.js";
-import type { CardPrimaryState, SummaryCounts } from "./contract.js";
+import { splitSegments } from "../util/pathLexical.js";
+import type { CardPrimaryState, PendingRequestKind, SummaryCounts } from "./contract.js";
 import type { TurnState } from "../domain/turn.js";
-import type { PendingInteraction } from "../wire/interactionTypes.js";
+import { ownerInScope, type PendingInteraction } from "../wire/interactionTypes.js";
 
 /** §5.1 display words for the primary states — one source for the overview
  * renderer and the host Quick Pick (§5.4 shows the same state words). */
@@ -34,8 +35,6 @@ export const PRIMARY_STATE_LABELS: Record<CardPrimaryState, string> = {
   "state-unavailable": "State unavailable",
 };
 
-export type PendingRequestKind = "permission" | "elicitation-form" | "elicitation-url";
-
 /** `settled: true` marks a request answered or an accepted URL flow awaiting
  * external completion — never presented as unanswered. */
 export type PendingRequest = {
@@ -51,7 +50,7 @@ export function pendingRequestKindsOf(
   chatPending: () => readonly PendingInteraction[],
 ): PendingRequest[] {
   return (interactions ?? chatPending())
-    .filter((card) => (card.child?.childId ?? undefined) === undefined)
+    .filter((card) => ownerInScope(card, undefined))
     .map((card) => ({
       kind: card.kind === "permission"
         ? ("permission" as const)
@@ -72,7 +71,7 @@ export type ProjectionInput = {
   pendingRequests: readonly PendingRequest[];
 };
 
-export type ProjectedCard = {
+type ProjectedCard = {
   primary: CardPrimaryState;
   detail?: string;
 };
@@ -173,7 +172,7 @@ function pendingDetail(unanswered: readonly PendingRequest[]): string | undefine
 }
 
 /** §5.2 title precedence: user > session > historical > `Conversation N`. */
-export type TitleSources = {
+type TitleSources = {
   userTitle?: string;
   sessionTitle?: string;
   historicalTitle?: string;
@@ -189,6 +188,30 @@ export function resolveTitle(sources: TitleSources): string {
   return `Conversation ${sources.fallbackOrdinal}`;
 }
 
+/** The coordinator's title precedence: local (custom) title, then the agent's
+ * session title, then the persisted historical title, then the catalog display
+ * name (no ordinal fallback — unlike resolveTitle's card title). */
+export function resolveOverviewTitle(sources: {
+  custom: string | undefined;
+  session: string | undefined;
+  historical: string | undefined;
+  displayName: string;
+}): string {
+  if (sources.custom !== undefined) return sources.custom;
+  if (sources.session !== undefined) return sources.session;
+  if (sources.historical !== undefined && sources.historical !== "") return sources.historical;
+  return sources.displayName;
+}
+
+/** The validator's announced-child-id map, one entry per live root. */
+export function childIdsByChat(
+  entries: readonly { chatId: string; childIds: readonly string[] }[],
+): Record<string, readonly string[]> {
+  const ids: Record<string, readonly string[]> = {};
+  for (const entry of entries) ids[entry.chatId] = entry.childIds;
+  return ids;
+}
+
 type DirEntry = { original: string; family: PathFamily; segs: string[] };
 
 /**
@@ -201,7 +224,7 @@ export function disambiguateDirectories(cwds: readonly string[]): string[] {
   const entries: DirEntry[] = cwds.map((original) => ({
     original,
     family: detectPathFamily(original),
-    segs: original.split(/[\\/]/).filter((s) => s !== "" && s !== "."),
+    segs: splitSegments(original),
   }));
 
   return entries.map((entry) => {
@@ -244,7 +267,7 @@ export function cardFolderLabel(
   return project !== undefined && project !== "" && card.directoryFull === project ? undefined : card.directoryLabel;
 }
 
-export type CountedCard = {
+type CountedCard = {
   primary: CardPrimaryState;
   /** Selectable registered conversation (retained failures included). */
   open: boolean;
@@ -260,12 +283,26 @@ export const ERROR_STATES: readonly CardPrimaryState[] = [
   "crashed", "error", "session-creation-failed", "session-unavailable", "open-failed", "restore-failed",
 ];
 
+/** Primary states that count as waiting for the user (needs input or sign-in). */
+export function isWaitingState(state: CardPrimaryState): boolean {
+  return state === "needs-input" || state === "sign-in-required";
+}
+
+/** §5.4 urgency tiers over primary states alone: waiting > error/recovery >
+ * any other active state > ready/state-unavailable. Shared by Quick Pick
+ * ranking and the Running agents pane's most-urgent summary. */
+export function stateUrgencyTier(state: CardPrimaryState): number {
+  if (isWaitingState(state)) return 0;
+  if (ERROR_STATES.includes(state)) return 1;
+  return state === "ready" || state === "state-unavailable" ? 3 : 2;
+}
+
 export function projectCounts(cards: readonly CountedCard[]): SummaryCounts {
   const active = cards.filter((c) => c.open && !c.closing);
   const counts: SummaryCounts = { open: active.length };
   const working = active.filter((c) => c.primary === "working").length;
   const needsInput = active.filter((c) =>
-    c.primary === "needs-input" || c.primary === "sign-in-required" || c.descendantNeedsInput === true,
+    isWaitingState(c.primary) || c.descendantNeedsInput === true,
   ).length;
   const errors = active.filter((c) => ERROR_STATES.includes(c.primary)).length;
   const closing = cards.filter((c) => c.closing).length;
@@ -311,16 +348,15 @@ export function formatDescendantSummary(
 
 /** §5.4 Quick Pick attention groups: needs-input/sign-in > crash/recovery >
  * unread > other; creation order within a group; highest group only. */
-export type AttentionCard = {
+type AttentionCard = {
   primary: CardPrimaryState;
   unread: boolean;
 };
 
 function attentionGroup(card: AttentionCard): number {
-  if (card.primary === "needs-input" || card.primary === "sign-in-required") return 0;
-  if (ERROR_STATES.includes(card.primary)) return 1;
-  if (card.unread) return 2;
-  return 3;
+  const tier = stateUrgencyTier(card.primary);
+  if (tier < 2) return tier;
+  return card.unread ? 2 : 3;
 }
 
 export function rankByAttention<T extends AttentionCard>(cards: readonly T[]): T[] {

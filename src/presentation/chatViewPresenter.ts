@@ -1,4 +1,4 @@
-import type { ProjectFacts } from "../application/projectFacts.js";
+import type { ProjectFactEvent, ProjectFacts } from "../application/projectFacts.js";
 import type { ChildFactsView, HostMessage } from "../wire/protocol.js";
 import { projectSnapshot, projectTurn, replayChatSemantics, type ReplaySteps } from "./chatSemantics.js";
 
@@ -7,7 +7,7 @@ import { projectSnapshot, projectTurn, replayChatSemantics, type ReplaySteps } f
  * browser, `composerHeight` and `displayDefaults` in VS Code, the viewport
  * `anchorItemId`/`pinned`) stay named optional fields of the wire frame. The
  * frame keeps the caller's field order. */
-export type ShowChatFacts = Omit<Extract<HostMessage, { t: "view"; view: "show-chat" }>, "t" | "view">;
+type ShowChatFacts = Omit<Extract<HostMessage, { t: "view"; view: "show-chat" }>, "t" | "view">;
 
 export function showChatFrame(facts: ShowChatFacts): Extract<HostMessage, { t: "view"; view: "show-chat" }> {
   return { t: "view", view: "show-chat", ...facts };
@@ -16,7 +16,7 @@ export function showChatFrame(facts: ShowChatFacts): Extract<HostMessage, { t: "
 /** The inputs of the show-child frame both hosts post. `restored` is the
  * browser's refresh-restore marker (the mount must not move focus again);
  * the panel never sets it. */
-export type ShowChildFacts = {
+type ShowChildFacts = {
   chatId: string;
   childId: string;
   cwd: string;
@@ -41,6 +41,17 @@ export function showChildFrame(input: ShowChildFacts): Extract<HostMessage, { t:
   };
 }
 
+export type PostSnapshotOptions<T, O> = {
+  delivery: ReturnType<typeof createSnapshotDelivery<O>>;
+  post: (message: ReturnType<typeof projectSnapshot<T>>) => void;
+  install: () => void;
+  chatId: string;
+  snapshot: { rev: number; items: T };
+  firstUnseenItemId: string | null;
+  childId?: string;
+  viewport?: { anchorItemId?: string; pinned?: boolean };
+};
+
 export function createChatViewPresenter() {
   return {
     replay(steps: ReplaySteps): void { replayChatSemantics(steps); },
@@ -52,7 +63,8 @@ export function createChatViewPresenter() {
       delivery.begin();
       try { prepare(); } finally { delivery.cancel(); }
     },
-    postSnapshot<T, O>(delivery: ReturnType<typeof createSnapshotDelivery<O>>, post: (message: ReturnType<typeof projectSnapshot<T>>) => void, install: () => void, chatId: string, snapshot: { rev: number; items: T }, firstUnseenItemId: string | null, childId?: string, viewport?: { anchorItemId?: string; pinned?: boolean }): void {
+    postSnapshot<T, O>(options: PostSnapshotOptions<T, O>): void {
+      const { delivery, post, install, chatId, snapshot, firstUnseenItemId, childId, viewport } = options;
       post(projectSnapshot(chatId, snapshot, firstUnseenItemId, childId, viewport));
       // 49: the base rev covers every op the snapshot construction flushed.
       delivery.finish(install, { baseRev: snapshot.rev });
@@ -97,7 +109,7 @@ export function createSnapshotDelivery<T>(deliver: (operation: T) => void, revOf
 
 export function subscribeChatOperations(
   facts: Pick<ProjectFacts, "subscribe">,
-  deliver: (event: Extract<import("../application/projectFacts.js").ProjectFactEvent, { type: "aggregate"; seam: "emit" | "onChildOp" }>) => void,
+  deliver: (event: Extract<ProjectFactEvent, { type: "aggregate"; seam: "emit" | "onChildOp" }>) => void,
 ): () => void {
   return facts.subscribe((event) => {
     if (event.type === "aggregate" && (event.seam === "emit" || event.seam === "onChildOp")) deliver(event);

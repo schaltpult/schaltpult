@@ -26,6 +26,21 @@ export function tabScopedKey(key: string, tabId: string | undefined): string {
   return tabId === undefined ? key : `${key}:tab:${tabId}`;
 }
 
+/** One key with a bounded middle value, keeping the tab suffix inside the key budget. */
+function boundedTabScopedKey(
+  head: string,
+  value: string | undefined,
+  tail: string,
+  tabId: string | undefined,
+  cap: "remaining" | "part" = "remaining",
+): string {
+  const tabSuffix = tabId === undefined ? "" : `:tab:${tabId}`;
+  const budget = MAX_MESSAGE_KEY_LENGTH - head.length - tail.length - tabSuffix.length;
+  const max = cap === "remaining" ? Math.min(MAX_KEY_PART, budget) : MAX_KEY_PART;
+  const part = value === undefined ? "" : boundedKeyPart(value, max);
+  return tabScopedKey(`${head}${part}${tail}`, tabId);
+}
+
 function composerScope(chatId: string): MessageScope {
   return { kind: "field", chatId, field: "composer" };
 }
@@ -42,8 +57,7 @@ function chatScope(chatId: string, childId: string | undefined): MessageScope {
 
 /** A project-relative path is up to 1024 characters; the key must stay within the client's bound. */
 export function filesRefusedKey(tabId: string, request: FilesRefusalRequest, path: string | undefined): string {
-  const named = path === undefined ? "" : boundedKeyPart(path);
-  return `files-refused:${tabId}:${request}:${named}`;
+  return boundedTabScopedKey(`files-refused:${tabId}:${request}:`, path, "", undefined, "part");
 }
 
 /** The typed failure behind a refused `files/read` or `files/list`; the frame stays for the drawer state. */
@@ -66,11 +80,7 @@ export function filesRefusedFailure(
 
 /** One agent-supplied id bounded so the complete key stays within the client's limit. */
 function capturedKey(prefix: string, chatId: string, toolCallId: string, suffix: string, tabId: string | undefined): string {
-  const head = `${prefix}:${chatId}:`;
-  const tail = `:${suffix}`;
-  const tabSuffix = tabId === undefined ? "" : `:tab:${tabId}`;
-  const budget = MAX_MESSAGE_KEY_LENGTH - head.length - tail.length - tabSuffix.length;
-  return tabScopedKey(`${head}${boundedKeyPart(toolCallId, Math.min(MAX_KEY_PART, budget))}${tail}`, tabId);
+  return boundedTabScopedKey(`${prefix}:${chatId}:`, toolCallId, `:${suffix}`, tabId);
 }
 
 export function capturedCopyFailedKey(chatId: string, toolCallId: string, field: "input" | "output", tabId?: string): string {
@@ -98,15 +108,13 @@ export function raiseCapturedCopyOutcome(
 
 // ---- attachments and paste --------------------------------------------------
 
-export type AttachmentRefusalReason = "uri-only" | "old-runtime" | "unavailable";
+type AttachmentRefusalReason = "uri-only" | "old-runtime" | "unavailable";
 
 /** One slot per chat when no handle is named; one slot per refused handle otherwise. */
 export function attachmentRefusedKey(chatId: string, attachmentId?: string, tabId?: string): string {
-  if (attachmentId === undefined) return tabScopedKey(`attachment-refused:${chatId}`, tabId);
-  const head = `attachment-refused:${chatId}:`;
-  const tabSuffix = tabId === undefined ? "" : `:tab:${tabId}`;
-  const budget = MAX_MESSAGE_KEY_LENGTH - head.length - tabSuffix.length;
-  return tabScopedKey(`${head}${boundedKeyPart(attachmentId, Math.min(MAX_KEY_PART, budget))}`, tabId);
+  return attachmentId === undefined
+    ? boundedTabScopedKey(`attachment-refused:${chatId}`, undefined, "", tabId)
+    : boundedTabScopedKey(`attachment-refused:${chatId}:`, attachmentId, "", tabId);
 }
 
 /** `attachment-refused` as field messages: the composer, or each named chip. */
@@ -136,7 +144,7 @@ export function clearIngressNotices(sink: Pick<StatusSink, "clear">, keys: reado
 
 export function attachmentNotAddedKey(chatId: string, kind: "file" | "image", nth?: number, tabId?: string): string {
   const base = nth === undefined ? `attachment-not-added:${chatId}:${kind}` : `attachment-not-added:${chatId}:${kind}:${nth}`;
-  return tabScopedKey(base, tabId);
+  return boundedTabScopedKey(base, undefined, "", tabId);
 }
 
 /** The upload cap as one wrapped `not attached` notice. */
@@ -189,7 +197,7 @@ export function submissionRefusalCode(reason: string): "send.whole-refusal" | "s
 }
 
 export function submissionRefusalKey(chatId: string, tabId?: string): string {
-  return tabScopedKey(`submission-refusal:${chatId}`, tabId);
+  return boundedTabScopedKey(`submission-refusal:${chatId}`, undefined, "", tabId);
 }
 
 /**

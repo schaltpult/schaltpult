@@ -73,7 +73,7 @@ export function keyText(id: ShortcutId, mac = onMac()): string {
   ].join("+");
 }
 
-export type ShortcutGroup = { readonly title: string; readonly rows: readonly { readonly keys: string; readonly help: string }[] };
+type ShortcutGroup = { readonly title: string; readonly rows: readonly { readonly keys: string; readonly help: string }[] };
 
 export function shortcutGroups(mac = onMac()): readonly ShortcutGroup[] {
   const groups = new Map<string, { keys: string; help: string }[]>();

@@ -5,12 +5,18 @@
 // the designation text changing; the p95 stays within P95_BUDGET_MS, the frames sent
 // during the switches are navigation commands only, and no page error occurs.
 // No DOM stubs and no route interception.
+import { READY } from "../support/copy.js";
 import { expect, type Page } from "@playwright/test";
 import { sentFrames } from "./support/frames";
 import { openChat as openChatShared } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { percentile } from "../../support/workloadStats";
 import { startSubagentServer } from "./support/subagentServer";
+import { composer } from "./support/composer";
+import { VERY_SLOW } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: VERY_SLOW });
 
 const CHILDREN = 10;
 const ITEMS = 500;
@@ -24,12 +30,9 @@ const P95_BUDGET_MS = 1500;
 
 type WireFrame = { command?: string; [key: string]: unknown };
 
-async function childServer() {
-  const ctx = await startSubagentServer({ prefix: "acp-child-workload" });
-  return { ...ctx, waitForMarker: (prefix: string, minCount = 1): Promise<void> => ctx.waitForMarker(prefix, minCount, 120_000) };
+function childServer() {
+  return startSubagentServer({ prefix: "acp-child-workload", markerTimeoutMs: 120_000 });
 }
-
-type Ctx = Awaited<ReturnType<typeof childServer>>;
 
 /** Navigation plus the local host-state commands the shell emits around a
  *  switch (per-tab child viewport, receipt acknowledgement). None of them
@@ -45,24 +48,19 @@ const LOCAL_COMMANDS = new Set([
   "receipt/ack",
 ]);
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
-const card = (page: Page) => page.locator("#running-region .card").first();
-const designation = (page: Page) => page.locator("[data-role='child-designation']");
-const childRows = (page: Page) => page.locator("#running-region .card .child-row[data-child-id]");
+const card = (page: Page) => page.locator("#running-region [data-role='running-card']").first();
+const childRows = (page: Page) => page.locator("#running-region [data-role='running-card'] [data-role='child-row'][data-child-id]");
 const rowByTitle = (page: Page, title: string) =>
   childRows(page).filter({
-    has: page.locator(".child-title", { hasText: new RegExp(`^${title.replace(/[()]/g, "\\$&")}$`) }),
+    has: page.locator("[data-role='child-title']", { hasText: new RegExp(`^${title.replace(/[()]/g, "\\$&")}$`) }),
   }).first();
 
 test("phase-sized child workload stays fast and navigation-only in a real browser", async ({ page }, testInfo) => {
-  test.setTimeout(300_000);
   const ctx = await childServer();
   const sent = sentFrames<WireFrame>(page);
-  const pageErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(card(page).locator(".card-state")).toHaveText("Ready", { timeout: 30_000 });
+    await expect(card(page).locator("[data-role='card-state']")).toHaveText(READY, { timeout: 30_000 });
 
     await composer(page).fill(`child:workload:${CHILDREN}:${ITEMS}`);
     await composer(page).press("Enter");
@@ -76,7 +74,7 @@ test("phase-sized child workload stays fast and navigation-only in a real browse
     // hidden, so a switch that is still running then would click a hidden row.
     // Switch only between children that stay live, cycling through them.
     const RETIRING = new Set(["Worker 1", "Worker 2"]);
-    const titles = await childRows(page).locator(".child-title").allTextContents();
+    const titles = await childRows(page).locator("[data-role='child-title']").allTextContents();
     const live = titles.filter(title => !title.startsWith("Inactive subagents") && !RETIRING.has(title));
     expect(live.length).toBeGreaterThanOrEqual(2);
     const targets = Array.from({ length: SWITCHES }, (_, i) => live[i % live.length]!);
@@ -86,7 +84,7 @@ test("phase-sized child workload stays fast and navigation-only in a real browse
     for (const title of targets) {
       const started = Date.now();
       // Bounded: a row that never becomes clickable fails here, not at the test timeout.
-      await rowByTitle(page, title).locator(".child-row-main").click({ timeout: 10_000 });
+      await rowByTitle(page, title).locator("[data-role='child-row-main']").click({ timeout: 10_000 });
       await page.waitForFunction(
         expected => document.querySelector("[data-role='child-designation']")?.textContent?.includes(expected) === true,
         title,
@@ -116,7 +114,6 @@ test("phase-sized child workload stays fast and navigation-only in a real browse
     expect(p95, `switch p95 ${p95}ms`).toBeLessThanOrEqual(P95_BUDGET_MS);
     expect(nonLocal, "switches send only local navigation and host-state commands").toEqual([]);
     expect(acpCommands, "switches send no ACP navigation or prompt").toEqual([]);
-    expect(pageErrors).toEqual([]);
   } finally {
     await ctx.dispose();
   }

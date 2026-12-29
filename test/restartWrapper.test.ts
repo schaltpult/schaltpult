@@ -9,7 +9,8 @@ import type { AddressInfo } from "node:net";
 import { LISTENING_MESSAGE, createRestartHook, createWrapper, type Handoff } from "../src/server/restartProcess.js";
 import { RESET_RESTART_EXIT_CODE } from "../src/server/resetAll.js";
 import { noopLog, type Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
+import { settle } from "./support/ticks.js";
 
 
 class FakeChild extends EventEmitter {
@@ -41,11 +42,10 @@ describe("reset-all restart wrapper — stop signal", () => {
     const exits: number[] = [];
     const lines: string[] = [];
     let failed = 0;
-    const wrapper = createWrapper({ forkChild: () => child as unknown as ChildProcess, log: collectLog((line) => { lines.push(line); }), exit: (code) => { exits.push(code); } });
+    const wrapper = createWrapper({ forkChild: () => child as unknown as ChildProcess, log: sinkLog((line) => { lines.push(line); }), exit: (code) => { exits.push(code); } });
     const started = wrapper.start(HANDOFF).catch(() => { failed++; });
     return { child, exits, lines, wrapper, started, failed: () => failed };
   }
-  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
   it("a stop signal before the new server listens is a clean stop, not a failed restart", async () => {
     const f = fixture();

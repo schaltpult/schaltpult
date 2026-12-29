@@ -38,7 +38,8 @@ describe("Phase 5 security invariants", () => {
     await f.pending;
     assert.deepEqual(f.answers, [{ action: "accept", content: {} }]);
   });
-  for (const content of [{ rogue: "value" }]) it(`blocks generic URL acceptance (${String(content)})`, async () => {
+  it("blocks generic URL acceptance with rogue content", async () => {
+    const content = { rogue: "value" };
     const f = await fixture({ mode: "url", message: "ask", url: "https://example.com" });
     await f.h.receive({ command: "chat/elicitation-answer", chatId: f.chatId, interactionId: f.card.interactionId, action: "accept", content });
     assert.equal(f.answers.length, 0);
@@ -63,7 +64,8 @@ describe("Phase 5 security invariants", () => {
     await f.pending;
     assert.deepEqual(f.answers, [{ action: "accept", content: { name: "hello", count: 3, enabled: false } }]);
   });
-  for (const action of ["decline"] as const) it(`allows URL ${action} without opening`, async () => {
+  it("allows URL decline without opening", async () => {
+    const action = "decline" as const;
     let opens = 0;
     const f = await fixture({ mode: "url", message: "ask", url: "https://example.com" }, async () => { opens++; return true; });
     await f.h.receive({ command: "chat/elicitation-answer", chatId: f.chatId, interactionId: f.card.interactionId, action });

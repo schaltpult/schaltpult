@@ -9,6 +9,7 @@ import {
   startFakeChannel,
   type Frame,
 } from "./support/fakeRootChannel.js";
+import type { CardConfirmation } from "../src/agentOverview/contract.js";
 
 const isMessage = (frame: Frame, code: string): boolean =>
   frame.t === "message/set" && (frame as { message?: { code?: unknown } }).message?.code === code;
@@ -62,6 +63,64 @@ describe("stop-and-close teardown failure (4G)", () => {
       // so it is never replayed in a snapshot (4E).
       const center = channel.messages!.forProject("p1");
       assert.equal(center.get("chat.stop-close-failed:chat:chat-a")?.code, "chat.stop-close-failed");
+    } finally {
+      client.close();
+      await channel.close();
+    }
+  });
+});
+
+type ConfirmationFrame = Frame & { snapshot: { confirmations?: readonly CardConfirmation[] } };
+
+describe("server overview stop confirmation question (finding 3)", () => {
+  it("a turn that ended between question and click gives the next overview snapshot a new question number", async () => {
+    const project = createFakeProject("p1", [{ chatId: "a", turnPhase: "running", turnToken: 7 }], {
+      stop: "guarded",
+    });
+    const channel = await startFakeChannel(createFakeProjects(project));
+    const client = await channel.connect();
+    try {
+      const bound = client.frames.length;
+      client.send({ command: "overview/activate", projectId: "p1", chatId: "a" });
+      await client.waitFor(
+        (frame) => frame.t === "view" && frame.view === "show-chat" && frame.chatId === "a",
+        "the root is presented",
+        bound,
+      );
+      const asked = client.frames.length;
+      client.send({ command: "overview/close-request", projectId: "p1", chatId: "a" });
+      const firstFrame = await client.waitFor(
+        (frame) => frame.t === "overview"
+          && (frame as ConfirmationFrame).snapshot.confirmations?.some((conf) => conf.chatId === "a") === true,
+        "initial confirmation snapshot",
+        asked,
+      ) as ConfirmationFrame;
+      const first = firstFrame.snapshot.confirmations!.find((conf) => conf.chatId === "a")!;
+      assert.equal(typeof first.question, "number", "the initial question is numbered");
+      assert.equal(project.roots().includes("a"), true, "the root stays open pending approval");
+
+      // The turn ends before the click; the displayed confirmation fields stay equal.
+      project.setRootState("a", { turnPhase: "idle" });
+      project.emitStateChange("a");
+      await client.settle(50);
+      const confirmed = client.frames.length;
+      client.send({ command: "overview/close-confirm", projectId: "p1", chatId: "a" });
+      const renewedFrame = await client.waitFor(
+        (frame) => frame.t === "overview"
+          && (frame as ConfirmationFrame).snapshot.confirmations?.some((conf) =>
+            conf.chatId === "a" && conf.question !== first.question) === true,
+        "renewed confirmation snapshot",
+        confirmed,
+      ) as ConfirmationFrame;
+      const renewed = renewedFrame.snapshot.confirmations!.find((conf) => conf.chatId === "a")!;
+      assert.equal(typeof renewed.question, "number");
+      assert.notEqual(renewed.question, first.question, "the renewed question has a new number");
+      assert.deepEqual(
+        { ...renewed, question: undefined },
+        { ...first, question: undefined },
+        "the displayed counts are equal",
+      );
+      assert.equal(project.roots().includes("a"), true, "the renewal did not close the root");
     } finally {
       client.close();
       await channel.close();

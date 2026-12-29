@@ -4,7 +4,7 @@
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import type { Theme } from "../theme.js";
 
-export type ScrollRange = {
+type ScrollRange = {
   /** Entries in all, entries on the screen, and the first of these. */
   readonly total: number;
   readonly fit: number;

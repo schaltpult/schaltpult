@@ -7,11 +7,12 @@
 import { isPlainObject } from "../util/guards.js";
 import { launchShapesOf } from "../util/launchShapes.js";
 import { pathDirs } from "../util/pathDirs.js";
+import { isTrue, layerBooleans as projectLayerBooleans, negotiatedFacts, negotiationView, str } from "../util/reportProjection.js";
 import type { StandaloneAgentInfo, StandaloneLayers, StandaloneReport, StandaloneServerFacts } from "../wire/standaloneFrames.js";
 
 export type { StandaloneReport };
 
-export type StandaloneServerInputs = {
+type StandaloneServerInputs = {
   platform: unknown;
   arch: unknown;
   /** PATH directory list (already split; directories only). */
@@ -19,7 +20,7 @@ export type StandaloneServerInputs = {
   clientVersion: unknown;
 };
 
-export type StandaloneProjectInputs = {
+type StandaloneProjectInputs = {
   projectId: unknown;
   /** Layer presence facts — projected to booleans only. */
   layers: unknown;
@@ -34,13 +35,11 @@ export type StandaloneReportInputs = {
   project?: StandaloneProjectInputs;
 };
 
-const str = (v: unknown): string => (typeof v === "string" ? v : "");
-
 function layerBooleans(raw: unknown): StandaloneLayers {
-  return {
-    global: isPlainObject(raw) && raw.global === true,
-    project: isPlainObject(raw) && raw.project === true,
-  };
+  return projectLayerBooleans(raw, [
+    { out: "global", key: "global", present: isTrue },
+    { out: "project", key: "project", present: isTrue },
+  ]);
 }
 
 function agentInfoList(raw: unknown): StandaloneAgentInfo[] {
@@ -48,17 +47,12 @@ function agentInfoList(raw: unknown): StandaloneAgentInfo[] {
   const out: StandaloneAgentInfo[] = [];
   for (const [agentName, info] of Object.entries(raw)) {
     if (!isPlainObject(info) || typeof info.name !== "string" || typeof info.version !== "string") continue;
-    const negotiated = info.protocolVersion === 1 || info.protocolVersion === 2
-      ? info.protocolVersion
-      : undefined;
-    const fellBackFromV2 = info.fellBackFromV2 === true;
+    const facts = negotiatedFacts(info.protocolVersion, info.fellBackFromV2);
     out.push({
       agentName,
       name: info.name,
       version: info.version,
-      ...(negotiated === undefined
-        ? {}
-        : { protocolVersion: negotiated, ...(fellBackFromV2 ? { fellBackFromV2: true as const } : {}) }),
+      ...negotiationView(facts),
     });
   }
   return out.sort((a, b) => a.agentName.localeCompare(b.agentName));

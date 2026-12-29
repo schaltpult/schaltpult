@@ -52,12 +52,14 @@ const MAX_EMPTY_PAGES = 3;
 
 const sessions = ({ below }: Block): number => below.filter(row => row.type === "session").length;
 
-export function createAgentsKeeper(ctx: {
+export type AgentsKeeperCtx = {
   readonly known?: AgentsSnapshot;
   /** Whether the connection takes commands now. */
   isReady(): boolean;
   send(message: ClientCommand): void;
-}): AgentsKeeper {
+};
+
+export function createAgentsKeeper(ctx: AgentsKeeperCtx): AgentsKeeper {
   const pending = new Map<string, Pending>();
   let received: AgentsSnapshot | undefined;
   /** A view counts from one, whatever connection its rows came from. */

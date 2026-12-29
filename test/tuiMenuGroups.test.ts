@@ -1,11 +1,8 @@
 // The grouped menu of the terminal client, its filter across pages, and the flat switch.
 
 import assert from "node:assert/strict";
-import { joinTui, startTuiServer, type RunningTui, type TuiServer } from "./support/tuiHarness.js";
+import { joinTui, openTui, startChatFromMenu, startTuiServer, type RunningTui, type TuiServer, MENU_FILTER, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
 import { KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
-
-/** A question ignores answers this long after it appears. */
-const pastGuard = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 450));
 
 describe("terminal client: menu groups", function () {
   this.timeout(40_000);
@@ -13,30 +10,22 @@ describe("terminal client: menu groups", function () {
   let tui: RunningTui | undefined;
 
   afterEach(async () => {
-    await tui?.quit();
+    await disposeTui(server, tui);
     tui = undefined;
-    await server?.dispose();
   });
 
-  async function open(agentEnv: Record<string, string> = {}, options: Parameters<typeof joinTui>[1] = {}): Promise<VirtualTerminal> {
+  async function open(options: Parameters<typeof joinTui>[1] = {}, agentEnv: Record<string, string> = {}): Promise<VirtualTerminal> {
     server = await startTuiServer(undefined, agentEnv);
-    tui = joinTui(server, { rows: 30, ...options });
-    await tui.terminal.waitForText("Connected");
+    tui = await openTui(server, { rows: 30, ...options });
     return tui.terminal;
   }
 
   async function start(terminal: VirtualTerminal, agent: "Scripted" | "Smoke"): Promise<void> {
-    terminal.press(KEYS.f4);
-    await terminal.waitForText(new RegExp(`Start a new chat with[\\s\\S]*${agent}`));
-    await terminal.click(agent);
-    await terminal.waitForText("Allow and start");
-    await pastGuard();
-    await terminal.click("Allow and start");
-    await terminal.waitForText(/Ready \|/);
+    await startChatFromMenu(terminal, agent, { consent: "click" });
   }
 
   it("groups the menu, finds items in every group and picks a value in a chooser", async () => {
-    const terminal = await open({ SMOKE_OPTIONS: "1" });
+    const terminal = await open({}, { SMOKE_OPTIONS: "1" });
     await start(terminal, "Smoke");
     terminal.type("hello");
     terminal.press(KEYS.enter);
@@ -53,7 +42,7 @@ describe("terminal client: menu groups", function () {
     await terminal.waitForText("This chat › Session options… › Model › Model Three");
     terminal.press(KEYS.enter);
     await terminal.waitForText("Model: Model Three ▴");
-    await terminal.waitForNoText("Letters: filter");
+    await terminal.waitForNoText(MENU_FILTER);
     // An entry of another group opens its panel directly from the filter.
     terminal.press(KEYS.f5);
     terminal.type("saved prompts");
@@ -84,7 +73,7 @@ describe("terminal client: menu groups", function () {
   });
 
   it("opens a group as a page where there is no room for two panes", async () => {
-    const terminal = await open({}, { columns: 60 });
+    const terminal = await open({ columns: 60 });
     await start(terminal, "Scripted");
     terminal.press(KEYS.f5);
     await terminal.waitForText("Server & agent setup");

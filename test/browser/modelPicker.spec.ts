@@ -3,8 +3,10 @@
 // model, the pinned Current row, the empty/Clear state, favorites, the
 // two-stage Escape and push survival on both surfaces. Counts are scoped to
 // `.model-picker-option`; the pinned Current row is asserted separately.
-import { test, expect, type Locator } from "@playwright/test";
-import { openRenderer, type Renderer } from "./support/rendererHarness.js";
+import { type Locator } from "@playwright/test";
+import { expect, test, testWithOptions, withRenderer } from "./support/fixtures.js";
+import { type Renderer } from "./support/rendererHarness.js";
+import { expectNoPageErrors } from "./support/rendererAssertions.js";
 
 /** 40 synthetic models; the filter fixture needs a non-ASCII-free, unique hit. */
 const SHORT_MODELS = Array.from({ length: 40 }, (_, i) => ({
@@ -58,110 +60,86 @@ async function meta(r: Renderer, payload: Record<string, unknown>) {
   await r.receive({ t: "session-meta", chatId: "c1", bannerTitle: "agent", usage: null, ...payload });
 }
 
-function assertNoErrors(r: Renderer) {
-  expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
-}
 
 test.describe("39-03 model combobox (built renderer)", () => {
 
-  test("(6) two-stage Escape: the list closes first, the panel only on the second press", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await chat(r);
-      await openPanel(r);
-      await panelInput(r).click();
-      await expect(panelInput(r)).toHaveAttribute("aria-expanded", "true");
-      await panelInput(r).press("Escape");
-      await expect(panelInput(r)).toHaveAttribute("aria-expanded", "false");
-      await expect(panelList(r)).toBeHidden();
-      await expect(r.page.locator("[data-role=options-panel]")).toBeAttached();
-      await panelInput(r).press("Escape");
-      await expect(r.page.locator("[data-role=options-panel]")).toHaveCount(0);
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
+  test("(6) two-stage Escape: the list closes first, the panel only on the second press", async ({ renderer: r }) => {
+    await chat(r);
+    await openPanel(r);
+    await panelInput(r).click();
+    await expect(panelInput(r)).toHaveAttribute("aria-expanded", "true");
+    await panelInput(r).press("Escape");
+    await expect(panelInput(r)).toHaveAttribute("aria-expanded", "false");
+    await expect(panelList(r)).toBeHidden();
+    await expect(r.page.locator("[data-role=options-panel]")).toBeAttached();
+    await panelInput(r).press("Escape");
+    await expect(r.page.locator("[data-role=options-panel]")).toHaveCount(0);
+    expectNoPageErrors(r);
+  
   });
 
-  test("(7) a session-meta push keeps the query, the open list and the active selection", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await chat(r);
-      await openPanel(r);
-      await panelInput(r).click();
-      await panelInput(r).fill("son");
-      await expect(r.page.locator('[data-role=options-panel] [role="option"]')).toHaveCount(2);
-      await expect(panelOptions(r)).toHaveCount(1);
-      await meta(r, {
-        sessionOptions: {
-          source: "configOptions",
-          options: [{ ...MODEL_OPTIONS.options[0], currentValue: "m7" }],
-        },
-      });
-      await expect(panelInput(r)).toHaveValue("son");
-      await expect(panelList(r)).toBeVisible();
-      await expect(panelOptions(r)).toHaveCount(1);
-      await expect(labelOf(panelPin(r))).toHaveText("Model 7");
-      await expect(panelInput(r)).toBeFocused();
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
+  test("(7) a session-meta push keeps the query, the open list and the active selection", async ({ renderer: r }) => {
+    await chat(r);
+    await openPanel(r);
+    await panelInput(r).click();
+    await panelInput(r).fill("son");
+    await expect(r.page.locator('[data-role=options-panel] [role="option"]')).toHaveCount(2);
+    await expect(panelOptions(r)).toHaveCount(1);
+    await meta(r, {
+      sessionOptions: {
+        source: "configOptions",
+        options: [{ ...MODEL_OPTIONS.options[0], currentValue: "m7" }],
+      },
+    });
+    await expect(panelInput(r)).toHaveValue("son");
+    await expect(panelList(r)).toBeVisible();
+    await expect(panelOptions(r)).toHaveCount(1);
+    await expect(labelOf(panelPin(r))).toHaveText("Model 7");
+    await expect(panelInput(r)).toBeFocused();
+    expectNoPageErrors(r);
+  
   });
 
-  test("(8) the status-bar picker survives a push with query, node identity and focus intact", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await chat(r);
-      await r.page.evaluate(() => {
-        (window as unknown as { __picker: unknown }).__picker = document.querySelector("[data-role='status-bar'] .model-picker");
-      });
-      await barInput(r).click();
-      await barInput(r).fill("son");
-      await expect(barList(r)).toBeVisible();
-      await meta(r, {
-        sessionOptions: {
-          source: "configOptions",
-          options: [{ ...MODEL_OPTIONS.options[0], currentValue: "m7" }],
-        },
-      });
-      expect(await r.page.locator("[data-role='status-bar'] .model-picker")
-        .evaluate((el) => el === (window as unknown as { __picker: unknown }).__picker)).toBe(true);
-      await expect(barInput(r)).toHaveValue("son");
-      await expect(barList(r)).toBeVisible();
-      await barInput(r).press("Enter");
-      await r.waitForMessage((m) => m.command === "chat/option-select" && m.value === "m3");
-      await expect(barInput(r)).toHaveValue("Claude Sonnet 4.5");
-      await expect(barList(r)).toBeHidden();
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
+  test("(8) the status-bar picker survives a push with query, node identity and focus intact", async ({ renderer: r }) => {
+    await chat(r);
+    await r.page.evaluate(() => {
+      (window as unknown as { __picker: unknown }).__picker = document.querySelector("[data-role='status-bar'] .model-picker");
+    });
+    await barInput(r).click();
+    await barInput(r).fill("son");
+    await expect(barList(r)).toBeVisible();
+    await meta(r, {
+      sessionOptions: {
+        source: "configOptions",
+        options: [{ ...MODEL_OPTIONS.options[0], currentValue: "m7" }],
+      },
+    });
+    expect(await r.page.locator("[data-role='status-bar'] .model-picker")
+      .evaluate((el) => el === (window as unknown as { __picker: unknown }).__picker)).toBe(true);
+    await expect(barInput(r)).toHaveValue("son");
+    await expect(barList(r)).toBeVisible();
+    await barInput(r).press("Enter");
+    await r.waitForMessage((m) => m.command === "chat/option-select" && m.value === "m3");
+    await expect(barInput(r)).toHaveValue("Claude Sonnet 4.5");
+    await expect(barList(r)).toBeHidden();
+    expectNoPageErrors(r);
+  
   });
 
-  test("(9) narrow panes keep the bar picker inline and the panel's own picker", async ({ browser }) => {
-    const ctx = await browser.newContext({ viewport: { width: 240, height: 400 } });
-    const r = await openRenderer(ctx);
-    try {
-      await chat(r);
-      await openPanel(r);
-      // The refreshed composer no longer folds the picker away below 280px: it stays reachable inline.
-      await expect(r.page.locator("[data-role='status-bar'] .model-picker")).toBeVisible();
-      await expect(r.page.locator("[data-role=options-panel] .model-picker")).toBeVisible();
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
+  testWithOptions("(9) narrow panes keep the bar picker inline and the panel's own picker", { viewport: { width: 240, height: 400 } }, async ({ renderer: r }) => {
+    await chat(r);
+    await openPanel(r);
+    // The refreshed composer no longer folds the picker away below 280px: it stays reachable inline.
+    await expect(r.page.locator("[data-role='status-bar'] .model-picker")).toBeVisible();
+    await expect(r.page.locator("[data-role=options-panel] .model-picker")).toBeVisible();
+    expectNoPageErrors(r);
+  
   });
 
   test("(10) the status-bar overlay escapes [data-role='bottom']'s clip and stays hit-testable (CR-01)", async ({ browser }) => {
+
     for (const viewport of [{ width: 1280, height: 720 }, { width: 1000, height: 560 }]) {
-      const ctx = await browser.newContext({ viewport });
-      const r = await openRenderer(ctx);
-      try {
+      await withRenderer(browser, { viewport }, async (r) => {
         await chat(r);
         await barInput(r).click();
         await expect(barList(r)).toBeVisible();
@@ -192,62 +170,51 @@ test.describe("39-03 model combobox (built renderer)", () => {
         await expect(longRow).toHaveCount(1);
         const labelFits = await labelOf(longRow).evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
         expect(labelFits, "a long model name must not be ellipsized").toBe(true);
-        assertNoErrors(r);
-      } finally {
-        await ctx.close();
-      }
+        expectNoPageErrors(r);
+
+      });
     }
+  
   });
 
-  test("(11) an outside click closes the bar list while a row click still commits (WR-03)", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await chat(r);
-      await barInput(r).click();
-      await barInput(r).fill("son");
-      await expect(barList(r)).toBeVisible();
-      await r.page.locator("[data-role='composer-input']").click();
-      await expect(barList(r)).toBeHidden();
+  test("(11) an outside click closes the bar list while a row click still commits (WR-03)", async ({ renderer: r }) => {
+    await chat(r);
+    await barInput(r).click();
+    await barInput(r).fill("son");
+    await expect(barList(r)).toBeVisible();
+    await r.page.locator("[data-role='composer-input']").click();
+    await expect(barList(r)).toBeHidden();
 
-      await barInput(r).click();
-      await barInput(r).fill("son");
-      await expect(barList(r)).toBeVisible();
-      await optionRow(r, "[data-role='status-bar']", "Claude Sonnet 4.5").click();
-      await r.waitForMessage((m) => m.command === "chat/option-select" && m.value === "m3");
-      await expect(barInput(r)).toHaveValue("Claude Sonnet 4.5");
-      await expect(barList(r)).toBeHidden();
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
+    await barInput(r).click();
+    await barInput(r).fill("son");
+    await expect(barList(r)).toBeVisible();
+    await optionRow(r, "[data-role='status-bar']", "Claude Sonnet 4.5").click();
+    await r.waitForMessage((m) => m.command === "chat/option-select" && m.value === "m3");
+    await expect(barInput(r)).toHaveValue("Claude Sonnet 4.5");
+    await expect(barList(r)).toBeHidden();
+    expectNoPageErrors(r);
+  
   });
 
-  test("(14) Clear keeps the bar picker open, focused and repopulated", async ({ browser }) => {
-    const ctx = await browser.newContext();
-    const r = await openRenderer(ctx);
-    try {
-      await chat(r);
-      await barInput(r).click();
-      await barInput(r).fill("zzzzzz");
-      await expect(r.page.locator("[data-role='status-bar'] .model-picker-empty")).toHaveText("No models match");
-      await expect(r.page.locator("[data-role='status-bar'] .model-picker-option")).toHaveCount(0);
-      await r.page.locator("[data-role='status-bar'] .model-picker-clear").click();
-      await expect(barList(r)).toBeVisible();
-      await expect(r.page.locator("[data-role='status-bar'] .model-picker-option")).toHaveCount(40);
-      await expect(barInput(r)).toBeFocused();
-      await expect(barInput(r)).toHaveValue("");
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
+  test("(14) Clear keeps the bar picker open, focused and repopulated", async ({ renderer: r }) => {
+    await chat(r);
+    await barInput(r).click();
+    await barInput(r).fill("zzzzzz");
+    await expect(r.page.locator("[data-role='status-bar'] .model-picker-empty")).toHaveText("No models match");
+    await expect(r.page.locator("[data-role='status-bar'] .model-picker-option")).toHaveCount(0);
+    await r.page.locator("[data-role='status-bar'] .model-picker-clear").click();
+    await expect(barList(r)).toBeVisible();
+    await expect(r.page.locator("[data-role='status-bar'] .model-picker-option")).toHaveCount(40);
+    await expect(barInput(r)).toBeFocused();
+    await expect(barInput(r)).toHaveValue("");
+    expectNoPageErrors(r);
+  
   });
 
   test("(15) a message-area click right of the picker band is inert", async ({ browser }) => {
+
     const viewport = { width: 1280, height: 720 };
-    const ctx = await browser.newContext({ viewport });
-    const r = await openRenderer(ctx);
-    try {
+    await withRenderer(browser, { viewport }, async (r) => {
       // Short labels keep the list at its input's width, leaving a probe band
       // to the right that the pre-fix viewport-wide overlay used to swallow.
       await chat(r, { sessionOptions: SHORT_OPTIONS });
@@ -275,91 +242,81 @@ test.describe("39-03 model combobox (built renderer)", () => {
       await r.page.mouse.click(nx, ny);
       await expect(barList(r)).toBeHidden();
       expect((await r.sent()).filter((m) => m.command === "chat/option-select")).toHaveLength(0);
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
+      expectNoPageErrors(r);
+
+    });
   });
 
-  test("(20) the composer picker width follows its displayed value", async ({ browser }) => {
-    const ctx = await browser.newContext({ viewport: { width: 1000, height: 560 } });
-    const r = await openRenderer(ctx);
-    try {
-      const longName = "Anthropic Claude Opus 4.6 Extended Context Preview";
-      await chat(r, {
-        sessionOptions: {
-          source: "configOptions",
-          options: [
-            { ...MODEL_OPTIONS.options[0], currentValue: "m9" },
-            {
-              id: "thought", name: "Thought", category: "thought_level", currentValue: "low",
-              values: [{ value: "low", label: "Low" }, { value: "high", label: "High" }],
-            },
-          ],
-        },
-      });
-      const shortInput = r.page.locator("[data-role='status-bar'] .model-picker[data-config-id='thought'] .model-picker-input");
-      const longInput = r.page.locator("[data-role='status-bar'] .model-picker[data-config-id='model'] .model-picker-input");
-      await expect(shortInput).toHaveValue("Low");
-      await expect(longInput).toHaveValue(longName);
-      const [shortBox, longBox] = await Promise.all([shortInput.boundingBox(), longInput.boundingBox()]);
-      expect(shortBox).not.toBeNull();
-      expect(longBox).not.toBeNull();
-      expect(shortBox!.width, "a short value shrinks below the old 120px floor").toBeLessThan(100);
-      expect(longBox!.width, "a long value expands to fit its text").toBeGreaterThan(shortBox!.width + 100);
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
+  testWithOptions("(20) the composer picker width follows its displayed value", { viewport: { width: 1000, height: 560 } }, async ({ renderer: r }) => {
+    const longName = "Anthropic Claude Opus 4.6 Extended Context Preview";
+    await chat(r, {
+      sessionOptions: {
+        source: "configOptions",
+        options: [
+          { ...MODEL_OPTIONS.options[0], currentValue: "m9" },
+          {
+            id: "thought", name: "Thought", category: "thought_level", currentValue: "low",
+            values: [{ value: "low", label: "Low" }, { value: "high", label: "High" }],
+          },
+        ],
+      },
+    });
+    const shortInput = r.page.locator("[data-role='status-bar'] .model-picker[data-config-id='thought'] .model-picker-input");
+    const longInput = r.page.locator("[data-role='status-bar'] .model-picker[data-config-id='model'] .model-picker-input");
+    await expect(shortInput).toHaveValue("Low");
+    await expect(longInput).toHaveValue(longName);
+    const [shortBox, longBox] = await Promise.all([shortInput.boundingBox(), longInput.boundingBox()]);
+    expect(shortBox).not.toBeNull();
+    expect(longBox).not.toBeNull();
+    expect(shortBox!.width, "a short value shrinks below the old 120px floor").toBeLessThan(100);
+    expect(longBox!.width, "a long value expands to fit its text").toBeGreaterThan(shortBox!.width + 100);
+    expectNoPageErrors(r);
+  
   });
 
-  test("(21) keyboard navigation reveals the active row and a push keeps the list scroll", async ({ browser }) => {
-    const ctx = await browser.newContext({ viewport: { width: 1000, height: 560 } });
-    const r = await openRenderer(ctx);
-    try {
-      await chat(r);
-      await openPanel(r);
-      await panelInput(r).click();
-      await expect(panelList(r)).toBeVisible();
-      const pageBefore = await r.page.evaluate(() => window.scrollY);
-      await panelInput(r).press("End");
-      const end = await panelList(r).evaluate((el) => {
-        const active = el.querySelector(".model-picker-option-active") as HTMLElement;
-        const list = el.getBoundingClientRect();
-        const row = active.getBoundingClientRect();
-        return { scrollTop: el.scrollTop, listTop: list.top, listBottom: list.bottom, rowTop: row.top, rowBottom: row.bottom };
-      });
-      expect(end.scrollTop).toBeGreaterThan(0);
-      expect(end.rowTop).toBeGreaterThanOrEqual(end.listTop - 1);
-      expect(end.rowBottom).toBeLessThanOrEqual(end.listBottom + 1);
-      expect(await r.page.evaluate(() => window.scrollY)).toBe(pageBefore);
+  testWithOptions("(21) keyboard navigation reveals the active row and a push keeps the list scroll", { viewport: { width: 1000, height: 560 } }, async ({ renderer: r }) => {
+    await chat(r);
+    await openPanel(r);
+    await panelInput(r).click();
+    await expect(panelList(r)).toBeVisible();
+    const pageBefore = await r.page.evaluate(() => window.scrollY);
+    await panelInput(r).press("End");
+    const end = await panelList(r).evaluate((el) => {
+      const active = el.querySelector(".model-picker-option-active") as HTMLElement;
+      const list = el.getBoundingClientRect();
+      const row = active.getBoundingClientRect();
+      return { scrollTop: el.scrollTop, listTop: list.top, listBottom: list.bottom, rowTop: row.top, rowBottom: row.bottom };
+    });
+    expect(end.scrollTop).toBeGreaterThan(0);
+    expect(end.rowTop).toBeGreaterThanOrEqual(end.listTop - 1);
+    expect(end.rowBottom).toBeLessThanOrEqual(end.listBottom + 1);
+    expect(await r.page.evaluate(() => window.scrollY)).toBe(pageBefore);
 
-      const scrollBefore = end.scrollTop;
-      await meta(r, {
-        sessionOptions: {
-          source: "configOptions",
-          options: [{ ...MODEL_OPTIONS.options[0], currentValue: "m7" }],
-        },
-      });
-      await expect.poll(() => panelList(r).evaluate((el) => el.scrollTop)).toBe(scrollBefore);
+    const scrollBefore = end.scrollTop;
+    await meta(r, {
+      sessionOptions: {
+        source: "configOptions",
+        options: [{ ...MODEL_OPTIONS.options[0], currentValue: "m7" }],
+      },
+    });
+    await expect.poll(() => panelList(r).evaluate((el) => el.scrollTop)).toBe(scrollBefore);
 
-      await panelInput(r).press("Home");
-      await expect(panelOptions(r).filter({ hasText: "Model 0" })).toHaveClass(/model-picker-option-active/);
-      const home = await panelList(r).evaluate((el) => {
-        const active = el.querySelector(".model-picker-option-active") as HTMLElement;
-        const list = el.getBoundingClientRect();
-        const row = active.getBoundingClientRect();
-        return { rowTop: row.top, rowBottom: row.bottom, listTop: list.top, listBottom: list.bottom };
-      });
-      expect(home.rowTop).toBeGreaterThanOrEqual(home.listTop - 1);
-      expect(home.rowBottom).toBeLessThanOrEqual(home.listBottom + 1);
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
+    await panelInput(r).press("Home");
+    await expect(panelOptions(r).filter({ hasText: "Model 0" })).toHaveClass(/model-picker-option-active/);
+    const home = await panelList(r).evaluate((el) => {
+      const active = el.querySelector(".model-picker-option-active") as HTMLElement;
+      const list = el.getBoundingClientRect();
+      const row = active.getBoundingClientRect();
+      return { rowTop: row.top, rowBottom: row.bottom, listTop: list.top, listBottom: list.bottom };
+    });
+    expect(home.rowTop).toBeGreaterThanOrEqual(home.listTop - 1);
+    expect(home.rowBottom).toBeLessThanOrEqual(home.listBottom + 1);
+    expectNoPageErrors(r);
+  
   });
 
   test("(19) the status-bar Mode picker opens upward above its input and commits option-select", async ({ browser }) => {
+
     const sessions = [
       {
         source: "configOptions",
@@ -378,9 +335,7 @@ test.describe("39-03 model combobox (built renderer)", () => {
     ];
     for (const sessionOptions of sessions) {
       const viewport = { width: 1000, height: 560 };
-      const ctx = await browser.newContext({ viewport });
-      const r = await openRenderer(ctx);
-      try {
+      await withRenderer(browser, { viewport }, async (r) => {
         await chat(r, { sessionOptions });
         const mode = r.page.locator("[data-role='status-bar'] .model-picker[data-config-id='mode']");
         const input = mode.locator(".model-picker-input");
@@ -402,10 +357,10 @@ test.describe("39-03 model combobox (built renderer)", () => {
         await r.waitForMessage((m) => m.command === "chat/option-select" && m.configId === "mode" && m.value === "code");
         await expect(input).toHaveValue("Code");
         await expect(list).toBeHidden();
-        assertNoErrors(r);
-      } finally {
-        await ctx.close();
-      }
+        expectNoPageErrors(r);
+
+      });
     }
+  
   });
 });

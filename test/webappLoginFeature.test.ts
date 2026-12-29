@@ -4,8 +4,9 @@
 
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
-import { Element, loadWebviewModule, minimalContext, type MinimalContext } from "./support/fakeDom.js";
-import { deferred, type Deferred } from "./support/deferred.js";
+import { Element, loadWebviewModule, type MinimalContext } from "./support/fakeDom.js";
+import { createShellFixture } from "./support/shellFixture.js";
+import { deferred } from "./support/deferred.js";
 import { settle } from "./support/ticks.js";
 
 type LoginFeature = { mount(): void; open(focus?: boolean): void; close(): void };
@@ -37,25 +38,24 @@ type Setup = {
 };
 
 function setup(): Setup {
-  const env = minimalContext();
   const logs: string[] = [];
   const spy = (...args: unknown[]): void => {
     logs.push(args.map(value => {
       try { return typeof value === "string" ? value : JSON.stringify(value); } catch { return String(value); }
     }).join(" "));
   };
-  env.context.console = { log: spy, info: spy, warn: spy, error: spy, debug: spy };
   const fetchCalls: FetchCall[] = [];
   const responseQueue: Array<ResponseLike | Promise<ResponseLike>> = [];
-  env.context.fetch = async (url: unknown, init: unknown) => {
-    fetchCalls.push({ url: String(url), init: (init ?? {}) as FetchCall["init"] });
-    const queued = responseQueue.shift();
-    return queued ?? { ok: false, status: 500 };
-  };
-  const { createShell } = loadWebviewModule(env.context, resolve(__dirname, "../src/webapp/shell.js")) as {
-    createShell(args: { root: Element; on: Record<string, never> }): ShellLike;
-  };
-  const shell = createShell({ root: env.root, on: {} });
+  const { ctx: env, shell } = createShellFixture<ShellLike>({
+    beforeMount: (ctx) => {
+      ctx.context.console = { log: spy, info: spy, warn: spy, error: spy, debug: spy };
+      ctx.context.fetch = async (url: unknown, init: unknown) => {
+        fetchCalls.push({ url: String(url), init: (init ?? {}) as FetchCall["init"] });
+        const queued = responseQueue.shift();
+        return queued ?? { ok: false, status: 500 };
+      };
+    },
+  });
   const region = shell.regions.login;
   let signedIn = 0;
   const module = loadWebviewModule(

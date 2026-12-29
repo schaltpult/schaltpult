@@ -6,8 +6,8 @@
 import type { WorkspaceStateLike } from "../discovery/consent.js";
 import { cloneDictionary, getOwnValue, readValidatedDictionary, setOwnValue } from "../storage/dictionary.js";
 import { createVersionedWriter, type Latchable, type VersionedWriter } from "../storage/versionedWriter.js";
+import { readVersionedPayload } from "../storage/workspaceDocuments.js";
 import { errorMessage } from "../util/errorMessage.js";
-import { isPlainObject } from "../util/guards.js";
 import { noopLog, type Log } from "../util/log.js";
 
 export const MODEL_FAVORITES_STORAGE_KEY = "schaltpult.modelFavorites";
@@ -38,14 +38,14 @@ function isStringArray(v: unknown): v is string[] {
  * keep only object agent entries and string[] config entries. Malformed
  * entries are dropped field-by-field — valid siblings survive. */
 function readAgents(state: WorkspaceStateLike): Record<string, AgentFavorites> {
-  const raw = state.get(MODEL_FAVORITES_STORAGE_KEY);
-  if (!isPlainObject(raw)) return {};
-  const shape = raw;
-  if (shape.version !== MODEL_FAVORITES_VERSION || typeof shape.agents !== "object" || shape.agents === null || Array.isArray(shape.agents)) {
-    return {};
-  }
+  const storedAgents = readVersionedPayload<Record<string, unknown>>(
+    state, MODEL_FAVORITES_STORAGE_KEY, MODEL_FAVORITES_VERSION, "agents",
+    (value): value is Record<string, unknown> =>
+      typeof value === "object" && value !== null && !Array.isArray(value),
+  );
+  if (storedAgents === undefined) return {};
   const outer = readValidatedDictionary(
-    shape.agents,
+    storedAgents,
     (v): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v),
   );
   const agents: Record<string, AgentFavorites> = {};

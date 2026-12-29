@@ -236,6 +236,35 @@ describe("argumentList renderer integration (add-form view)", () => {
     );
   });
 
+  it("failed-save re-push retains focus on each scalar input", () => {
+    const view = { t: "view", view: "add-form", literalValues: { name: "a", displayName: "D", command: "c", args: [] } };
+    for (const index of [0, 1, 2]) {
+      const r = renderer();
+      r.receive(view);
+      const inputs = () => r.root.querySelectorAll("input");
+      inputs()[index]!.focus();
+      r.receive({ ...view, errors: { command: "write failed" } });
+      assert.ok(r.document.activeElement === inputs()[index], `focus retained on scalar input ${index}`);
+    }
+  });
+
+  it("failed-save re-push restores focus to the argument row by position, not a stale id", () => {
+    const r = renderer();
+    const view = { t: "view", view: "add-form", literalValues: { name: "a", displayName: "", command: "c", args: ["a", "b", "c"] } };
+    r.receive(view);
+    r.root.querySelectorAll(".arg-row")[0]!.querySelectorAll("button")
+      .find((b) => b.dataset.action === "remove")!.click();
+    assert.equal((r.document.activeElement as Element).value, "b");
+    r.receive({
+      ...view,
+      literalValues: { ...view.literalValues, args: ["b", "c"] },
+      errors: { command: "write failed" },
+    });
+    const textareas = ARG_TEXTAREAS(r);
+    assert.deepEqual(textareas.map((t) => t.value), ["b", "c"]);
+    assert.ok(r.document.activeElement === textareas[0], "focus follows the row position");
+  });
+
   it("duplicate save is disabled with a Saving status after the first click", () => {
     const r = renderer();
     r.receive({ t: "view", view: "add-form", literalValues: { name: "a", displayName: "", command: "c", args: [] } });

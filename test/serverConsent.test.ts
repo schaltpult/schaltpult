@@ -1,17 +1,20 @@
 // 40-09-02: exact consent-tuple identity, project isolation, runtime map edge cases.
 
 import assert from "node:assert";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createProjectConsentStore } from "../src/server/consentStore.js";
 import { createProjectRuntimes } from "../src/server/projects.js";
 import { createProjectCatalog } from "../src/server/projectCatalog.js";
 import { parseTrustedIdentity } from "../src/storage/consentIdentity.js";
 import { noopLog } from "../src/util/log.js";
+import { tempDirs } from "./support/tempDir.js";
 
 const demoAgent = { command: "demo-agent", args: ["--acp"] };
-const tempCatalog = async () => createProjectCatalog({ stateDir: await mkdtemp(join(tmpdir(), "acp-catalog-")), log: noopLog });
+const dirs = tempDirs();
+afterEach(() => dirs.cleanup());
+
+const tempCatalog = async () => createProjectCatalog({ stateDir: await dirs.dir("acp-catalog-"), log: noopLog });
 
 describe("createProjectConsentStore", () => {
   it("grants the exact tuple; changed name, command or args needs a new grant", () => {
@@ -56,7 +59,7 @@ describe("createProjectRuntimes", () => {
 
   it("relative, missing and file paths refuse explicitly", async () => {
     const runtimes = createProjectRuntimes(await tempCatalog());
-    const dir = await mkdtemp(join(tmpdir(), "acp-runtime-"));
+    const dir = await dirs.dir("acp-runtime-");
     const file = join(dir, "file.txt");
     await writeFile(file, "x");
     assert.deepStrictEqual(await runtimes.select("relative/path"), { ok: false, reason: "not-absolute" });
@@ -68,7 +71,7 @@ describe("createProjectRuntimes", () => {
 
   it("the captured canonical cwd stays fixed under an existing runtime", async () => {
     const runtimes = createProjectRuntimes(await tempCatalog());
-    const dir = await mkdtemp(join(tmpdir(), "acp-runtime-"));
+    const dir = await dirs.dir("acp-runtime-");
     const selected = await runtimes.select(dir);
     assert.ok(selected.ok);
     await rm(dir, { recursive: true });

@@ -4,8 +4,15 @@
 
 import type { CardSummary, OverviewPermittedAction } from "./contract.js";
 
-export type CardActionId = "rename" | "mark-unread" | "pin" | "cancel-turn" | "restart-request" | "stop-and-close" | "new-with-agent" | "next-input";
-export type CardAction = { readonly id: CardActionId; readonly label: string };
+export type CardActionId = OverviewPermittedAction | "next-input";
+/** The one action of the whole list; offered while `anyUnread`. */
+export const MARK_ALL_READ_LABEL = "Mark all read";
+
+export function anyUnread(cards: readonly Pick<CardSummary, "unread" | "children">[]): boolean {
+  return cards.some(card => card.unread || (card.children ?? []).some(child => child.unread));
+}
+
+type CardAction = { readonly id: CardActionId; readonly label: string };
 
 export function cardActions(card: Pick<CardSummary, "permittedActions" | "unread" | "pinned">): readonly CardAction[] {
   const permitted = (id: OverviewPermittedAction, label: string): CardAction[] => card.permittedActions.includes(id) ? [{ id, label }] : [];

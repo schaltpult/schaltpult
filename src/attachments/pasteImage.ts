@@ -4,11 +4,11 @@
 // visible reasons, never silent drops.
 
 import {
-  heldByteTotal,
   mintAttachmentId,
   sanitizeBasename,
   type AttachmentDraft,
 } from "./attachmentDraft.js";
+import { admitAttachment } from "./admission.js";
 import { MAX_ATTACHMENTS_PER_CHAT, MAX_CLIENT_FILE_TOTAL_BYTES, MAX_CLIENT_IMAGE_BYTES } from "./limits.js";
 import { sniffImageMime } from "./sniff.js";
 
@@ -33,19 +33,16 @@ export function appendPastedImage(
   existing: readonly AttachmentDraft[],
   input: { bytes: Uint8Array; declaredMime?: string; fileName?: string },
 ): { list: AttachmentDraft[]; accepted?: AttachmentDraft; rejection?: string } {
-  if (existing.length >= MAX_ATTACHMENTS_PER_CHAT) {
-    return {
-      list: [...existing],
-      rejection: `Only ${MAX_ATTACHMENTS_PER_CHAT} attachments per chat — the pasted image was not added.`,
-    };
-  }
-  if (input.bytes.byteLength > MAX_CLIENT_IMAGE_BYTES) {
-    return { list: [...existing], rejection: "The pasted image is larger than 8 MB and was not added." };
-  }
-  const total = heldByteTotal(existing);
-  if (total + input.bytes.byteLength > MAX_CLIENT_FILE_TOTAL_BYTES) {
-    return { list: [...existing], rejection: "Attachments exceed the 20 MB total budget for this chat — the pasted image was not added." };
-  }
+  const admitted = admitAttachment(existing, input.bytes.byteLength, {
+    maxCount: MAX_ATTACHMENTS_PER_CHAT,
+    perFileCap: MAX_CLIENT_IMAGE_BYTES,
+    totalCap: MAX_CLIENT_FILE_TOTAL_BYTES,
+  }, {
+    count: `Only ${MAX_ATTACHMENTS_PER_CHAT} attachments per chat — the pasted image was not added.`,
+    perFile: "The pasted image is larger than 8 MB and was not added.",
+    total: "Attachments exceed the 20 MB total budget for this chat — the pasted image was not added.",
+  });
+  if (!admitted.ok) return { list: [...existing], rejection: admitted.rejection };
   const sniffed = sniffImageMime(input.bytes);
   if (sniffed === null) {
     return { list: [...existing], rejection: "The pasted content is not a supported image (PNG, JPEG, GIF or WebP) and was not added." };

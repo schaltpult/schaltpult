@@ -1,8 +1,8 @@
 // 23-05 (RCVY-06): Wave-0 recoveryView suite — the historical child transcript
 // view's user-visible recovery surfaces through the shared fakeDom harness
 // booting the COMPILED webview bundle (never a private Element stub — repo
-// AGENTS error mode). Cases are red until the show-child payload fields
-// (historicalBanner/gap lines/unavailable/staging) + renderer branches ship:
+// AGENTS error mode). Covers the show-child payload fields
+// (historicalBanner/gap lines/unavailable/staging) and the renderer branches:
 //   1. host-built banner renders exactly the host string, absent = no banner
 //   2. unavailable payload renders the empty state instead of the timeline,
 //      breadcrumb nav present, no composer, no root-redirect op
@@ -12,57 +12,17 @@
 //      a root-targeting op (assert on the posted-intent log)
 
 import assert from "node:assert/strict";
-import { renderer, type Element as FakeElement } from "../support/fakeDom.js";
+import { childStripView, type ChildStripViewFrame } from "../support/childViewFrame.js";
+import { plain, renderer, type Element as FakeElement } from "../support/fakeDom.js";
+import { HISTORICAL_BANNER_COPY } from "../../src/host/childFactsView.js";
 
 type R = ReturnType<typeof renderer>;
 
-type ChildView = {
-  t: "view";
-  view: "show-child";
-  chatId: string;
-  childId: string;
-  cwd: string;
-  designation: string;
-  breadcrumb: { label: string; chatId: string; childId?: string }[];
-  pinnedNotice: string;
-  cancelPermitted: boolean;
-  cancelPending: boolean;
-  historical: boolean;
-  usage: unknown;
-  usageHistorical: boolean;
-  dirs: { cwd?: string; additionalDirectories?: string[] };
-  draft: null;
-  historicalBanner?: string;
-  gapLines?: string[];
-  unavailable?: true;
-  staging?: true;
-};
-
-const base = (extra: Partial<ChildView> = {}): ChildView => ({
-  t: "view",
-  view: "show-child",
-  chatId: "root-1",
-  childId: "c1",
-  cwd: "/ws",
-  designation: "Subagent · Researcher",
-  breadcrumb: [{ label: "Root talk", chatId: "root-1" }],
-  pinnedNotice: "This subagent's work is assigned by Root talk.",
-  cancelPermitted: false,
-  cancelPending: false,
-  historical: false,
-  usage: null,
-  usageHistorical: false,
-  dirs: {},
-  draft: null,
-  ...extra,
-});
+const base = (extra: Partial<ChildStripViewFrame> = {}) => childStripView("root-1", "c1", extra);
 
 /** The shared harness boots with a show-chat prime; child tests re-receive
  * the show-child view message directly (childShell re-shells #app). */
 const childRenderer = (): R => renderer(false);
-
-const plain = (m: Record<string, unknown>): Record<string, unknown> =>
-  JSON.parse(JSON.stringify(m)) as Record<string, unknown>;
 
 /** Every posted intent (the op log) minus the boot-time ready signal —
  * used for the no-redirect assertion. */
@@ -74,13 +34,13 @@ describe("recoveryView (23-05, RCVY-06) — banner, unavailable, no-redirect", (
     const r = childRenderer();
     r.receive(base({
       historical: true,
-      historicalBanner: "Agent-reported history — may be incomplete",
+      historicalBanner: HISTORICAL_BANNER_COPY,
     }));
     const banner = r.root.querySelector("[data-role=\"child-historical-banner\"]");
     assert.ok(banner, "banner element exists in the historical strip block");
     assert.equal(
       banner!.textContent,
-      "Agent-reported history — may be incomplete",
+      HISTORICAL_BANNER_COPY,
       "the banner renders the host string verbatim (textContent only)",
     );
     // No per-item historical chips anywhere (RCVY-06: view-level banner only).
@@ -119,7 +79,7 @@ describe("recoveryView (23-05, RCVY-06) — banner, unavailable, no-redirect", (
     const r = childRenderer();
     r.receive(base({
       historical: true,
-      historicalBanner: "Agent-reported history — may be incomplete",
+      historicalBanner: HISTORICAL_BANNER_COPY,
       cancelPermitted: false,
     }));
     const strip = r.root.find((e) => e.classList.contains("child-strip"));
@@ -137,7 +97,7 @@ describe("recoveryView (23-05, RCVY-06) — banner, unavailable, no-redirect", (
     const r = childRenderer();
     r.receive(base({
       historical: true,
-      historicalBanner: "Agent-reported history — may be incomplete",
+      historicalBanner: HISTORICAL_BANNER_COPY,
       gapLines: ["Messages 1–4 are missing from the agent-reported history", "Tool output for Search was not retained"],
     }));
     const lines = r.root.querySelectorAll(".child-historical-gap");
@@ -175,7 +135,7 @@ describe("recoveryView (23-05, RCVY-06) — banner, unavailable, no-redirect", (
     );
     // The same holds for the historical read-only view.
     const r2 = childRenderer();
-    r2.receive(base({ historical: true, historicalBanner: "Agent-reported history — may be incomplete" }));
+    r2.receive(base({ historical: true, historicalBanner: HISTORICAL_BANNER_COPY }));
     assert.deepEqual(
       allIntents(r2),
       [],

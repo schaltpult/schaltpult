@@ -2,14 +2,9 @@
 // recordable evidence run, never part of the default renderer or webapp
 // suites (playwright.config.ts ignores test/browser/proof). Real server, real
 // shipped app, real Chrome for Testing with a runtime-generated extension.
-import { defineConfig } from "@playwright/test";
+import { defineSuiteConfig } from "./playwrightBase";
 
-export default defineConfig({
-  testDir: "../test/browser/proof",
-  outputDir: "../test-results",
+export default defineSuiteConfig("proof", {
   timeout: 120_000,
-  fullyParallel: false,
   workers: 1,
-  reporter: [["list"]],
-  projects: [{ name: "chromium", use: { browserName: "chromium" } }],
 });

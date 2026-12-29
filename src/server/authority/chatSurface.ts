@@ -2,9 +2,9 @@
 // live-fact checks here are the whole authority; the typed target is built in
 // the same authorizer that checked it.
 import { MAX_CHILD_ID_LENGTH } from "../../subagents/restrictedActions.js";
+import { parseAutoApproveFields, parseDismissHealthFields, parseViewportFields } from "../../wire/intentFields.js";
 import {
   ACTION_ID_SHAPE,
-  MAX_ANCHOR_ITEM_ID,
   MAX_NAME_LENGTH,
   checkKeys,
   validateCapturedBodyPayload,
@@ -68,21 +68,17 @@ const childViewport = projectBound<"child/viewport">((envelope, ctx) => {
   if (!child.ok || child.childId === undefined) {
     return refuse(child.ok ? `${ctx.command} without a child owner` : child.reason);
   }
-  const anchorItemId = envelope.anchorItemId;
-  if (anchorItemId !== undefined && (typeof anchorItemId !== "string" || anchorItemId.length > MAX_ANCHOR_ITEM_ID)) {
-    return refuse(`${ctx.command} anchorItemId must be a bounded string`);
-  }
-  if (typeof envelope.pinned !== "boolean") return refuse(`${ctx.command} needs a boolean pinned`);
+  const parsed = parseViewportFields(envelope, {
+    anchorItemId: `${ctx.command} anchorItemId must be a bounded string`,
+    pinned: `${ctx.command} needs a boolean pinned`,
+  });
+  if (!parsed.ok) return refuse(parsed.reason);
   return {
     ok: true,
     command: {
       command: ctx.command,
       target: { kind: "chat", projectId: chat.projectId, chatId: chat.chatId },
-      payload: {
-        childId: child.childId,
-        ...(anchorItemId !== undefined ? { anchorItemId } : {}),
-        pinned: envelope.pinned,
-      },
+      payload: { childId: child.childId, ...parsed.fields },
     },
   };
 });
@@ -110,13 +106,14 @@ const autoApproveToggle = projectBound<"chat/auto-approve-toggle">((envelope, ct
   if (!chat.ok) return refuse(chat.reason);
   const keys = checkKeys(envelope, ctx.command);
   if (keys !== undefined) return refuse(keys);
-  if (typeof envelope.enabled !== "boolean") return refuse(`${ctx.command} needs a boolean enabled`);
+  const parsed = parseAutoApproveFields(envelope, { enabled: `${ctx.command} needs a boolean enabled` });
+  if (!parsed.ok) return refuse(parsed.reason);
   return {
     ok: true,
     command: {
       command: ctx.command,
       target: { kind: "chat", projectId: chat.projectId, chatId: chat.chatId },
-      payload: { enabled: envelope.enabled },
+      payload: parsed.fields,
     },
   };
 });
@@ -127,26 +124,18 @@ const dismissHealth = projectBound<"chat/dismiss-health">((envelope, ctx) => {
   if (keys !== undefined) return refuse(keys);
   const chat = requireChatTarget(ctx.command, envelope, ctx.projectId, ctx.facts);
   if (!chat.ok) return refuse(chat.reason);
-  const generation = envelope.generation;
-  const turnToken = envelope.turnToken;
-  if (generation !== undefined && (typeof generation !== "number" || !Number.isInteger(generation) || generation < 1)) {
-    return refuse(`${ctx.command} needs an integer generation`);
-  }
-  if (turnToken !== undefined && (typeof turnToken !== "number" || !Number.isInteger(turnToken) || turnToken < 1)) {
-    return refuse(`${ctx.command} needs an integer turn token`);
-  }
-  if ((generation === undefined) !== (turnToken === undefined)) {
-    return refuse(`${ctx.command} needs generation and turnToken together`);
-  }
+  const parsed = parseDismissHealthFields(envelope, {
+    generation: `${ctx.command} needs an integer generation`,
+    turnToken: `${ctx.command} needs an integer turn token`,
+    pair: `${ctx.command} needs generation and turnToken together`,
+  });
+  if (!parsed.ok) return refuse(parsed.reason);
   return {
     ok: true,
     command: {
       command: ctx.command,
       target: { kind: "chat", projectId: chat.projectId, chatId: chat.chatId },
-      payload: {
-        ...(typeof generation === "number" ? { generation } : {}),
-        ...(typeof turnToken === "number" ? { turnToken } : {}),
-      },
+      payload: parsed.fields,
     },
   };
 });

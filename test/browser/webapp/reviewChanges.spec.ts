@@ -5,9 +5,12 @@ import { agentServer } from "./support/agentServer";
 import { openChat } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { send } from "./support/composer";
+import { SHORT } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SHORT });
 
 test("the View menu opens the changes of the chat, and Escape returns to it", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await agentServer({
     configPrefix: "acp-review-config-", projectPrefix: "acp-review-project-", cleanup: true,
     agents: [{ key: "v2", displayName: "V2 Agent", args: ["--no-warnings", join(process.cwd(), "test/support/v2Agent.ts")], protocol: "v2", env: { ACP_V2_AGENT_CHILD: "1" } }],
@@ -15,7 +18,7 @@ test("the View menu opens the changes of the chat, and Escape returns to it", as
   try {
     await openChat(page, ctx.server.url, ctx.project, "v2");
     await send(page, "please show diffs");
-    await expect(page.locator("#app .row.tool", { hasText: "+1" }).first()).toBeVisible();
+    await expect(page.locator("#app [data-role='row-tool']", { hasText: "+1" }).first()).toBeVisible();
     const toggle = page.locator("[aria-controls='chat-view-menu']").first();
     await toggle.click();
     await page.locator("[data-role=review-changes]").click();

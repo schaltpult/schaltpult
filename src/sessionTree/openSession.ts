@@ -6,7 +6,7 @@ import type { CatalogEntry } from "../discovery/catalog.js";
 import type { SessionCapabilityRecord } from "../discovery/capabilityCache.js";
 import { reopenOf, sessionLabel, shortCwd, type OpenSessionRef } from "./model.js";
 
-export type OpenSessionVia = "load" | "resume" | "none";
+type OpenSessionVia = "load" | "resume" | "none";
 
 type OpenSessionRefusalReason = "list-only" | "unknown-agent" | "consent-revoked";
 
@@ -54,7 +54,7 @@ type OpenSessionOutcomeLike =
   | { status: "consent-required"; entry?: CatalogEntry }
   | { status: "failed"; reason?: "gone" | "unsupported" };
 
-export type OpenSessionMessageOutcome =
+type OpenSessionMessageOutcome =
   | { kind: "refusal"; reason: OpenSessionRefusalReason | "stale"; entry?: CatalogEntry }
   | ({ kind: "outcome" } & OpenSessionOutcomeLike);
 
@@ -65,7 +65,7 @@ export type OpenSessionMessageKey =
   | "agents.open-gone";
 
 /** The browser Agents-row status keys an open outcome answers with. */
-export type OpenSessionRowStatus =
+type OpenSessionRowStatus =
   | "sessionStale"
   | "openUnknownAgent"
   | "openConsentRevoked"
@@ -75,7 +75,7 @@ export type OpenSessionRowStatus =
 
 /** What one open outcome/refusal means to a host: the browser row status, the
  * shared catalog notice, and the definition whose consent card applies. */
-export type OpenSessionOutcomeEffects = {
+type OpenSessionOutcomeEffects = {
   rowStatus?: OpenSessionRowStatus;
   noticeKey?: OpenSessionMessageKey;
   consentCard?: CatalogEntry;

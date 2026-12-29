@@ -1,53 +1,34 @@
 ---
-// Page title band: title, the page's description as a lead, and the logo, always whole.
-import Logo from './Logo.astro';
-
+// Page title panel in the brand colour: title and the page's description as a lead.
+// It fills the text column, so both stay aligned at any window width.
 const { title, description } = Astro.locals.starlightRoute.entry.data;
 ---
 
 <div class="page-title">
-  <div class="text">
-    <h1 id="_top">{title}</h1>
-    {description && <p>{description}</p>}
-  </div>
-  <Logo class="page-title-logo" />
+  <h1 id="_top">{title}</h1>
+  {description && <p>{description}</p>}
 </div>
 
 <style>
   .page-title {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 40px;
-  }
-  .text {
-    min-width: 0;
-    max-width: 32rem;
-  }
-  .page-title :global(.page-title-logo) {
-    flex: none;
-    width: 128px;
-    height: 128px;
-    color: var(--sp-accent);
-  }
-  @media (max-width: 47.99rem) {
-    .page-title :global(.page-title-logo) {
-      display: none;
-    }
+    padding: clamp(32px, 4.4vw, 56px) clamp(20px, 3vw, 40px) clamp(28px, 3.4vw, 44px);
+    border-radius: 20px;
+    background: var(--sp-accent);
+    color: var(--site-ink);
   }
   h1 {
     margin: 0;
-    color: var(--site-heading);
-    font-size: clamp(2.125rem, 1.4rem + 2.4vw, 3.125rem);
-    font-weight: 700;
-    letter-spacing: -0.035em;
-    line-height: 1.05;
+    color: inherit;
+    font: 700 clamp(2.7rem, 5.4vw, 4.6rem) / 0.94 var(--site-display);
+    letter-spacing: -0.045em;
+    overflow-wrap: break-word;
     text-wrap: balance;
   }
   p {
-    margin: 14px 0 0;
-    color: var(--site-soft);
-    font-size: 1.125rem;
+    max-width: 36em;
+    margin: 18px 0 0;
+    font-size: 1.1875rem;
+    font-weight: 500;
     line-height: 1.5;
   }
 </style>

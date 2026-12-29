@@ -7,7 +7,7 @@ const thought = (ui: Ui) => ui.locator(".row.thought");
 const timeline = (ui: Ui) => ui.locator("[data-role='timeline']").first();
 const composer = (ui: Ui) => ui.locator("textarea[data-role='composer-input']");
 const queueRow = (ui: Ui, text: string) => ui.locator("[data-role='queue-preview'] .queue-item", { hasText: text });
-const userRow = (ui: Ui, text: string) => ui.locator(".row.user", { hasText: text });
+const userRow = (ui: Ui, text: string) => ui.locator("[data-role='row-user']", { hasText: text });
 
 const lines = async (ui: Ui): Promise<number> => ((await thought(ui).locator(".thought-body").textContent()) ?? "").split("thinking line").length - 1;
 const fromEnd = (ui: Ui): Promise<number> => timeline(ui).evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);

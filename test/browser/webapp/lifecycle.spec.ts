@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
 import { openChat as openChatShared, openProject } from "./support/openChat";
 import { test } from "./support/serverHarness";
+import { composer } from "./support/composer";
 
 const DIAG_AGENT = join(process.cwd(), "test/support/diagnosticsAgent.ts");
 
@@ -18,7 +19,6 @@ const diagServer = () => agentServer({
   agents: [{ key: "diag", displayName: "Lifecycle Agent", args: [DIAG_AGENT] }],
 });
 
-const composer = (page: import("@playwright/test").Page) => page.locator("textarea[data-role='composer-input']");
 
 async function startChat(page: import("@playwright/test").Page, ctx: { server: { url: string }; project: string }): Promise<void> {
   await openChatShared(page, ctx.server.url, ctx.project, "diag");
@@ -27,8 +27,6 @@ async function startChat(page: import("@playwright/test").Page, ctx: { server: {
 
 test("closing the last page drops only the lease; the in-flight work survives and is re-presented", async ({ page, context }) => {
   const ctx = await diagServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await startChat(page, ctx);
     await composer(page).fill("hold this work");
@@ -42,7 +40,6 @@ test("closing the last page drops only the lease; the in-flight work survives an
     // A fresh tab of the same session rejoins the SAME runtime: one agent,
     // one request, the transcript intact.
     const second = await context.newPage();
-    second.on("pageerror", error => errors.push(error.message));
     await second.goto(origin);
     await expect(second.locator("#app")).toHaveAttribute("data-state", "authorized");
     // A fresh tab either restores the live chat directly or selects the
@@ -55,14 +52,11 @@ test("closing the last page drops only the lease; the in-flight work survives an
     expect(lines.filter(line => line === "agent-started")).toHaveLength(1);
     expect(lines.filter(line => line === "session-new")).toHaveLength(1);
     expect(ctx.server.stderr().filter(line => /standalone ports: spawned agent/.test(line))).toHaveLength(1);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("server shutdown retires every acquired owner and reports a confirmed result", async ({ page }) => {
   const ctx = await diagServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await startChat(page, ctx);
     await composer(page).fill("hold until shutdown");
@@ -84,6 +78,5 @@ test("server shutdown retires every acquired owner and reports a confirmed resul
     expect(shutdownLine).toBeDefined();
     const result = JSON.parse(shutdownLine!.slice("shutdown:".length)) as { confirmed?: boolean };
     expect(result.confirmed).toBe(true);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

@@ -12,7 +12,7 @@ export type Resolution<R> =
   | { kind: "aborted" }
   | { kind: "error"; code: number; message: string };
 
-export type ResponderPort<R> = {
+type ResponderPort<R> = {
   respond(result: R): unknown;
   respondWithError(error: { code: number; message: string }): unknown;
 };

@@ -12,7 +12,7 @@ import { rankByAttention } from "./projection.js";
 import type { ProjectCard, ProjectChildRow, ProjectGroup } from "./projectFeed.js";
 
 /** The fields a search is allowed to read. */
-export type SearchableCard = Pick<CardSummary, "title" | "agentDisplayName" | "directoryLabel">;
+type SearchableCard = Pick<CardSummary, "title" | "agentDisplayName" | "directoryLabel">;
 
 function normalizeQuery(query: string): string {
   return query.trim().toLowerCase();
@@ -40,8 +40,8 @@ export function matchSummary(count: number): string {
 }
 
 /** A Find result — a root card or one known child of a card. */
-export type RootSearchHit = { kind: "root"; card: CardSummary };
-export type ChildSearchHit = {
+type RootSearchHit = { kind: "root"; card: CardSummary };
+type ChildSearchHit = {
   kind: "child";
   card: CardSummary;
   row: ChildRowSummary;

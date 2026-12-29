@@ -48,26 +48,43 @@ export type HandlerFamilyModules = {
   readonly agentsBrowse: AgentsBrowseHandlers;
 };
 
-export type HandlerFamilyKey = keyof HandlerFamilyModules;
+type HandlerFamilyKey = keyof HandlerFamilyModules;
 
-export type HandlerFamilyDefinition<
+type HandlerFamilyDefinition<
   K extends HandlerFamilyKey,
   C extends readonly AuthorityCommand[],
 > = {
   readonly key: K;
   readonly commands: C;
   readonly isAuthorized: (authorized: AuthorizedCommand) => authorized is AuthorizedOf<C[number]>;
+  readonly takesEnvelope: boolean;
+  /** Route one authorized command to this family's module. */
+  dispatch(handlers: HandlerFamilyModules, authorized: AuthorizedCommand, envelope: Record<string, unknown>): unknown;
 };
 
 function defineFamily<K extends HandlerFamilyKey, const C extends readonly AuthorityCommand[]>(
   key: K,
   commands: C,
+  options: { readonly envelope?: boolean } = {},
 ): HandlerFamilyDefinition<K, C> {
   const set: ReadonlySet<string> = new Set(commands);
+  const takesEnvelope = options.envelope === true;
+  const isAuthorized = (authorized: AuthorizedCommand): authorized is AuthorizedOf<C[number]> => set.has(authorized.command);
   return {
     key,
     commands,
-    isAuthorized: (authorized): authorized is AuthorizedOf<C[number]> => set.has(authorized.command),
+    takesEnvelope,
+    isAuthorized,
+    dispatch(handlers, authorized, envelope) {
+      if (!isAuthorized(authorized)) return undefined;
+      // The module's own handle signature is checked where the module is
+      // created; this is the one place the registry selects between the
+      // one-argument and envelope-taking forms.
+      const handler = handlers[key] as unknown as {
+        handle(authorized: AuthorizedOf<C[number]>, envelope?: Record<string, unknown>): unknown;
+      };
+      return takesEnvelope ? handler.handle(authorized, envelope) : handler.handle(authorized);
+    },
   };
 }
 
@@ -75,9 +92,9 @@ const launchConsentFamily = defineFamily("launchConsent", LAUNCH_CONSENT_COMMAND
 const settingsFamily = defineFamily("settings", SETTINGS_COMMANDS);
 const filesCapturedFamily = defineFamily("filesCaptured", FILES_CAPTURED_COMMANDS);
 const configurationFamily = defineFamily("configuration", CONFIGURATION_COMMANDS);
-const diagnosticsFamily = defineFamily("diagnostics", DIAGNOSTICS_COMMANDS);
-const chatComposerFamily = defineFamily("chatComposer", CHAT_COMPOSER_COMMANDS);
-const chatTurnRecoveryFamily = defineFamily("chatTurnRecovery", CHAT_TURN_RECOVERY_COMMANDS);
+const diagnosticsFamily = defineFamily("diagnostics", DIAGNOSTICS_COMMANDS, { envelope: true });
+const chatComposerFamily = defineFamily("chatComposer", CHAT_COMPOSER_COMMANDS, { envelope: true });
+const chatTurnRecoveryFamily = defineFamily("chatTurnRecovery", CHAT_TURN_RECOVERY_COMMANDS, { envelope: true });
 const chatInteractionsFamily = defineFamily("chatInteractions", CHAT_INTERACTIONS_COMMANDS);
 const chatStopFamily = defineFamily("chatStop", CHAT_STOP_COMMANDS);
 const receiptsFamily = defineFamily("receipts", RECEIPTS_COMMANDS);
@@ -85,7 +102,7 @@ const overviewRootsFamily = defineFamily("overviewRoots", OVERVIEW_ROOTS_COMMAND
 const subagentControlFamily = defineFamily("subagentControl", SUBAGENT_CONTROL_COMMANDS);
 const agentsDiscoveryFamily = defineFamily("agentsDiscovery", AGENTS_DISCOVERY_COMMANDS);
 const failedStopFamily = defineFamily("failedStop", FAILED_STOP_COMMANDS);
-const tabFamily = defineFamily("tab", TAB_COMMANDS);
+const tabFamily = defineFamily("tab", TAB_COMMANDS, { envelope: true });
 const messagesFamily = defineFamily("messages", MESSAGES_COMMANDS);
 const agentsBrowseFamily = defineFamily("agentsBrowse", AGENTS_BROWSE_COMMANDS);
 const projectFeedFamily = defineFamily("projectFeed", PROJECT_FEED_COMMANDS);
@@ -118,6 +135,7 @@ export const HANDLER_FAMILIES: readonly {
   readonly key: HandlerFamilyKey;
   readonly commands: readonly AuthorityCommand[];
   isAuthorized(authorized: AuthorizedCommand): boolean;
+  dispatch(handlers: HandlerFamilyModules, authorized: AuthorizedCommand, envelope: Record<string, unknown>): unknown;
 }[] =
   FAMILY_DEFINITIONS;
 
@@ -129,20 +147,20 @@ type RegisteredFamilyCommand = (typeof FAMILY_DEFINITIONS)[number]["commands"][n
 const familyCommandsAreAuthorityCommands: Exclude<RegisteredFamilyCommand, AuthorityCommand> extends never ? true : never = true;
 // Compile-time guard: every table command is registered to a family.
 const everyAuthorityCommandHasFamily: Exclude<AuthorityCommand, RegisteredFamilyCommand> extends never ? true : never = true;
+// Compile-time guard: every handler module key appears in the table.
+type RegisteredFamilyKey = (typeof FAMILY_DEFINITIONS)[number]["key"];
+const everyFamilyKeyRegistered: Exclude<HandlerFamilyKey, RegisteredFamilyKey> extends never ? true : never = true;
 void familyCommandsAreAuthorityCommands;
 void everyAuthorityCommandHasFamily;
+void everyFamilyKeyRegistered;
 
-const FAMILY_BY_COMMAND: ReadonlyMap<string, HandlerFamilyKey> = new Map(
-  HANDLER_FAMILIES.flatMap(family => family.commands.map(command => [command, family.key] as const)),
+const FAMILY_BY_COMMAND: ReadonlyMap<string, (typeof HANDLER_FAMILIES)[number]> = new Map(
+  HANDLER_FAMILIES.flatMap(family => family.commands.map(command => [command, family] as const)),
 );
 
 /** The family key registered for a command, or undefined when none is. */
 export function familyOf(command: string): HandlerFamilyKey | undefined {
-  return FAMILY_BY_COMMAND.get(command);
-}
-
-function assertNever(value: never): never {
-  throw new Error(`unhandled handler family: ${String(value)}`);
+  return FAMILY_BY_COMMAND.get(command)?.key;
 }
 
 /**
@@ -157,81 +175,7 @@ export function dispatchAuthorized(
   authorized: AuthorizedCommand,
   envelope: Record<string, unknown>,
 ): unknown {
-  const family = familyOf(authorized.command);
+  const family = FAMILY_BY_COMMAND.get(authorized.command);
   if (family === undefined) return undefined;
-  switch (family) {
-    case "launchConsent": {
-      if (launchConsentFamily.isAuthorized(authorized)) return handlers.launchConsent.handle(authorized);
-      return undefined;
-    }
-    case "settings": {
-      if (settingsFamily.isAuthorized(authorized)) return handlers.settings.handle(authorized);
-      return undefined;
-    }
-    case "filesCaptured": {
-      if (filesCapturedFamily.isAuthorized(authorized)) return handlers.filesCaptured.handle(authorized);
-      return undefined;
-    }
-    case "configuration": {
-      if (configurationFamily.isAuthorized(authorized)) return handlers.configuration.handle(authorized);
-      return undefined;
-    }
-    case "diagnostics": {
-      if (diagnosticsFamily.isAuthorized(authorized)) return handlers.diagnostics.handle(authorized, envelope);
-      return undefined;
-    }
-    case "chatComposer": {
-      if (chatComposerFamily.isAuthorized(authorized)) return handlers.chatComposer.handle(authorized, envelope);
-      return undefined;
-    }
-    case "chatTurnRecovery": {
-      if (chatTurnRecoveryFamily.isAuthorized(authorized)) return handlers.chatTurnRecovery.handle(authorized, envelope);
-      return undefined;
-    }
-    case "chatInteractions": {
-      if (chatInteractionsFamily.isAuthorized(authorized)) return handlers.chatInteractions.handle(authorized);
-      return undefined;
-    }
-    case "chatStop": {
-      if (chatStopFamily.isAuthorized(authorized)) return handlers.chatStop.handle(authorized);
-      return undefined;
-    }
-    case "receipts": {
-      if (receiptsFamily.isAuthorized(authorized)) return handlers.receipts.handle(authorized);
-      return undefined;
-    }
-    case "overviewRoots": {
-      if (overviewRootsFamily.isAuthorized(authorized)) return handlers.overviewRoots.handle(authorized);
-      return undefined;
-    }
-    case "subagentControl": {
-      if (subagentControlFamily.isAuthorized(authorized)) return handlers.subagentControl.handle(authorized);
-      return undefined;
-    }
-    case "agentsDiscovery": {
-      if (agentsDiscoveryFamily.isAuthorized(authorized)) return handlers.agentsDiscovery.handle(authorized);
-      return undefined;
-    }
-    case "failedStop": {
-      if (failedStopFamily.isAuthorized(authorized)) return handlers.failedStop.handle(authorized);
-      return undefined;
-    }
-    case "tab": {
-      if (tabFamily.isAuthorized(authorized)) return handlers.tab.handle(authorized, envelope);
-      return undefined;
-    }
-    case "messages": {
-      if (messagesFamily.isAuthorized(authorized)) return handlers.messages.handle(authorized);
-      return undefined;
-    }
-    case "agentsBrowse": {
-      if (agentsBrowseFamily.isAuthorized(authorized)) return handlers.agentsBrowse.handle(authorized);
-      return undefined;
-    }
-    case "projectFeed": {
-      if (projectFeedFamily.isAuthorized(authorized)) return handlers.projectFeed.handle(authorized);
-      return undefined;
-    }
-  }
-  return assertNever(family);
+  return family.dispatch(handlers, authorized, envelope);
 }

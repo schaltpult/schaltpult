@@ -26,7 +26,7 @@ type OptionsPicker = {
   values: PickerValue[];
 };
 
-export type OptionsCategoryBlock = { category: OptionsCategory; pickers: OptionsPicker[] };
+type OptionsCategoryBlock = { category: OptionsCategory; pickers: OptionsPicker[] };
 
 const CATEGORY_LABELS: Record<string, OptionsCategory> = {
   mode: "Mode",

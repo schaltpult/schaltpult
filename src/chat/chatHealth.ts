@@ -9,23 +9,17 @@
 // state anywhere in this family.
 
 import type { AgentDefinition } from "../connection/spawnTypes.js";
-import type { SessionBinding } from "../connection/sessionBinding.js";
 import type { TurnHealth, TurnWatchdog } from "../host/turnWatchdog.js";
 import { recoveryKindOf } from "../host/recoveryProjection.js";
 import { CARD_STALLED, recoveryCardKey, stalledKey, syncRecoveryMessage } from "../messages/cardMessages.js";
 import { chatScope } from "./agentMessages.js";
-import type { ChatAggregateDeps } from "./chatTypes.js";
+import type { ChatRuntime } from "./chatTypes.js";
 import type { TurnIdentity } from "../domain/turn.js";
 
 /** Every aggregate fact the moved bodies read. */
-export type ChatHealthCtx = {
-  readonly chatId: string;
-  readonly cwd: string;
-  readonly deps: ChatAggregateDeps;
+type ChatHealthCtx = Pick<ChatRuntime, "chatId" | "cwd" | "deps" | "isDisposed" | "binding"> & {
   /** The live turn's identity (absent while no live generation owns a turn). */
   liveTurnIdentity(): TurnIdentity;
-  isDisposed(): boolean;
-  binding(): SessionBinding;
   /** The agent definition the CURRENT process launched with. */
   agentDefinition(): AgentDefinition;
 };

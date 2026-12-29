@@ -15,6 +15,7 @@ import { createViewContext, type ChatViewContext } from "../src/application/view
 import type { AuthorizedCommand } from "../src/server/authority/types.js";
 import { createReceiptsHandlers, type ReceiptsHandlersCtx } from "../src/server/handlers/receipts.js";
 import { createFakeProject } from "./support/fakeRootChannel.js";
+import { createFakeMessageCenter } from "./support/fakeMessageCenter.js";
 
 type ReceiptAuthorized = Extract<AuthorizedCommand, { command: "receipt/read" | "receipt/ack" | "receipt/restore" }>;
 type ReceiptTarget = ReceiptAuthorized["target"];
@@ -30,6 +31,7 @@ function record(overrides: Partial<SubmissionAcceptanceRecord> = {}): Submission
     acceptedAt: 1,
     attachments: [],
     mode: "queue",
+    requestedMode: "queue",
     outcome: "failed",
     ...overrides,
   };
@@ -175,14 +177,10 @@ describe("receipts handlers (8E3)", () => {
   });
 
   it("receipt/restore raises its outcome for the acting tab only", () => {
-    const opts: Array<{ targetTabId?: string } | undefined> = [];
-    const center = {
-      raise: (_code: string, _scope: unknown, _params: unknown, o: { targetTabId?: string } | undefined) => { opts.push(o); return undefined; },
-      clear: () => true,
-    } as never;
+    const center = createFakeMessageCenter();
     const h = harness({ record: record(), center });
     createReceiptsHandlers(h.ctx).handle(restoreCommand());
-    assert.deepEqual(opts.map(o => o?.targetTabId), ["tab-1"]);
+    assert.deepEqual(center.raised.map(r => r.opts?.targetTabId), ["tab-1"]);
   });
 
   it("receipt/restore refuses an ended origin", () => {

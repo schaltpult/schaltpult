@@ -9,8 +9,8 @@ import { documentRevision } from "./agentDefinitionStoreSupport.js";
 import type { ServerFrameOf } from "../wire/standaloneFrames.js";
 import type { MessageFrame } from "../messages/messageCenter.js";
 
-export type ProjectConfigurationEvent = ServerFrameOf<"configuration/effective">;
-export type ProjectSettingsEvent = ServerFrameOf<"settings/effective">;
+type ProjectConfigurationEvent = ServerFrameOf<"configuration/effective">;
+type ProjectSettingsEvent = ServerFrameOf<"settings/effective">;
 
 /** Another connection acted on a shared root. Internal — the acting
  * connection's subscription turns it into one project-scoped message for every
@@ -29,7 +29,7 @@ export type ProjectTabOriginEvent = {
 /** One project's stored model favorites for one agent
  * changed. Internal — a bound connection's subscription re-projects it as a
  * `model-favorites` patch for its focused chat; it never reaches a socket raw. */
-export type ProjectModelFavoritesEvent = {
+type ProjectModelFavoritesEvent = {
   t: "model-favorites/effective";
   projectId: string;
   agentName: string;
@@ -39,7 +39,7 @@ export type ProjectModelFavoritesEvent = {
 /** A project-scoped fact behind the browser Agents snapshot
  * changed (local metadata, capabilities or discovery consent). Internal — a
  * bound connection re-projects its own snapshot; it never reaches a socket. */
-export type ProjectAgentsEvent = {
+type ProjectAgentsEvent = {
   t: "agents/changed";
   projectId: string;
 };
@@ -47,7 +47,7 @@ export type ProjectAgentsEvent = {
 /** A MessageCenter frame for this project's tabs (3A). Internal — a bound
  * connection turns it into the `message/*` frame for its own socket, honouring
  * the acting-tab (`targetTabId`) and origin (`originTabId`) rules. */
-export type ProjectMessageEvent = {
+type ProjectMessageEvent = {
   t: "messages/frame";
   projectId: string;
   frame: MessageFrame;
@@ -63,7 +63,7 @@ export type ProjectEvent =
   | ProjectAgentsEvent
   | ProjectMessageEvent;
 
-export type ProjectEventListener = (event: ProjectEvent) => void;
+type ProjectEventListener = (event: ProjectEvent) => void;
 
 export type ProjectEvents = {
   subscribe(projectId: string, listener: ProjectEventListener): () => void;

@@ -2,22 +2,16 @@
 // exact detail text the stores rely on.
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { readJsonDocument, serializeJsonDocument } from "../src/storage/jsonDocumentCodec.js";
+import { tempDirs } from "./support/tempDir.js";
 
 describe("jsonDocumentCodec", () => {
-  const roots: string[] = [];
-  afterEach(async () => {
-    for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true });
-  });
+  const dirs = tempDirs();
+  afterEach(dirs.afterEachCleanup());
 
-  async function root(): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), "acp-codec-"));
-    roots.push(dir);
-    return dir;
-  }
+  const root = (): Promise<string> => dirs.dir("acp-codec-");
 
   async function document(text: string): Promise<string> {
     const dir = await root();

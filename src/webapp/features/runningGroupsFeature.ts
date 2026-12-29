@@ -10,19 +10,26 @@ import type { CardSummary } from "../../agentOverview/contract.js";
 import type { KeyValueStore } from "../../client/ports.js";
 import type { ProjectFeed } from "../../client/projectFeed.js";
 import type { SwitchTarget } from "../../client/switchTarget.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
 import { createEmitter } from "../../util/emitter.js";
 import type { OverviewGroupsOptions } from "../../webview/overviewGroups.js";
 import type { AppearanceStorage } from "../appearance.js";
+import {
+  readJson,
+  safeGet,
+  safeRemove,
+  safeSet,
+  writeJson,
+} from "../safeStorage.js";
+import { settingsSection } from "../settingsSection.js";
+import type { SessionPort } from "../featurePorts.js";
 
 export const OTHER_SUBAGENTS_STORAGE_KEY = "schaltpult.otherSubagents";
 /** The collapsed projects of this tab. */
 export const COLLAPSED_GROUPS_KEY = "schaltpult.collapsedProjects";
 
-export type RunningGroupsFeatureCtx = {
+type RunningGroupsFeatureCtx = SessionPort & {
   readonly storage: AppearanceStorage | undefined;
   readonly sessionStorage: KeyValueStore;
-  readonly session: Pick<ViewSessionState, "selection" | "restoring">;
   readonly feed: Pick<ProjectFeed, "state">;
   /** Undefined until the server listed the chats of the open project. */
   cards(): readonly CardSummary[] | undefined;
@@ -34,7 +41,7 @@ export type RunningGroupsFeatureCtx = {
   switchProject(target: SwitchTarget): void;
 };
 
-export type RunningGroupsFeature = {
+type RunningGroupsFeature = {
   readonly pane: OverviewGroupsOptions;
   model(): AgentGroupsModel;
   /** The feed, the open project or its chats changed. */
@@ -49,20 +56,18 @@ export function createRunningGroupsFeature(ctx: RunningGroupsFeatureCtx): Runnin
   let model: AgentGroupsModel = build();
 
   function readCollapsed(): Set<string> {
-    try {
-      const stored: unknown = JSON.parse(ctx.sessionStorage.getItem(COLLAPSED_GROUPS_KEY) ?? "[]");
-      return new Set(Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : []);
-    } catch {
-      return new Set();
-    }
+    return readJson(
+      ctx.sessionStorage,
+      COLLAPSED_GROUPS_KEY,
+      new Set<string>(),
+      (value) => Array.isArray(value)
+        ? new Set(value.filter((id): id is string => typeof id === "string"))
+        : undefined,
+    );
   }
 
   function readSubagents(): OtherSubagents {
-    try {
-      return parseOtherSubagents(ctx.storage?.getItem(OTHER_SUBAGENTS_STORAGE_KEY));
-    } catch {
-      return DEFAULT_OTHER_SUBAGENTS;
-    }
+    return parseOtherSubagents(safeGet(ctx.storage, OTHER_SUBAGENTS_STORAGE_KEY));
   }
 
   function build(): AgentGroupsModel {
@@ -93,18 +98,19 @@ export function createRunningGroupsFeature(ctx: RunningGroupsFeatureCtx): Runnin
   function setCollapsed(projectId: string, on: boolean): void {
     if (collapsed.has(projectId) === on) return;
     if (on) collapsed.add(projectId); else collapsed.delete(projectId);
-    try {
-      ctx.sessionStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify([...collapsed]));
-    } catch { /* it holds for this page */ }
+    writeJson(
+      ctx.sessionStorage,
+      COLLAPSED_GROUPS_KEY,
+      [...collapsed],
+      (value) => Array.isArray(value) && value.every((id) => typeof id === "string"),
+    );
     refresh();
   }
 
   function setSubagents(next: OtherSubagents): void {
     subagents = next;
-    try {
-      if (next === DEFAULT_OTHER_SUBAGENTS) ctx.storage?.removeItem(OTHER_SUBAGENTS_STORAGE_KEY);
-      else ctx.storage?.setItem(OTHER_SUBAGENTS_STORAGE_KEY, next);
-    } catch { /* it holds for this page */ }
+    if (next === DEFAULT_OTHER_SUBAGENTS) safeRemove(ctx.storage, OTHER_SUBAGENTS_STORAGE_KEY);
+    else safeSet(ctx.storage, OTHER_SUBAGENTS_STORAGE_KEY, next);
     refresh();
   }
 
@@ -127,12 +133,7 @@ export function createRunningGroupsFeature(ctx: RunningGroupsFeatureCtx): Runnin
       setCollapsed,
     },
     mountPanel(settingsShell) {
-      const panel = document.createElement("section");
-      panel.id = "running-groups-panel";
-      panel.setAttribute("aria-labelledby", "running-groups-heading");
-      const heading = document.createElement("h3");
-      heading.id = "running-groups-heading";
-      heading.textContent = "Running agents";
+      const { section: panel } = settingsSection("running-groups-panel", "Running agents", { headingClass: "", list: false });
       const label = document.createElement("label");
       label.className = "running-groups-choice";
       const text = document.createElement("span");
@@ -151,7 +152,7 @@ export function createRunningGroupsFeature(ctx: RunningGroupsFeatureCtx): Runnin
       const hint = document.createElement("p");
       hint.className = "settings-hint";
       hint.textContent = "Applies to this browser only. The open project always shows all its subagents.";
-      panel.append(heading, label, hint);
+      panel.append(label, hint);
       settingsShell.append(panel);
     },
   };

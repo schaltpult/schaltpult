@@ -4,43 +4,22 @@
 // names (readable through diagnostics/read, the drawer's source). Real standalone
 // server, real WebSockets.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import type { UserMessage } from "../src/messages/model.js";
-import { startStandalone } from "../src/server/server.js";
-import { connectClient, type WsClient } from "./support/wsClient.js";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
+import type { WsClient } from "./support/wsClient.js";
 
 describe("dispatcher boundary on the standalone server (3B)", () => {
   it("a throwing handler raises internal.unexpected for the acting tab with a diagnostics ref; a normal command stays silent", async () => {
-    const root = await mkdtemp(join(tmpdir(), "acp-msg-boundary-"));
+    const server = await startStandaloneFixture({
+      port: 0,
+      tmpPrefix: "acp-msg-boundary-",
+      agents: () => ({ one: { command: process.execPath, args: ["-e", "0"], displayName: "Agent One" } }),
+    });
     const clients: WsClient[] = [];
-    let runtime: Awaited<ReturnType<typeof startStandalone>> | undefined;
     try {
-      const stateDir = join(root, "state");
-      await mkdir(stateDir);
-      const projectDir = await realpath(await mkdtemp(join(root, "project-")));
-      const configPath = join(root, "agents.json");
-      await writeFile(configPath, JSON.stringify({ one: { command: process.execPath, args: ["-e", "0"], displayName: "Agent One" } }));
-      runtime = await startStandalone({ port: 0, config: { kind: "path", path: configPath }, stateDir });
-      const url = new URL(runtime.url);
-      const origin = url.origin;
-      const session = await fetch(`${origin}/api/session`, {
-        method: "POST",
-        headers: { origin, "content-type": "application/json" },
-        body: JSON.stringify({ token: url.hash.slice(1) }),
-      });
-      assert.equal(session.status, 200);
-      const cookie = session.headers.get("set-cookie")!.split(";")[0]!;
-      const selected = await fetch(`${origin}/api/projects/select`, {
-        method: "POST",
-        headers: { origin, cookie, "content-type": "application/json" },
-        body: JSON.stringify({ directory: projectDir }),
-      });
-      const { projectId } = (await selected.json()) as { projectId: string };
-
+      const { projectId } = server;
       const open = async (): Promise<WsClient> => {
-        const client = await connectClient(origin, cookie);
+        const client = await server.connect();
         clients.push(client);
         client.send({ command: "webview/ready", projectId });
         await client.waitFor((frame) => frame.t === "messages", "messages snapshot");
@@ -55,7 +34,7 @@ describe("dispatcher boundary on the standalone server (3B)", () => {
       assert.equal(a.frames.some((f) => f.t === "message/set"), false);
 
       // Make the message/dismiss handler throw: its center lookup fails.
-      const centers = runtime.server.messageCenters;
+      const centers = server.runtime.server.messageCenters;
       centers.forProject(projectId); // the center the boundary raises through
       const original = centers.existing;
       centers.existing = () => { throw new Error("center lookup exploded"); };
@@ -81,19 +60,17 @@ describe("dispatcher boundary on the standalone server (3B)", () => {
         assert.equal(entry.kind, "error");
         assert.equal(entry.detail, "center lookup exploded");
 
-        // Only the acting tab sees it.
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        // Only the acting tab sees it: tab B's own round trip returns after
+        // the dismiss, and its socket received no message/set.
+        b.send({ command: "diagnostics/read", projectId });
+        await b.waitFor((f) => f.t === "diagnostics", "diagnostics round trip on tab B");
         assert.equal(b.frames.some((f) => f.t === "message/set"), false, "the other tab is not told");
       } finally {
         centers.existing = original;
       }
     } finally {
       for (const client of clients) client.ws.close();
-      if (runtime !== undefined) {
-        await runtime.server.shutdown().catch(() => {});
-        await runtime.dispose().catch(() => {});
-      }
-      await rm(root, { recursive: true, force: true });
+      await server.dispose().catch(() => {});
     }
   });
 });

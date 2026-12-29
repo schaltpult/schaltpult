@@ -4,63 +4,12 @@
 // stream. Assertions land on the COMMITTED snapshot() (HIST-08), never
 // intermediate frames. Teardown always closes the chat (mocha-hang rule).
 
-import assert from "node:assert";
-import { deliverV1 } from "../support/v1Updates.js";
-import { client, methods, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
+import assert from "node:assert/strict";
 import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
-import type { ChildProcess } from "node:child_process";
-import { createChatAggregate } from "../../src/chat/chatAggregate.js";
-import type { ChatAggregate, ChatConnection, ChatHooks, OutEnvelope } from "../../src/chat/chatTypes.js";
-import type { AgentDefinition, SpawnedAgent } from "../../src/connection/spawnTypes.js";
-import { isAuthRequired } from "../../src/util/errors.js";
 import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE, SOAK_IMAGE_PNG_BASE64 } from "../mocks/agent.js";
 import { unitPathItems, type Fixture as ImageFixture } from "./determinismFixtures.js";
-import { TEST_CLIENT_VERSION, testV1Connection } from "../support/testInitialize.js";
-import type { AcpPeer } from "../../src/protocol/peer.js";
-import { noopLog } from "../../src/util/log.js";
-
-const agentDefinition: AgentDefinition = { command: "mock", args: [] };
-
-function fakeSpawned(): SpawnedAgent & { killCount: number } {
-  const spawned: SpawnedAgent & { killCount: number } = {
-    child: {} as ChildProcess,
-    mechanism: "posix",
-    exited: new Promise(() => {}),
-    killCount: 0,
-    async kill() { this.killCount += 1; },
-    forceKill() { this.killCount += 1; },
-    onStderrLine() {},
-    onCrash() {},
-  };
-  return spawned;
-}
-
-type Harness = {
-  chat: ChatAggregate;
-  mock: ReturnType<typeof createMockAgent>;
-};
-
-function makeFixture(mock: ReturnType<typeof createMockAgent>): Harness {
-  const spawned = fakeSpawned();
-  const envelopes: OutEnvelope[] = [];
-  const deps = {
-    spawnAgent: () => spawned,
-    createConnection: (_child: ChildProcess, hooks: ChatHooks): ChatConnection => {
-      const app = client({ name: "test" })
-        .onNotification(methods.client.session.update, (ctx) => deliverV1(hooks, ctx.params));
-      const conn: ClientConnection = app.connect(mock.app);
-      return testV1Connection(conn);
-    },
-    initialize: (peer: AcpPeer) => peer.initialize(),
-    isAuthIntent: isAuthRequired,
-    isAuthRequired,
-    log: noopLog,
-    emit: (e: OutEnvelope) => envelopes.push(e),
-    onStateChange: () => {},
-  };
-  const chat = createChatAggregate({ agentDefinition, cwd: "/ws", chatId: "chat-1", deps });
-  return { chat, mock };
-}
+import { makeTreeFixture } from "../support/sessionTreeHarness.js";
+import { settle } from "../support/ticks.js";
 
 /** Determinism mock: advertises loadSession (NOT soakInitializeResponse —
  * that advertises resume only, Pitfall 7). */
@@ -69,10 +18,6 @@ function determinismInitialize() {
     ...DEFAULT_INITIALIZE_RESPONSE,
     agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
   };
-}
-
-function settle() {
-  return new Promise((r) => setImmediate(r));
 }
 
 /** The live turn's prompt echo consumes a reducer sequence number before
@@ -101,7 +46,7 @@ describe("16-01 IMG-06 image replay e2e (live vs session/load)", () => {
   for (const fixture of fixtures) {
     it(`live path: streamed agent_message_chunk image block commits the unit item stream (${fixture.id})`, async () => {
       const mock = createMockAgent({ initialize: determinismInitialize() });
-      const f = makeFixture(mock);
+      const f = makeTreeFixture(mock, "chat-1");
       try {
         await f.chat.start();
         // A live turn needs a bound session: the first prompt creates it
@@ -137,7 +82,7 @@ describe("16-01 IMG-06 image replay e2e (live vs session/load)", () => {
           return {};
         },
       });
-      const f = makeFixture(mock);
+      const f = makeTreeFixture(mock, "chat-1");
       try {
         await f.chat.loadExisting("sess-9");
         assert.deepEqual(stripIds(f.chat.snapshot().items), stripIds(unitPathItems(fixture)));

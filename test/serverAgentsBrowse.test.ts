@@ -7,6 +7,7 @@ import type { AgentsRowView, AgentsSnapshot } from "../src/agentsView/contract.j
 import { launchViaConsent, selectProjectId } from "./support/standaloneApi.js";
 import { startTuiServer, type TuiServer } from "./support/tuiHarness.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
+import { untilTime } from "./support/ticks.js";
 
 const HISTORY = { history: { command: process.execPath, args: [join(process.cwd(), "dist-test/test/support/historyAgent.js")], displayName: "History", env: { HISTORY_SESSIONS: "2" } } };
 const rowsOf = (frame: Frame): readonly AgentsRowView[] => frame.t === "agents" ? (frame.snapshot as AgentsSnapshot).rows : [];
@@ -42,7 +43,7 @@ describe("browsing the agents of another project", function () {
     await launchViaConsent(server.browser, server.projectId, "smoke");
     const tab = await connectClient(server.origin, server.cookie);
     await launchViaConsent(tab, otherId, "smoke");
-    await new Promise(resolve => setTimeout(resolve, 300));
+    await side.closeAndWait();
     assert.deepEqual([...new Set(side.frames.slice(from).map(frame => frame.t))].filter(t => t !== "agents"), []);
   });
 
@@ -56,7 +57,7 @@ describe("browsing the agents of another project", function () {
     side.send({ command: "projects/feed-subscribe" });
     side.send({ command: "agents/browse", browse: server.projectId });
     side.send({ command: "agents/toggle-expand", projectId: server.projectId, agentName: "history" });
-    await new Promise(resolve => setTimeout(resolve, 300));
+    await side.closeAndWait();
     assert.deepEqual(side.frames.slice(from).filter(frame => frame.t !== "agents"), []);
     assert.equal(server.runtime.server.projects.get(otherId)!.application(), undefined);
   });
@@ -68,7 +69,7 @@ describe("browsing the agents of another project", function () {
     const from = server.browser.frames.length;
     await launchViaConsent(server.browser, server.projectId, "smoke");
     server.browser.send({ command: "agents/browse", browse: otherId });
-    await new Promise(resolve => setTimeout(resolve, 200));
+    await server.browser.closeAndWait();
     assert.equal(server.browser.frames.slice(from).some(frame => String(frame.t).startsWith("agents/")), false);
   });
 
@@ -107,8 +108,7 @@ describe("browsing the agents of another project", function () {
     await rm(join(server.runtime.root, "another"), { recursive: true });
     assert.equal(await forget(), 409, "another client lists its agents");
     side.ws.close();
-    const end = Date.now() + 5_000;
-    while (!projects.get(otherId)!.idle() && Date.now() < end) await new Promise(resolve => setTimeout(resolve, 10));
+    await untilTime(() => projects.get(otherId)!.idle(), 5_000, "the project to go idle");
     assert.equal(await forget(), 200);
     assert.equal(projects.get(otherId), undefined);
     assert.equal(projects.all().some(runtime => runtime.projectId === otherId), false);

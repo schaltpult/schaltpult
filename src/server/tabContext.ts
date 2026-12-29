@@ -9,6 +9,7 @@ import type { ReceiptView } from "../application/submissionReceipts.js";
 import type { ReadStates } from "./readState.js";
 import type { ResumeInputs } from "./tabResume.js";
 import { randomBytes } from "node:crypto";
+import { TAB_TOKEN_BYTES } from "../domain/wireLimits.js";
 import { createViewContext } from "../application/viewContext.js";
 import { createReadStates } from "./readState.js";
 import type { ConsentLaunchTuple } from "../storage/consentIdentity.js";
@@ -25,7 +26,7 @@ const TAB_CONTEXT_LIMITS = {
   maxRetainedCharsPerProject: 1_000_000,
 } as const;
 
-export type TabSurface =
+type TabSurface =
   | { kind: "launcher" }
   /** `childId` names the displayed child of this chat, so a
    * refresh restores the child scope from host facts — never a client claim. */
@@ -75,9 +76,9 @@ export type TabContext = {
   launch?: TabLaunch;
 };
 
-export type EvictionKey = { lastDetachSeq: number; createdSeq: number; token: string };
+type EvictionKey = { lastDetachSeq: number; createdSeq: number; token: string };
 
-export type TabContextStoreOptions = {
+type TabContextStoreOptions = {
   projectId: string;
   mintToken?: () => string;
   maxDisconnected?: number;
@@ -114,7 +115,7 @@ export function compareEvictionOrder(a: EvictionKey, b: EvictionKey): number {
 }
 
 export function createTabContextStore(options: TabContextStoreOptions): TabContextStore {
-  const mintToken = options.mintToken ?? (() => randomBytes(16).toString("base64url"));
+  const mintToken = options.mintToken ?? (() => randomBytes(TAB_TOKEN_BYTES).toString("base64url"));
   const maxDisconnected = options.maxDisconnected ?? TAB_CONTEXT_LIMITS.maxDisconnectedPerProject;
   const maxRetainedChars = options.maxRetainedChars ?? TAB_CONTEXT_LIMITS.maxRetainedCharsPerProject;
   const externalChars = options.externalChars ?? (() => 0);

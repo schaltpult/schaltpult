@@ -4,11 +4,8 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { joinTui, startTuiServer, type RunningTui, type TuiServer } from "./support/tuiHarness.js";
+import { openTui, pastGuard, startChatFromMenu, startTuiServer, typeAndSend, type RunningTui, type TuiServer, ALLOW_AND_START, MENU_FILTER, READY, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
 import { KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
-
-/** The panel ignores answers this long after a new question. */
-const pastGuard = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 450));
 
 describe("terminal client: chats", function () {
   this.timeout(30_000);
@@ -16,34 +13,22 @@ describe("terminal client: chats", function () {
   let tui: RunningTui | undefined;
 
   afterEach(async () => {
-    await tui?.quit();
+    await disposeTui(server, tui);
     tui = undefined;
-    await server.dispose();
   });
 
-  async function open(options: Parameters<typeof joinTui>[1] = {}, agentEnv: Record<string, string> = {}): Promise<VirtualTerminal> {
+  async function open(options: Parameters<typeof openTui>[1] = {}, agentEnv: Record<string, string> = {}): Promise<VirtualTerminal> {
     server = await startTuiServer(undefined, agentEnv);
-    tui = joinTui(server, options);
-    await tui.terminal.waitForText("Connected");
+    tui = await openTui(server, options);
     return tui.terminal;
   }
 
   /** Start a chat with the agent of that name through the picker and consent. */
   async function start(terminal: VirtualTerminal, agent: "Echo" | "Scripted" | "Smoke"): Promise<void> {
-    terminal.press(KEYS.f4);
-    await terminal.waitForText(/Start a new chat with[\s\S]*Smoke/);
-    for (let i = ["Echo", "Scripted", "Smoke"].indexOf(agent); i > 0; i--) terminal.press(KEYS.down);
-    terminal.press(KEYS.enter);
-    await terminal.waitForText("Allow and start");
-    await pastGuard();
-    terminal.press(KEYS.enter);
-    await terminal.waitForText(/Ready \|/);
+    await startChatFromMenu(terminal, agent);
   }
 
-  function say(terminal: VirtualTerminal, text: string): void {
-    terminal.type(text);
-    terminal.press(KEYS.enter);
-  }
+  const say = typeAndSend;
 
   it("shows the exact command before a start, and Esc starts nothing", async () => {
     const terminal = await open();
@@ -51,13 +36,13 @@ describe("terminal client: chats", function () {
     await terminal.waitForText(/Start a new chat with[\s\S]*Scripted/);
     terminal.press(KEYS.down);
     terminal.press(KEYS.enter);
-    const screen = await terminal.waitForText("Allow and start");
+    const screen = await terminal.waitForText(ALLOW_AND_START);
     assert.match(screen, /2\. --flag=two words/);
     assert.match(screen, /ACP_V2_AGENT_CHILD/);
     // An Enter that was meant for the list must not start the agent.
     terminal.press(KEYS.enter);
     terminal.press(KEYS.escape);
-    await terminal.waitForNoText("Allow and start");
+    await terminal.waitForNoText(ALLOW_AND_START);
     assert.match(await terminal.waitForText("This project has no chats"), /No chats in this project/);
   });
 
@@ -179,7 +164,7 @@ describe("terminal client: chats", function () {
     terminal.press(KEYS.escape);
     assert.match(await terminal.waitForText("Press Esc again to stop the agent."), /Working \|/);
     terminal.press(KEYS.escape);
-    await terminal.waitForText("Ready |");
+    await terminal.waitForText(READY);
   });
 
   it("asks for permission without taking the keyboard, and records the answer", async () => {
@@ -213,7 +198,7 @@ describe("terminal client: chats", function () {
     assert.match(shown, /Command: npm test/);
     assert.match(shown, /Runs in: \/\s/);
     // The first choice is not the one that saves, and a quick Enter answers nothing.
-    assert.match(shown, /> Back/);
+    assert.match(shown, /❯ Back/);
     terminal.press(KEYS.enter);
     await terminal.waitForText("Always allow this?");
     await pastGuard();
@@ -229,7 +214,7 @@ describe("terminal client: chats", function () {
     say(terminal, request);
     await terminal.waitForText(/Allowed by your rule: This exact command, command: npm/);
     terminal.press(KEYS.f5);
-    await terminal.waitForText("Letters: filter");
+    await terminal.waitForText(MENU_FILTER);
     terminal.type("Always allowed");
     await terminal.waitForText("Filter: Always allowed");
     terminal.press(KEYS.enter);
@@ -261,7 +246,7 @@ describe("terminal client: chats", function () {
     say(terminal, "diffs");
     await terminal.waitForText("+1 -1");
     say(terminal, "echo-chunks");
-    await terminal.waitForText("Ready |");
+    await terminal.waitForText(READY);
     terminal.press("\x1bk"); // Alt+K
     await terminal.waitForText("Find in transcript");
     terminal.type("\"debug\"");
@@ -277,7 +262,7 @@ describe("terminal client: chats", function () {
     const after = await terminal.waitForText('"debug": true');
     assert.doesNotMatch(after, /again to stop/);
     terminal.press(KEYS.f5);
-    await terminal.waitForText("Letters: filter");
+    await terminal.waitForText(MENU_FILTER);
     terminal.type("Find in this chat");
     await terminal.waitForText("Filter: Find in this chat");
     terminal.press(KEYS.enter);
@@ -395,7 +380,7 @@ describe("terminal client: chats", function () {
     terminal.type("model");
     await terminal.waitForText(/Model….*Model Two/);
     terminal.press(KEYS.escape);
-    await terminal.waitForNoText("Letters: filter");
+    await terminal.waitForNoText(MENU_FILTER);
     terminal.press(KEYS.f5);
     await terminal.click("This chat");
     await terminal.waitForText("Stop and close this chat");
@@ -418,19 +403,19 @@ describe("terminal client: chats", function () {
     await terminal.waitForText("Filter: two");
     assert.doesNotMatch(windowOf(await terminal.text()), /Model One/);
     terminal.press(KEYS.enter);
-    await terminal.waitForNoText("Letters: filter");
+    await terminal.waitForNoText(MENU_FILTER);
     terminal.press(KEYS.f5);
     terminal.type("model");
     await terminal.waitForText(/Model….*Model Two/);
     terminal.press(KEYS.escape);
-    await terminal.waitForNoText("Letters: filter");
+    await terminal.waitForNoText(MENU_FILTER);
     // With a word the list is filtered from the start.
     say(terminal, "/model one");
     await terminal.waitForText("Filter: one");
     assert.doesNotMatch(windowOf(await terminal.text()), /Model Two/);
     terminal.press(KEYS.escape);
     terminal.press(KEYS.escape);
-    await terminal.waitForNoText("Letters: filter");
+    await terminal.waitForNoText(MENU_FILTER);
     assert.doesNotMatch(await terminal.text(), /\/model/);
     assert.equal((await terminal.text()).match(/Smoke stream 2\./g)?.length, 1, "the agent got only the first message");
   });
@@ -446,7 +431,7 @@ describe("terminal client: chats", function () {
     await terminal.waitForText("Filter: two");
     terminal.press(KEYS.enter);
     await terminal.waitForText("Model: Model Two ▴");
-    await terminal.waitForNoText("Letters: filter");
+    await terminal.waitForNoText(MENU_FILTER);
     // One page: the values unfold below their option, and a choice folds them.
     terminal.press("\x1bo");
     await terminal.waitForText(/Session options[\s\S]*Model +Model Two ▾/);

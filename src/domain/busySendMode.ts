@@ -2,6 +2,8 @@
 // hosts' config reads. It is explicit user choice, never inferred from agent
 // options, and controls only the composer's starting Send now mode.
 
+import { invalidSettingDiagnostic } from "./settingsDiagnostic.js";
+
 export type BusySendMode = "queue" | "sendNow";
 
 const DEFAULT_BUSY_SEND_MODE: BusySendMode = "queue";
@@ -11,7 +13,7 @@ export function isBusySendMode(value: unknown): value is BusySendMode {
 }
 
 export function busySendModeDiagnostic(raw: unknown): string {
-  return `settings.busySendMode must be "queue" or "sendNow" — got ${JSON.stringify(raw) ?? String(raw)}`;
+  return invalidSettingDiagnostic("busySendMode", `"queue" or "sendNow"`, raw);
 }
 
 /** Never coerces: an unknown stored value falls back to the shipped default. */

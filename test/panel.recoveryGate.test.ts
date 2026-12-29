@@ -12,14 +12,9 @@
 // never outlive the test.
 
 import assert from "node:assert/strict";
+import { PANEL_LOG_PREFIX } from "../src/vscode/panelLog.js";
 import { type InitializeResponse } from "@agentclientprotocol/sdk/unstable";
-import {
-  activateChat,
-  attachFiles, loadHostPanel,
-  startChat,
-  waitFor,
-  type HostHarness,
-} from "./support/panelHostHarness.js";
+import { activateChat, attachFiles, loadHostPanel, startChat, type HostHarness, waitForValue, waitUntil } from "./support/panelHostHarness.js";
 import { DEFAULT_INITIALIZE_RESPONSE, type MockAgentOverrides } from "./mocks/agent.js";
 
 type ViewPost = { t: "view"; view: string; chatId: string; draft: string | null };
@@ -133,7 +128,7 @@ async function disposeFixture(h: HostHarness, chatIds: readonly string[]): Promi
 
 async function establish(f: Fixture): Promise<void> {
   await f.h.receive({ command: "chat/send", chatId: f.chatId, text: "turn one" });
-  await waitFor(() => f.h.toolsFor(f.chatId).mock.received.prompt.at(-1));
+  await waitForValue(() => f.h.toolsFor(f.chatId).mock.received.prompt.at(-1));
 }
 
 const reconnect = async (f: Fixture): Promise<void> => {
@@ -141,76 +136,55 @@ const reconnect = async (f: Fixture): Promise<void> => {
   await f.h.registry.get(f.chatId)!.chat.reconnect();
 };
 
-/** Every current recovery kind, driven through its production path. */
-type Variant = {
-  name: string;
-  kind: string;
-  overrides: () => MockAgentOverrides;
-  trigger: (f: Fixture) => Promise<void>;
-};
-
-const VARIANTS: Variant[] = [
-  {
-    name: "open-failed (the first-send session creation fails)",
-    kind: "open-failed",
-    overrides: () => ({
+describe("28-07 (FIX-16) host recovery gate on chat/send", () => {
+  it("a forced send while the host binding names open-failed (the first-send session creation fails) is inert and keeps drafts", async () => {
+    const f = createFixture(() => ({
       newSession: () => {
         throw new Error("session creation exploded");
       },
-    }),
-    trigger: async (f) => {
+    }));
+    try {
+      f.chatId = await startChat(f.h);
       await f.h.receive({ command: "chat/send", chatId: f.chatId, text: "turn one" });
-    },
-  },
-];
+      await waitUntil(() => recoveryKind(f.h, f.chatId) === "open-failed" ? true : undefined);
+      assert.equal(
+        f.h.registry.get(f.chatId)!.chat.state().binding.state,
+        "failed-open",
+        "the host binding — not the renderer — is the recovery truth",
+      );
 
-describe("28-07 (FIX-16) host recovery gate on chat/send", () => {
-  for (const variant of VARIANTS) {
-    it(`a forced send while the host binding names ${variant.name} is inert and keeps drafts`, async () => {
-      const f = createFixture(variant.overrides);
-      try {
-        f.chatId = await startChat(f.h);
-        await variant.trigger(f);
-        await waitFor(() => (recoveryKind(f.h, f.chatId) === variant.kind ? true : undefined));
-        assert.equal(
-          f.h.registry.get(f.chatId)!.chat.state().binding.state,
-          "failed-open",
-          "the host binding — not the renderer — is the recovery truth",
-        );
+      const chipId = await seedDrafts(f, "kept draft");
+      const beforeDrafts = await presented(f.h, f.chatId);
+      const cardBefore = lastRecovery(f.h, f.chatId);
+      assert.ok(cardBefore, "the recovery card is current");
+      assert.equal(cardBefore.cwd, "/w", "the card keeps the host's explanation context");
+      const before = effects(f.h, f.chatId, f.telemetry);
 
-        const chipId = await seedDrafts(f, "kept draft");
-        const beforeDrafts = await presented(f.h, f.chatId);
-        const cardBefore = lastRecovery(f.h, f.chatId);
-        assert.ok(cardBefore, "the recovery card is current");
-        assert.equal(cardBefore.cwd, "/w", "the card keeps the host's explanation context");
-        const before = effects(f.h, f.chatId, f.telemetry);
+      // Forced valid-shape send: the renderer's projection is irrelevant.
+      await f.h.receive({
+        command: "chat/send",
+        chatId: f.chatId,
+        text: "forced send",
+        attachmentIds: [chipId],
+      });
 
-        // Forced valid-shape send: the renderer's projection is irrelevant.
-        await f.h.receive({
-          command: "chat/send",
-          chatId: f.chatId,
-          text: "forced send",
-          attachmentIds: [chipId],
-        });
-
-        assert.deepEqual(effects(f.h, f.chatId, f.telemetry), before,
-          "no prompt, RPC, queue item, prompt-error, attachment push or telemetry event");
-        assert.deepEqual(await presented(f.h, f.chatId), beforeDrafts,
-          "text draft and attachment chips are byte-identical after the refused send");
-        assert.deepEqual(lastRecovery(f.h, f.chatId), cardBefore,
-          "the recovery card, its explanation and its explicit choices stay intact");
-      } finally {
-        await disposeFixture(f.h, [f.chatId]);
-      }
-    });
-  }
+      assert.deepEqual(effects(f.h, f.chatId, f.telemetry), before,
+        "no prompt, RPC, queue item, prompt-error, attachment push or telemetry event");
+      assert.deepEqual(await presented(f.h, f.chatId), beforeDrafts,
+        "text draft and attachment chips are byte-identical after the refused send");
+      assert.deepEqual(lastRecovery(f.h, f.chatId), cardBefore,
+        "the recovery card, its explanation and its explicit choices stay intact");
+    } finally {
+      await disposeFixture(f.h, [f.chatId]);
+    }
+  });
 
   it("a stale renderer's pre-send draft clear cannot consume the host draft while recovery is active", async () => {
     const f = createFixture();
     try {
       f.chatId = await startChat(f.h);
       await reconnect(f);
-      await waitFor(() => (recoveryKind(f.h, f.chatId) === "unsupported" ? true : undefined));
+      await waitUntil(() => recoveryKind(f.h, f.chatId) === "unsupported" ? true : undefined);
       const chipId = await seedDrafts(f, "kept draft");
       const beforeDrafts = await presented(f.h, f.chatId);
       const before = effects(f.h, f.chatId, f.telemetry);
@@ -240,7 +214,7 @@ describe("28-07 (FIX-16) host recovery gate on chat/send", () => {
     try {
       f.chatId = await startChat(f.h);
       await reconnect(f);
-      await waitFor(() => (recoveryKind(f.h, f.chatId) === "unsupported" ? true : undefined));
+      await waitUntil(() => recoveryKind(f.h, f.chatId) === "unsupported" ? true : undefined);
       const chipId = await seedDrafts(f, "kept draft");
       const before = effects(f.h, f.chatId, f.telemetry);
 
@@ -269,7 +243,7 @@ describe("28-07 (FIX-16) host recovery gate on chat/send", () => {
       const blocked = await startChat(f.h);
       f.chatId = blocked;
       await reconnect(f);
-      await waitFor(() => (recoveryKind(f.h, blocked) === "unsupported" ? true : undefined));
+      await waitUntil(() => recoveryKind(f.h, blocked) === "unsupported" ? true : undefined);
 
       const shown = await startChat(f.h); // a second chat takes the view; `blocked` is hidden
       assert.notEqual(shown, blocked);
@@ -280,13 +254,13 @@ describe("28-07 (FIX-16) host recovery gate on chat/send", () => {
       assert.deepEqual(effects(f.h, blocked, f.telemetry), before,
         "a hidden chat's recovery still has zero downstream effects");
       assert.ok(
-        f.h.log.some((l) => l.includes("rejected webview intent")),
+        f.h.log.some((l) => l.startsWith(PANEL_LOG_PREFIX.rejectedIntent)),
         "the hidden target is a validation reject, never a recovery bypass",
       );
 
       // … while the shown, recovery-free chat sends normally.
       await f.h.receive({ command: "chat/send", chatId: shown, text: "shown chat send" });
-      await waitFor(() => f.h.toolsFor(shown).mock.received.prompt.at(-1));
+      await waitForValue(() => f.h.toolsFor(shown).mock.received.prompt.at(-1));
       assert.equal(f.h.toolsFor(shown).mock.received.prompt.at(-1)!.prompt[0]!.type, "text");
     } finally {
       await disposeFixture(f.h, [f.chatId]);
@@ -315,7 +289,7 @@ describe("28-07 (FIX-16) host recovery gate on chat/send", () => {
     try {
       f.chatId = await startChat(f.h);
       await reconnect(f);
-      await waitFor(() => (recoveryKind(f.h, f.chatId) === "restore-failed" ? true : undefined));
+      await waitUntil(() => recoveryKind(f.h, f.chatId) === "restore-failed" ? true : undefined);
       const chipId = await seedDrafts(f, "kept draft");
       const drafts = await presented(f.h, f.chatId);
 
@@ -331,7 +305,7 @@ describe("28-07 (FIX-16) host recovery gate on chat/send", () => {
 
       // The existing explicit choice: Retry re-runs the SAME restoration.
       await f.h.receive({ command: "recovery/retry", chatId: f.chatId });
-      await waitFor(() => (recoveryKind(f.h, f.chatId) === "none" ? true : undefined));
+      await waitUntil(() => recoveryKind(f.h, f.chatId) === "none" ? true : undefined);
       assert.equal(f.h.registry.get(f.chatId)!.chat.state().binding.state, "established");
 
       // The untouched draft + chip now send through the normal path.
@@ -341,7 +315,7 @@ describe("28-07 (FIX-16) host recovery gate on chat/send", () => {
         text: "kept draft",
         attachmentIds: [chipId],
       });
-      await waitFor(() => f.h.toolsFor(f.chatId).mock.received.prompt[1]);
+      await waitForValue(() => f.h.toolsFor(f.chatId).mock.received.prompt[1]);
       assert.deepEqual(f.h.toolsFor(f.chatId).mock.received.prompt[1]!.prompt, [
         { type: "text", text: "kept draft" },
         { type: "resource", resource: { uri: `attachment://${chipId}/kept.txt`, text: "text of kept.txt" } },
@@ -358,7 +332,7 @@ describe("28-07 (FIX-16) host recovery gate on chat/send", () => {
       assert.equal(queued.items[0]!.preview, "queued after retry");
       assert.equal(f.h.toolsFor(f.chatId).mock.received.prompt.length, 2, "no second prompt while busy");
       resolveTurn!();
-      await waitFor(() => f.h.toolsFor(f.chatId).mock.received.prompt[2]);
+      await waitForValue(() => f.h.toolsFor(f.chatId).mock.received.prompt[2]);
       assert.equal(
         f.h.toolsFor(f.chatId).mock.received.prompt[2]!.prompt[0]!.type,
         "text",

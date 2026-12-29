@@ -4,7 +4,7 @@
 
 import type * as vscode from "vscode";
 
-export type ChatSurfaceKind = "sidebar" | "editor";
+type ChatSurfaceKind = "sidebar" | "editor";
 
 /** The view badge value (`WebviewView.badge`): error + warning message count. */
 export type ChatBadge = { value: number; tooltip: string };

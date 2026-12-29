@@ -354,3 +354,19 @@ describe("agentsView projection: browser tier-2 flattened rows (57-02 Task 2)", 
     assert.equal(children[2]!.commandHint, undefined);
   });
 });
+
+describe("agentsView projection: prototype-named agents (B08)", () => {
+  it("unknown capabilities never mark a prototype-named session unopenable", () => {
+    const state = baseState({
+      browser: true,
+      agents: [{ name: "constructor", displayName: "Constructor Agent" }],
+      capabilities: {},
+      entries: [{ agentName: "constructor", cwd: CWD, sessionId: "s1", title: undefined, firstPrompt: undefined, createdAt: 1, lastActiveAt: NOW }],
+    });
+    const rows = rowsOf(state, ["constructor"]);
+    const session = rows.find((row) => row.type === "session");
+    assert.ok(session !== undefined);
+    assert.equal(session.openable, undefined);
+    assert.ok(!String(session.description).includes("Cannot reopen"));
+  });
+});

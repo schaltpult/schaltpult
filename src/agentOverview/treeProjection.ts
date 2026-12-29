@@ -105,15 +105,47 @@ export type ChildRowJoin = {
 
 export function projectSubagentTree(rootChatId: string, joins: readonly ChildRowJoin[]): SubagentTreeView {
   const ordered = [...joins].sort((a, b) => a.announcementOrder - b.announcementOrder);
+  // Index joins by parent once; the subtree predicate below walks this index
+  // instead of rescanning every join per node.
+  const childrenByParent = new Map<string, ChildRowJoin[]>();
+  for (const join of ordered) {
+    const siblings = childrenByParent.get(join.parentSessionId);
+    if (siblings === undefined) childrenByParent.set(join.parentSessionId, [join]);
+    else siblings.push(join);
+  }
+  const inactiveMemo = new Map<string, boolean>();
+  const subtreeInactive = (parentSessionId: string): boolean => {
+    const known = inactiveMemo.get(parentSessionId);
+    if (known !== undefined) return known;
+    const siblings = childrenByParent.get(parentSessionId);
+    let inactive = true;
+    if (siblings !== undefined) {
+      for (const join of siblings) {
+        // Direct children link through parentSessionId — never ancestor-list order.
+        if (join.inactiveConfirmed !== true || join.nodeAbsent === true) {
+          inactive = false;
+          break;
+        }
+        if (!subtreeInactive(join.sessionId)) {
+          inactive = false;
+          break;
+        }
+      }
+    }
+    inactiveMemo.set(parentSessionId, inactive);
+    return inactive;
+  };
   const groups: { parentSessionId: string; rows: SubagentTreeRow[]; idleRows?: SubagentTreeRow[] }[] = [];
+  const groupsByParent = new Map<string, (typeof groups)[number]>();
   for (const join of ordered) {
     // A record without a node joins for the idle rule only — it
     // never becomes a row and never opens a parent group.
     if (join.nodeAbsent === true || join.state === undefined) continue;
     // First-seen group order follows announcement order of each parent's first child.
-    let group = groups.find((g) => g.parentSessionId === join.parentSessionId);
+    let group = groupsByParent.get(join.parentSessionId);
     if (group === undefined) {
       group = { parentSessionId: join.parentSessionId, rows: [] };
+      groupsByParent.set(join.parentSessionId, group);
       groups.push(group);
     }
     const row: SubagentTreeRow = {
@@ -140,8 +172,8 @@ export function projectSubagentTree(rootChatId: string, joins: readonly ChildRow
     // A direct child groups only when its own join fact is true AND
     // its entire known subtree passes the same inactive test; grouped
     // rows leave the main partition (each branch exactly once).
-    if (join.inactiveConfirmed === true && subtreeInactive(join.sessionId, ordered)) {
-      group.idleRows = [...(group.idleRows ?? []), row];
+    if (join.inactiveConfirmed === true && subtreeInactive(join.sessionId)) {
+      (group.idleRows ??= []).push(row);
     } else {
       group.rows.push(row);
     }
@@ -176,23 +208,7 @@ export function flattenSubagentRows(view: SubagentTreeView): readonly SubagentTr
   return view.groups.flatMap((group) => [...group.rows, ...(group.idleRows ?? [])]);
 }
 
-/** The whole-subtree inactive predicate — pure recursion over
- * the ordered join set. A child groups only when EVERY known descendant is
- * inactiveConfirmed; a record-without-node descendant (nodeAbsent) disqualifies
- * its ancestor (unconfirmed ≠ idle). A descendant absent from the join set
- * entirely does not exist for the display layer and does not disqualify. */
-function subtreeInactive(childSessionId: string, joins: readonly ChildRowJoin[]): boolean {
-  const byId = new Map(joins.map((join) => [join.childId, join]));
-  return subtreeInactiveMember(childSessionId, byId);
-}
-
-function subtreeInactiveMember(parentSessionId: string, byId: Map<string, ChildRowJoin>): boolean {
-  for (const join of byId.values()) {
-    // Direct children link through parentSessionId — never ancestor-list order.
-    if (join.parentSessionId === parentSessionId) {
-      if (join.inactiveConfirmed !== true || join.nodeAbsent === true) return false;
-      if (!subtreeInactiveMember(join.sessionId, byId)) return false;
-    }
-  }
-  return true;
+/** One announced child row by its host-minted childId. */
+export function childRowOf(tree: SubagentTreeView | undefined, childId: string): SubagentTreeRow | undefined {
+  return tree === undefined ? undefined : flattenSubagentRows(tree).find((row) => row.childId === childId);
 }

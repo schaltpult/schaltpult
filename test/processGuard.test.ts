@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { leakGuard } from "./support/processGuard.js";
 import { spawnAgent } from "../src/connection/spawn.js";
 import type { SpawnedAgent } from "../src/connection/spawnTypes.js";
+import { waitFor } from "./support/waitFor.js";
 
 const ROOT = resolve(__dirname, "../..");
 
@@ -73,15 +74,6 @@ async function runCase(caseMode: CaseMode): Promise<CaseResult> {
 
 function leakLines(output: string): string[] {
   return output.split("\n").filter((line) => line.includes("leaked agent pid="));
-}
-
-async function waitFor(predicate: () => boolean, message: string): Promise<void> {
-  const deadline = Date.now() + 3000;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise((resolveTick) => setTimeout(resolveTick, 20));
-  }
-  assert.fail(message);
 }
 
 function spawnLive(): SpawnedAgent {

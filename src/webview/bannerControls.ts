@@ -5,7 +5,6 @@
 // `ui/display-mode` intent the old cycle button produced.
 
 import {
-  chatVisibility as defaultVisibility,
   type ChatVisibility,
   type VisibilityKey,
 } from "./chatVisibility.js";
@@ -26,7 +25,7 @@ const GROUPS: readonly { kind: DisplayModeKind; subject: string; help: string }[
 
 export type VisibilityModeSelect = (kind: DisplayModeKind, mode: VisibilityMode) => void;
 
-export type VisibilityControls = {
+type VisibilityControls = {
   span: HTMLElement;
   /** Show or remove the "Fork chat" item. */
   setForkOffered(offered: boolean): void;
@@ -47,13 +46,13 @@ export type ViewMenuAction = {
 };
 
 /** The account items' actions; absent = this menu never shows an account. */
-export type AccountActions = { signIn(): void; signOut(): void };
+type AccountActions = { signIn(): void; signOut(): void };
 
 /** The radio groups alone, for a host-owned menu (the browser shell's View
  * menu). Selecting a mode updates the shared store and reports it once. */
 export function buildVisibilityGroups(
   key: () => VisibilityKey,
-  chatVisibility: ChatVisibility = defaultVisibility,
+  chatVisibility: ChatVisibility,
   onSelect?: VisibilityModeSelect,
   onFork?: () => void,
   accountActions?: AccountActions,
@@ -237,7 +236,7 @@ export function buildVisibilityGroups(
  * radio groups. Used in the VS Code chat header and the child strip. */
 export function buildVisibilityControls(
   key: () => VisibilityKey,
-  chatVisibility: ChatVisibility = defaultVisibility,
+  chatVisibility: ChatVisibility,
   onSelect?: VisibilityModeSelect,
   onFork?: () => void,
   accountActions?: AccountActions,

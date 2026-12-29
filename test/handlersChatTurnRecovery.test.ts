@@ -16,7 +16,7 @@ import {
   type ChatTurnRecoveryHandlersCtx,
 } from "../src/server/handlers/chatTurnRecovery.js";
 import { noopLog, type Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 const PROJECT = "p1";
 const ENTRY: CatalogEntry = { name: "agent", agentDefinition: { command: "agent", args: [] } };
@@ -110,7 +110,7 @@ function fixture(options: FixtureOptions = {}): Fixture {
     deps: { projects, catalogFor: () => options.catalog ?? [] },
     send: message => { frames.push(message); },
     post: message => { posts.push(message); },
-    log: collectLog((line) => { logs.push(line); }),
+    log: sinkLog((line) => { logs.push(line); }),
     runSafely: (_label, work) => { pending.push(work); },
     recoveryCtl: recovery,
     loadOverlays,

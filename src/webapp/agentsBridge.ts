@@ -10,7 +10,7 @@ import type { ClientCommand } from "../wire/clientCommands.js";
 import type { AgentsIntent } from "../agentsView/contract.js";
 import type { BrowserActions, CopyOutcome } from "./browserActions.js";
 
-export type AgentsBridge = {
+type AgentsBridge = {
   route(intent: AgentsIntent): Promise<void>;
   /** Stop reporting: a copy result settling after the view unmounted is
    * dropped instead of posted to a host that no longer has the row. */

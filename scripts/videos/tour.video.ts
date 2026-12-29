@@ -11,7 +11,7 @@ import { KEYS, openTuiGallery } from "../screenshots/tuiSession";
 import { joinWebappGallery, openWebappGallery } from "../screenshots/webappSession";
 import { installScrubber } from "./scrubber";
 import { openStage } from "./stage";
-import { startVideo, videoPath } from "./video";
+import { withVideo, videoPosterPath } from "./video";
 
 const PHONE_FRAME = { width: 540, height: 960 } as const;
 const LAST_PROMPT = "Run the tests again";
@@ -69,9 +69,7 @@ for (const scheme of ["dark", "light"] as const) test(`tour video (${scheme})`, 
     await stage.arrange({ desktop: { x: 180, y: 28, width: 1560, front: true } }, { instant: true });
     await stage.page.waitForTimeout(500);
 
-    const video = await startVideo(stage.page, "tour", scheme);
-    let stopped = false;
-    try {
+    const { clip: result } = await withVideo(stage.page, "tour", scheme, async video => {
       // 1: the task starts in the browser.
       await stage.caption("Start a task in the browser");
       await video.pause(700);
@@ -120,16 +118,12 @@ for (const scheme of ["dark", "light"] as const) test(`tour video (${scheme})`, 
         phone: { x: 1505, y: 170, width: 376, front: true },
       });
       await video.pause(600);
-      await stage.page.screenshot({ path: videoPath("tour", scheme).replace(/webm$/, "png") });
+      await stage.page.screenshot({ path: videoPosterPath("tour", scheme) });
       await video.pause(2200);
 
       await video.endCard({ title: "Schaltpult", tagline: "Your coding agents, on every screen you use." }, 3000);
-      const result = await video.stop();
-      stopped = true;
-      console.log(`[videos] tour/${scheme}: ${result.path} (${Math.round(result.bytes / 1024)} KiB)`);
-    } finally {
-      if (!stopped) await video.stop().catch(() => {});
-    }
+    });
+    console.log(`[videos] tour/${scheme}: ${result.path} (${Math.round(result.bytes / 1024)} KiB)`);
   } finally {
     for (const dispose of disposers) await dispose();
   }

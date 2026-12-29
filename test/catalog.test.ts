@@ -3,10 +3,10 @@
 import assert from "node:assert";
 import { getCatalog, agentDefinitionEntryRevision } from "../src/discovery/catalog.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 const logs: string[] = [];
-const log = collectLog((line) => logs.push(line));
+const log = sinkLog((line) => logs.push(line));
 
 describe("getCatalog", () => {
   beforeEach(() => logs.length = 0);

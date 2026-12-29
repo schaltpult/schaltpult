@@ -1,6 +1,10 @@
 // Managing agent definitions, the same in every client of the standalone
 // server: what a form saves, which revision it replaces, and the words for
 // what the server answered. Clients keep only their form and its controls.
+//
+// Copy boundary: host-neutral view copy (labels, headings, sentences composed
+// into a view) lives in src/presentation/*Copy.ts; copy that becomes a message
+// center entry (severity/lifetime/dismissible) lives in the messages catalog.
 
 import {
   agentDefinitionFromForm, agentDefinitionToManagementForm, MANAGEMENT_FORM_CAPABILITIES, validateLiteralAgentForm, type ManagementFormValues,
@@ -10,6 +14,7 @@ import type { AgentProtocol } from "../domain/agentProtocol.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
 import type { EffectiveAgentDefinition } from "../discovery/catalog.js";
 import type { AgentRemovalPlan, RevokeFailure, ServerFrameOf } from "../wire/standaloneFrames.js";
+import { SCOPE_LABELS } from "./scopeLabels.js";
 
 export type AgentScope = "global" | "project";
 
@@ -29,7 +34,7 @@ export type ConfigurationFacts = {
 export type LayerRevisions = { global: string | null; project: string | null };
 
 /** How this client calls the others: the browser has tabs. */
-export type OtherClient = "another tab" | "another client";
+type OtherClient = "another tab" | "another client";
 
 export const agentProtocolLabel = (protocol: AgentProtocol | undefined): string =>
   protocol === "v2" ? "ACP v2" : protocol === "auto" ? "Auto" : "ACP v1";
@@ -37,8 +42,17 @@ export const agentProtocolLabel = (protocol: AgentProtocol | undefined): string 
 export const PROTOCOL_HINT = "Auto tries ACP v2 and reconnects with ACP v1 when the agent only speaks v1.";
 export const SCOPE_HINT = "Global definitions apply to every project; a project override wins for this project.";
 
+/** The confirm label and the sentence of the agent-removal confirmation
+ *  (the panel's pinned card and its native modal say the same). */
+export const REMOVE_AGENT_LABEL = "Remove agent";
+export function removalConfirmText(agentName: string, liveChats: number): string {
+  return liveChats > 0
+    ? `Removing ${agentName} stops its ${liveChats} running chat${liveChats === 1 ? "" : "s"}.`
+    : `Remove agent ${agentName}?`;
+}
+
 const envSuffix = (count: number): string => count > 0 ? `, ${count} environment value(s)` : "";
-export const hiddenOptionCountSuffix = (hidden: readonly string[] | undefined): string =>
+const hiddenOptionCountSuffix = (hidden: readonly string[] | undefined): string =>
   hidden !== undefined && hidden.length > 0 ? `, ${hidden.length} hidden option(s)` : "";
 
 /** One definition in one line; environment values are only counted. */
@@ -85,12 +99,27 @@ export const removeOverrideCommand = (name: string, expectedRevision: string) =>
   command: "configuration/agent-definition-remove", scope: "project", name, expectedRevision,
 } as const);
 
+export const removalPlanCommand = (name: string) => ({
+  command: "configuration/agent-remove-plan", name, scope: "global",
+} as const);
+
+export const confirmRemovalCommand = (name: string) => ({
+  command: "configuration/agent-remove-confirm", name,
+} as const);
+
+export const cancelRemovalCommand = () => ({ command: "configuration/agent-remove-cancel" } as const);
+
 const keepsOverride = (scope: AgentScope, entry: ConfigurationEntry | undefined): boolean => scope === "global" && entry?.layers.project !== undefined;
+
+/** The scope in running text after "for": "for all projects" / "for this project only". */
+export function scopeWord(scope: AgentScope): string {
+  return scope === "project" ? "this project only" : "all projects";
+}
 
 export function savePreview(values: ManagementFormValues, scope: AgentScope, existing: ConfigurationEntry | undefined): string {
   // A global save still resolves to a project override when one exists.
-  const effective = scope === "project" ? "This project" : keepsOverride(scope, existing) ? "This project (project override wins)" : "Global";
-  return `Will save a ${scope === "project" ? "This project" : "Global"} agent definition: ${values.command || "(no command yet)"}, ${agentProtocolLabel(values.protocol)}, ${values.args.length} argument(s)${envSuffix(Object.keys(values.env).length)}${hiddenOptionCountSuffix(values.hiddenOptions)}. Effective after save: ${effective}.`;
+  const effective = scope === "project" ? SCOPE_LABELS.project : keepsOverride(scope, existing) ? `${SCOPE_LABELS.project} (project override wins)` : SCOPE_LABELS.global;
+  return `Will save a ${SCOPE_LABELS[scope]} agent definition: ${values.command || "(no command yet)"}, ${agentProtocolLabel(values.protocol)}, ${values.args.length} argument(s)${envSuffix(Object.keys(values.env).length)}${hiddenOptionCountSuffix(values.hiddenOptions)}. Effective after save: ${effective}.`;
 }
 
 // --- What the server said --------------------------------------------------
@@ -127,7 +156,7 @@ export function rejectionOf(message: RejectedFrame, other: OtherClient, canAdopt
   const shown = revision ?? "(no revision)";
   const projection = current === null ? undefined : agentDefinitionToManagementForm(current);
   const detail = projection?.ok
-    ? `Current in ${scope === "project" ? "This project" : "Global"}: ${projection.values.command} — ${projection.values.args.length} argument(s)${envSuffix(Object.keys(projection.values.env).length)}${hiddenOptionCountSuffix(projection.values.hiddenOptions)} (revision ${shown}).`
+    ? `Current in ${SCOPE_LABELS[scope]}: ${projection.values.command} — ${projection.values.args.length} argument(s)${envSuffix(Object.keys(projection.values.env).length)}${hiddenOptionCountSuffix(projection.values.hiddenOptions)} (revision ${shown}).`
     : current === null ? `Current: this entry no longer exists (revision ${shown}).`
       : `Current: the stored entry cannot be shown in the structured form (revision ${shown}).${canAdopt ? " Use current to adopt it." : ""}`;
   return {
@@ -140,13 +169,13 @@ export function rejectionOf(message: RejectedFrame, other: OtherClient, canAdopt
 export const adoptedRevisions = (before: LayerRevisions, rejection: Rejection): LayerRevisions =>
   rejection.revision === null ? before : { ...before, [rejection.scope]: rejection.revision };
 
-export type RemovalPlanText = { readonly title: string; readonly scope: string; readonly affected: string; readonly reveals: string };
+type RemovalPlanText = { readonly title: string; readonly scope: string; readonly affected: string; readonly reveals: string };
 
 export function removalPlanText(plan: AgentRemovalPlan, nameOf: (projectId: string) => string = id => id): RemovalPlanText {
   const live = plan.affected.reduce((sum, group) => sum + group.chatIds.length, 0);
   const groups = plan.affected.filter(group => group.chatIds.length > 0).map(group => `${nameOf(group.projectId)} (${group.chatIds.length})`);
   return {
-    title: `Remove ${plan.name} (${plan.scope === "project" ? "This project" : "Global"})?`,
+    title: `Remove ${plan.name} (${SCOPE_LABELS[plan.scope]})?`,
     scope: plan.scope === "project"
       ? "Only this project's override is deleted. Every live process keeps running."
       : "Only projects inheriting the Global agent definition are affected; projects with their own override keep running.",
@@ -166,7 +195,7 @@ export type OutcomeText = { readonly text: string; readonly result: string };
 
 export function savedText({ name, scope }: ServerFrameOf<"configuration/saved">, existing: ConfigurationEntry | undefined): OutcomeText {
   return {
-    text: `Saved ${name} ${scope === "global" ? "for all projects" : "for this project only"}.${keepsOverride(scope, existing) ? ` This project keeps its own ${name}.` : ""}`,
+    text: `Saved ${name} for ${scopeWord(scope)}.${keepsOverride(scope, existing) ? ` This project keeps its own ${name}.` : ""}`,
     result: "saved",
   };
 }
@@ -218,6 +247,7 @@ export const AGENT_MANAGEMENT_COPY = {
   confirmRemoval: "Confirm removal",
   confirmRenewed: "Confirm renewed removal",
   renewed: "The affected set changed — review the renewed plan. Nothing was stopped.",
+  cancelled: "Removal cancelled.",
   notRemovable: (name: string): string => `Refused: ${name} has no removable entry.`,
   inert: "Nothing to confirm — the removal plan is no longer pending.",
   retryRemoval: "Retry removal with the current revision",

@@ -13,13 +13,13 @@ import { isPlainObject } from "../util/guards.js";
  * may ever name a child target. */
 export const CHILD_PERMITTED_OPERATIONS: ReadonlySet<string> = CHILD_PERMITTED_COMMANDS;
 
-/** Native-only panel commands whose child shell names its own owner; their
- * rule matches the card's frozen owner exactly (no browser authority entry). */
-const NATIVE_CHILD_OWNER_OPERATIONS: ReadonlySet<string> = new Set(["chat/url-open"]);
+/** Commands whose child shell names its own owner; their rule matches the
+ * card's frozen owner exactly. */
+const CHILD_OWNER_OPERATIONS: ReadonlySet<string> = new Set(["chat/url-open", "chat/partial-form"]);
 
 /** May a child-targeted intent carry this command at all? */
 export function isChildPermittedOperation(command: string): boolean {
-  return CHILD_PERMITTED_OPERATIONS.has(command) || NATIVE_CHILD_OWNER_OPERATIONS.has(command);
+  return CHILD_PERMITTED_OPERATIONS.has(command) || CHILD_OWNER_OPERATIONS.has(command);
 }
 
 /** A recognized child target on an intent payload (the minimal target-shape

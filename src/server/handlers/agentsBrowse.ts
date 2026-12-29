@@ -4,7 +4,7 @@
 
 import type { AgentsBrowseFrame } from "../../agentsView/contract.js";
 import type { AuthorizedOf } from "../authority/types.js";
-import type { ConnectionState } from "../connectionState.js";
+import type { ViewPort } from "../channelDeps.js";
 import type { ProjectRuntimes } from "../projects.js";
 
 export const AGENTS_BROWSE_COMMANDS = ["agents/browse"] as const;
@@ -15,7 +15,7 @@ export type AgentsBrowseHandlers = { handle(authorized: AgentsBrowseAuthorized):
 
 export function createAgentsBrowseHandlers(ctx: {
   readonly projects: Pick<ProjectRuntimes, "acquire" | "get">;
-  readonly state: Pick<ConnectionState, "browsing" | "lease">;
+  readonly state: Pick<ViewPort["state"], "browsing" | "lease">;
   post(frame: AgentsBrowseFrame): void;
   bindProjectFacts(projectId: string): void;
   /** Send the pane whether or not it changed. */

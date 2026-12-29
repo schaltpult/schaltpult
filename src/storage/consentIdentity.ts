@@ -21,6 +21,16 @@ export type ConsentIdentity = {
 /** The launch tuple that defines consent: the effective agent definition's command, args and own env. */
 export type ConsentLaunchTuple = Pick<AgentDefinition, "command" | "args" | "env">;
 
+/** The consent launch tuple copied out of an agent definition, with its own
+ * args env containers. */
+export function launchTupleOf(agentDefinition: ConsentLaunchTuple): ConsentLaunchTuple {
+  return {
+    command: agentDefinition.command,
+    args: [...(agentDefinition.args ?? [])],
+    ...(agentDefinition.env !== undefined ? { env: { ...agentDefinition.env } } : {}),
+  };
+}
+
 const ENV_DIGEST_PATTERN = /^[0-9a-f]{64}$/;
 
 function sha256Hex(value: string): string {

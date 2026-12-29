@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { activateChat } from "../support/panelHostHarness.js";
-import { startSoakHarness } from "./support/soakDriver.js";
+import { primeSoak, startSoakHarness } from "./support/soakDriver.js";
 
 const BIG = 520;
 const VIEW_CYCLES = 10;
@@ -19,10 +19,7 @@ describe("soak lifecycle (view/reconnect/attachment loops)", function () {
     const t0 = Date.now();
     const s = await startSoakHarness([BIG, BIG, BIG]);
     try {
-      for (const [i, chatId] of s.chatIds.entries()) {
-        await s.sendSoakPrompt(chatId);
-        await s.waitForItems(chatId, 500);
-      }
+      await primeSoak(s, 500);
       const baseline = s.chatIds.map(
         (chatId) => s.harness.registry.get(chatId)!.chat.snapshot(),
       );
@@ -53,11 +50,7 @@ describe("soak lifecycle (view/reconnect/attachment loops)", function () {
     const t0 = Date.now();
     const s = await startSoakHarness([BIG, BIG, BIG]);
     try {
-      for (const chatId of s.chatIds) {
-        await s.sendSoakPrompt(chatId);
-      }
-      await s.waitForItems(s.chatIds[0]!, 500);
-      for (const chatId of s.chatIds.slice(1)) await s.waitForItems(chatId, 500);
+      await primeSoak(s, 500);
 
       for (let round = 0; round < RECONNECT_ROUNDS; round++) {
         for (const [i, chatId] of s.chatIds.entries()) {

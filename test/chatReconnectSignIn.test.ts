@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createAuthController, type AuthController } from "../src/connection/authController.js";
@@ -18,9 +18,10 @@ import { createStandaloneAuthFlow, type StandaloneAuthFlow } from "../src/server
 import { isAuthIntent, isAuthRequired } from "../src/util/errors.js";
 import { noopLog } from "../src/util/log.js";
 import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
-import { connectMockAgent } from "./support/agentFixtures.js";
+import { connectMockAgent, catalogEntry } from "./support/agentFixtures.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { settle, until } from "./support/ticks.js";
+import { projectDirIn } from "./support/tempDir.js";
 
 type Host = "vscode" | "web";
 const TERMINAL = { type: "terminal", id: "cli-login", name: "CLI login", args: ["login"] };
@@ -28,72 +29,80 @@ const AGENT = { id: "agent-login", name: "Agent login" };
 
 async function makeFixture(host: Host, methods: unknown[]) {
   const root = await mkdtemp(join(tmpdir(), "acp-reconnect-sign-in-"));
-  const projectDir = await realpath(await mkdtemp(join(root, "project-")));
-  const terminals: Array<{ exitStatus: { code: number } | undefined; dispose(): void }> = [];
-  const closeCallbacks: Array<(terminal: AuthTerminal) => void> = [];
-  const vscode: AuthController = createAuthController({
-    isAuthIntent,
-    log: noopLog,
-    createTerminal: () => {
-      const terminal = { exitStatus: undefined, dispose() {} };
-      terminals.push(terminal);
-      return terminal;
-    },
-    onDidCloseTerminal: (callback) => { closeCallbacks.push(callback); },
-    captureShellEnv: () => ({}),
-  });
-  const web = createStandaloneAuthFlow({ isAuthIntent, log: noopLog });
-  const projects = createProjectRuntimes(
-    createProjectCatalog({ stateDir: join(root, "state"), log: noopLog }),
-    { authFor: () => (host === "web" ? web : vscode as unknown as StandaloneAuthFlow) },
-  );
-  const selected = await projects.select(projectDir);
-  if (!selected.ok) throw new Error(`project selection: ${selected.reason}`);
-  const runtime: ProjectRuntime = projects.get(selected.projectId)!;
-  const entry = { name: "mock", agentDefinition: { command: "mock" } } as unknown as CatalogEntry;
-  runtime.consent.grant(entry.name, entry.agentDefinition);
-  let refuse = false;
-  const mock = createMockAgent({
-    initializeFn: () => {
-      if (refuse) throw new RequestError(-32000, "Authentication required");
-      return { ...DEFAULT_INITIALIZE_RESPONSE, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } }, authMethods: methods as never };
-    },
-  });
-  const spawns: ReturnType<typeof fakeSpawned>[] = [];
-  const { application } = runtime.activate({
-    catalog: () => [entry],
-    createHostDeps: () => ({
-      spawnAgent: () => {
-        const spawned = fakeSpawned();
-        spawns.push(spawned);
-        return spawned;
-      },
-      createConnection: connectMockAgent(mock),
-      initialize: (peer: AcpPeer) => peer.initialize(),
+  let runtime: ProjectRuntime | undefined;
+  try {
+    const projectDir = await projectDirIn(root);
+    const terminals: Array<{ exitStatus: { code: number } | undefined; dispose(): void }> = [];
+    const closeCallbacks: Array<(terminal: AuthTerminal) => void> = [];
+    const vscode: AuthController = createAuthController({
       isAuthIntent,
-      isAuthRequired,
-      ...(host === "web" ? { signInWithoutMethods: true } : {}),
       log: noopLog,
-    }),
-    log: noopLog,
-  });
-  const started = await application.service.startConversation(entry, { cwdDir: runtime.canonicalDir });
-  if (started.status !== "started") throw new Error(`start: ${started.status}`);
-  const chatId = started.chatId;
-  return {
-    application, runtime, entry, chatId, mock, spawns, terminals, vscode, web,
-    chat: application.registry.get(chatId)!.chat,
-    refuse(on: boolean) { refuse = on; },
-    closeTerminal(code: number) {
-      const terminal = terminals.at(-1)!;
-      terminal.exitStatus = { code };
-      for (const callback of closeCallbacks) callback(terminal as AuthTerminal);
-    },
-    async dispose() {
-      try { await runtime.shutdown(); } finally { runtime.dispose(); }
-      await rm(root, { recursive: true, force: true });
-    },
-  };
+      createTerminal: () => {
+        const terminal = { exitStatus: undefined, dispose() {} };
+        terminals.push(terminal);
+        return terminal;
+      },
+      onDidCloseTerminal: (callback) => { closeCallbacks.push(callback); },
+      captureShellEnv: () => ({}),
+    });
+    const web = createStandaloneAuthFlow({ isAuthIntent, log: noopLog });
+    const projects = createProjectRuntimes(
+      createProjectCatalog({ stateDir: join(root, "state"), log: noopLog }),
+      { authFor: () => (host === "web" ? web : vscode as unknown as StandaloneAuthFlow) },
+    );
+    const selected = await projects.select(projectDir);
+    if (!selected.ok) throw new Error(`project selection: ${selected.reason}`);
+    runtime = projects.get(selected.projectId)!;
+    const entry = catalogEntry("mock");
+    runtime.consent.grant(entry.name, entry.agentDefinition);
+    let refuse = false;
+    const mock = createMockAgent({
+      initializeFn: () => {
+        if (refuse) throw new RequestError(-32000, "Authentication required");
+        return { ...DEFAULT_INITIALIZE_RESPONSE, agentCapabilities: { loadSession: true, sessionCapabilities: { resume: {} } }, authMethods: methods as never };
+      },
+    });
+    const spawns: ReturnType<typeof fakeSpawned>[] = [];
+    const { application } = runtime.activate({
+      catalog: () => [entry],
+      createHostDeps: () => ({
+        spawnAgent: () => {
+          const spawned = fakeSpawned();
+          spawns.push(spawned);
+          return spawned;
+        },
+        createConnection: connectMockAgent(mock),
+        initialize: (peer: AcpPeer) => peer.initialize(),
+        isAuthIntent,
+        isAuthRequired,
+        ...(host === "web" ? { signInWithoutMethods: true } : {}),
+        log: noopLog,
+      }),
+      log: noopLog,
+    });
+    const started = await application.service.startConversation(entry, { cwdDir: runtime.canonicalDir });
+    if (started.status !== "started") throw new Error(`start: ${started.status}`);
+    const chatId = started.chatId;
+    const startedRuntime = runtime;
+    return {
+      application, runtime: startedRuntime, entry, chatId, mock, spawns, terminals, vscode, web,
+      chat: application.registry.get(chatId)!.chat,
+      refuse(on: boolean) { refuse = on; },
+      closeTerminal(code: number) {
+        const terminal = terminals.at(-1)!;
+        terminal.exitStatus = { code };
+        for (const callback of closeCallbacks) callback(terminal as AuthTerminal);
+      },
+      async dispose() {
+        try { await startedRuntime.shutdown(); } finally { startedRuntime.dispose(); }
+        await rm(root, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    try { await runtime?.shutdown(); } finally { runtime?.dispose(); }
+    await rm(root, { recursive: true, force: true });
+    throw error;
+  }
 }
 type Fixture = Awaited<ReturnType<typeof makeFixture>>;
 

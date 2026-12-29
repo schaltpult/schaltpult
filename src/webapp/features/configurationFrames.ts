@@ -1,24 +1,14 @@
-// Configuration frame handlers and advertised-options parsing. The pending
-// editor/use-current flags live in one shared record so every writer and the
-// frame answers read the same state.
+// Configuration frame handlers. The state transitions live in the shared
+// client core; this module maps frames to it and to the drawer's renderers.
 
 import type { AdvertisedSessionOption } from "../../domain/acpProjection.js";
-import {
-  AGENT_MANAGEMENT_COPY as COPY, managementFacts, overrideRemovedText, refusedText, removalCompleteText, savedText,
-  type AgentRemovalPlan, type AgentScope, type ConfigurationEntry, type ConfigurationFacts, type OutcomeText, type RejectedFrame,
-} from "../../presentation/agentManagement.js";
-import type { ConfigurationViewState } from "./configurationView.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
+import { AGENT_MANAGEMENT_COPY as COPY, managementFacts, type OutcomeText } from "../../presentation/agentManagement.js";
 import { GLOBAL_FACTS_KEY } from "../globalFacts.js";
 import type { FrameHandlers } from "../../client/frameHandler.js";
-import type { ConfigurationFrame, ServerFrameOf } from "../../wire/standaloneFrames.js";
+import type { ConfigurationFrame } from "../../wire/standaloneFrames.js";
 import { isObjectLike } from "../../util/guards.js";
 import { missingAgentDefinitionSentence } from "../../messages/missingAgentDefinition.js";
-
-export type ConfigurationPendingState = {
-  editorOpen: { name: string; raw: boolean } | undefined;
-  useCurrent: boolean;
-};
+import type { ConfigurationPort } from "./configurationPort.js";
 
 /** Reads the advertised session options per agent; empty results are omitted. */
 export function parseAdvertisedOptions(raw: unknown): Record<string, AdvertisedSessionOption[]> | undefined {
@@ -36,43 +26,14 @@ export function parseAdvertisedOptions(raw: unknown): Record<string, AdvertisedS
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-export type ConfigurationFramesCtx = {
-  readonly ctx: {
-    readonly session: Pick<ViewSessionState, "selection">;
-    refreshLauncher(): void;
-    showRefusal(reason: string): void;
-  };
-  readonly configurationFacts: Map<string, ConfigurationFacts>;
-  readonly state: ConfigurationViewState;
-  readonly pending: ConfigurationPendingState;
-  currentConfigurationFacts(): ConfigurationFacts | undefined;
-  rememberManagementEntries(projectId: string, entries: ConfigurationEntry[]): void;
-  renderConfigurationList(): void;
-  openConfigurationEditor(entry?: ConfigurationEntry, raw?: boolean): void;
-  useCurrentConfigurationValue(): void;
-  closeConfigurationForm(): void;
-  setConfigurationStatus(text: string, result: string): void;
-  /** Shows or withdraws "changed in another tab" for the open draft. */
-  syncConfigurationChangedNotice(): void;
-  settleSave(): { current: boolean; edited: boolean };
-  continueFromSaved(name: string, scope: AgentScope, revision: string): void;
-  updateConfigurationPreview(): void;
-  renderRejectedRemoval(message: RejectedFrame): void;
-  renderConfigurationConflict(message: RejectedFrame): void;
-  renderRemovalPlan(plan: AgentRemovalPlan, renewed: boolean): void;
-  hideRemovalPlan(): void;
-  renderRemovalPartial(message: ServerFrameOf<"configuration/removal-partial">): void;
-  refreshConfiguration(): Promise<void>;
-};
-
 /** Frames by `t`; each frame type has exactly one handler. */
-export function createConfigurationFrameHandlers(port: ConfigurationFramesCtx): FrameHandlers<ConfigurationFrame["t"]> {
+export function createConfigurationFrameHandlers(port: ConfigurationPort): FrameHandlers<ConfigurationFrame["t"]> {
   const {
-    ctx, configurationFacts, state, pending: pendingState, rememberManagementEntries, renderConfigurationList,
+    ctx, core, state, pending: pendingState, rememberManagementEntries, renderConfigurationList,
     openConfigurationEditor, useCurrentConfigurationValue, closeConfigurationForm, setConfigurationStatus,
-    syncConfigurationChangedNotice, settleSave, continueFromSaved, updateConfigurationPreview, renderRejectedRemoval,
+    syncConfigurationChangedNotice, continueFromSaved, updateConfigurationPreview, renderRejectedRemoval,
     renderConfigurationConflict, renderRemovalPlan, hideRemovalPlan, renderRemovalPartial,
-    refreshConfiguration, currentConfigurationFacts,
+    refreshConfiguration,
   } = port;
 
   const show = ({ text, result }: OutcomeText): void => setConfigurationStatus(text, result);
@@ -85,7 +46,7 @@ export function createConfigurationFrameHandlers(port: ConfigurationFramesCtx): 
       const { entries } = facts;
       const advertisedOptions = parseAdvertisedOptions(message.advertisedOptions);
       rememberManagementEntries(projectId, entries);
-      configurationFacts.set(projectId, { ...facts, ...(advertisedOptions !== undefined ? { advertisedOptions } : {}) });
+      core.setFacts(projectId, { ...facts, ...(advertisedOptions !== undefined ? { advertisedOptions } : {}) });
       const isCurrent = selection.kind === "present" ? projectId === selection.projectId : projectId === GLOBAL_FACTS_KEY;
       if (isCurrent) {
         renderConfigurationList();
@@ -111,9 +72,9 @@ export function createConfigurationFrameHandlers(port: ConfigurationFramesCtx): 
       // Per-project keying: another project's snapshot never rewrites this
       // project's overrides or the open form.
       if (selection.kind === "present" && projectId !== selection.projectId) return;
-      const existing = configurationFacts.get(projectId);
+      const existing = core.factsOf(projectId);
       const advertisedOptions = parseAdvertisedOptions(message.advertisedOptions);
-      configurationFacts.set(projectId, {
+      core.setFacts(projectId, {
         revision: message.revision,
         entries,
         storeState: existing?.storeState,
@@ -129,8 +90,7 @@ export function createConfigurationFrameHandlers(port: ConfigurationFramesCtx): 
       }
     },
     "configuration/saved": (message) => {
-      const { current, edited } = settleSave();
-      const saved = savedText(message, currentConfigurationFacts()?.entries.find(entry => entry.name === message.name));
+      const { current, edited, saved } = core.settleSaved(message);
       if (current && edited && message.entryRevision !== null) {
         continueFromSaved(message.name, message.scope, message.entryRevision);
         show({ ...saved, text: `${saved.text} ${COPY.laterEdits}` });
@@ -143,50 +103,58 @@ export function createConfigurationFrameHandlers(port: ConfigurationFramesCtx): 
       ctx.refreshLauncher();
     },
     "configuration/rejected": (message) => {
-      const forDraft = message.operation !== "remove" && settleSave().current;
-      const refused = refusedText(message);
-      if (refused !== undefined) return show(refused);
+      const result = core.reject(message);
+      if (result.refused !== undefined) return show(result.refused);
+      const forDraft = message.operation !== "remove" && result.current;
       if (!forDraft) {
-        renderRejectedRemoval(message);
+        renderRejectedRemoval(result.removalConflict!);
         setConfigurationStatus(message.operation === "remove" ? "Not removed — the entry changed in another tab." : "Not saved — the entry changed in another tab.", "stale");
       } else {
-        renderConfigurationConflict(message);
+        renderConfigurationConflict(result.conflict!);
         setConfigurationStatus("Not saved — the entry changed in another tab.", "stale");
       }
     },
     "configuration/removal-plan": (message) => {
+      core.applyPlan(message.plan, false);
       renderRemovalPlan(message.plan, false);
       setConfigurationStatus("Review the removal scope, then confirm.", "planned");
     },
     "configuration/removal-renewed": (message) => {
+      core.applyPlan(message.plan, true);
       renderRemovalPlan(message.plan, true);
       setConfigurationStatus(COPY.renewed, "renewed");
     },
     "configuration/removal-refused": (message) => {
+      const outcome = core.removalRefused(message.name);
       hideRemovalPlan();
-      setConfigurationStatus(COPY.notRemovable(message.name), "refused");
+      setConfigurationStatus(outcome.text, "refused");
     },
     "configuration/removal-complete": (message) => {
+      const outcome = core.removalComplete(message);
       hideRemovalPlan();
-      show(removalCompleteText(message));
+      show({ text: outcome.text, result: outcome.result });
       void refreshConfiguration();
       ctx.refreshLauncher();
     },
     "configuration/removal-partial": (message) => {
+      core.removalPartial(message);
       renderRemovalPartial(message);
       setConfigurationStatus("Removal incomplete — see the outcome.", "partial");
     },
     "configuration/removal-inert": () => {
+      const outcome = core.removalInert();
       hideRemovalPlan();
-      setConfigurationStatus(COPY.inert, "inert");
+      setConfigurationStatus(outcome.text, "inert");
     },
     "configuration/removal-cancelled": () => {
+      const outcome = core.removalCancelled();
       hideRemovalPlan();
-      setConfigurationStatus("Removal cancelled.", "cancelled");
+      setConfigurationStatus(outcome.text, "cancelled");
     },
     "configuration/removed": (message) => {
+      const outcome = core.overrideRemoved(message);
       hideRemovalPlan();
-      show(overrideRemovedText(message));
+      show({ text: outcome.text, result: outcome.result });
       void refreshConfiguration();
       ctx.refreshLauncher();
     },

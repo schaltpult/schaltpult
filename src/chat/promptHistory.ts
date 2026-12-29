@@ -3,8 +3,9 @@
 // off keeps nothing: what was saved goes too.
 
 import type { WorkspaceStateLike } from "../discovery/consent.js";
-import { createVersionedWriter, type Latchable } from "../storage/versionedWriter.js";
-import { fieldsOf, isPlainObject } from "../util/guards.js";
+import type { Latchable } from "../storage/versionedWriter.js";
+import { createWorkspaceWriter, readVersionedPayload } from "../storage/workspaceDocuments.js";
+import { isPlainObject } from "../util/guards.js";
 import { noopLog, type Log } from "../util/log.js";
 
 export const PROMPT_HISTORY_STORAGE_KEY = "schaltpult.promptHistory";
@@ -13,7 +14,7 @@ export const MAX_PROMPTS = 300;
 /** A longer text is most likely pasted data; half of it would be no use. */
 export const MAX_PROMPT_LENGTH = 10_000;
 
-export type SavedPrompt = {
+type SavedPrompt = {
   readonly text: string;
   readonly at: number;
   readonly agentName: string;
@@ -40,9 +41,12 @@ function isPrompt(value: unknown): value is SavedPrompt {
 
 export function createPromptHistory(state: WorkspaceStateLike, deps: { enabled(): boolean; log?: Log; now?(): number }): PromptHistory {
   const now = deps.now ?? Date.now;
-  const writer = createVersionedWriter({ update: (key, value) => state.update(key, value), log: deps.log ?? noopLog });
-  const stored = fieldsOf(state.get(PROMPT_HISTORY_STORAGE_KEY));
-  let prompts: SavedPrompt[] = stored.version === VERSION && Array.isArray(stored.prompts) ? stored.prompts.filter(isPrompt).slice(-MAX_PROMPTS) : [];
+  const writer = createWorkspaceWriter(state, deps.log ?? noopLog);
+  const stored = readVersionedPayload<unknown[]>(
+    state, PROMPT_HISTORY_STORAGE_KEY, VERSION, "prompts",
+    (value): value is unknown[] => Array.isArray(value),
+  );
+  let prompts: SavedPrompt[] = stored === undefined ? [] : stored.filter(isPrompt).slice(-MAX_PROMPTS);
 
   function save(next: SavedPrompt[]): void {
     prompts = next;

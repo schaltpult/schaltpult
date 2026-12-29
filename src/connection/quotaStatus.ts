@@ -5,8 +5,9 @@
 
 import type { QuotaPoolView, QuotaView } from "../wire/protocol.js";
 import { isPlainObject } from "../util/guards.js";
+import { boundedText } from "../util/boundedText.js";
 
-export type QuotaLevel = "warning" | "exceeded";
+type QuotaLevel = "warning" | "exceeded";
 
 export type QuotaMeter = {
   id: string;
@@ -20,7 +21,7 @@ export type QuotaMeter = {
   /** Close to the limit, or there. */
   level?: QuotaLevel;
 };
-export type QuotaPool = { id: string; label: string; state?: "available" | "exhausted" | "unavailable"; meters: QuotaMeter[] };
+type QuotaPool = { id: string; label: string; state?: "available" | "exhausted" | "unavailable"; meters: QuotaMeter[] };
 /** One complete snapshot; the next one replaces it. */
 export type QuotaStatus = { pools: QuotaPool[] };
 
@@ -29,11 +30,6 @@ const MAX_FIELD = 80;
 /** From here on an agent without a status of its own gets a warning. */
 const WARN_PERCENT = 80;
 
-function fieldText(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const text = value.replace(/\s+/g, " ").trim().slice(0, MAX_FIELD);
-  return text.length > 0 ? text : undefined;
-}
 const amount = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) ? value : undefined;
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value.slice(0, MAX_ENTRIES) : [];
 
@@ -45,17 +41,17 @@ function levelOf(status: unknown, usedPercent: number | undefined): QuotaLevel |
 }
 
 function parseMeter(raw: unknown): QuotaMeter | undefined {
-  const id = isPlainObject(raw) ? fieldText(raw.meterId) : undefined;
+  const id = isPlainObject(raw) ? boundedText(raw.meterId, MAX_FIELD) : undefined;
   if (!isPlainObject(raw) || id === undefined) return undefined;
   const usedPercent = amount(raw.usedPercent);
   const used = amount(raw.used);
   const limit = amount(raw.limit);
   const remaining = amount(raw.remaining);
-  const unit = fieldText(raw.unit);
+  const unit = boundedText(raw.unit, MAX_FIELD);
   const resetsAt = typeof raw.resetsAt === "string" ? amount(Date.parse(raw.resetsAt)) : undefined;
   const level = levelOf(raw.status, usedPercent);
   return {
-    id, label: fieldText(raw.label) ?? id,
+    id, label: boundedText(raw.label, MAX_FIELD) ?? id,
     ...(usedPercent !== undefined && usedPercent >= 0 ? { usedPercent } : {}),
     ...(used !== undefined ? { used } : {}),
     ...(limit !== undefined ? { limit } : {}),
@@ -71,11 +67,11 @@ export function parseQuotaStatus(raw: unknown): QuotaStatus | undefined {
   if (!isPlainObject(raw) || !Array.isArray(raw.pools)) return undefined;
   return {
     pools: list(raw.pools).flatMap((entry): QuotaPool[] => {
-      const id = isPlainObject(entry) ? fieldText(entry.poolId) : undefined;
+      const id = isPlainObject(entry) ? boundedText(entry.poolId, MAX_FIELD) : undefined;
       if (!isPlainObject(entry) || id === undefined) return [];
       const { state } = entry;
       return [{
-        id, label: fieldText(entry.label) ?? id,
+        id, label: boundedText(entry.label, MAX_FIELD) ?? id,
         ...(typeof state !== "string" ? {} : { state: state === "available" || state === "exhausted" ? state : "unavailable" }),
         meters: list(entry.meters).flatMap(meter => parseMeter(meter) ?? []),
       }];

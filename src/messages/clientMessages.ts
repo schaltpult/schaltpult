@@ -12,7 +12,7 @@ import { composeMessage } from "./compose.js";
 import type { MessageOptions } from "./compose.js";
 import type { MessageCode, MessageScope, UserMessage } from "./model.js";
 
-export type ClientMessagePorts = {
+type ClientMessagePorts = {
   now(): number;
   set(message: UserMessage): void;
   clear(key: string): void;

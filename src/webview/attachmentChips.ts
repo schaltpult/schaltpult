@@ -44,7 +44,6 @@ export interface AttachmentChips {
 }
 
 export function createAttachmentChips(opts: {
-  chatId: string;
   /** Insertion anchor: the chip strip sits directly above the textarea. */
   getAnchor(): { parent: HTMLElement; ref: HTMLElement | null } | null;
   /** Focus fallback when the last chip is removed. */
@@ -52,7 +51,7 @@ export function createAttachmentChips(opts: {
   /** Emits chat/attach-remove keyed by the opaque id only. */
   onRemove(id: string): void;
 }): AttachmentChips {
-  const { chatId, getAnchor, getAttachButton, onRemove } = opts;
+  const { getAnchor, getAttachButton, onRemove } = opts;
   let disposed = false;
   let current: readonly AttachmentView[] = [];
   let mountedRow: HTMLElement | undefined;
@@ -195,7 +194,6 @@ const IMAGE_CHIP_GLYPH = "◈";
       disposed = true;
       current = [];
       mountedRow?.remove();
-      void chatId; // captured chat key — the remove intent stays chat-scoped
     },
   };
 }

@@ -7,9 +7,11 @@
 
 import assert from "node:assert/strict";
 import { PassThrough } from "node:stream";
-import type { ChildProcess } from "node:child_process";
+import { ChildProcess } from "node:child_process";
 import { connectTransport } from "../src/connection/transport.js";
-import { createLogChannels, redactTrafficFrameText, type LogChannel } from "../src/util/logging.js";
+import { redactTrafficFrameText } from "../src/util/logging.js";
+import { delay } from "./support/ticks.js";
+import { fakeLogChannels } from "./support/fakeLogChannels.js";
 
 type StubChild = {
   child: ChildProcess;
@@ -20,7 +22,11 @@ type StubChild = {
 function stubChild(): StubChild {
   const stdin = new PassThrough();
   const stdout = new PassThrough();
-  return { child: { stdin, stdout } as unknown as ChildProcess, stdin, stdout };
+  // A real ChildProcess carrier for the piped stdio; no process was spawned.
+  const child = new ChildProcess();
+  child.stdin = stdin;
+  child.stdout = stdout;
+  return { child, stdin, stdout };
 }
 
 /** Splits `text`'s UTF-8 bytes after byte offset `at` into two chunks. */
@@ -37,24 +43,6 @@ async function readN(reader: ReadableStreamDefaultReader<unknown>, n: number): P
     out.push(value);
   }
   return out;
-}
-
-function memoryLogChannels(logTraffic: boolean) {
-  const lines = new Map<string, string[]>();
-  const factory = (name: string): LogChannel => {
-    const own: string[] = [];
-    lines.set(name, own);
-    return { appendLine: (l) => own.push(l) };
-  };
-  return {
-    lines,
-    channels: createLogChannels({
-      createChannel: factory,
-      logTraffic,
-      logLevel: "info",
-      now: () => new Date("2026-12-15T10:00:00.000Z"),
-    }),
-  };
 }
 
 describe("traffic decoding", () => {
@@ -198,7 +186,7 @@ describe("traffic decoding", () => {
     stdout.write(Buffer.from(line1 + "\n", "utf8"));
     const partial = Buffer.from(line2 + "\n", "utf8");
     stdout.write(partial.subarray(0, partial.length - 4)); // incomplete tail, no newline yet
-    await new Promise((r) => setTimeout(r, 20)); // let the chunk flow through the transform
+    await delay(20); // let the chunk flow through the transform before cancel
     await reader.cancel();
 
     assert.deepStrictEqual(frames, [line1], "cancelled partial must not be presented as a completed frame");
@@ -217,16 +205,16 @@ describe("traffic decoding", () => {
 
     it("frames completed while disabled are discarded and never replayed on re-enable", async () => {
       const { child, stdout } = stubChild();
-      const { lines, channels } = memoryLogChannels(true);
+      const { lines, channels } = fakeLogChannels({ logTraffic: true });
       const stream = connectTransport(child, channels.tap);
       const reader = stream.readable.getReader();
       const frame = (n: number) => JSON.stringify({ jsonrpc: "2.0", method: "m", params: { n } });
 
       stdout.write(Buffer.from(frame(1) + "\n", "utf8"));
-      await new Promise((r) => setTimeout(r, 10));
+      await delay(10); // let frame 1 pass the transform before the toggle
       channels.setTrafficEnabled(false);
       stdout.write(Buffer.from(frame(2) + "\n", "utf8"));
-      await new Promise((r) => setTimeout(r, 10));
+      await delay(10); // let frame 2 pass the transform while disabled
       channels.setTrafficEnabled(true);
       stdout.write(Buffer.from(frame(3) + "\n", "utf8"));
       stdout.end();
@@ -241,7 +229,7 @@ describe("traffic decoding", () => {
 
     it("a partial frame crossing false→true is logged when it completes after re-enable", async () => {
       const { child, stdout } = stubChild();
-      const { lines, channels } = memoryLogChannels(false);
+      const { lines, channels } = fakeLogChannels({ logTraffic: false });
       const stream = connectTransport(child, channels.tap);
       const reader = stream.readable.getReader();
       const frame = JSON.stringify({ jsonrpc: "2.0", method: "m", params: { text: "€ crossing" } });
@@ -261,7 +249,7 @@ describe("traffic decoding", () => {
 
     it("a partial frame completing while disabled is suppressed permanently, including at final flush", async () => {
       const { child, stdout } = stubChild();
-      const { lines, channels } = memoryLogChannels(false);
+      const { lines, channels } = fakeLogChannels({ logTraffic: false });
       const stream = connectTransport(child, channels.tap);
       const reader = stream.readable.getReader();
       const frame = JSON.stringify({ jsonrpc: "2.0", method: "m", params: { text: "off €" } });
@@ -281,7 +269,7 @@ describe("traffic decoding", () => {
 
     it("a final fragment flush while enabled is logged exactly once, and outbound writes follow the same permission", async () => {
       const { child, stdin, stdout } = stubChild();
-      const { lines, channels } = memoryLogChannels(false);
+      const { lines, channels } = fakeLogChannels({ logTraffic: false });
       const stream = connectTransport(child, channels.tap);
       const reader = stream.readable.getReader();
 
@@ -317,7 +305,7 @@ describe("traffic decoding", () => {
     };
 
     it("a prompt frame with >4096-char ImageContent data is logged as a length marker, never verbatim", () => {
-      const { lines, channels } = memoryLogChannels(true);
+      const { lines, channels } = fakeLogChannels({ logTraffic: true });
       const data = b64(5000);
       const frame = JSON.stringify({
         jsonrpc: "2.0",
@@ -334,7 +322,7 @@ describe("traffic decoding", () => {
     });
 
     it("values at or under 4096 chars and base64-free frames are logged unchanged", () => {
-      const { lines, channels } = memoryLogChannels(true);
+      const { lines, channels } = fakeLogChannels({ logTraffic: true });
       const frame = JSON.stringify({
         jsonrpc: "2.0",
         method: "session/prompt",
@@ -350,7 +338,7 @@ describe("traffic decoding", () => {
     });
 
     it("truncation is generic: any long base64 run in any field (blob, nested resources) is truncated", () => {
-      const { lines, channels } = memoryLogChannels(true);
+      const { lines, channels } = fakeLogChannels({ logTraffic: true });
       const blob = b64(9000);
       const nested = b64(6000);
       const frame = JSON.stringify({
@@ -358,7 +346,7 @@ describe("traffic decoding", () => {
         method: "session/update",
         params: { blob, resource: { contents: { text: nested } } },
       });
-      channels.bindTraffic({ chatId: "c1", generation: 1 } as never)("agent->client", frame);
+      channels.bindTraffic({ chatId: "c1", generation: 1 })("agent->client", frame);
       const logged = lines.get("Schaltpult Traffic")!.slice(1).join("\n");
       assert.ok(!logged.includes(blob) && !logged.includes(nested), "no long base64 run survives");
       assert.ok(logged.includes("[9000 base64 chars omitted]"));
@@ -368,7 +356,7 @@ describe("traffic decoding", () => {
     });
 
     it("WR-004: a payload split into just two whitespace-separated chunks is redacted (no {15,} chunk-count floor)", () => {
-      const { lines, channels } = memoryLogChannels(true);
+      const { lines, channels } = fakeLogChannels({ logTraffic: true });
       const chunkA = b64(3000);
       const chunkB = b64(3000);
       const frame = `{"jsonrpc":"2.0","params":{"blob":"${chunkA} ${chunkB}"}}`;
@@ -394,7 +382,7 @@ describe("traffic decoding", () => {
     });
 
     it("traffic logging off: the tap skips frame redaction entirely", () => {
-      const { lines, channels } = memoryLogChannels(false);
+      const { lines, channels } = fakeLogChannels({ logTraffic: false });
       channels.tap("client->agent", JSON.stringify({ jsonrpc: "2.0", params: { blob: b64(9000) } }));
       assert.deepStrictEqual(lines.get("Schaltpult Traffic"), undefined, "no traffic channel materialized");
     });

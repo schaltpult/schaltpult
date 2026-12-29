@@ -2,36 +2,33 @@
 // Exactly one owner crosses draft → submission → released: a sent submission
 // fires onSubmissionSent once, a dropped queued item fires onSubmissionDropped
 // once, and cancel, refusal and replay fire neither. Same in-memory SDK
-// pairs as queuedSubmission.test.ts — no real children.
+// pairs as queuedSubmissionRouting.test.ts — no real children.
 import assert from "node:assert/strict";
-import { deliverV1 } from "./support/v1Updates.js";
-import {
-  client,
-  methods,
-  RequestError,
-  type ClientConnection,
-} from "@agentclientprotocol/sdk/unstable";
+import { promptTextOf } from "./support/v1Updates.js";
+import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
-import { createChatRegistry, type ChatRegistry } from "../src/chat/chatRegistry.js";
-import { createChatService, type ChatService } from "../src/application/chatService.js";
+import type { ChatRegistry } from "../src/chat/chatRegistry.js";
+import type { ChatService } from "../src/application/chatService.js";
 import {
-  createMockAgent,
   DEFAULT_INITIALIZE_RESPONSE,
   type MockAgentOverrides,
 } from "./mocks/agent.js";
-import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
-import { mockSpawnedAgent } from "./support/agentFixtures.js";
-import { settle } from "./support/serverWaits.js";
-import type { AcpPeer } from "../src/protocol/peer.js";
+import { settleTicks } from "./support/ticks.js";
 import { deferred } from "./support/deferred.js";
-import { noopLog } from "../src/util/log.js";
+import { mockChatServiceFixture, type MockChatServiceFixture } from "./support/chatServiceFixture.js";
+
+const liveFixtures: MockChatServiceFixture[] = [];
+afterEach(async () => {
+  const fixtures = liveFixtures.splice(0);
+  for (const fixture of fixtures) await fixture.dispose();
+});
 
 const SESSION_CAPS = { ...DEFAULT_INITIALIZE_RESPONSE, agentCapabilities: { loadSession: true } };
 
 const ENTRY: CatalogEntry = {
   name: "demo-agent",
   agentDefinition: { command: "mock" },
-} as unknown as CatalogEntry;
+};
 
 
 type Pair = [chatId: string, actionId: string];
@@ -52,56 +49,28 @@ function createFixture(opts?: {
   const sent: Pair[] = [];
   const dropped: Pair[] = [];
   const prompts: string[] = [];
-  const registry = createChatRegistry();
-  const deps: Record<string, unknown> = {
-    registry,
+  const fixture = mockChatServiceFixture({
+    initializeCaps: SESSION_CAPS,
     catalog: () => [ENTRY],
-    consent: { has: () => true },
+    consent: true,
     resolveCwd: async () => ({ dir: "/w" }),
-    createHostDeps: () =>
-      ({
-        spawnAgent: () => mockSpawnedAgent(),
-        createConnection: (_c: unknown, hooks: { onUpdate(params: unknown): void }) => {
-          const mock = createMockAgent({
-            initialize: SESSION_CAPS,
-            newSession: async () => ({ sessionId: "s1" }),
-            prompt: async (params) => {
-              prompts.push(String((params as { prompt: { type: string; text?: string }[] }).prompt
-                .filter(block => block.type === "text")
-                .map(block => block.text ?? "")
-                .join("")));
-              return (opts?.agentOverrides?.prompt?.(params)) ?? { stopReason: "end_turn" as const };
-            },
-          });
-          const app = client({ name: "chat-service-uploads-test" }).onNotification(
-            methods.client.session.update,
-            (ctx) => deliverV1(hooks, ctx.params),
-          );
-          const conn: ClientConnection = app.connect(mock.app);
-          return testV1Connection(conn);
-        },
-        initialize: (peer: AcpPeer) => peer.initialize(),
-        isAuthIntent: () => false,
-        isAuthRequired: () => false,
-        log: noopLog,
-      }) as never,
-    onSubmissionSent: (chatId: string, actionId: string) => sent.push([chatId, actionId]),
-    onSubmissionDropped: (chatId: string, actionId: string) => dropped.push([chatId, actionId]),
-    log: noopLog,
-  };
-  if (opts?.port === true) deps.onSubmissionSettled = () => {};
-  const service = createChatService(deps as never);
-  service.attach({
-    makeView: () => ({
-      emit: () => {},
-      onStateChange: () => {},
-      onSessionInfo: () => {},
-      onInteractionsChange: () => {},
-      onQueuedChange: () => {},
-    }),
-    events: { chatRegistered: () => {}, loadOverlay: () => {} },
+    isAuthIntent: () => false,
+    isAuthRequired: () => false,
+    agentOverrides: {
+      newSession: async () => ({ sessionId: "s1" }),
+      prompt: async (params) => {
+        prompts.push(promptTextOf((params as { prompt: { type: string; text?: string }[] }).prompt));
+        return (opts?.agentOverrides?.prompt?.(params)) ?? { stopReason: "end_turn" as const };
+      },
+    },
+    deps: {
+      onSubmissionSent: (chatId, actionId) => sent.push([chatId, actionId]),
+      onSubmissionDropped: (chatId, actionId) => dropped.push([chatId, actionId]),
+      ...(opts?.port === true ? { onSubmissionSettled: () => {} } : {}),
+    },
   });
-  return { service, registry, sent, dropped, prompts };
+  liveFixtures.push(fixture);
+  return { service: fixture.service, registry: fixture.registry, sent, dropped, prompts };
 }
 
 async function startedChat(f: Fixture): Promise<string> {
@@ -183,7 +152,7 @@ describe("55-05 application release matrix", () => {
     });
     const cancelledChat = await startedChat(cancelled);
     await accept(cancelled, cancelledChat, { actionId: "cancel-1", text: "cancelled" });
-    await settle();
+    await settleTicks();
     // Phase 49/51: a cancelled attempt was delivered and settles sent once;
     // the release matrix only ever refuses a DROP for it.
     assert.deepEqual(cancelled.sent, [[cancelledChat, "cancel-1"]], "a cancelled turn settles sent once");
@@ -243,7 +212,7 @@ describe("55-05 application release matrix", () => {
 
     release.resolve();
     await first;
-    await settle();
+    await settleTicks();
     assert.deepEqual(f.sent.filter(pair => pair[1] === "replay-1"), [[chatId, "replay-1"]], "the one delivery still settles sent once");
     assert.deepEqual(f.sent.filter(pair => pair[1] === "replay-1").length, 1, "a replay adds no release");
     assert.equal(f.prompts.length, 2, "exactly one prompt for the queued item");

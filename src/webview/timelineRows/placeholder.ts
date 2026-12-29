@@ -2,11 +2,12 @@
 // createTimelineView; it reads only what its parameters carry.
 
 import { h } from "../dom.js";
-import type { Item, RowHandle } from "../timelineView.js";
+import type { Item, RowHandle } from "../timelineTypes.js";
+import { rowId } from "../timelineTypes.js";
 
 /** A labelled placeholder row; a reason-carrying one is an image reject. */
 export function buildPlaceholderRow(item: Item): RowHandle {
-  const id = typeof item.id === "string" ? item.id : "";
+  const id = rowId(item);
   // A reason-carrying placeholder is an image reject —
   // consume item.label verbatim; never format strings here.
   if (typeof item.reason === "string") {

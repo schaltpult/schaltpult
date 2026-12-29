@@ -8,7 +8,7 @@
 
 /** Flat row kind. "load-more" is the pagination leaf (a hint subtype with its
  * own stable id shape `agent:NAME:load-more`). */
-export type AgentsRowType = "agent" | "session" | "hint" | "load-more";
+type AgentsRowType = "agent" | "session" | "hint" | "load-more";
 
 /** Hint-row routing discriminator: the existing seam command id the old tree
  * wired onto hint TreeItems (e.g. "schaltpult.chooseHistoryFolder"). A HINT for

@@ -16,7 +16,7 @@ import { createAgentDefinitionFile, type AgentDefinitionFile } from "./config.js
 import type { ConfigurationStore } from "./configurationStore.js";
 import type { MutationResult } from "./agentDefinitionStoreSupport.js";
 
-export type AgentDefinitionResolverOptions = {
+type AgentDefinitionResolverOptions = {
   configPath: string;
   configuration: ConfigurationStore;
   log: Log;

@@ -8,6 +8,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Element, loadWebviewModule, minimalContext, renderer } from "./support/fakeDom.js";
+import { flushMicrotasks } from "./support/ticks.js";
 
 interface ViewportState {
   detached: boolean;
@@ -24,11 +25,6 @@ interface Mounted {
   focusNewest(): boolean;
   dispose(): void;
 }
-
-const tick = async (): Promise<void> => {
-  await Promise.resolve();
-  await Promise.resolve();
-};
 
 const notices = (n: number): { type: string; id: string; text: string }[] =>
   Array.from({ length: n }, (_, i) => ({ type: "notice", id: `r${i}`, text: `row ${i}` }));
@@ -72,7 +68,7 @@ describe("viewport state (UXR-03)", () => {
       view.replaceSnapshot(notices(25), {});
       emissions.length = 0;
       view.apply(() => view.append({ type: "notice", id: "new", text: "x" }));
-      await tick();
+      await flushMicrotasks();
       assert.equal(emissions.length, 1, "append is reported by the flush only");
     });
 
@@ -84,7 +80,7 @@ describe("viewport state (UXR-03)", () => {
       view.patch("r1", { type: "notice", id: "r1", text: "grown" });
       view.remove("r2");
       assert.equal(emissions.length, 0, "no emission in the synchronous window");
-      await tick();
+      await flushMicrotasks();
       assert.equal(emissions.length, 0, "and none from a mutation-free tick");
     });
 
@@ -98,7 +94,7 @@ describe("viewport state (UXR-03)", () => {
       tl.scrollTop = 100;
       tl.dispatch("scroll");
       assert.equal(emissions.length, 2);
-      await tick();
+      await flushMicrotasks();
       assert.equal(emissions.length, 2, "no emission without a trigger");
     });
 
@@ -165,7 +161,7 @@ describe("viewport state (UXR-03)", () => {
       const { dom, tl } = boot(10, 60);
       tl.scrollTop = 40;
       dom.receive({ t: "op", chatId: "c", rev: 2, op: { kind: "remove", id: "r9" } });
-      await tick();
+      await flushMicrotasks();
       assert.equal(tl.scrollTop, 40);
     });
 
@@ -173,7 +169,7 @@ describe("viewport state (UXR-03)", () => {
       const { dom, tl } = boot(25, 0);
       assert.equal(tl.scrollTop, 500, "the restore pinned to the content end");
       dom.receive({ t: "op", chatId: "c", rev: 2, op: { kind: "append", item: { type: "notice", id: "new", text: "x" } } });
-      await tick();
+      await flushMicrotasks();
       assert.equal(tl.scrollTop, 500, "display:none shape: no follow, no snap");
     });
 
@@ -184,7 +180,7 @@ describe("viewport state (UXR-03)", () => {
       assert.ok(pill.hasAttribute("hidden"));
       dom.receive({ t: "op", chatId: "c", rev: 2, op: { kind: "append", item: { type: "notice", id: "new", text: "x" } } });
       assert.ok(pill.hasAttribute("hidden"), "no synchronous emission from the mutation");
-      await tick();
+      await flushMicrotasks();
       assert.ok(!pill.hasAttribute("hidden"), "the flush re-derives detachment");
     });
   });

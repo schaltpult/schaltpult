@@ -17,7 +17,7 @@ export class MissingExtensionMetadataError extends Error {
   }
 }
 
-export type AboutMetadata = {
+type AboutMetadata = {
   displayName: string;
   version: string;
   license: string;

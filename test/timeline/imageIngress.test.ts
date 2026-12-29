@@ -14,9 +14,17 @@ import {
   validateImageBlock,
 } from "../../src/timeline/imageIngress.js";
 import { formatSize } from "../../src/util/format.js";
-import { pngWith } from "../support/png.js";
-
-const b64 = (buf: Uint8Array): string => Buffer.from(buf).toString("base64");
+import {
+  b64,
+  gifWith,
+  jpegFrom,
+  pngWith,
+  sof0,
+  vp8Payload,
+  vp8lPayload,
+  vp8xPayload,
+  webpChunk,
+} from "../support/png.js";
 
 function expectAccept(v: ImageBlockVerdict, ctx = "") {
   if (!("accept" in v)) assert.fail(`expected accept${ctx ? ` (${ctx})` : ""}, got reject ${v.reject.reason}`);
@@ -27,69 +35,6 @@ function expectReject(v: ImageBlockVerdict, reason: string, ctx = "") {
   if (!("reject" in v)) assert.fail(`expected reject ${reason}${ctx ? ` (${ctx})` : ""}, got accept`);
   assert.equal(v.reject.reason, reason, ctx);
   return v.reject;
-}
-
-/** GIF logical screen descriptor with LE u16 width/height at 6-9. */
-function gifWith(width: number, height: number): Buffer {
-  const b = Buffer.alloc(13); // header + LSD + one trailing byte
-  b.write("GIF89a", 0, "latin1");
-  b.writeUInt16LE(width, 6);
-  b.writeUInt16LE(height, 8);
-  return b;
-}
-
-/** SOF0 segment (height/width BE u16) for the JPEG builder. */
-function sof0(width: number, height: number): number[] {
-  return [
-    0xff, 0xc0, 0x00, 0x11, 0x08,
-    (height >> 8) & 0xff, height & 0xff,
-    (width >> 8) & 0xff, width & 0xff,
-    3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1,
-  ];
-}
-
-function jpegFrom(parts: number[][]): Buffer {
-  return Buffer.from([0xff, 0xd8, ...parts.flat(), 0xff, 0xd9]);
-}
-
-/** RIFF/WEBP container wrapping one chunk. */
-function webpChunk(fourcc: string, payload: number[]): Buffer {
-  const body = Buffer.alloc(12 + 8 + payload.length);
-  body.write("RIFF", 0, "latin1");
-  body.writeUInt32LE(4 + 8 + payload.length, 4);
-  body.write("WEBP", 8, "latin1");
-  body.write(fourcc, 12, "latin1");
-  body.writeUInt32LE(payload.length, 16);
-  Buffer.from(payload).copy(body, 20);
-  return body;
-}
-
-/** VP8 lossy keyframe payload (frame tag + start code + 14-bit dims;
- * the 14-bit fields hold the actual dimensions — no −1 convention). */
-function vp8Payload(width: number, height: number): number[] {
-  return [
-    0x30, 0x01, 0x00, // keyframe frame tag
-    0x9d, 0x01, 0x2a, // keyframe start code
-    width & 0xff, (width >> 8) & 0xff,
-    height & 0xff, (height >> 8) & 0xff,
-  ];
-}
-
-/** VP8L payload: 0x2F signature + LE32 word (w-1 bits 0-13, h-1 bits 14-27). */
-function vp8lPayload(width: number, height: number): number[] {
-  const word = ((width - 1) & 0x3fff) | (((height - 1) & 0x3fff) << 14);
-  return [0x2f, word & 0xff, (word >> 8) & 0xff, (word >> 16) & 0xff, (word >> 24) & 0xff];
-}
-
-/** VP8X payload: flags/reserved 4 bytes + 24-bit LE canvas-1 fields. */
-function vp8xPayload(width: number, height: number): number[] {
-  const w = width - 1;
-  const h = height - 1;
-  return [
-    0x10, 0, 0, 0, // alpha flag + reserved
-    w & 0xff, (w >> 8) & 0xff, (w >> 16) & 0xff,
-    h & 0xff, (h >> 8) & 0xff, (h >> 16) & 0xff,
-  ];
 }
 
 const PNG_1X1 = pngWith(1, 1);

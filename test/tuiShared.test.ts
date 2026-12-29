@@ -8,6 +8,7 @@ import { acceptsInput, alternateMode, createSubmission, enterMode } from "../src
 import { authChoices } from "../src/presentation/authChoices.js";
 import { permissionReceipt } from "../src/presentation/interactionReceipts.js";
 import { literalText } from "../src/tui/sanitize.js";
+import type { AuthCardMessage } from "../src/wire/protocol.js";
 
 describe("shared client rules", () => {
   it("a sent text leaves the box only when the host accepts it", () => {
@@ -42,14 +43,15 @@ describe("shared client rules", () => {
   });
 
   it("a failed sign-in with one method offers one retry", () => {
-    const { actions } = authChoices({ t: "auth-card", chatId: "c", state: "auth-failed", methods: [{ id: "m", name: "Key" }] } as never);
+    const card: AuthCardMessage = { t: "auth", chatId: "c", state: "auth-failed", methods: [{ id: "m", name: "Key", type: "agent" }] };
+    const { actions } = authChoices(card);
     assert.equal(actions[0]!.label, "Retry sign-in");
     assert.deepEqual(actions[0]!.extra, { methodId: "m" });
   });
 
   it("a receipt names the choice only when it says more than the verb", () => {
     const options = [{ optionId: "1", name: "Allow", kind: "allow_once" }, { optionId: "2", name: "Never", kind: "reject_always" }];
-    const receipt = (chosenOptionId: string) => permissionReceipt({ title: "Read", options, chosenOptionId, outcome: "selected" } as never);
+    const receipt = (chosenOptionId: string) => permissionReceipt({ title: "Read", options, chosenOptionId, outcome: "answered" });
     assert.deepEqual(receipt("1"), { outcome: "allowed", text: "Allowed · Read" });
     assert.deepEqual(receipt("2"), { outcome: "rejected", text: "Rejected · Read (Never)" });
   });

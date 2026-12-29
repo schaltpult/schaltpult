@@ -20,8 +20,10 @@ import { filterTree } from "../presentation/treeFilter.js";
 import { createActionMenu, type ActionMenu } from "./actionMenu.js";
 import { h, toggleHidden } from "./dom.js";
 import { createAgentsFilter } from "./agentsFilter.js";
+import { stepIndex } from "./keyNav.js";
 import { reconcileKeyed } from "./reconcile.js";
-import { createAgentRows, shownConfirm, type AgentsIntents, type InlineQuestion, type RowEls, type ScopeBadges } from "./agentsRows.js";
+import { createAgentsInline } from "./agentsInline.js";
+import { createAgentRows, type AgentsIntents, type RowEls, type ScopeBadges } from "./agentsRows.js";
 import { SESSION_DELETION_COPY } from "../presentation/sessionDeletionCopy.js";
 
 export interface AgentsComponent {
@@ -131,8 +133,6 @@ export function createAgentsView(opts: {
   /** Row id whose menu button is the open menu's opener. */
   let menuOpenerRowId: string | null = null;
   let openActionMenu: ActionMenu | null = null;
-  /** Row ids whose inline confirmation block is open (survives snapshot patches). */
-  const openBlocks = new Set<string>();
 
   function permits(action: AgentsPermittedAction): boolean {
     return permitted === undefined || permitted.includes(action);
@@ -158,23 +158,24 @@ export function createAgentsView(opts: {
   }
   syncEmptyAction();
 
+  const inline = createAgentsInline({
+    intents,
+    current,
+    rows,
+    focusRow,
+    isDisposed: () => disposed,
+  });
+
   const agentRows = createAgentRows({
     intents,
     scopeBadges,
     current,
-    rows,
-    openBlocks,
+    inline,
     permits,
     openMenu,
-    closeMenu,
+    closeMenuForRow,
     activateRow,
-    openBlock,
-    closeBlock,
-    visibleIds,
-    focusRow,
-    agentParentOf,
-    getMenuOpener: () => menuOpener,
-    getMenuOpenerRowId: () => menuOpenerRowId,
+    handleRowKey: rowKeys,
   });
 
   // --- Row menu (overview card-menu pattern) ---
@@ -203,10 +204,10 @@ export function createAgentsView(opts: {
       }
       // Forget is a two-step action: the menu item only opens the local block.
       if (permits("forget-session") && row.source === "local" && row.confirm !== undefined) {
-        items.push({ label: "Forget Session", run: () => openBlock(rowId) });
+        items.push({ label: "Forget Session", run: () => inline.open(rowId) });
       }
       if (permits("delete-session") && row.deletion !== undefined) {
-        items.push({ label: SESSION_DELETION_COPY.action, run: () => openBlock(rowId, "delete") });
+        items.push({ label: SESSION_DELETION_COPY.action, run: () => inline.open(rowId, "delete") });
       }
     }
     if (items.length === 0) return;
@@ -230,44 +231,57 @@ export function createAgentsView(opts: {
     menuOpenerRowId = rowId;
   }
 
-  // --- Inline two-step confirmation --------------------------
-
-  function openBlock(rowId: string, question: InlineQuestion = "own"): void {
-    if (disposed) return;
-    const row = current.get(rowId);
-    const els = rows.get(rowId);
-    const confirm = shownConfirm(row, question);
-    if (row === undefined || confirm === undefined || els === undefined) return;
-    els.inlineQuestion = question;
-    if (els.inline === undefined) agentRows.buildInline(els, row);
-    else agentRows.patchInline(els, row);
-    if (els.inline === undefined) return;
-    els.inlineRevision = confirm.kind === "consent" ? confirm.revision : undefined;
-    openBlocks.add(rowId);
-    els.item.classList.add("has-inline");
-    if (row.type !== "agent") els.item.setAttribute("aria-expanded", "true");
-    els.inline.removeAttribute("hidden");
-    els.inline.focus();
+  function closeMenuForRow(rowId: string): void {
+    if (menuOpenerRowId === rowId) closeMenu();
   }
 
-  /** `restoreFocus` is true for the user-initiated Cancel/Escape/confirm paths;
-   * a snapshot-driven close passes it only when focus was inside the block. */
-  function closeBlock(rowId: string, restoreFocus = true): void {
-    const els = rows.get(rowId);
-    if (els?.inline === undefined) return;
-    openBlocks.delete(rowId);
-    els.inline.setAttribute("hidden", "");
-    els.item.classList.remove("has-inline");
+  // --- Row key policy -------------------------------
+
+  function rowKeys(e: KeyboardEvent, rowId: string): void {
+    // Only the row itself owns row keys; controls inside it keep native keys.
+    const rowEl = rows.get(rowId)?.item;
+    if (rowEl === undefined || e.target !== rowEl) return;
+    if (menuOpener !== null) return; // the open menu owns key handling
     const row = current.get(rowId);
-    if (row !== undefined && row.type !== "agent") els.item.removeAttribute("aria-expanded");
-    // Escape/Cancel return focus to the owning row action.
-    const target = els.inlineKind === "forget" ? els.forgetBtn : els.inlineKind === "delete" ? els.deleteBtn : els.item;
-    if (restoreFocus && !disposed && target?.isConnected === true) {
-      // A session row's actions are visibility-hidden until the row is hovered
-      // or the roving owner; a pointer that left the row while the block was
-      // open would make the action unfocusable. Make the row the owner first.
-      if (target !== els.item) focusRow(rowId);
-      target.focus();
+    if (!row) return;
+    const order = visibleIds();
+    const cur = order.indexOf(rowId);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = stepIndex(e.key, cur, order.length, { wrap: false });
+      const inRange = e.key === "ArrowDown" ? cur + 1 < order.length : cur - 1 >= 0;
+      if (next !== undefined && inRange) focusRow(order[next]);
+    } else if (e.key === "Home" || e.key === "End") {
+      e.preventDefault();
+      const next = stepIndex(e.key, cur, order.length, { wrap: false });
+      if (next !== undefined) focusRow(order[next]);
+    } else if (e.key === "ArrowRight") {
+      e.preventDefault();
+      if (row.level === 1) {
+        if (row.expanded === true) {
+          // first visible child
+          const child = order.find((id) => current.get(id)?.level === 2 && agentParentOf(id) === rowId);
+          if (child !== undefined) focusRow(child);
+        } else if (row.agentName !== undefined && permits("toggle-expand")) {
+          intents.toggleExpand(row.agentName);
+        }
+      }
+    } else if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      if (row.level === 1) {
+        if (row.expanded === true && row.agentName !== undefined && permits("toggle-expand")) intents.toggleExpand(row.agentName);
+      } else {
+        const parent = agentParentOf(rowId);
+        if (parent !== null) focusRow(parent);
+      }
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      activateRow(rowId);
+    } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey === true)) {
+      e.preventDefault();
+      const els = rows.get(rowId);
+      if (row.type === "agent" && els?.menuBtn) openMenu(rowId, els.menuBtn);
+      else if (row.type === "session" && els !== undefined) openMenu(rowId, els.item);
     }
   }
 
@@ -279,7 +293,7 @@ export function createAgentsView(opts: {
     if (action !== undefined && !permits(action)) return;
     // A confirm-bearing consent row only opens its local block (no bare grant).
     if (row.commandHint === "schaltpult.grantAgentAccess" && row.confirm !== undefined) {
-      openBlock(row.id);
+      inline.open(row.id);
       return;
     }
     switch (row.commandHint) {
@@ -399,9 +413,6 @@ export function createAgentsView(opts: {
 
   function update(snapshot: AgentsSnapshot): void {
     if (disposed) return;
-    // The host hint is part of the snapshot; a per-mount capability is
-    // the fallback for a snapshot that predates the additive field.
-    permitted = snapshot.permittedActions ?? opts.capabilities?.permittedActions;
     // Full-array snapshots with equality dedup + host-monotonic rev
     // gate — stale or byte-equal snapshots leave the DOM (and focus) untouched.
     const json = JSON.stringify(snapshot);
@@ -409,6 +420,9 @@ export function createAgentsView(opts: {
     if (snapshot.rev <= lastRev) return;
     lastRev = snapshot.rev;
     lastSnapshotJson = json;
+    // The host hint is part of the snapshot; a per-mount capability is
+    // the fallback for a snapshot that predates the additive field.
+    permitted = snapshot.permittedActions ?? opts.capabilities?.permittedActions;
     syncEmptyAction();
     // Unpermitted affordances never render — including their routing rows.
     const visibleRows = snapshot.rows.filter((row) => {
@@ -448,9 +462,9 @@ export function createAgentsView(opts: {
           // removed opener button.
           els.item.remove();
           if (menuOpenerRowId === id) openActionMenu?.close();
+          inline.teardown(id);
           rows.delete(id);
           current.delete(id);
-          openBlocks.delete(id);
         }
       },
     });

@@ -28,7 +28,7 @@ const JPEG_WALK_CAP = 1_048_576;
 /** Cap on markers visited so many tiny segments cannot make the walk costly. */
 const JPEG_MAX_SEGMENTS = 256;
 
-export type ReasonKey =
+type ReasonKey =
   | "oversize-bytes"
   | "chat-budget"
   | "invalid-base64"
@@ -71,7 +71,7 @@ export interface ImageBlockVerdictAccept {
     alt: string; title: string; animated: boolean; playLabel: string;
   };
 }
-export interface ImageBlockVerdictReject {
+interface ImageBlockVerdictReject {
   reject: { reason: ReasonKey | "empty"; label: string };
 }
 export type ImageBlockVerdict = ImageBlockVerdictAccept | ImageBlockVerdictReject;

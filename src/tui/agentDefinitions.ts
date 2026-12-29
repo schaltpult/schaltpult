@@ -1,27 +1,30 @@
 // "Agent definitions" in the menu: list, add, edit and remove agents. The
-// drafts live here and not in the window, so Esc never loses what was typed.
+// drafts live in the shared client core, so Esc never loses what was typed.
 
 import type { ClientCommand } from "../wire/clientCommands.js";
-import { agentDefinitionToManagementForm, type ManagementFormValues } from "../discovery/agentConfig.js";
+import type { ManagementFormValues } from "../discovery/agentConfig.js";
 import type { AgentProtocol } from "../domain/agentProtocol.js";
-import { frameTable } from "../client/frameHandler.js";
 import {
-  adoptedRevisions, AGENT_MANAGEMENT_COPY as COPY, agentProtocolLabel, definitionSummary, formProblem, managementFacts, overrideRemovedText, PROTOCOL_HINT,
-  readEnvironment, refusedText, rejectionOf, removalCompleteText, removalPartialText, removalPlanText, removeOverrideCommand, revisionsOf, saveCommand,
-  savedText, savePreview, SCOPE_HINT, storeNotice,
-  type AgentRemovalPlan, type AgentScope, type ConfigurationEntry, type ConfigurationFacts, type LayerRevisions, type Rejection,
+  createAgentDefinitionsCore, markDraftEdited, mapDraftStore, configurationFrameTable,
+  type AdoptOutcome, type AgentDraftState, type AgentDefinitionsCore,
+} from "../client/agentDefinitions.js";
+import {
+  AGENT_MANAGEMENT_COPY as COPY, agentProtocolLabel, definitionSummary, managementFacts,
+  PROTOCOL_HINT, readEnvironment, removalPlanText, removeOverrideCommand,
+  savePreview, SCOPE_HINT, storeNotice, confirmRemovalCommand,
+  type AgentScope, type ConfigurationEntry, type ConfigurationFacts, type LayerRevisions,
 } from "../presentation/agentManagement.js";
 import { SCOPE_LABELS } from "../presentation/scopeLabels.js";
 import type { Dialog, MenuEntry, MenuPage } from "./chatMenu.js";
 import { cleanLine, literalText } from "./sanitize.js";
 import type { Theme } from "./theme.js";
-import { words } from "./questions.js";
+import { choice, words } from "./questions.js";
 import type { PromptRow } from "./views/promptPanel.js";
 import { OFFLINE_COMMAND_NOTICE as OFFLINE } from "./offlineNotice.js";
 
 const OTHER = "another client";
 
-export type AgentDefinitionsPort = {
+type AgentDefinitionsPort = {
   post(message: ClientCommand): void;
   live(): boolean;
   projectId(): string;
@@ -35,8 +38,7 @@ export type AgentDefinitionsPort = {
  * displayed and saved as it is. */
 type Field = { readonly id: string; value: string; readonly locked: boolean };
 
-type Draft = {
-  readonly editing: string | undefined;
+type Draft = AgentDraftState & {
   /** Counts up when all values are replaced, so that the inputs are built again. */
   version: number;
   name: Field;
@@ -46,36 +48,33 @@ type Draft = {
   env: { readonly key: Field; readonly value: Field }[];
   hiddenOptions: string[];
   protocol: AgentProtocol;
-  scope: AgentScope;
-  revisions: LayerRevisions;
-  dirty: boolean;
-  /** Another client changed the stored definition. */
-  overtaken: boolean;
-  saving: boolean;
-  problem?: string;
-  rejection?: Rejection;
-  saved?: string;
-};
-
-type Removal = {
-  readonly name: string;
-  state:
-    | { readonly at: "waiting"; readonly text: string }
-    | { readonly at: "plan"; readonly plan: AgentRemovalPlan; readonly renewed: boolean }
-    | { readonly at: "override"; readonly revision: string; readonly reveals: AgentRemovalPlan["reveals"] }
-    | { readonly at: "rejected"; readonly rejection: Rejection }
-    | { readonly at: "done"; readonly text: string };
 };
 
 export type AgentDefinitions = ReturnType<typeof createAgentDefinitions>;
 
 export function createAgentDefinitions(port: AgentDefinitionsPort) {
-  let facts: ConfigurationFacts | undefined;
   let asked = false;
   /** By the name of the edited agent; "" is the new one. */
   const drafts = new Map<string, Draft>();
-  let removal: Removal | undefined;
   let fields = 0;
+
+  let core: AgentDefinitionsCore<Draft>;
+  core = createAgentDefinitionsCore<Draft>({
+    drafts: mapDraftStore(drafts),
+    post: message => port.post(message),
+    live: () => port.live(),
+    entryOf: name => core.entryOf(port.projectId(), name),
+    nameOf: port.nameOf,
+    valuesOf: draft => valuesOf(draft),
+    envProblemOf: draft => readEnvironment(envRows(draft)).error,
+    applyValues: (draft, values) => fill(draft, values),
+    createDraft: (editingName, scope, revisions) => newDraft(editingName, scope, revisions),
+    nameOfDraft: draft => draft.name.value,
+    otherClient: OTHER,
+    offlineNotice: OFFLINE,
+    adoptClean: true,
+    guardPlanByName: true,
+  });
 
   function read(): void {
     if (!port.live()) return;
@@ -83,11 +82,10 @@ export function createAgentDefinitions(port: AgentDefinitionsPort) {
     port.post({ command: "configuration/read" });
   }
 
-  const entryOf = (name: string): ConfigurationEntry | undefined => facts?.entries.find(entry => entry.name === name);
+  const entryOf = (name: string): ConfigurationEntry | undefined => core.entryOf(port.projectId(), name);
   const field = (value: string): Field => ({ id: `field:${++fields}`, value, locked: value !== "" && cleanLine(value) !== value });
-  const saving = (): Draft | undefined => [...drafts.values()].find(draft => draft.saving);
 
-  function fill(draft: Pick<Draft, "version">, values: ManagementFormValues): void {
+  function fill(draft: Draft, values: ManagementFormValues): void {
     Object.assign(draft, {
       displayName: field(values.displayName), command: field(values.command), args: values.args.map(field),
       env: Object.entries(values.env).map(([key, value]) => ({ key: field(key), value: field(value) })),
@@ -96,28 +94,10 @@ export function createAgentDefinitions(port: AgentDefinitionsPort) {
     });
   }
 
-  const newDraft = (editing: string | undefined, scope: AgentScope, revisions: LayerRevisions): Draft => ({
-    editing, version: 0, name: field(editing ?? ""), displayName: field(""), command: field(""), args: [], env: [], hiddenOptions: [],
-    protocol: "v1", scope, revisions, dirty: false, overtaken: false, saving: false,
+  const newDraft = (editingName: string | null, scope: AgentScope, revisions: LayerRevisions): Draft => ({
+    editingName, version: 0, name: field(editingName ?? ""), displayName: field(""), command: field(""), args: [], env: [], hiddenOptions: [],
+    protocol: "v1", scope, revisions, dirty: false, edits: 0, overtaken: false, saving: false,
   });
-
-  /** The form for an agent, or for a new one; what was typed before is kept. */
-  function draftOf(name: string | undefined): Draft | undefined {
-    const known = drafts.get(name ?? "");
-    if (known !== undefined && known.saved === undefined) return known;
-    if (name === undefined) {
-      const draft = newDraft(undefined, "project", revisionsOf(undefined));
-      drafts.set("", draft);
-      return draft;
-    }
-    const entry = entryOf(name);
-    const form = entry === undefined ? undefined : agentDefinitionToManagementForm(entry.agentDefinition);
-    if (entry === undefined || form?.ok !== true) return undefined;
-    const draft = newDraft(name, entry.scope, revisionsOf(entry));
-    fill(draft, form.values);
-    drafts.set(name, draft);
-    return draft;
-  }
 
   const envRows = (draft: Draft) => draft.env.map(row => ({ key: row.key.value, value: row.value.value }));
 
@@ -128,140 +108,98 @@ export function createAgentDefinitions(port: AgentDefinitionsPort) {
     };
   }
 
+  function announce(outcome: AdoptOutcome): void {
+    if (outcome.kind === "gone") port.tell(COPY.gone);
+    else if (outcome.kind === "refused") port.tell(cleanLine(outcome.problem));
+  }
+
   function save(draft: Draft, revision: string | null = draft.revisions[draft.scope]): void {
-    if (saving() !== undefined) return;
-    const values = valuesOf(draft);
-    draft.problem = formProblem(values, readEnvironment(envRows(draft)).error) ?? (port.live() ? undefined : OFFLINE);
-    if (draft.problem !== undefined) return port.tell(cleanLine(draft.problem));
-    draft.rejection = undefined;
-    draft.saving = true;
-    port.post(saveCommand(values, draft.scope, revision));
+    const result = core.saveDraft(draft, { revision });
+    if (result.ok || result.kind === "busy") return;
+    draft.problem = result.problem;
+    port.tell(cleanLine(result.problem));
   }
 
   /** Give up the typed values for the stored ones. */
   function adopt(draft: Draft): void {
-    const { rejection } = draft;
-    const name = draft.editing ?? draft.name.value;
-    const entry = entryOf(name);
-    const definition = rejection === undefined ? entry?.agentDefinition : rejection.current;
-    const form = definition === undefined || definition === null ? undefined : agentDefinitionToManagementForm(definition);
-    if (form === undefined) { drafts.delete(draft.editing ?? ""); port.tell(COPY.gone); return; }
-    if (!form.ok) { draft.rejection = undefined; draft.problem = `Refused: ${form.error}`; return port.tell(cleanLine(draft.problem)); }
-    draft.revisions = rejection === undefined ? revisionsOf(entry) : adoptedRevisions(draft.revisions, rejection);
-    draft.scope = rejection?.scope ?? entry?.scope ?? draft.scope;
-    fill(draft, form.values);
-  }
-
-  function noteFacts(next: ConfigurationFacts): void {
-    facts = next;
-    for (const draft of drafts.values()) {
-      if (draft.editing === undefined || draft.saving || draft.saved !== undefined) continue;
-      const now = revisionsOf(entryOf(draft.editing));
-      if (now.global === draft.revisions.global && now.project === draft.revisions.project) draft.overtaken = false;
-      else if (draft.dirty || entryOf(draft.editing) === undefined) draft.overtaken = true;
-      else adopt(draft);
-    }
+    announce(core.adoptDraft(draft));
   }
 
   function finish(text: string): void {
-    if (removal !== undefined) removal.state = { at: "done", text };
     port.tell(cleanLine(text));
     read();
   }
 
-  const frames = frameTable("early", {
-    "configuration/management": message => { if (message.projectId === port.projectId()) noteFacts(managementFacts(message)); },
+  const frames = configurationFrameTable({
+    "configuration/management": message => {
+      if (message.projectId !== port.projectId()) return;
+      core.setFacts(port.projectId(), managementFacts(message));
+      for (const outcome of core.noteFacts()) announce(outcome);
+    },
     // It carries no environment values, so it only says that something changed.
     "configuration/effective": message => { if (asked && message.projectId === port.projectId()) read(); },
     "configuration/saved": message => {
-      const draft = saving();
-      const { text } = savedText(message, entryOf(message.name));
-      if (draft !== undefined) { draft.saving = false; draft.saved = text; }
-      port.tell(cleanLine(text));
+      const result = core.settleSaved(message);
+      if (result.current && result.draft !== undefined) result.draft.saved = result.saved.text;
+      port.tell(cleanLine(result.saved.text));
       read();
     },
     "configuration/rejected": message => {
-      const refused = refusedText(message)?.text;
-      const draft = message.operation === "remove" ? undefined : saving();
+      const result = core.reject(message);
+      const draft = message.operation === "remove" ? undefined : (result.current ? result.draft : undefined);
       if (draft !== undefined) {
-        draft.saving = false;
-        if (refused === undefined) draft.rejection = rejectionOf(message, OTHER, true);
-        else { draft.problem = refused; port.tell(cleanLine(refused)); }
-      } else if (removal !== undefined) {
-        removal.state = refused === undefined ? { at: "rejected", rejection: rejectionOf(message, OTHER, false) } : { at: "done", text: refused };
+        if (result.refused === undefined) draft.rejection = result.conflict;
+        else { draft.problem = result.refused.text; port.tell(cleanLine(result.refused.text)); }
+      } else if (core.removal() !== undefined) {
+        if (result.refused === undefined) core.rejectRemoval(result.removalConflict!);
+        else core.endRemoval(result.refused.text);
       }
       read();
     },
-    "configuration/removal-plan": message => showPlan(message.plan, false),
-    "configuration/removal-renewed": message => showPlan(message.plan, true),
-    "configuration/removal-refused": message => finish(COPY.notRemovable(message.name)),
-    "configuration/removal-inert": () => finish(COPY.inert),
-    "configuration/removal-complete": message => finish(removalCompleteText(message, port.nameOf).text),
-    "configuration/removal-partial": message => finish(removalPartialText(message)),
-    "configuration/removed": message => finish(overrideRemovedText(message, port.nameOf).text),
+    "configuration/removal-plan": message => { core.applyPlan(message.plan, false); },
+    "configuration/removal-renewed": message => { core.applyPlan(message.plan, true); },
+    "configuration/removal-refused": message => finish(core.removalRefused(message.name).text),
+    "configuration/removal-inert": () => finish(core.removalInert().text),
+    "configuration/removal-complete": message => finish(core.removalComplete(message).text),
+    "configuration/removal-partial": message => finish(core.removalPartial(message).text),
+    "configuration/removal-cancelled": () => finish(core.removalCancelled().text),
+    "configuration/removed": message => finish(core.overrideRemoved(message).text),
   }, port.changed);
-
-  function showPlan(plan: AgentRemovalPlan, renewed: boolean): void {
-    // The user may have gone on to another agent meanwhile.
-    if (plan.name === removal?.name) removal.state = { at: "plan", plan, renewed };
-  }
-
-  function askRemoval(name: string, scope: AgentScope): Removal {
-    const layers = entryOf(name)?.layers;
-    const revision = layers?.project?.revision;
-    const next: Removal = {
-      name,
-      state: !port.live() ? { at: "done", text: OFFLINE }
-        : scope === "global" ? { at: "waiting", text: COPY.preparing }
-          : revision === undefined ? { at: "done", text: COPY.notRemovable(name) }
-            : { at: "override", revision, reveals: layers?.global === undefined ? "none" : "global" },
-    };
-    removal = next;
-    if (next.state.at === "waiting") port.post({ command: "configuration/agent-remove-plan", name, scope: "global" });
-    return next;
-  }
-
-  function sendRemoval(target: Removal, message: ClientCommand): void {
-    if (!port.live()) { target.state = { at: "done", text: OFFLINE }; return; }
-    removal = target;
-    target.state = { at: "waiting", text: COPY.removing };
-    port.post(message);
-  }
 
   return {
     frames,
     /** Reads them when nobody did yet. */
     facts(): ConfigurationFacts | undefined {
       if (!asked) read();
-      return facts;
+      return core.factsOf(port.projectId());
     },
-    read, entryOf, draftOf, valuesOf, save, adopt, field, askRemoval, sendRemoval,
-    hasDraft: (name: string | undefined): boolean => { const draft = drafts.get(name ?? ""); return draft?.dirty === true && draft.saved === undefined; },
-    discard: (draft: Draft): void => { if (drafts.get(draft.editing ?? "") === draft) drafts.delete(draft.editing ?? ""); },
+    read, entryOf, draftOf: (name?: string) => core.draftOf(name), valuesOf, save, adopt, field,
+    askRemoval: (name: string, scope: AgentScope) => core.askRemoval(name, scope),
+    sendRemoval: (target: Parameters<AgentDefinitionsCore<Draft>["sendRemoval"]>[0], message: ClientCommand) => core.sendRemoval(target, message),
+    hasDraft: (name: string | undefined): boolean => core.hasDraft(name),
+    discard: (draft: Draft): void => core.discardDraft(draft),
     projectName: port.nameOf,
-    cancelPlan: (): void => { if (port.live()) port.post({ command: "configuration/agent-remove-cancel" }); },
+    cancelPlan: (): void => core.cancelPlan(),
     disconnected(): void {
       asked = false;
-      const draft = saving();
-      if (draft !== undefined) { draft.saving = false; draft.problem = COPY.lost; }
-      if (removal?.state.at === "waiting") removal.state = { at: "done", text: COPY.lost };
+      const draft = core.disconnected();
+      if (draft !== undefined) draft.problem = COPY.lost;
     },
   };
 }
 
-export type AgentDefinitionsHost = { close(): void; newChat(): void };
+type AgentDefinitionsHost = { close(): void; newChat(): void };
 
 /** The form for one agent; without a name for a new one. */
 export function agentForm(agents: AgentDefinitions, theme: Theme, host: AgentDefinitionsHost, name?: string): Dialog {
   const opened = agents.draftOf(name);
   const title = name === undefined ? COPY.add : `Edit ${cleanLine(name)}`;
-  const choice = (label: string, run: () => void): PromptRow => ({ kind: "choice", label, run });
   const close = choice("Close", host.close);
   if (opened === undefined) {
     return () => ({ key: "agent:missing", title, rows: [words("This terminal client cannot edit this definition. Use the web app."), close] });
   }
   const draft = opened;
-  const touch = (): void => { draft.dirty = true; draft.problem = undefined; };
+  const touch = (): void => { markDraftEdited(draft); };
   const heading = (text: string): PromptRow => words(theme.bold(text));
   const input = (field: Field): PromptRow => field.locked
     ? words(`${literalText(field.value)} ${theme.dim("(holds characters that one line cannot show; change it in the web app)")}`)
@@ -270,7 +208,7 @@ export function agentForm(agents: AgentDefinitions, theme: Theme, host: AgentDef
     ({ kind: "option", mark: value === current ? "(o)" : "( )", label, run: () => { set(value); touch(); } });
 
   return () => {
-    const key = `agent:${draft.editing ?? ""}:${draft.version}`;
+    const key = `agent:${draft.editingName ?? ""}:${draft.version}`;
     if (draft.saved !== undefined) {
       return { key: `${key}:saved`, title, rows: [words(cleanLine(draft.saved)), close, choice("Start a new chat…", () => { host.close(); host.newChat(); })] };
     }
@@ -292,7 +230,7 @@ export function agentForm(agents: AgentDefinitions, theme: Theme, host: AgentDef
       key, title,
       rows: [
         ...(draft.overtaken ? [words(theme.warning(COPY.changed(OTHER)))] : []),
-        ...(draft.editing === undefined ? [heading("Name"), input(draft.name)] : []),
+        ...(draft.editingName === null ? [heading("Name"), input(draft.name)] : []),
         heading("Display name"), input(draft.displayName),
         heading("Command"), input(draft.command),
         heading("ACP protocol"), words(theme.dim(PROTOCOL_HINT)),
@@ -321,7 +259,6 @@ export function agentForm(agents: AgentDefinitions, theme: Theme, host: AgentDef
 
 function removalDialog(agents: AgentDefinitions, host: AgentDefinitionsHost, name: string, scope: AgentScope): Dialog {
   const removal = agents.askRemoval(name, scope);
-  const choice = (label: string, run: () => void): PromptRow => ({ kind: "choice", label, run });
   return () => {
     const { state } = removal;
     const title = `Remove ${cleanLine(name)}`;
@@ -348,7 +285,7 @@ function removalDialog(agents: AgentDefinitions, host: AgentDefinitionsHost, nam
         words(copy.scope), words(cleanLine(copy.affected)), words(copy.reveals),
         choice("Keep it", () => { if (state.at === "plan") agents.cancelPlan(); host.close(); }),
         choice(renewed ? COPY.confirmRenewed : COPY.confirmRemoval, () => agents.sendRemoval(removal, state.at === "plan"
-          ? { command: "configuration/agent-remove-confirm", name }
+          ? confirmRemovalCommand(name)
           : removeOverrideCommand(name, state.revision))),
       ],
     };

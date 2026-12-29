@@ -13,7 +13,7 @@ import { h } from "./dom.js";
 import { basename } from "../util/format.js";
 import { optionClass, rawSummary } from "./cardParts.js";
 
-export type PermissionCardData = {
+type PermissionCardData = {
   title: string;
   toolKind?: string;
   locations?: readonly { path: string; line?: number }[];
@@ -25,7 +25,7 @@ export type PermissionCardData = {
   outcome?: string;
 };
 
-export type PermissionChoices =
+type PermissionChoices =
   | {
       kind: "pending";
       interactionId: string;
@@ -34,7 +34,7 @@ export type PermissionChoices =
     }
   | { kind: "settled"; chosenOptionId?: string };
 
-export type PermissionBodyOptions = {
+type PermissionBodyOptions = {
   /** False: no heading (the settled card draws its receipt instead). */
   head: boolean;
   openLocation?: boolean;
@@ -46,7 +46,7 @@ export type PermissionBodyOptions = {
   factsInDetails?: boolean;
 };
 
-export function appendLocationButtons(
+function appendLocationButtons(
   container: HTMLElement,
   locations: readonly { path: string; line?: number }[],
   onOpen: (index: number) => void,
@@ -60,7 +60,7 @@ export function appendLocationButtons(
   }
 }
 
-export function appendRawInput(container: HTMLElement, rawInput: string | undefined): void {
+function appendRawInput(container: HTMLElement, rawInput: string | undefined): void {
   if (rawInput !== undefined && rawInput !== "") {
     const raw = h("div", "mono raw");
     raw.textContent = rawSummary(rawInput); // textContent only
@@ -68,7 +68,7 @@ export function appendRawInput(container: HTMLElement, rawInput: string | undefi
   }
 }
 
-export function appendNoOptionsHint(container: HTMLElement, options: readonly unknown[]): void {
+function appendNoOptionsHint(container: HTMLElement, options: readonly unknown[]): void {
   if (options.length === 0) {
     const none = h("div", "meta");
     none.textContent = "no options provided";
@@ -76,7 +76,7 @@ export function appendNoOptionsHint(container: HTMLElement, options: readonly un
   }
 }
 
-export function appendPermissionOptionsRow(
+function appendPermissionOptionsRow(
   card: HTMLElement,
   options: readonly { optionId: string; name: string; kind: string }[],
   choices: PermissionChoices,
@@ -116,7 +116,7 @@ export function appendPermissionOptionsRow(
   card.appendChild(row);
 }
 
-export function appendAutoApproval(card: HTMLElement, c: PermissionCardData): void {
+function appendAutoApproval(card: HTMLElement, c: PermissionCardData): void {
   if (c.autoPicked && c.outcome !== "cancelled") {
     const badge = h("span", "badge-auto");
     badge.textContent = "Auto-approved";

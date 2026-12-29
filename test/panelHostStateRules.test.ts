@@ -5,14 +5,7 @@
 import assert from "node:assert/strict";
 import type { AuthController } from "../src/connection/authController.js";
 import { PROBE_COMMAND, probePanelHostState } from "./support/hostStateProbe.js";
-import {
-  flushTwice,
-  loadHostPanel,
-  startChat,
-  startChatted,
-  waitFor,
-  type HostHarness,
-} from "./support/panelHostHarness.js";
+import { flushTwice, loadHostPanel, startChat, startChatted, type HostHarness, waitUntil, waitForValue } from "./support/panelHostHarness.js";
 
 /** The state the panel builds right now (one refused probe command, recorded at the validator). */
 async function stateNow(h: HostHarness) {
@@ -29,7 +22,7 @@ async function stateNow(h: HostHarness) {
 
 async function crashChat(h: HostHarness, chatId: string): Promise<void> {
   h.toolsFor(chatId).crash({ code: 1, signal: null, stderr: "rules crash" });
-  await waitFor(() => {
+  await waitForValue(() => {
     const phase = h.registry.get(chatId)!.chat.state().lifecycle.phase;
     return phase === "crashed" || phase === "error" ? phase : undefined;
   });
@@ -41,9 +34,9 @@ async function chatWithChild(h: HostHarness): Promise<{ chatId: string; childId:
   const chatId = await startChat(h);
   const tools = h.toolsFor(chatId);
   await h.receive({ command: "chat/send", chatId, text: "root turn" });
-  await waitFor(() => (tools.mock.received.prompt.length === 1 ? true : undefined));
+  await waitUntil(() => tools.mock.received.prompt.length === 1 ? true : undefined);
   tools.mock.announceSubagent("s1", "child-1", { title: "Researcher", state: { state: "running" }, capabilities: { cancel: {} } });
-  const childId = await waitFor(() => h.panel.overview.childIdsByChat()[chatId]?.find(id => !id.startsWith("ig:")));
+  const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[chatId]?.find(id => !id.startsWith("ig:")));
   return { chatId, childId, tools };
 }
 
@@ -62,7 +55,7 @@ describe("P-1 panel host-state rules", function () {
         const before = h.posts.length;
 
         await h.receive({ command: "chat/stop", chatId });
-        await waitFor(() => (h.registry.get(chatId) === undefined ? true : undefined));
+        await waitUntil(() => h.registry.get(chatId) === undefined ? true : undefined);
         await flushTwice();
 
         assert.ok(
@@ -137,7 +130,10 @@ describe("P-1 panel host-state rules", function () {
       try {
         const { chatId, childId, tools } = await chatWithChild(h);
         tools.mock.announceSubagent("s1", "child-1", { state: { state: "idle", stopReason: "end_turn" } });
-        await new Promise(r => setTimeout(r, 40));
+        await waitForValue(() => {
+          const node = h.registry.get(chatId)!.chat.childNodes().find(n => n.childId === childId);
+          return node?.lastWorkState()?.kind === "idle" ? true : undefined;
+        }, "the idle child state applied");
         await flushTwice();
         const state = await stateNow(h);
         const ids = state.childIdsByChat?.[chatId] ?? [];

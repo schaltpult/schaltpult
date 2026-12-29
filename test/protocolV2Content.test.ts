@@ -2,8 +2,8 @@
 // background-work indicator. Uses the shared fake DOM (never a private stub).
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { findAll, loadWebviewModule, minimalContext, renderer, type Element } from "./support/fakeDom.js";
+import { findAll, minimalContext, renderer, type Element } from "./support/fakeDom.js";
+import { loadToolRowModule, rowEnv } from "./support/webviewHarness.js";
 
 type Ctx = ReturnType<typeof minimalContext>;
 
@@ -12,24 +12,10 @@ function textOfClass(el: Element, cls: string): string[] {
 }
 
 function loadToolRow(ctx: Ctx) {
-  const prefs = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/viewPreferences.js")) as {
-    ViewPreferences: new () => unknown;
-  };
-  const mod = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/toolRow.js")) as {
-    mountToolRow(item: Record<string, unknown>, env: Record<string, unknown>): {
-      root: Element;
-      update(item: Record<string, unknown>): void;
-    };
-  };
-  const prefsInstance = new prefs.ViewPreferences();
-  const mount = (item: Record<string, unknown>): ReturnType<typeof mod.mountToolRow> =>
-    mod.mountToolRow(item, {
-      chatId: () => "c1",
-      scope: () => "root",
-      prefs: prefsInstance,
-      emit: () => {},
-    });
-  return { mount, prefsInstance };
+  const mod = loadToolRowModule(ctx);
+  const env = rowEnv(ctx, { emit: () => undefined });
+  const mount = (item: Record<string, unknown>) => mod.mountToolRow(item, env);
+  return { mount };
 }
 
 const patch = [

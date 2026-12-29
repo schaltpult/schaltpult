@@ -279,6 +279,33 @@ export type QuestionPage = { readonly label: string; readonly fields: readonly E
 const isChoice = ({ control }: ElicitationFieldView): boolean => control === "select" || control === "multi";
 const MAX_TAB = 24;
 
+/** What agents call the field for an answer that is none of the choices. */
+const OWN_ANSWER = /^(?:own|other|custom|free[-_ ]?(?:text|form)|answer|response)(?:[-_ ]?(?:answer|text|response|value))?$/i;
+
+/** A form that is one question: a choice, and maybe the field for an answer of
+ * one's own to it, whichever the agent names first. Any other text field asks
+ * for something else, so its form is not one question. */
+export function singleQuestion(fields: readonly ElicitationFieldView[]): { readonly choice: ElicitationFieldView; readonly own?: ElicitationFieldView } | undefined {
+  const choice = fields.find(isChoice);
+  if (choice === undefined || fields.length > 2) return undefined;
+  const own = fields.find(field => field !== choice);
+  if (own === undefined) return { choice };
+  if (own.control !== "text" || own.required) return undefined;
+  return own.name.startsWith(choice.name) || OWN_ANSWER.test(own.name) ? { choice, own } : undefined;
+}
+
+/** An own answer takes the place of the choice, unless the agent needs one or
+ * takes several. */
+export const ownReplacesChoice = (choice: ElicitationFieldView): boolean => choice.control === "select" && !choice.required;
+
+const MAX_QUESTION_NAME = 40;
+
+/** Agents put the short name of a question in a paragraph before it. */
+export function questionName(message: string): { readonly name?: string; readonly text: string } {
+  const [, name, text] = /^\s*([^\n]+)\n\s*\n\s*(\S[\s\S]*)$/.exec(message) ?? [];
+  return name === undefined || name.trim().length > MAX_QUESTION_NAME ? { text: message } : { name: name.trim(), text: text! };
+}
+
 /** A form that asks several questions, one page for each. Undefined for any
  * other form: its fields belong together. */
 export function questionPages(fields: readonly ElicitationFieldView[]): readonly QuestionPage[] | undefined {

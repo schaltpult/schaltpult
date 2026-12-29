@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "mocha";
-import { loadHostPanel, startChat, startChatted, activateChat, flushTwice, waitFor, type HostHarness } from "./support/panelHostHarness.js";
+import { disposeHost, loadHostPanel, startChat, startChatted, activateChat, flushTwice, type HostHarness, waitForValue, waitUntil } from "./support/panelHostHarness.js";
 import type { DisplayDefaults } from "../src/wire/displayModes.js";
 import { carriesDisplayDefaults, type DisplayModeKind, type VisibilityMode } from "../src/wire/visibilityMode.js";
 import { createDisplayModeState, DISPLAY_MODES_STATE_KEY } from "../src/vscode/displayModeState.js";
@@ -97,9 +97,9 @@ describe("display-mode carrier frames", () => {
       tools.mock.emitSessionUpdate("s1", { sessionUpdate: "usage_update", used: 10, size: 100 });
       await flushTwice();
       // show-child: announce a child and display it.
-      await waitFor(() => (tools.mock.received.prompt.length === 1 ? true : undefined));
+      await waitUntil(() => tools.mock.received.prompt.length === 1 ? true : undefined);
       tools.mock.announceSubagent("s1", "child-1", { title: "Researcher", state: { state: "running" }, capabilities: { cancel: {} } });
-      const childId = await waitFor(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
+      const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
       assert.notEqual(h.panel.overview.activateChild(chatId, childId), false);
       await flushTwice();
 
@@ -114,7 +114,7 @@ describe("display-mode carrier frames", () => {
       for (const carrier of ["view:show-chat", "view:show-child", "session-meta"]) assert.ok(seen.has(carrier), `the run posted ${carrier}`);
       assert.ok([...seen].some((kind) => !carriesDisplayDefaults({ t: kind.startsWith("view:") ? "view" : kind, view: kind.slice(5) })), "the run also posted non-carrier frames");
     } finally {
-      h.dispose();
+      await disposeHost(h);
     }
   });
 });
@@ -157,14 +157,14 @@ describe("display-mode VS Code composition", () => {
       assert.notEqual(b, chatA);
       assert.deepEqual(defaultsOf(a), { reasoningMode: "auto", toolMode: "show" });
     } finally {
-      a.dispose();
+      await disposeHost(a);
     }
     const restarted = host(m);
     try {
       await startChatted(restarted);
       assert.deepEqual(defaultsOf(restarted), { reasoningMode: "auto", toolMode: "show" }, "a restart starts at show");
     } finally {
-      restarted.dispose();
+      await disposeHost(restarted);
     }
   });
 
@@ -179,7 +179,7 @@ describe("display-mode VS Code composition", () => {
       assert.deepEqual(defaultsOf(h), { reasoningMode: "auto", toolMode: "auto" });
       assert.deepEqual(m.get(DISPLAY_MODES_STATE_KEY), { reasoningMode: "auto" });
     } finally {
-      h.dispose();
+      await disposeHost(h);
     }
   });
 });

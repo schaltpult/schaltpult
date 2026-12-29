@@ -11,12 +11,13 @@ import { captureChatStop, createStopGuard, type StopCapture } from "../applicati
 import { nextPromptIds, waitingPromptIds } from "../chat/promptQueue.js";
 import type { ByteOwnership } from "../application/byteOwnership.js";
 import type { TabContextStore } from "./tabContext.js";
+import { errorMessage } from "../util/errorMessage.js";
 
 function captureOf(chatId: string, chat: ChatAggregate, draft: RetainedDraft): StopCapture {
   return captureChatStop(chatId, chat, draft.kind === "present" ? { kind: "present", text: draft.text } : { kind: "absent" });
 }
 
-export type StoppedChatsDeps = {
+type StoppedChatsDeps = {
   projectId: string;
   /** The runtime's application, absent until activation. */
   app(): ChatApplication | undefined;
@@ -25,7 +26,7 @@ export type StoppedChatsDeps = {
   tabContexts: TabContextStore;
 };
 
-export type StoppedChats = StoppedChatsContract & {
+type StoppedChats = StoppedChatsContract & {
   /** This tab's existing retained record for the origin chat. */
   previousStoppedRecord(tabId: string, chatId: string): StoppedWorkRecord | undefined;
 };
@@ -129,12 +130,13 @@ export function createStoppedChats(deps: StoppedChatsDeps): StoppedChats {
       } catch (error) {
         // Truthful failure: never claim a successful stop while process
         // ownership is still held (the registry/process tree keeps it).
-        return { kind: "unconfirmed", reason: error instanceof Error ? error.message : String(error) };
+        return { kind: "unconfirmed", reason: errorMessage(error) };
       } finally {
         stopDecision.settle(request.chatId);
       }
     },
     cancelStop: chatId => stopDecision.cancel(chatId),
+    pendingStopQuestion: chatId => stopDecision.pendingQuestion(chatId),
     async retireAgentChats(name: string, chatIds: readonly string[]): Promise<ChatRetirement> {
       const closed: string[] = [];
       const failed: Array<{ chatId: string; reason: string }> = [];
@@ -151,7 +153,7 @@ export function createStoppedChats(deps: StoppedChatsDeps): StoppedChats {
           await app.service.closeConversation(chatId);
           closed.push(chatId);
         } catch (error) {
-          failed.push({ chatId, reason: error instanceof Error ? error.message : String(error) });
+          failed.push({ chatId, reason: errorMessage(error) });
         }
       }
       return { closed, failed };

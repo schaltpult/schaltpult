@@ -2,7 +2,7 @@
 // overview, the others from the project feed. Both clients draw this model.
 
 import type { CardPrimaryState, CardSummary, SummaryCounts } from "./contract.js";
-import { disambiguateDirectories, ERROR_STATES } from "./projection.js";
+import { disambiguateDirectories, ERROR_STATES, isWaitingState, stateUrgencyTier } from "./projection.js";
 import { compareGroups, type ProjectCard, type ProjectChildRow, type ProjectGroup } from "./projectFeed.js";
 
 /** What the user wants to see of the subagents of other projects. */
@@ -78,23 +78,17 @@ export type AgentGroupsInput = {
   readonly subagents: OtherSubagents;
 };
 
-export function isWaitingState(state: CardPrimaryState): boolean {
-  return state === "needs-input" || state === "sign-in-required";
-}
-
-const URGENCY: readonly ((state: CardPrimaryState) => boolean)[] = [
-  isWaitingState,
-  state => ERROR_STATES.includes(state),
-  state => state !== "ready" && state !== "state-unavailable",
-  () => true,
-];
-
 function mostUrgent(states: readonly CardPrimaryState[]): CardPrimaryState | undefined {
-  for (const matches of URGENCY) {
-    const found = states.find(matches);
-    if (found !== undefined) return found;
+  let best: CardPrimaryState | undefined;
+  let bestTier = Number.POSITIVE_INFINITY;
+  for (const state of states) {
+    const tier = stateUrgencyTier(state);
+    if (tier < bestTier) {
+      best = state;
+      bestTier = tier;
+    }
   }
-  return undefined;
+  return best;
 }
 
 type Countable = { readonly primary: CardPrimaryState; readonly waitingChildren: number };

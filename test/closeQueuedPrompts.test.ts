@@ -3,116 +3,129 @@
 // the queued prompts it will discard.
 
 import assert from "node:assert/strict";
-import { captureChatStop, captureStop, createStopGuard } from "../src/application/stopGuard.js";
+import { captureChatStop, captureStop } from "../src/application/stopGuard.js";
 import { createOverviewCoordinator } from "../src/agentOverview/coordinator.js";
+import { panelCloseFixture } from "./support/panelCloseFixture.js";
 import { closeWarningText } from "../src/presentation/backgroundText.js";
-import { createPanelClose, type PanelCloseCtx } from "../src/vscode/panelClose.js";
 import { overviewRenderer } from "./support/fakeDom.js";
+import type { OverviewSnapshot } from "../src/agentOverview/contract.js";
+import type { ChatViewState } from "../src/chat/chatTypes.js";
+import type { ChatRegistryEntry, ChatOpRouter } from "../src/chat/chatRegistry.js";
+import type { TurnState } from "../src/domain/turn.js";
+import type { PendingInteraction } from "../src/wire/interactionTypes.js";
+import type { QueuedPromptView } from "../src/wire/protocol.js";
+import { fakeChat } from "./support/fakeChat.js";
 
 type QueueItem = { id: string; preview: string; state?: "next" };
 
-function chatWith(options: { queue?: QueueItem[]; turn?: string; background?: string[]; childRequests?: string[] }) {
+type OverviewDeps = Parameters<typeof createOverviewCoordinator>[0];
+
+function chatWith(options: { queue?: QueueItem[]; turn?: TurnState["phase"]; background?: string[]; childRequests?: string[] }) {
   const items = options.queue ?? [];
-  const base: Record<string, unknown> = {
-    state: () => ({
-      lifecycle: { phase: "ready" },
-      turn: { phase: options.turn ?? "idle" },
-      binding: { state: "bound" },
-      background: (options.background ?? []).map((key) => ({ key })),
-      sessionId: "s",
-    }),
-    turnIdentity: () => ({ status: "absent" }),
-    connectionIdentity: () => ({ generation: 1 }),
-    pendingInteractions: () => (options.childRequests ?? []).map((interactionId) => ({ interactionId, child: { childId: "k" } })),
+  const turnOf = (): TurnState => options.turn === "running"
+    ? { phase: "running" }
+    : options.turn === "waiting"
+      ? { phase: "waiting", pending: 0 }
+      : options.turn === "cancelRequested"
+        ? { phase: "cancelRequested", pending: 0 }
+        : { phase: "idle" };
+  const state = (): ChatViewState => ({
+    lifecycle: { phase: "ready" },
+    turn: turnOf(),
+    binding: { state: "established", sessionId: "s", intent: { kind: "first-send" } },
+    background: (options.background ?? []).map((key) => ({ key, kind: "other" as const, label: "", status: "" })),
+    sessionId: "s",
+    sendNowOffered: false,
+    sendNowDefault: false,
+    turnIdentity: turnIdentity(),
+  });
+  const turnIdentity = () => (options.turn !== undefined && options.turn !== "idle"
+    ? { status: "active" as const, generation: 1, turnToken: 7 }
+    : { status: "absent" as const });
+  const pendingInteractions = (): PendingInteraction[] => (options.childRequests ?? []).map((interactionId) => ({
+    kind: "permission",
+    interactionId,
+    requestId: interactionId,
+    title: "Run",
+    toolKind: "other",
+    rawInput: "",
+    locations: [],
+    options: [],
+    child: { childId: "k", childSessionId: "s-k", idKind: "string", label: "K", rootChatId: "c", rootSessionId: "s", generation: 1 },
+  }));
+  const queuedItems = (): QueuedPromptView[] => items.map((item) => ({
+    id: item.id,
+    preview: item.preview,
+    truncated: false,
+    attachments: 0,
+    ...(item.state === undefined ? {} : { state: item.state }),
+  }));
+  return fakeChat({
+    state,
+    turnIdentity,
+    connectionIdentity: () => ({ chatId: "c", generation: 1 }),
+    pendingInteractions,
     childNodes: () => [],
     sessionTitle: () => "t",
-    queuedProjection: () => ({ count: items.length, items }),
-  };
-  return new Proxy(base, {
-    get: (target, key: string) => key in target ? target[key] : () => undefined,
+    queuedProjection: () => ({ count: items.length, items: queuedItems() }),
   });
 }
 
 function fixture(options: {
   queue?: QueueItem[];
-  turn?: string;
+  turn?: TurnState["phase"];
   background?: string[];
   childRequests?: string[];
   draft?: string;
 } = {}) {
   const chatId = "c";
   const chat = chatWith(options);
-  const entry = { chatId, agentName: "a", cwd: "/w", chat };
-  const registry = {
+  const entry: ChatRegistryEntry = { chatId, agentName: "a", cwd: "/w", chat };
+  const registry: OverviewDeps["registry"] = {
     get: (id: string) => (id === chatId ? entry : undefined),
     all: () => [entry],
-    focus: () => {},
+    focus: () => undefined,
     focused: () => entry,
-    onChatsChange: () => () => {},
+    onChatsChange: () => () => undefined,
   };
-  const facts = {
-    subscribe: () => () => {},
+  const facts: OverviewDeps["facts"] = {
+    subscribe: () => () => undefined,
     chat: () => undefined,
-    all: () => [{ chatId }],
+    all: () => [{ chatId, agentName: "a", cwd: "/w", revision: 0, timelineRevision: 0, ordinal: 1, childRevisions: {} }],
     refresh: () => {},
   };
+  const opRouter: ChatOpRouter = {
+    deliver: () => false,
+    snapshotted: () => {},
+    deliverChild: () => false,
+    snapshottedChild: () => {},
+    revOf: () => 0,
+    forget: () => {},
+  };
   const coordinator = createOverviewCoordinator({
-    registry: registry as never,
-    facts: facts as never,
-    opRouter: { revOf: () => 0 } as never,
+    registry,
+    facts,
+    opRouter,
     agentDisplayName: (name) => name,
   });
   if ((options.draft ?? "") !== "") coordinator.display().setDraft(chatId, options.draft!);
-  const stopGuard = createStopGuard();
-  const posts: Record<string, unknown>[] = [];
-  let closed = 0;
-  const ctx = {
-    deps: {
-      registry: { get: (id: string) => (id === chatId ? entry : undefined) },
-      setTurnInProgress: () => {},
-      log: { error: () => {}, warn: () => {}, info: () => {}, debug: () => {} },
-      chatService: { closeConversation: async () => { closed += 1; } },
-    },
-    stopGuard,
+  const base = panelCloseFixture({
+    chatId,
+    chat,
     coordinator,
-    recoveryState: { pendingNewSessionChatId: undefined },
-    display: {
-      setAttachments: () => {},
-      anchorOf: () => undefined,
-      draftOf: (id: string) => coordinator.display().draftOf(id),
-    },
-    messageCenter: { clearScope: () => 0 },
-    opRouter: { forget: () => false },
-    statusSink: { raise: () => undefined, clear: () => false },
-    STATUS_ID: "panel",
-    viewState: { track: () => undefined },
-    panelInitiatedClose: new Set<string>(),
-    flow: { epoch: 0 },
-    composerHeight: 120,
-    stopCaptureOf: (id: string, e: { chat: ReturnType<typeof chatWith> }) => {
+    display: { draftOf: (id) => coordinator.display().draftOf(id) },
+    stopCaptureOf: (id, e) => {
       const draft = coordinator.display().draftOf(id);
-      return captureChatStop(id, e.chat as never, draft === "" ? { kind: "absent" } : { kind: "present", text: draft });
+      return captureChatStop(id, e.chat, draft === "" ? { kind: "absent" } : { kind: "present", text: draft });
     },
-    ui: () => ({ view: "show-chat", chatId }),
-    focusedChatId: () => "",
-    applyFlow: () => false,
-    post: (frame: Record<string, unknown>) => { posts.push(frame); },
-    displayTitle: () => "Title",
-    commandsOf: () => null,
-    optionsOf: () => null,
-    favoritesOf: () => ({}),
-    clearAttachmentMessages: () => {},
-    logError: () => 1,
-    refreshWelcome: () => {},
-    focusChat: () => {},
-    showWelcome: () => {},
-  } as unknown as PanelCloseCtx;
+  });
   return {
     coordinator,
-    stopGuard,
-    posts,
-    close: createPanelClose(ctx),
-    closed: () => closed,
+    stopGuard: base.stopGuard,
+    posts: base.posts,
+    close: base.close,
+    closed: base.closed,
+    setTurn: (turn: TurnState["phase"]) => { options.turn = turn; },
   };
 }
 
@@ -202,5 +215,31 @@ describe("F16 close with queued prompts", () => {
     assert.ok(conf, "confirmation card rendered");
     const text = conf!.children.map((e) => e.textContent).join(" ");
     assert.match(text, /2 queued prompts will be lost/);
+  });
+
+  it("a turn that ended between question and click renews the confirmation number and publishes it", async () => {
+    const h = fixture({ turn: "running" });
+    const seen: OverviewSnapshot[] = [];
+    h.coordinator.subscribe((snap) => seen.push(snap));
+    await h.close.closeChat("c");
+    const first = h.coordinator.snapshot().confirmations?.[0];
+    assert.ok(first !== undefined && typeof first.question === "number", "the initial confirmation is numbered");
+    const publishedBefore = seen.length;
+    // The turn ends between asking and clicking; the displayed counts stay equal.
+    h.setTurn("idle");
+    await h.close.confirmStopAndClose("c");
+    assert.equal(h.closed(), 0, "changed consequences renew instead of closing");
+    const renewed = h.coordinator.snapshot().confirmations?.[0];
+    assert.ok(renewed !== undefined && typeof renewed.question === "number", "the renewed confirmation is numbered");
+    assert.notEqual(renewed.question, first.question, "the renewed question has a new number");
+    assert.deepEqual(
+      { ...renewed, question: undefined },
+      { ...first, question: undefined },
+      "the displayed confirmation fields are equal",
+    );
+    assert.ok(
+      seen.slice(publishedBefore).some((snap) => snap.confirmations?.[0]?.question === renewed.question),
+      "the renewed number is published as a new overview snapshot",
+    );
   });
 });

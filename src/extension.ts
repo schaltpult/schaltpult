@@ -3,7 +3,6 @@
 // dependencies as injections.
 
 import * as vscode from "vscode";
-import { client } from "@agentclientprotocol/sdk/unstable";
 import type { ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -18,28 +17,20 @@ import { CHAT_EVENT_TEXT, createChatEventWatcher } from "./presentation/chatEven
 import { MESSAGE_CAP } from "./client/composerSubmission.js";
 import { createAttentionPort, createConfirmPort, createDialogPort, createModalErrorPort, createNativeMessagePort, OPEN_CHAT_LABEL } from "./vscode/nativeMessages.js";
 import { isPlainObject } from "./util/guards.js";
+import { SETTING, SETTING_NAME, type SettingKey } from "./vscode/settings.js";
 import { runBoundary } from "./messages/boundary.js";
 import type { BoundarySink } from "./messages/boundary.js";
 import type { Failure } from "./messages/failure.js";
 import { chatMessagePort } from "./messages/chatPort.js";
 import type { SpawnedAgent } from "./connection/spawnTypes.js";
-import {
-  createProcessOwnership,
-  type ProcessOwnership,
-  spawnOwned,
-} from "./host/processOwnership.js";
-import { connectTransport } from "./connection/transport.js";
-import { registerSessionUpdateListener } from "./protocol/sessionUpdateListener.js";
-import { registerAgentRequestHandlers } from "./connection/connection.js";
-import { observePermissionRequests } from "./connection/rawPermissionRequests.js";
+import { createProcessOwnership, spawnOwned } from "./host/processOwnership.js";
 import { createPermissionRules } from "./chat/permissionRules.js";
 import { createPermissionRulesCommand, PERMISSION_RULES_COMMAND, VSCODE_RULES_PROJECT } from "./vscode/permissionRulesCommand.js";
-import type { InitializeResult } from "./connection/initializeTypes.js";
-import { connectV2Agent } from "./protocol/v2/connect.js";
 import { v2ClientProfile } from "./protocol/v2/initialize.js";
-import { protocolOf, type AcpPeer } from "./protocol/peer.js";
+import { protocolOf } from "./protocol/peer.js";
+import { connectAgentPeer } from "./protocol/peerConnect.js";
 import { agentProtocolFingerprint } from "./protocol/negotiate.js";
-import { getCatalog } from "./discovery/catalog.js";
+import { agentDisplayName, entryFor, getCatalog } from "./discovery/catalog.js";
 import { literalFormToAgentDefinition, validateLiteralAgentForm, type AgentLiteralFormValues } from "./discovery/agentConfig.js";
 import { AgentConfigurationRepository } from "./host/agentConfigurationRepository.js";
 import type { AgentDefinition } from "./connection/spawnTypes.js";
@@ -59,18 +50,16 @@ import { createDisplayModeState } from "./vscode/displayModeState.js";
 import { createResetAllCommand, RESET_COMMAND_ID } from "./vscode/resetAll.js";
 import { createLogLevelConfigHandler } from "./vscode/logLevelConfig.js";
 import { createInputBoxPrompt, createVscodeConfigPort, createVscodeMementoPort } from "./vscode/resetAllPorts.js";
-import type { DurableAutoApproveSetting } from "./subagents/interactions.js";
 import { createAgentsProvider, SESSION_TREE_VIEW_ID } from "./agentsView/provider.js";
 import type { AgentsValidatorState } from "./agentsView/intentValidator.js";
 import { projectAgentsSnapshot } from "./agentsView/projection.js";
 import { reopenOf, sessionLabel } from "./sessionTree/model.js";
-import { openSessionLabel, openSessionOutcomeEffects, planOpenSession, type OpenSessionMessageKey } from "./sessionTree/openSession.js";
+import { openSessionLabel, openSessionOutcomeEffects, planOpenSession } from "./sessionTree/openSession.js";
 import { createSessionDeletion } from "./discovery/sessionDeletion.js";
 import { createDiscoveryListing, type DiscoveryDeps } from "./discovery/discoveryListing.js";
 import { createDiscoveryConnector } from "./discovery/discoveryConnection.js";
-import { createV1Peer } from "./protocol/v1/peer.js";
 import { createHistoryDiscoveryCoordinator } from "./host/historyDiscoveryCoordinator.js";
-import { openSessionIdsOf, openSessionRefsOf, type OpenSessionRef } from "./sessionTree/model.js";
+import { openSessionIdsOf, openSessionRefsOf, type OpenSessionRef, type SessionRowRef } from "./sessionTree/model.js";
 import { createDiscoveryAuthController } from "./host/discoveryAuthController.js";
 import { createOpenSessionAction } from "./host/openSessionAction.js";
 import {
@@ -102,6 +91,8 @@ import { createChatRegistry } from "./chat/chatRegistry.js";
 import { createPanel } from "./vscode/panel.js";
 import { normalizeChatLocation } from "./vscode/chatLocation.js";
 import { createShutdown, resetShutdownCompletion } from "./vscode/shutdown.js";
+import { recordActivation, resetActivation } from "./vscode/testSeams.js";
+import { createVersionedStores, drainStores, latchStores } from "./vscode/versionedStores.js";
 import { type HostAggregateDeps } from "./application/chatService.js";
 import { createChatApplication } from "./application/chatApplication.js";
 import { createLocationService } from "./vscode/locationContentProvider.js";
@@ -131,36 +122,6 @@ const LOAD_OVERLAY_CONTEXT_KEY = "schaltpult.loadOverlay";
 const OVERVIEW_LOCAL_UI_CONTEXT_KEY = "schaltpult.overviewLocalUi";
 
 let liveDispose: (() => Promise<void>) | undefined;
-let activeChannels: LogChannels | undefined;
-let activeRegistry: ReturnType<typeof createChatRegistry> | undefined;
-let activeDiscovery: ReturnType<typeof createDiscoveryListing> | undefined;
-/** Test seam: the history store wired by the last activate() call. */
-let activeHistoryStore: ReturnType<typeof createHistoryStore> | undefined;
-/** Test seam: the workspaceState wired by the last activate() call. */
-let activeWorkspaceState: Parameters<typeof createConsentStore>[0] | undefined;
-let lastAutoApproveSetting: () => DurableAutoApproveSetting = () => ({ mode: "ask" });
-let lastSendNowDefault: () => boolean = () => false;
-/** Activation-owned acquisition inventory — the deadline's
- * force sweep reaches owners the chat/discovery maps no longer reference. */
-let activeOwnership: ProcessOwnership | undefined;
-/** The two production process spawn adapters, for acquisition tests. */
-let activeSpawnAdapters:
-  | {
-      discovery(agentDefinition: AgentDefinition, cwd: string): SpawnedAgent;
-      chat(agentName: string, agentDefinition: AgentDefinition, cwd: string): SpawnedAgent;
-    }
-  | undefined;
-/** Test seam: the chat-initialize hook (capability cache write, tree refresh,
- * expanded-branch listing start) as the chat aggregates call it. */
-let activeChatInitialize:
-  | ((agentName: string, peer: AcpPeer) => Promise<InitializeResult>)
-  | undefined;
-/** Test seam: the per-chat host deps factory the chat application uses. */
-let activeChatHostDeps: ((agentName: string) => HostAggregateDeps) | undefined;
-let attentionAdapter: (
-  message: string,
-  actions: readonly string[],
-) => Thenable<string | undefined> = () => Promise.resolve(undefined);
 
 /** VSIX layer naming: a workspace/folder override is this project's
  * layer; the user/default value is global. The effective value still comes
@@ -174,6 +135,7 @@ function autoApproveLayerOf(
 }
 
 export function activate(context: vscode.ExtensionContext): void {
+  resetActivation();
   // Resolved once, before any channel or process exists — a missing
   // packaged version fails activation loudly instead of advertising a literal.
   const clientVersion = resolveClientVersion(context.extension);
@@ -182,18 +144,18 @@ export function activate(context: vscode.ExtensionContext): void {
   // the inactivity warning card. No renderer ever supplies the query.
   const openSettings = (target?: "inactivityWarningSeconds"): void => {
     const query = target === "inactivityWarningSeconds"
-      ? "@id:schaltpult.inactivityWarningSeconds"
+      ? `@id:${SETTING.inactivityWarningSeconds}`
       : `@ext:${context.extension.id}`;
     void vscode.commands.executeCommand("workbench.action.openSettings", query);
   };
-  const logLevelSetting = normalizeLogLevel(config().get("logLevel"));
+  const logLevelSetting = normalizeLogLevel(config().get(SETTING_NAME.logLevel));
   const channels: LogChannels = createLogChannels({
     createChannel: (name) => vscode.window.createOutputChannel(name),
-    logTraffic: config().get<boolean>("logTraffic") === true,
+    logTraffic: config().get<boolean>(SETTING_NAME.logTraffic) === true,
     logLevel: logLevelSetting.level,
     now: () => new Date(),
   });
-  activeChannels = channels;
+  recordActivation({ channels });
   void warmShellEnv(channels.log); // off the interactive path: auth-terminal env capture never stalls the host
   resetShutdownCompletion(); // fresh activation publishes its own
   // Identify the running build in the channel — packaged builds carry
@@ -202,13 +164,14 @@ export function activate(context: vscode.ExtensionContext): void {
   if (logLevelSetting.diagnostic !== undefined) channels.log.warn(logLevelSetting.diagnostic);
   const handleLogLevelConfig = createLogLevelConfigHandler(channels.log);
   // Names and modes only: agent commands, args and env can hold secrets.
+  const LOG_SETTINGS_WITHOUT_AGENTS = (Object.keys(SETTING_NAME) as SettingKey[]).filter((key) => key !== "agents");
   const logSettings = (): void => {
-    const setting = (key: string): string => JSON.stringify(config().get(key)) ?? "unset";
-    const agents = config().get("agents");
+    const setting = (key: SettingKey): string => JSON.stringify(config().get(SETTING_NAME[key])) ?? "unset";
+    const agents = config().get(SETTING_NAME.agents);
+    const [first, ...rest] = LOG_SETTINGS_WITHOUT_AGENTS;
     channels.log.debug(
-      `settings: agents=${JSON.stringify(isPlainObject(agents) ? Object.keys(agents) : [])}, defaultWorkingDirectory=${setting("defaultWorkingDirectory")}, `
-      + ["defaultChatLocation", "autoApprovePermissions", "busySendMode", "inactivityWarningSeconds", "promptHistory", "keepUnsent", "notifyWhenFinished", "responseReasoningDisplay", "responseToolCallDisplay", "logTraffic", "logLevel"]
-        .map((key) => `${key}=${setting(key)}`).join(", "),
+      `settings: agents=${JSON.stringify(isPlainObject(agents) ? Object.keys(agents) : [])}, ${first}=${setting(first!)}, `
+      + rest.map((key) => `${key}=${setting(key)}`).join(", "),
     );
   };
   channels.log.info(
@@ -223,7 +186,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // (SpawnOptions.onRetired) — never on root exit, map removal, or an
   // unconfirmed rejection that leaves the process tree alive.
   const ownership = createProcessOwnership({ log: channels.log });
-  activeOwnership = ownership;
+  recordActivation({ ownership });
   const acquireSpawn = (agentDefinition: AgentDefinition, cwd: string): SpawnedAgent =>
     spawnOwned(ownership, onRetired => spawnAgent(agentDefinition, cwd, { baseEnv: captureShellEnv(channels.log), onRetired }));
   /** Trust-guarded discovery spawn adapter (the acquisition entry). */
@@ -236,7 +199,7 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   // Inactivity watchdog composition root (clock/timer/policy injected).
   const inactivity = createInactivityWatchdogWiring({
-    readSetting: () => config().get("inactivityWarningSeconds"),
+    readSetting: () => config().get(SETTING_NAME.inactivityWarningSeconds),
     ports: productionWatchdogPorts,
     log: channels.log,
   });
@@ -245,23 +208,23 @@ export function activate(context: vscode.ExtensionContext): void {
   // seam is the extension's ONLY configuration adaptation for it.
   const agentSettings = new AgentConfigurationRepository({
     inspectAgents: (resource) =>
-      vscode.workspace.getConfiguration("schaltpult", resource as vscode.ConfigurationScope | undefined).inspect("agents") ?? {},
+      vscode.workspace.getConfiguration("schaltpult", resource as vscode.ConfigurationScope | undefined).inspect(SETTING_NAME.agents) ?? {},
     effectiveAgents: (resource) =>
-      vscode.workspace.getConfiguration("schaltpult", resource as vscode.ConfigurationScope | undefined).get("agents"),
+      vscode.workspace.getConfiguration("schaltpult", resource as vscode.ConfigurationScope | undefined).get(SETTING_NAME.agents),
     folderDefiningAgents: () => {
       const folder = (vscode.workspace.workspaceFolders ?? []).find((f) =>
-        vscode.workspace.getConfiguration("schaltpult", f.uri).inspect("agents")
+        vscode.workspace.getConfiguration("schaltpult", f.uri).inspect(SETTING_NAME.agents)
           ?.workspaceFolderValue !== undefined);
       return folder === undefined ? undefined : { resource: folder.uri };
     },
     writeAgents: async (value, target, resource) => {
       if (target === "folder") {
         // Resource-addressed update with target undefined writes folder scope.
-        await vscode.workspace.getConfiguration("schaltpult", resource as vscode.ConfigurationScope | undefined).update("agents", value, undefined);
+        await vscode.workspace.getConfiguration("schaltpult", resource as vscode.ConfigurationScope | undefined).update(SETTING_NAME.agents, value, undefined);
         return;
       }
       await config().update(
-        "agents",
+        SETTING_NAME.agents,
         value,
         target === "user" ? vscode.ConfigurationTarget.Global : vscode.ConfigurationTarget.Workspace,
       );
@@ -288,17 +251,18 @@ export function activate(context: vscode.ExtensionContext): void {
   // next request. get() names are relative to the `schaltpult` section — the key is
   // "autoApprovePermissions", NOT "schaltpult.autoApprovePermissions". The merged
   // value stays the authority; inspect() only names the defining layer.
-  lastAutoApproveSetting = () => {
-    if (config().get("autoApprovePermissions") !== "allowAll") return { mode: "ask" };
+  const autoApproveSetting = () => {
+    if (config().get(SETTING_NAME.autoApprovePermissions) !== "allowAll") return { mode: "ask" as const };
     return {
-      mode: "allowAll",
-      layer: autoApproveLayerOf(config().inspect("autoApprovePermissions")),
+      mode: "allowAll" as const,
+      layer: autoApproveLayerOf(config().inspect(SETTING_NAME.autoApprovePermissions)),
     };
   };
-  lastSendNowDefault = () => sendNowDefaultOf(normalizeBusySendMode(config().get("busySendMode")).value);
+  const sendNowDefault = () => sendNowDefaultOf(normalizeBusySendMode(config().get(SETTING_NAME.busySendMode)).value);
+  recordActivation({ autoApproveSetting, sendNowDefault });
 
   let retireAuth: (chatId: string) => void = () => {};  const registry = createChatRegistry((chatId) => retireAuth(chatId));
-  activeRegistry = registry;
+  recordActivation({ registry });
   const consent = createConsentStore(context.workspaceState, {
     log: channels.log,
     // A grant unblocks the history listing the consent gate held back. The
@@ -318,18 +282,18 @@ export function activate(context: vscode.ExtensionContext): void {
     log: channels.log,
     // Keyed to the agent definition: an edited command/args/env keys/protocol hides the old list.
     fingerprintOf: (agentName) => {
-      const entry = catalogOf().find((candidate) => candidate.name === agentName);
+      const entry = entryFor(catalogOf(), agentName);
       return entry === undefined ? undefined : agentProtocolFingerprint(entry.agentDefinition);
     },
   });
   // Agent-scoped model favorites — host-authoritative, flushed
   // alongside the other versioned stores on deactivate.
   const promptHistory = createPromptHistory(context.workspaceState, {
-    enabled: () => normalizePromptHistory(config().get("promptHistory")).value === "save", log: channels.log,
+    enabled: () => normalizePromptHistory(config().get(SETTING_NAME.promptHistory)).value === "save", log: channels.log,
   });
   promptHistory.settingChanged();
   const unsent = createUnsentStore(context.workspaceState, {
-    enabled: () => normalizeKeepUnsent(config().get("keepUnsent")).value === "save", log: channels.log,
+    enabled: () => normalizeKeepUnsent(config().get(SETTING_NAME.keepUnsent)).value === "save", log: channels.log,
   });
   unsent.settingChanged();
   const savedPrompts = createSavedPrompts({
@@ -348,12 +312,10 @@ export function activate(context: vscode.ExtensionContext): void {
   // display settings; every cycle writes at once, nothing to flush.
   const displayModes = createDisplayModeState(context.globalState, { log: channels.log });
   const workspaceState = context.workspaceState;
-  activeHistoryStore = historyStore;
-  activeWorkspaceState = workspaceState;
+  recordActivation({ historyStore, workspaceState });
   // Last reported agentInfo per agentName — overwritten on
   // every successful initialize, incl. reconnect re-initialize.
   const agentInfoStore = createAgentInfoStore();
-  let pushAuthFlow: ((chatId: string) => void) | undefined;
   // Stable per-terminal wrappers: the controller matches a flow by terminal
   // identity, so the create/close seams must yield the SAME wrapper object.
   const wrappedTerminals = new WeakMap<vscode.Terminal, AuthTerminal>();
@@ -385,7 +347,7 @@ export function activate(context: vscode.ExtensionContext): void {
     terminal.show();
     return wrapTerminal(terminal);
   };
-  authTerminalAdapter = createAuthTerminal;
+  recordActivation({ authTerminalAdapter: createAuthTerminal });
   // The agent's method adds arguments and variables to the user's own command.
   const confirmTerminalLaunch: ConfirmTerminalLaunch = ({ text, detail }) =>
     createConfirmPort(vscode.window).confirm(text, "Run in terminal", { modal: true, detail });
@@ -402,31 +364,29 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     captureShellEnv: () => captureShellEnv(channels.log),
     confirmLaunch: confirmTerminalLaunch,
-    onFlowChange: (chatId) => pushAuthFlow?.(chatId),
+    onFlowChange: (chatId) => pushAuthFlow(chatId),
   });
   retireAuth = (chatId) => authController.retire(chatId);
 
   const workingDirUi: WorkingDirUi = {
-    showWorkspaceFolderPick: () => vscode.window.showWorkspaceFolderPick() as never,
-    showOpenDialog: (options) =>
-      vscode.window.showOpenDialog(options) as never,
+    showWorkspaceFolderPick: async () => vscode.window.showWorkspaceFolderPick(),
+    showOpenDialog: async (options) => vscode.window.showOpenDialog(options),
   };
 
   const resolveCwd = () =>
     resolveWorkingDir(
       {
-        config: { defaultWorkingDirectory: config().get<string>("defaultWorkingDirectory") },
+        config: { defaultWorkingDirectory: config().get<string>(SETTING_NAME.defaultWorkingDirectory) },
         workspaceFolders: vscode.workspace.workspaceFolders,
       },
       workingDirUi,
     );
 
-  let focusOpenSession: (ref: { agentName: string; cwd: string; sessionId: string }) => void = () => {};
   // The history-folder/discovery coordinator owns the
   // effective folder, the transition generation, listing state and refresh
-  // markers; this file only wires VS Code events and commands to it.
-  let coordinator: ReturnType<typeof createHistoryDiscoveryCoordinator> = undefined as never;
-  const catalogOf = () => getCatalog({ agents: config().get("agents") }, channels.log);
+  // markers; this file only wires VS Code events and commands to it. It is
+  // constructed below (closures here run only after activation).
+  const catalogOf = () => getCatalog({ agents: config().get(SETTING_NAME.agents) }, channels.log);
   // The webview Agents view's snapshot source — the
   // SAME state assembly the old tree adapter read, fed through the pure
   // projection (buildSessionTree, labels/suffixes byte-verbatim).
@@ -462,25 +422,18 @@ export function activate(context: vscode.ExtensionContext): void {
       visibleAgents: new Set(catalogOf().map((e) => e.name)),
       focusedRowId: null,
     });
-  /** copySessionId/forgetSession adapters take the OLD tree-row shape
-   * (contextValue + identities); rebuilt from the CURRENT projection row so
-   * a stale/foreign sessionId yields undefined and routes nothing. Supplied
-   * agentName/cwd narrow the match to the row's own identity triple. */
-  const agentsSessionRow = (sessionId: string, agentName?: string, cwd?: string):
-    | { contextValue: "acpSession.local" | "acpSession.live"; agentName: string; cwd: string; sessionId: string }
-    | undefined => {
+  /** copySessionId/forgetSession adapters resolve the CURRENT projection row
+   * into one typed row reference, so a stale/foreign sessionId yields
+   * undefined and routes nothing. Supplied agentName/cwd narrow the match to
+   * the row's own identity triple. */
+  const agentsSessionRow = (sessionId: string, agentName?: string, cwd?: string): SessionRowRef | undefined => {
     const row = agentsValidatorStateRows().find((r) =>
       r.type === "session"
       && r.sessionId === sessionId
       && (agentName === undefined || r.agentName === agentName)
       && (cwd === undefined || r.cwd === cwd));
-    if (row === undefined || row.agentName === undefined || row.cwd === undefined) return undefined;
-    return {
-      contextValue: row.source === "live" ? "acpSession.live" : "acpSession.local",
-      agentName: row.agentName,
-      cwd: row.cwd,
-      sessionId,
-    };
+    if (row === undefined || row.type !== "session" || row.agentName === undefined || row.cwd === undefined || row.source === undefined) return undefined;
+    return { agentName: row.agentName, cwd: row.cwd, sessionId, source: row.source };
   };
   // Membership gates read the UNFILTERED model rows: every agent
   // branch fully expanded, so session rows exist regardless of UI collapse.
@@ -502,7 +455,6 @@ export function activate(context: vscode.ExtensionContext): void {
   // The single allowed-open action shared by the native
   // command and the Agents webview action. The gate reads current host facts
   // at invocation, before any focus/history lookup/service spawn.
-  let panelNotify: (key: OpenSessionMessageKey) => void = () => {};
   const openSession = createOpenSessionAction({
     allowed: (ref) => coordinator.openSessionAllowed(ref.agentName, ref.cwd, ref.sessionId),
     focus: (ref) => focusOpenSession(ref),
@@ -521,7 +473,7 @@ export function activate(context: vscode.ExtensionContext): void {
         // marked expanded, so the grant itself starts the listing
         // (consent onGranted → onConsentGranted) — or, while the capability
         // cache is still unknown, the first chat initialize does (below).
-        const entry = catalogOf().find((e) => e.name === agentName);
+        const entry = entryFor(catalogOf(), agentName);
         if (entry !== undefined && !consent.has(agentName, entry.agentDefinition)) {
           void vscode.commands.executeCommand("schaltpult.grantAgentAccess", { agentName });
           return;
@@ -533,7 +485,7 @@ export function activate(context: vscode.ExtensionContext): void {
       addAgent: () => void vscode.commands.executeCommand("schaltpult.addAgent"),
       editAgent: (agentName) => void vscode.commands.executeCommand("schaltpult.editAgent", { agentName }),
       removeAgent: (agentName) => void vscode.commands.executeCommand("schaltpult.removeAgent", { agentName }),
-      copySessionId: (sessionId) => void vscode.commands.executeCommand("schaltpult.copySessionId", agentsSessionRow(sessionId)),
+      copySessionId: (sessionId, agentName, cwd) => void vscode.commands.executeCommand("schaltpult.copySessionId", agentsSessionRow(sessionId, agentName, cwd)),
       forgetSession: (sessionId, agentName, cwd) =>
         void vscode.commands.executeCommand("schaltpult.forgetSession", agentsSessionRow(sessionId, agentName, cwd)),
       deleteSession: (ref) => {
@@ -544,7 +496,7 @@ export function activate(context: vscode.ExtensionContext): void {
             && r.agentName === agentName && r.cwd === cwd && r.sessionId === sessionId),
           isOpen: () => registry.findBySession(agentName, cwd, sessionId) !== undefined,
           run: async () => {
-            const entry = catalogOf().find((e) => e.name === agentName);
+            const entry = entryFor(catalogOf(), agentName);
             if (entry === undefined) return { status: "not-allowed" };
             const outcome = await deletion.run(ref, entry.agentDefinition);
             if (outcome.status === "deleted") coordinator.dropSession(agentName, sessionId);
@@ -602,16 +554,16 @@ export function activate(context: vscode.ExtensionContext): void {
   };
   const discovery = createDiscoveryListing({ ...discoveryDeps, onEvent: (target, event) => coordinator.handleEvent(target, event) });
   const deletion = createSessionDeletion(discoveryDeps);
-  activeDiscovery = discovery;
-  coordinator = createHistoryDiscoveryCoordinator({
+  recordActivation({ discovery });
+  const coordinator = createHistoryDiscoveryCoordinator({
     readSetting: () => {
-      const setting = config().get<string>("defaultWorkingDirectory");
+      const setting = config().get<string>(SETTING_NAME.defaultWorkingDirectory);
       return typeof setting === "string" && setting.length > 0 ? setting : undefined;
     },
     workspaceFolderPaths: () => (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath),
     catalog: () => catalogOf().map((e) => ({ name: e.name, agentDefinition: e.agentDefinition })),
     sessionListCapable: (agentName) => {
-      const entry = catalogOf().find((e) => e.name === agentName);
+      const entry = entryFor(catalogOf(), agentName);
       return entry !== undefined
         && capabilityCache.get(agentName)?.sessionList === true
         && consent.has(agentName, entry.agentDefinition);
@@ -656,10 +608,10 @@ export function activate(context: vscode.ExtensionContext): void {
       confirmLaunch: confirmTerminalLaunch,
     },
     {
-      agentLabel: (agentName) => catalogOf().find((e) => e.name === agentName)?.agentDefinition.displayName ?? agentName,
+      agentLabel: (agentName) => agentDisplayName(catalogOf(), agentName),
       advertisedMethods: (target) => coordinator.authMethodsFor(target.agentName, target.cwd),
       ownsTarget: (target) => coordinator.ownsTarget(target),
-      agentDefinitionFor: (agentName) => catalogOf().find((e) => e.name === agentName)?.agentDefinition,
+      agentDefinitionFor: (agentName) => entryFor(catalogOf(), agentName)?.agentDefinition,
       authenticateAndRetry: async (target, methodId) => {
         await discovery.authenticate(target.agentName, target.cwd, methodId);
         await coordinator.authenticateAction(target.agentName, target.cwd);
@@ -683,11 +635,7 @@ export function activate(context: vscode.ExtensionContext): void {
       // The chat's record/crash/notice messages go through the panel's center (created with
       // the panel, after this closure; a chat only exists once the panel does).
       messages: chatMessagePort(
-        {
-          raise: ((...args: Parameters<typeof panel.messages.raise>) => panel.messages.raise(...args)) as typeof panel.messages.raise,
-          clear: (key) => panel.messages.clear(key),
-          dismiss: (key, episode) => panel.messages.dismiss(key, episode),
-        },
+        panel.messages,
         (outcome, detail) => panel.diagnoseMessage(outcome, detail),
       ),
       spawnAgent: (agentDefinition, cwd) => {
@@ -707,43 +655,22 @@ export function activate(context: vscode.ExtensionContext): void {
         identity: ConnectionIdentity,
         agentDefinition: AgentDefinition,
       ): ChatConnection => {
-        if (protocolOf(agentDefinition) === 2) {
-          return connectV2Agent({
-            child,
-            hooks,
-            clientName: "vscode-schaltpult",
-            clientVersion,
-            profile: v2ClientProfile("vscode-schaltpult", clientVersion),
-            tap: channels.bindTraffic(identity),
-            log: channels.log,
-            events: {
-              permissionRequested: (rid) =>
-                telemetry.event("permission_requested", rid !== undefined ? { requestId: rid } : undefined),
-              permissionResponded: (outcome) => telemetry.event("permission_responded", { outcome }),
-            },
-          });
-        }
-        // Dynamic tap: the live connection starts logging the moment the
-        // schaltpult.logTraffic setting flips — no reload.
-        const requests = observePermissionRequests(connectTransport(child, channels.bindTraffic(identity)));
-        const app = registerAgentRequestHandlers(
-          // Session/update registers through the parser-slot
-          // seam so draft frames are validated before any handler sees them.
-          registerSessionUpdateListener(client({ name: "vscode-schaltpult" }), hooks),
+        return connectAgentPeer({
+          child,
+          version: protocolOf(agentDefinition),
+          clientName: "vscode-schaltpult",
+          clientVersion,
+          v2Profile: v2ClientProfile("vscode-schaltpult", clientVersion),
           hooks,
-          {
+          events: {
             // Request/outcome counts only — never option content.
             permissionRequested: (rid) =>
               telemetry.event("permission_requested", rid !== undefined ? { requestId: rid } : undefined),
             permissionResponded: (outcome) => telemetry.event("permission_responded", { outcome }),
           },
-          requests.take,
-        );
-        const conn = app.connect(requests.stream);
-        return {
-          peer: createV1Peer(conn, undefined, { clientVersion }),
-          close: (error) => conn.close(error),
-        };
+          tap: channels.bindTraffic(identity),
+          log: channels.log,
+        });
       },
       initialize: async (peer) => {
         const init = await peer.initialize();
@@ -762,9 +689,9 @@ export function activate(context: vscode.ExtensionContext): void {
       // Every advertised command list refreshes the cache.
       onCommands: (cmds) => commandsCache.update(agentName, cmds),
       // Read at request time so a settings flip applies to the next request.
-      autoApproveSetting: lastAutoApproveSetting,
+      autoApproveSetting,
       permissionRules: permissionRules.forChat(VSCODE_RULES_PROJECT, agentName),
-      sendNowDefault: () => lastSendNowDefault(),
+      sendNowDefault,
       onGenerationRetire: (identity) => authController.retire(identity.chatId),
       createWatchdog: inactivity.create,
       telemetry,
@@ -774,12 +701,14 @@ export function activate(context: vscode.ExtensionContext): void {
 
   // Test seam — the two production acquisition adapters. Both are
   // the exact functions the discovery listing and chat aggregates use.
-  activeSpawnAdapters = {
-    discovery: discoverySpawn,
-    chat: (agentName, agentDefinition, cwd) => createHostDeps(agentName).spawnAgent(agentDefinition, cwd),
-  };
-  activeChatInitialize = (agentName, peer) => createHostDeps(agentName).initialize(peer);
-  activeChatHostDeps = createHostDeps;
+  recordActivation({
+    spawnAdapters: {
+      discovery: discoverySpawn,
+      chat: (agentName, agentDefinition, cwd) => createHostDeps(agentName).spawnAgent(agentDefinition, cwd),
+    },
+    chatInitialize: (agentName, peer) => createHostDeps(agentName).initialize(peer),
+    chatHostDeps: createHostDeps,
+  });
 
   const diffService = createDiffService({
     // The provider registration lives in context.subscriptions.
@@ -876,7 +805,7 @@ export function activate(context: vscode.ExtensionContext): void {
   // gone prune, session metadata). The panel attaches presentation seams.
   const { service: chatService, facts, dispose: disposeChatApplication } = createChatApplication({
     registry,
-    catalog: () => getCatalog({ agents: config().get("agents") }, channels.log),
+    catalog: () => catalogOf(),
     consent,
     resolveCwd,
     createHostDeps,
@@ -936,10 +865,10 @@ export function activate(context: vscode.ExtensionContext): void {
   );
   const panel = createPanel(context, {
     registry,
-    defaultChatLocation: normalizeChatLocation(config().get("defaultChatLocation")),
+    defaultChatLocation: normalizeChatLocation(config().get(SETTING_NAME.defaultChatLocation)),
     chatService,
     facts,
-    catalog: () => getCatalog({ agents: config().get("agents") }, channels.log),
+    catalog: () => catalogOf(),
     consent,
     recentAgent: recentAgentForCwd,
     // Native folder picker for the unified launcher's Change folder….
@@ -1059,8 +988,8 @@ export function activate(context: vscode.ExtensionContext): void {
     cachedCommands: (agentName) => commandsCache.get(agentName),
     // Starting display modes: the last cycle, else the setting, else auto.
     displayDefaults: () => displayModes.defaults({
-      reasoningMode: config().get("responseReasoningDisplay"),
-      toolMode: config().get("responseToolCallDisplay"),
+      reasoningMode: config().get(SETTING_NAME.responseReasoningDisplay),
+      toolMode: config().get(SETTING_NAME.responseToolCallDisplay),
     }),
     persistDisplayMode: (kind, mode) => displayModes.cycle(kind, mode),
     // The attention channel's public notification adapter — the
@@ -1068,16 +997,31 @@ export function activate(context: vscode.ExtensionContext): void {
     // actions; resolves with the chosen item or undefined on dismissal).
     showAttentionNotification: attentionPort.show,
   });
-  attentionAdapter = attentionPort.show;
-  panelNotify = panel.notify;
-  pushAuthFlow = panel.onAuthFlowChange;
+  recordActivation({ attentionAdapter: attentionPort.show });
+  const versionedStores = createVersionedStores({
+    history: historyStore,
+    capabilityCache,
+    optionsCache,
+    modelFavorites,
+    promptHistory,
+    unsent,
+    savedPrompts,
+    permissionRules,
+    commandsCache,
+    consent,
+    displayModes,
+    location: panel.location,
+    panel,
+  });
+  const panelNotify = panel.notify;
+  const pushAuthFlow = panel.onAuthFlowChange;
   // A tree row whose session is open focuses that
   // tab — never a second process; otherwise the cached advertisement picks
   // load (replay under overlay) or resume (empty + notice), and a list-only
   // agent is visibly non-openable.
-  focusOpenSession = (ref) => {
+  const focusOpenSession = (ref: { agentName: string; cwd: string; sessionId: string }): void => {
     const hit = registry.findBySession(ref.agentName, ref.cwd, ref.sessionId);
-    const catalogEntry = catalogOf().find((e) => e.name === ref.agentName);
+    const catalogEntry = entryFor(catalogOf(), ref.agentName);
     const capabilities = capabilityCache.get(ref.agentName);
     const historyEntry = hit === undefined
       ? historyStore.entryFor(ref.agentName, ref.cwd, ref.sessionId)
@@ -1127,9 +1071,11 @@ export function activate(context: vscode.ExtensionContext): void {
       channels.log.debug(`command: ${id}`);
       return handler.apply(thisArg, args);
     });
-  /** 4G: every tree/palette command runs under the dispatcher boundary. A typed
+  /** 4G: the dispatcher boundary's sink for tree/palette commands. A typed
    * failure becomes one message (the bar while the panel is open, otherwise the
-   * native notification the command has always shown); a throw is never silent. */
+   * native notification the command has always shown); a throw is never silent.
+   * Only commands whose handler wraps itself in `runBoundary(..., commandSink)`
+   * run under the boundary; `registerCommand` itself only logs the id. */
   const commandSink: BoundarySink = {
     failure: (failure: Failure) => panel.reportFailure(failure),
     unexpected: (error: unknown) => {
@@ -1157,7 +1103,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push({
     dispose: panel.overview.subscribe((snapshot) => {
       for (const event of chatEvents.observe(snapshot.cards.map(card => ({ projectId: "", projectName: "", card })))) {
-        if (event.kind === "needs-answer" || event.kind === "needs-sign-in" || config().get("notifyWhenFinished") !== true) continue;
+        if (event.kind === "needs-answer" || event.kind === "needs-sign-in" || config().get(SETTING_NAME.notifyWhenFinished) !== true) continue;
         if (vscode.window.state.focused && panel.isDisplayed(event.chatId)) continue;
         void attentionPort.show(`${event.title}: ${CHAT_EVENT_TEXT[event.kind]}`, [OPEN_CHAT_LABEL]).then((choice) => {
           if (choice !== OPEN_CHAT_LABEL) return;
@@ -1361,7 +1307,7 @@ export function activate(context: vscode.ExtensionContext): void {
       const env = captureShellEnv(channels.log);
       const pathValue = typeof env.PATH === "string" ? env.PATH : (env.Path ?? "");
       const pathDirs = (typeof pathValue === "string" && pathValue.length > 0 ? pathValue.split(path.delimiter) : []);
-      const catalog = getCatalog({ agents: config().get("agents") }, channels.log);
+      const catalog = catalogOf();
       const report = buildDebugReport({
         platform: process.platform,
         arch: process.arch,
@@ -1370,7 +1316,7 @@ export function activate(context: vscode.ExtensionContext): void {
           name: f.name,
           path: f.uri.fsPath,
         })),
-        configLayers: config().inspect("agents") ?? {},
+        configLayers: config().inspect(SETTING_NAME.agents) ?? {},
         catalogEntries: catalog,
         agentInfo: agentInfoStore.snapshot(),
         // Every recorded negotiation carries its version into the report.
@@ -1402,36 +1348,8 @@ export function activate(context: vscode.ExtensionContext): void {
     config: createVscodeConfigPort(context.extension.packageJSON),
     workspaceState: createVscodeMementoPort(context.workspaceState),
     globalState: createVscodeMementoPort(context.globalState),
-    latchStores: () => {
-      historyStore.latch();
-      capabilityCache.latch();
-      optionsCache.latch();
-      modelFavorites.latch();
-      promptHistory.latch();
-      unsent.latch();
-      savedPrompts.latch();
-      permissionRules.latch();
-      commandsCache.latch();
-      consent.latch();
-      panel.latchMessageDismissals();
-      panel.location.latch();
-      displayModes.latch();
-    },
-    drainStores: async () => {
-      await Promise.all([
-        historyStore.dispose(),
-        capabilityCache.flush(),
-        optionsCache.flush(),
-        modelFavorites.flush(),
-        promptHistory.flush(),
-        unsent.flush(),
-        savedPrompts.flush(),
-        permissionRules.flush(),
-        commandsCache.flush(),
-        consent.flush(),
-        panel.flushMessageDismissals(),
-      ].map((flush) => flush.catch(() => undefined)));
-    },
+    latchStores: () => latchStores(versionedStores),
+    drainStores: () => drainStores(versionedStores),
     setResetting: (on) => { resetInProgress = on; },
     clearWebviewState: (timeoutMs) => panel.clearWebviewState(timeoutMs),
     log: channels.log,
@@ -1480,31 +1398,31 @@ export function activate(context: vscode.ExtensionContext): void {
         const enabled = await confirmPort.confirm(messageText("log.traffic-disabled"), "Enable & Show");
         if (!enabled) return;
         updated = true;
-        await config().update("logTraffic", true, vscode.ConfigurationTarget.Global);
+        await config().update(SETTING_NAME.logTraffic, true, vscode.ConfigurationTarget.Global);
       }
       // After an update the config-change listener enables and reveals (no
       // double show). The explicit path covers only the already-enabled case,
       // and re-reads the effective setting: a concurrent disable during the
       // awaited warning/update must win — reveal never re-authorizes logging.
-      if (!updated && config().get<boolean>("logTraffic") === true) {
+      if (!updated && config().get<boolean>(SETTING_NAME.logTraffic) === true) {
         channels.enableTraffic().show?.();
       }
     }),
     vscode.workspace.onDidChangeConfiguration((e) => {
       // Reset-all quiesce: removing keys must not re-run discovery or re-render chats.
       if (resetInProgress) return;
-      if (e.affectsConfiguration("schaltpult.logTraffic")) {
-        createTrafficConfigHandler(channels)(config().get<boolean>("logTraffic") === true);
+      if (e.affectsConfiguration(SETTING.logTraffic)) {
+        createTrafficConfigHandler(channels)(config().get<boolean>(SETTING_NAME.logTraffic) === true);
       }
-      if (e.affectsConfiguration("schaltpult.logLevel")) {
-        handleLogLevelConfig(config().get("logLevel"));
+      if (e.affectsConfiguration(SETTING.logLevel)) {
+        handleLogLevelConfig(config().get(SETTING_NAME.logLevel));
       }
       if (e.affectsConfiguration("schaltpult")) {
         channels.log.debug("settings: changed");
         logSettings();
       }
-      const reasoningEdited = e.affectsConfiguration("schaltpult.responseReasoningDisplay");
-      const toolEdited = e.affectsConfiguration("schaltpult.responseToolCallDisplay");
+      const reasoningEdited = e.affectsConfiguration(SETTING.responseReasoningDisplay);
+      const toolEdited = e.affectsConfiguration(SETTING.responseToolCallDisplay);
       if (reasoningEdited || toolEdited) {
         // An edited setting supersedes the last cycle of its slot, then the
         // open views re-seed.
@@ -1512,7 +1430,7 @@ export function activate(context: vscode.ExtensionContext): void {
         if (toolEdited) displayModes.reset("tool");
         panel.onDisplayDefaultsChanged();
       }
-      if (e.affectsConfiguration("schaltpult.agents")) {
+      if (e.affectsConfiguration(SETTING.agents)) {
         // Any schaltpult.agents change (command write, UI write, or a
         // hand settings.json edit) re-reads the catalog and pushes it live —
         // no staleness window. Idempotent full snapshot; own update() writes
@@ -1522,25 +1440,25 @@ export function activate(context: vscode.ExtensionContext): void {
         // Agent definition identity changes invalidate applicable listings.
         coordinator.onCatalogChanged();
       }
-      if (e.affectsConfiguration("schaltpult.inactivityWarningSeconds")) {
+      if (e.affectsConfiguration(SETTING.inactivityWarningSeconds)) {
         // Live threshold/disable re-evaluation — no reload needed.
         inactivity.refresh();
       }
-      if (e.affectsConfiguration("schaltpult.busySendMode")) {
+      if (e.affectsConfiguration(SETTING.busySendMode)) {
         // Re-push the composer's Send now default fact to open chats.
         panel.onBusySendModeChanged();
       }
-      if (e.affectsConfiguration("schaltpult.promptHistory")) promptHistory.settingChanged();
-      if (e.affectsConfiguration("schaltpult.keepUnsent")) unsent.settingChanged();
-      if (e.affectsConfiguration("schaltpult.defaultWorkingDirectory")) {
+      if (e.affectsConfiguration(SETTING.promptHistory)) promptHistory.settingChanged();
+      if (e.affectsConfiguration(SETTING.keepUnsent)) unsent.settingChanged();
+      if (e.affectsConfiguration(SETTING.defaultWorkingDirectory)) {
         // A settings edit rides the SAME folder transition as the
         // explicit choice and workspace-folder events.
         coordinator.onSettingChanged();
       }
-      if (e.affectsConfiguration("schaltpult.defaultChatLocation")) {
+      if (e.affectsConfiguration(SETTING.defaultChatLocation)) {
         // The edit supersedes the workspace's remembered location and moves
         // the chat to the new default without taking focus.
-        panel.location.setDefaultLocation(normalizeChatLocation(config().get("defaultChatLocation")));
+        panel.location.setDefaultLocation(normalizeChatLocation(config().get(SETTING_NAME.defaultChatLocation)));
       }
     }),
   );
@@ -1551,99 +1469,36 @@ export function activate(context: vscode.ExtensionContext): void {
   // skipped: an in-flight setup cannot guarantee it, and kill is authoritative.
   // Flush any pending debounced history write before teardown.
   liveDispose = createShutdown({
-    ownership, discovery: { dispose: async () => { await Promise.all([discovery.dispose(), deletion.dispose()]); } }, registry, historyStore, capabilityCache, optionsCache, modelFavorites, promptHistory, unsent, savedPrompts, permissionRules,
-    commandsCache, consent, panel, log: channels.log,
+    ownership, discovery: { dispose: async () => { await Promise.all([discovery.dispose(), deletion.dispose()]); } }, registry,
+    stores: versionedStores, log: channels.log,
   });
 }
 
-/** Test seam: the channels created by the last activate() call. */
-export function __logChannelsForTest(): LogChannels | undefined {
-  return activeChannels;
-}
-
-/** Test seam: the chat registry created by the last activate() call — the
- * populated deactivation adapter test registers real aggregates on it. */
-export function __chatRegistryForTest(): ReturnType<typeof createChatRegistry> | undefined {
-  return activeRegistry;
-}
-
-/** Test seam: the discovery listing created by the last activate() call. */
-export function __discoveryForTest(): ReturnType<typeof createDiscoveryListing> | undefined {
-  return activeDiscovery;
-}
-
-/** Test seam: the activation-owned acquisition inventory. */
-export function __processOwnershipForTest(): ProcessOwnership | undefined {
-  return activeOwnership;
-}
-
-/** Test seam: both production process acquisition adapters. */
-export function __spawnAdaptersForTest():
-  | {
-      discovery(agentDefinition: AgentDefinition, cwd: string): SpawnedAgent;
-      chat(agentName: string, agentDefinition: AgentDefinition, cwd: string): SpawnedAgent;
-    }
-  | undefined {
-  return activeSpawnAdapters;
-}
-
-/** Test seam: the history store created by the last activate() call. */
-export function __historyStoreForTest(): ReturnType<typeof createHistoryStore> | undefined {
-  return activeHistoryStore;
-}
-
-/** Test seam: the chat-initialize hook for one agent, as a chat aggregate
- * calls it after its connection's initialize RPC. */
-export function __chatInitializeForTest():
-  | ((agentName: string, peer: AcpPeer) => Promise<InitializeResult>)
-  | undefined {
-  return activeChatInitialize;
-}
-
-/** Test seam: the per-chat host deps exactly as the chat application builds them
- * (one call per chat; its redactor follows that chat's launches). */
-export function __chatHostDepsForTest(): ((agentName: string) => HostAggregateDeps) | undefined {
-  return activeChatHostDeps;
-}
-
-/** Test seam: the workspaceState object backing the versioned stores. */
-export function __workspaceStateForTest(): Parameters<typeof createConsentStore>[0] | undefined {
-  return activeWorkspaceState;
-}
-
-/** Test seam: the public notification adapter from the last
- * activate() call — tests drive it against the vscode stub. */
-export function __attentionAdapterForTest():
-  | ((message: string, actions: readonly string[]) => Thenable<string | undefined>)
-  | undefined {
-  return attentionAdapter === defaultAttentionAdapter ? undefined : attentionAdapter;
-}
-const defaultAttentionAdapter = attentionAdapter;
-
-// Test seam: the auth terminal adapter wired by the last activate().
-let authTerminalAdapter: ((launch: TerminalLaunch) => AuthTerminal) | undefined;
-
-/** Test seam: the autoApproveSetting adapter wired by the last activate()
- * call — reads through the real getConfiguration("schaltpult") section semantics. */
-export function __autoApproveSettingForTest(): DurableAutoApproveSetting {
-  return lastAutoApproveSetting();
-}
-
-/** Test seam: the busy-send default wired by the last activate() call. */
-export function __sendNowDefaultForTest(): boolean {
-  return lastSendNowDefault();
-}
-
-/** Test seam: the auth terminal adapter wired by the last activate()
- * call — the real createTerminal/show reveal policy, driven directly. */
-export function __authTerminalAdapterForTest(): (
-  launch: TerminalLaunch,
-) => AuthTerminal {
-  if (!authTerminalAdapter) throw new Error("activate() has not run");
-  return authTerminalAdapter;
-}
+// The `__*ForTest` seams live in vscode/testSeams.ts (one activation-scoped
+// record, reset by activate()/deactivate()); re-exported here as the stable path.
+export {
+  __logChannelsForTest,
+  __chatRegistryForTest,
+  __discoveryForTest,
+  __processOwnershipForTest,
+  __spawnAdaptersForTest,
+  __historyStoreForTest,
+  __chatInitializeForTest,
+  __chatHostDepsForTest,
+  __workspaceStateForTest,
+  __attentionAdapterForTest,
+  __autoApproveSettingForTest,
+  __sendNowDefaultForTest,
+  __authTerminalAdapterForTest,
+} from "./vscode/testSeams.js";
 
 export function deactivate(): Thenable<void> {
   // Budget-capped Thenable: the host waits at most ~3 s.
-  return liveDispose?.() ?? Promise.resolve();
+  const completion = liveDispose?.() ?? Promise.resolve();
+  const clear = (): void => {
+    liveDispose = undefined;
+    resetActivation();
+  };
+  void completion.then(clear, clear);
+  return completion;
 }

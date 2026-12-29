@@ -1,6 +1,6 @@
 /** Listener registry for the hand-rolled `on`/`subscribe` seams. Dependency-
  * free leaf: imported by browser and webview bundles. */
-export type EmitterOptions = {
+type EmitterOptions = {
   /** Iterate a copy: add/remove during emit takes effect on the next emit. Default true. */
   snapshot?: boolean;
   /** Catch listener errors: `true` swallows, a function receives the error. Default false: the throw stops the loop and reaches emit's caller. */

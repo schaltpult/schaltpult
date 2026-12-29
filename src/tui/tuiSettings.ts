@@ -10,7 +10,7 @@ import { createKeymap, type KeyChanges, type Keymap } from "./keymap.js";
 import { cleanLine } from "./sanitize.js";
 import { COLOR_NAMES, THEME_COLORS, type ThemeColors } from "./theme.js";
 
-export type TuiSettings = {
+type TuiSettings = {
   readonly keys: Keymap;
   readonly colors: ThemeColors;
   /** A sentence for each entry that does not count. */

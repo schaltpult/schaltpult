@@ -8,10 +8,15 @@ export const QUOTE_COPY = {
   help: "Put the selected text into the message box as a quote",
 } as const;
 
-/** Markdown quote; the answer to it starts below. */
+/** Markdown blockquote lines (`> …`, empty lines as `>`), without trailing spacing. */
+export function quoteBlock(text: string): string {
+  return text.split("\n").map(line => line === "" ? ">" : `> ${line}`).join("\n");
+}
+
+/** Markdown quote; the answer to it starts below. Normalizes CRLF and outer blank space. */
 export function quoted(text: string): string {
   const lines = text.replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, "").split("\n");
-  return lines.join("") === "" ? "" : `${lines.map(line => line === "" ? ">" : `> ${line}`).join("\n")}\n\n`;
+  return lines.join("") === "" ? "" : `${quoteBlock(lines.join("\n"))}\n\n`;
 }
 
 /** The draft with a part added on a line of its own at the end. */

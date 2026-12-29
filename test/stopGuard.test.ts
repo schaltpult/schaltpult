@@ -99,6 +99,43 @@ describe("40-14 stop guard — one conversation-scoped decision", () => {
     assert.equal(captureStop({ ...idle, lifecycle: "crashed" }).lifecycle, "crashed");
   });
 
+  it("numbers pending questions: duplicates share the number and every renewal allocates a new one", () => {
+    const guard = createStopGuard();
+    const number = (verdict: ReturnType<typeof guard.request>): number | undefined =>
+      "question" in verdict ? verdict.question : undefined;
+    const first = guard.request(captureStop(withDraft()));
+    assert.equal(first.kind, "confirmation");
+    assert.equal(number(first), 1);
+    assert.equal(guard.pendingQuestion("chat"), 1);
+
+    const duplicate = guard.request(captureStop(withDraft()));
+    assert.equal(duplicate.kind, "duplicate");
+    assert.equal(number(duplicate), 1, "a duplicate keeps the pending question's number");
+
+    const requested = guard.request(captureStop({ ...withDraft(), queue: ["q-1"] }));
+    assert.equal(requested.kind, "renewed");
+    assert.equal(number(requested), 2, "a new pending capture in request gets a new number");
+    assert.equal(guard.pendingQuestion("chat"), 2);
+
+    const confirmed = guard.confirm(captureStop(withDraft()));
+    assert.equal(confirmed.kind, "renewed");
+    assert.equal(number(confirmed), 3, "a new pending capture in confirm gets a new number");
+    assert.equal(guard.pendingQuestion("chat"), 3);
+
+    const duplicateAgain = guard.request(captureStop(withDraft()));
+    assert.equal(duplicateAgain.kind, "duplicate");
+    assert.equal(number(duplicateAgain), 3);
+
+    assert.equal(guard.confirm(captureStop(withDraft())).kind, "confirmed");
+    assert.equal(guard.pendingQuestion("chat"), undefined);
+
+    const afterCancel = guard.request(captureStop(withDraft()));
+    assert.equal(afterCancel.kind, "confirmation");
+    assert.equal(number(afterCancel), 4, "numbers are never reused after a settled question");
+    guard.cancel("chat");
+    assert.equal(guard.pendingQuestion("chat"), undefined);
+  });
+
   it("takes the no-work path and clears the pending decision", () => {
     const guard = createStopGuard();
     assert.equal(guard.request(captureStop(withDraft())).kind, "confirmation");

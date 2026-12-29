@@ -2,21 +2,16 @@
 // ordering boundaries and removals never leave a stale queued patch behind.
 
 import assert from "node:assert/strict";
-import { createV1TimelineReducer } from "./support/v1Updates.js";
+import { FIXED_NOW, makeReducer, messageChunk, text, v2Message } from "./support/reducerFixtures.js";
 import { createPresentationScheduler, type PresentationPorts, type PresentationScheduler } from "../src/timeline/presentationScheduler.js";
 import type { AgentItem, Envelope, ThoughtItem, TimelineItem, UserItem } from "../src/timeline/types.js";
 import type { NormalizedMessage, NormalizedUpdate } from "../src/protocol/normalized.js";
 import { renderMarkdown } from "../src/timeline/markdown.js";
 
-const FIXED_NOW = 1_760_000_000_000;
-
-const text = (value: string) => ({ type: "text", text: value });
-const chunk = (role: "agent" | "thought" | "user", value: string, messageId = "m"): NormalizedUpdate => ({
-  kind: "messageChunk", keyed: true, role, messageId, append: text(value),
-});
-const upsert = (role: "agent" | "thought" | "user", value: string, messageId = "m"): NormalizedMessage => ({
-  kind: "message", role, messageId, content: { kind: "set", value: [text(value)] },
-});
+const chunk = (role: "agent" | "thought" | "user", value: string, messageId = "m"): NormalizedUpdate =>
+  messageChunk(role, value, messageId);
+const upsert = (role: "agent" | "thought" | "user", value: string, messageId = "m"): NormalizedMessage =>
+  v2Message(role, messageId, { kind: "set", value: [text(value)] });
 
 function manualPorts() {
   let armed: (() => void) | undefined;
@@ -32,7 +27,7 @@ function manualPorts() {
 }
 
 type Harness = {
-  reducer: ReturnType<typeof createV1TimelineReducer>;
+  reducer: ReturnType<typeof makeReducer>;
   step(update: unknown): Envelope | null;
   tick(): void;
   presented: Envelope[];
@@ -43,8 +38,8 @@ type Harness = {
 function makeHarness(opts: { scheduler?: PresentationScheduler; render?: (value: string) => string } = {}): Harness {
   const presented: Envelope[] = [];
   const events: Envelope[] = [];
-  const reducer = createV1TimelineReducer("coalesce", {
-    now: () => FIXED_NOW,
+  const reducer = makeReducer({
+    chatId: "coalesce",
     ...(opts.render !== undefined ? { render: opts.render } : {}),
     ...(opts.scheduler !== undefined ? { scheduler: opts.scheduler } : {}),
     onPresent: (env) => { presented.push(env); events.push(env); },

@@ -3,34 +3,20 @@
 // and no duplicate from overlapping failListing/outer catch paths.
 import assert from "node:assert/strict";
 import { describe, it } from "mocha";
-import { createDiscoveryListing, type DiscoveryEvent } from "../src/discovery/discoveryListing.js";
-import type { DiscoveryTarget } from "../src/discovery/discoveryIdentity.js";
-import type { AgentDefinition, SpawnedAgent } from "../src/connection/spawnTypes.js";
+import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import type { InitializeResult } from "../src/connection/initializeTypes.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
-import { createRecordingLog } from "./support/recordingLog.js";
-
-type Deferred<T> = {
-  promise: Promise<T>;
-  resolve(value: T): void;
-  reject(error: unknown): void;
-};
-
-function deferred<T>(): Deferred<T> {
-  let resolve!: (value: T) => void;
-  let reject!: (error: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
+import { deferred, type Deferred } from "./support/deferred.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
+import {
+  discoveryTarget,
+  fakeDiscoveryListingFixture,
+} from "./support/discoveryListingFixture.js";
+import { waitFor } from "./support/waitFor.js";
 
 type ListParams = { cwd: string; cursor?: string };
 
 function makeFixture() {
-  const recorded = createRecordingLog();
-  const events: Array<{ target: DiscoveryTarget; event: DiscoveryEvent }> = [];
   const spawnedSignals: Deferred<void>[] = [];
   const exits: Deferred<void>[] = [];
   let listSessionsImpl: (params: ListParams, signal: AbortSignal) => Promise<unknown> =
@@ -38,22 +24,14 @@ function makeFixture() {
   let initializeImpl: () => Promise<InitializeResult> = async () =>
     ({ authMethods: [], capabilities: { sessionList: true } } as unknown as InitializeResult);
 
-  const listing = createDiscoveryListing({
-    isTrusted: () => true,
-    hasConsent: () => true,
+  const f = fakeDiscoveryListingFixture({
     spawnAgent: () => {
       const spawnedSignal = deferred<void>();
       const exit = deferred<void>();
       spawnedSignals.push(spawnedSignal);
       exits.push(exit);
       spawnedSignal.resolve(undefined);
-      return {
-        child: {},
-        exited: exit.promise,
-        onStderrLine: () => {},
-        onCrash: () => {},
-        kill: async () => {},
-      } as unknown as SpawnedAgent;
+      return Object.assign(fakeSpawned(), { exited: exit.promise });
     },
     connect: () => ({
       peer: {
@@ -64,14 +42,12 @@ function makeFixture() {
     }),
     initialize: () => initializeImpl(),
     isAuthIntent: (error) => error instanceof Error && error.message.includes("auth-required"),
-    log: recorded.log,
-    onEvent: (target, event) => events.push({ target, event }),
   });
 
   return {
-    listing,
-    recorded,
-    events,
+    listing: f.listing,
+    recorded: f.recorded,
+    events: f.events,
     exits,
     setListSessions(impl: (params: ListParams, signal: AbortSignal) => Promise<unknown>): void {
       listSessionsImpl = impl;
@@ -83,19 +59,12 @@ function makeFixture() {
       return spawnedSignals.at(-1)!.promise;
     },
     terminalLines() {
-      return recorded.entries.filter((entry) =>
-        entry.line.includes("discoveryListing[hostile]: listing failed")
-        || entry.line.includes("discoveryListing[hostile]: authentication required"));
+      return f.terminalLines("hostile");
     },
   };
 }
 
-const target = (): DiscoveryTarget => ({
-  agentName: "hostile",
-  cwd: "/workspace",
-  generation: 1,
-  launchIdentity: "hostile",
-});
+const target = () => discoveryTarget("hostile", { cwd: "/workspace" });
 
 const definition = (): AgentDefinition => ({ command: "agent", args: [], protocol: "v1" });
 
@@ -213,7 +182,7 @@ describe("discovery listing terminal log guard", () => {
       assert.match(f.terminalLines()[0]!.line, /authentication required/);
 
       f.exits[0]!.resolve(undefined);
-      await new Promise(resolve => setTimeout(resolve, 10));
+      await waitFor(() => f.terminalLines().length === 2, "parked death terminal line");
       const terminal = f.terminalLines();
       assert.equal(terminal.length, 2, "parked process death gets its own terminal line");
       assert.equal(terminal[0]!.level, "info");

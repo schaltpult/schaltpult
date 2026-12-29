@@ -15,43 +15,24 @@
 // path and can never have children — see 23-RESEARCH A3.)
 
 import assert from "node:assert/strict";
-import type { RequestPermissionRequest, SessionUpdate } from "@agentclientprotocol/sdk/unstable";
-import { makeTreeFixture, waitFor } from "../support/sessionTreeHarness.js";
-import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE } from "../mocks/agent.js";
+import { workStateLabel } from "../../src/subagents/workStateLabels.js";
+
+const IDLE_FINISHED = workStateLabel({ kind: "idle", stopReason: "end_turn", outcome: "normal" }).label;
+import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
+import { makeTreeFixture, rowsFor, rowsInGroup, rowsOf, waitFor } from "../support/sessionTreeHarness.js";
+import { createMockAgent } from "../mocks/agent.js";
+import { deferred } from "../support/deferred.js";
+import { permissionRequest } from "../support/sessionUpdates.js";
+import { LOAD_AUTH_CAPS, LOAD_CAPS, loadAuthMock, RESUME_CAPS, startedTreeFixture } from "../support/restoreFixtures.js";
 
 const text = (t: string): SessionUpdate =>
   ({ sessionUpdate: "agent_message_chunk", messageId: `m-${t}`, content: { type: "text", text: t } });
 
-const permission: RequestPermissionRequest = {
-  sessionId: "child-1",
-  toolCall: { toolCallId: "t1", title: "Sandbox" },
-  options: [
-    { optionId: "allow", name: "Allow", kind: "allow_once" },
-    { optionId: "deny", name: "Deny", kind: "reject_once" },
-  ],
-};
-
-/** loadSession advertised (restoration plan = load) + an auth gate on
- * session/load — the reachable retriable restore. */
-const LOAD_AUTH_CAPS = {
-  ...DEFAULT_INITIALIZE_RESPONSE,
-  agentCapabilities: { loadSession: true },
-};
-const RESUME_CAPS = {
-  ...DEFAULT_INITIALIZE_RESPONSE,
-  agentCapabilities: { sessionCapabilities: { resume: {} } },
-};
-const LOAD_CAPS = {
-  ...DEFAULT_INITIALIZE_RESPONSE,
-  agentCapabilities: { loadSession: true },
-};
+const permission = permissionRequest("child-1");
 
 describe("recovery sweep e2e (23-01, RCVY-02)", () => {
   it("the sweep at load/resume start invalidates grants, nodes and the router, and settles pending child requests exactly once", async () => {
-    const mock = createMockAgent({
-      initialize: LOAD_AUTH_CAPS,
-      auth: { methods: [{ id: "mock-login", name: "Mock login" }], gated: ["session/load"] },
-    });
+    const mock = loadAuthMock();
     const f = makeTreeFixture(mock, "sweep-1");
     try {
       await f.chat.start();
@@ -98,7 +79,7 @@ describe("recovery sweep e2e (23-01, RCVY-02)", () => {
       const sweptChildId = f.chat.childNodes()[0]!.childId;
       const sweptGroup = f.chat.subagentTree().groups.find((g) => g.parentSessionId === "s1");
       assert.ok(sweptGroup, "the parent group survives the sweep");
-      const sweptRows = [...sweptGroup!.rows, ...(sweptGroup!.idleRows ?? [])].filter((r) => r.childId === sweptChildId);
+      const sweptRows = rowsInGroup(sweptGroup!).filter((r) => r.childId === sweptChildId);
       assert.equal(sweptRows.length, 1, "exactly one row form for the swept child");
       assert.equal(sweptRows[0]!.historical, true, "the swept child's row is historical");
       assert.equal(sweptRows[0]!.cancelPermitted, false, "the swept row carries no cancel grant");
@@ -199,12 +180,11 @@ describe("restoring gate e2e (23-02, RCVY-03/04)", () => {
   /** Defers the load/resume handler until the test releases it — replayed
    * frames inside the window are PRE-response by construction. */
   const deferredLoad = () => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
+    const gate = deferred<void>();
     return {
-      release,
-      loadSession: () => gate.then(() => ({})),
-      resumeSession: () => gate.then(() => ({})),
+      release: () => gate.resolve(),
+      loadSession: () => gate.promise.then(() => ({})),
+      resumeSession: () => gate.promise.then(() => ({})),
     };
   };
 
@@ -223,7 +203,7 @@ describe("restoring gate e2e (23-02, RCVY-03/04)", () => {
   };
 
   const rowFor = (f: ReturnType<typeof makeTreeFixture>, childId: string) =>
-    f.chat.subagentTree().groups.flatMap((g) => [...g.rows, ...(g.idleRows ?? [])]).find((r) => r.childId === childId);
+    rowsOf(f.chat.subagentTree()).find((r) => r.childId === childId);
 
   it("RCVY-03: a replayed subagent_update before the load response is historical — pending identity, no cancel grant, no markCurrent", async () => {
     // loadSession advertised + auth-gated: the restore is reachable and
@@ -250,7 +230,7 @@ describe("restoring gate e2e (23-02, RCVY-03/04)", () => {
       // still pending, so this frame is pre-response by construction.
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" }, capabilities: { cancel: {} } });
       await waitFor(
-        () => f.chat.subagentTree().groups.some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.sessionId === "child-1")),
+        () => rowsFor(f, "child-1").length > 0,
         "replay reached the tree",
       );
       // The retained candidate must be HISTORICAL + pending here — the live bug
@@ -291,7 +271,7 @@ describe("restoring gate e2e (23-02, RCVY-03/04)", () => {
       await waitFor(() => f.mock.received.resume.length === 1, "resume RPC in flight");
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" }, capabilities: { cancel: {} } });
       await waitFor(
-        () => f.chat.subagentTree().groups.some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.sessionId === "child-1")),
+        () => rowsFor(f, "child-1").length > 0,
         "replay reached the tree",
       );
       const nodes = f.chat.childNodes().filter((n) => n.childSessionId === "child-1");
@@ -318,10 +298,8 @@ describe("restoring gate e2e (23-02, RCVY-03/04)", () => {
   });
 
   it("RCVY-03: a historical cancel grant never revives — retire + replay + patch with capabilities omitted", async () => {
-    const f = makeTreeFixture(createMockAgent({ initialize: RESUME_CAPS }), "grants-never-revive");
+    const f = await startedTreeFixture("grants-never-revive", createMockAgent({ initialize: RESUME_CAPS }));
     try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" }, capabilities: { cancel: {} } });
       await waitFor(() => f.chat.childNodes().length === 1, "gen-1 child exists");
       const node = f.chat.childNodes()[0]!;
@@ -335,15 +313,15 @@ describe("restoring gate e2e (23-02, RCVY-03/04)", () => {
       // omitted-field patch can merge the retained table's grant back in.
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
       await waitFor(
-        () => f.chat.subagentTree().groups.some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.sessionId === "child-1")),
+        () => rowsFor(f, "child-1").length > 0,
         "record rebuilt",
       );
       f.mock.announceSubagent("s1", "child-1", { title: "still no grant" });
       await waitFor(
-        () => f.chat.subagentTree().groups.some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.title === "still no grant")),
+        () => rowsOf(f.chat.subagentTree()).some((r) => r.title === "still no grant"),
         "patch applied",
       );
-      const rows = f.chat.subagentTree().groups.flatMap((g) => [...g.rows, ...(g.idleRows ?? [])]).filter((r) => r.sessionId === "child-1");
+      const rows = rowsOf(f.chat.subagentTree()).filter((r) => r.sessionId === "child-1");
       assert.equal(rows.length, 1, "exactly one row for the replayed child");
       const row = rows[0]!;
       assert.equal(
@@ -370,10 +348,8 @@ describe("restoring gate e2e (23-02, RCVY-03/04)", () => {
         fail();
       },
     });
-    const f = makeTreeFixture(mock, "resume-fail");
+    const f = await startedTreeFixture("resume-fail", mock);
     try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
       await waitFor(() => f.chat.childNodes().length === 1, "gen-1 child");
       const usage = { sessionUpdate: "usage_update", used: 10, size: 100 } as never;
@@ -416,7 +392,7 @@ describe("restoring gate e2e (23-02, RCVY-03/04)", () => {
       // Association-only replay — NO state field: the retained idle evidence
       // must survive (never unconfirmed), and the row stays in the group.
       f.mock.announceSubagent("s1", "child-1", { title: "Finisher" });
-      await waitFor(() => rootGroup()?.idleRows?.some((r) => r.childId === "c1" && r.stateLabel === "Idle · finished") === true, "retained idle evidence survives the state-less replay");
+      await waitFor(() => rootGroup()?.idleRows?.some((r) => r.childId === "c1" && r.stateLabel === IDLE_FINISHED) === true, "retained idle evidence survives the state-less replay");
       const replayed = rootGroup()!.idleRows!.find((r) => r.childId === "c1")!;
       assert.equal(replayed.historical, true, "pre-response replay keeps the node historical");
       d.release();
@@ -424,7 +400,7 @@ describe("restoring gate e2e (23-02, RCVY-03/04)", () => {
       await waitFor(() => f.chat.state().binding.state === "established", "restore committed");
       const after = rootGroup()!;
       assert.equal(after.idleGroup?.childIds.includes("c1"), true, "still an inactive member after the commit");
-      assert.equal(after.idleRows?.find((r) => r.childId === "c1")!.stateLabel, "Idle · finished", "the committed row keeps its idle outcome label");
+      assert.equal(after.idleRows?.find((r) => r.childId === "c1")!.stateLabel, IDLE_FINISHED, "the committed row keeps its idle outcome label");
     } finally {
       d.release();
       await f.dispose();
@@ -470,6 +446,71 @@ describe("restoring gate e2e (23-02, RCVY-03/04)", () => {
     }
   });
 
+  it("261107-bpt: a state-less restore replay of a requires_action child never misreports needsInput", async () => {
+    const { f, d } = restoringFixture(LOAD_AUTH_CAPS, "requires-action-replay", {
+      methods: [{ id: "mock-login", name: "Mock login" }],
+      gated: ["session/load"],
+    });
+    try {
+      await f.chat.start();
+      await f.chat.prompt("root turn");
+      f.mock.announceSubagent("s1", "child-1", { title: "Worker", state: { state: "requires_action" } });
+      await waitFor(() => rowFor(f, "c1")?.needsInput === true, "gen-1 child needs input");
+      await f.chat.reconnect();
+      await waitFor(() => f.chat.state().binding.state === "auth-required", "restore gated");
+      await f.chat.authenticate("mock-login");
+      const retry = f.chat.retryEstablishment();
+      await waitFor(() => f.mock.received.load.length === 2, "retry load in flight");
+      // Association-only replay — NO state field.
+      f.mock.announceSubagent("s1", "child-1", { title: "Worker" });
+      await waitFor(() => rowsFor(f, "child-1").length > 0, "replay reached the tree");
+      d.release();
+      await retry;
+      await waitFor(() => f.chat.state().binding.state === "established", "restore committed");
+      const node = f.chat.childNodes().find((n) => n.childSessionId === "child-1")!;
+      assert.equal(node.lastWorkState()?.kind, "requires_action", "the node's retained work state survives the state-less replay");
+      const row = rowsFor(f, "child-1").find((r) => r.childId === "c1")!;
+      assert.equal(row.needsInput, false, "the association snapshot is unconfirmed, not stale requires_action");
+    } finally {
+      d.release();
+      await f.dispose();
+    }
+  });
+
+  it("261107-bpt: a state-less restore replay of an idle child keeps its label and allows cancel with a replayed grant", async () => {
+    const { f, d } = restoringFixture(LOAD_AUTH_CAPS, "idle-cancel-replay", {
+      methods: [{ id: "mock-login", name: "Mock login" }],
+      gated: ["session/load"],
+    });
+    const rootGroup = () => f.chat.subagentTree().groups.find((g) => g.parentSessionId === "s1");
+    try {
+      await f.chat.start();
+      await f.chat.prompt("root turn");
+      f.mock.announceSubagent("s1", "child-1", { title: "Finisher", state: { state: "idle", stopReason: "end_turn" } });
+      await waitFor(() => rootGroup()?.idleGroup?.childIds.join() === "c1", "grouped on its confirmed idle outcome");
+      await f.chat.reconnect();
+      await waitFor(() => f.chat.state().binding.state === "auth-required", "restore gated");
+      await f.chat.authenticate("mock-login");
+      const retry = f.chat.retryEstablishment();
+      await waitFor(() => f.mock.received.load.length === 2, "retry load in flight");
+      // Association-only replay carrying only a cancel grant — NO state field.
+      f.mock.announceSubagent("s1", "child-1", { title: "Finisher", capabilities: { cancel: {} } });
+      await waitFor(
+        () => rootGroup()?.idleRows?.some((r) => r.childId === "c1" && r.stateLabel === IDLE_FINISHED) === true,
+        "retained idle evidence survives the state-less replay",
+      );
+      d.release();
+      await retry;
+      await waitFor(() => f.chat.state().binding.state === "established", "restore committed");
+      const after = rootGroup()!;
+      assert.equal(after.idleRows?.find((r) => r.childId === "c1")!.stateLabel, IDLE_FINISHED, "the committed row keeps its idle outcome label");
+      assert.equal(f.chat.cancelChildWork("c1").kind, "sent", "the unconfirmed replay state is cancellable under the replayed grant");
+    } finally {
+      d.release();
+      await f.dispose();
+    }
+  });
+
 });
 
 // 23-03 (RCVY-05, RSTR-01 groundwork): per-child staging/rollback parity
@@ -484,12 +525,11 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
   };
   /** Deferred restore handler — pre-response replay by construction. */
   const deferredRestore = (succeed = false) => {
-    let release!: () => void;
-    const gate = new Promise<void>((r) => { release = r; });
+    const gate = deferred<void>();
     return {
-      release,
-      loadSession: () => gate.then(() => (succeed ? ({} as never) : failLoad())),
-      resumeSession: () => gate.then(() => (succeed ? ({} as never) : failLoad())),
+      release: () => gate.resolve(),
+      loadSession: () => gate.promise.then(() => (succeed ? ({} as never) : failLoad())),
+      resumeSession: () => gate.promise.then(() => (succeed ? ({} as never) : failLoad())),
     };
   };
 
@@ -498,11 +538,7 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
     chatId: string,
     overrides: Parameters<typeof createMockAgent>[0],
   ) => {
-    const mock = createMockAgent({
-      initialize: LOAD_AUTH_CAPS,
-      auth: { methods: [{ id: "mock-login", name: "Mock login" }], gated: ["session/load"] },
-      ...overrides,
-    });
+    const mock = loadAuthMock(overrides);
     const f = makeTreeFixture(mock, chatId);
     return f;
   };
@@ -524,7 +560,7 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
       const reconnecting = f.chat.reconnect();
       await waitFor(() => f.mock.received.load.length === 1, "load pending");
       f.mock.announceSubagent("s1", "child", { state: { state: "running" } });
-      await waitFor(() => f.chat.subagentTree().groups.some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.sessionId === "child")), "child routed");
+      await waitFor(() => rowsFor(f, "child").length > 0, "child routed");
       for (const sid of ["s1", "child"]) {
         f.mock.emitSessionMessageChunk(sid, "fresh", content("hello"));
         f.mock.emitSessionMessageChunk(sid, "fresh", content(" world"));
@@ -542,17 +578,16 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
 
   it("retains reused root and child IDs after a successful replacement removed them", async () => {
     let count = 0;
-    let release!: () => void;
-    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const gate = deferred<void>();
     const f = makeTreeFixture(createMockAgent({
       initialize: LOAD_CAPS,
       loadSession: async () => {
         if (++count === 1) {
           f.mock.announceSubagent("s1", "child", { state: { state: "running" } });
-          await waitFor(() => f.chat.subagentTree().groups.some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.sessionId === "child")), "replacement child");
+          await waitFor(() => rowsFor(f, "child").length > 0, "replacement child");
           return {};
         }
-        await gate;
+        await gate.promise;
         throw new Error("failed load");
       },
     }), "reused-id");
@@ -570,16 +605,16 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
       const reconnecting = f.chat.reconnect();
       await waitFor(() => count === 2, "second load pending");
       f.mock.announceSubagent("s1", "child", { state: { state: "running" } });
-      await waitFor(() => f.chat.subagentTree().groups.some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.sessionId === "child")), "second child routed");
+      await waitFor(() => rowsFor(f, "child").length > 0, "second child routed");
       f.mock.emitSessionUpdate("s1", chunk("new root"));
       f.mock.sendChildUpdate("child", chunk("new child"));
       await waitFor(() => f.chat.snapshot().items.some((i) => "text" in i && i.text === "new root") && f.chat.childNodes()[0]!.snapshot().items.some((i) => "text" in i && i.text === "new child"), "new content");
-      release();
+      gate.resolve();
       await reconnecting;
       assert.ok(f.chat.snapshot().items.some((i) => "text" in i && i.text === "new root"));
       assert.ok(f.chat.childNodes()[0]!.snapshot().items.some((i) => "text" in i && i.text === "new child"));
     } finally {
-      release();
+      gate.resolve();
       await f.dispose();
     }
   });
@@ -659,7 +694,7 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
       const retry = assert.rejects(f.chat.retryEstablishment());
       await waitFor(() => f.mock.received.load.length === 2, "retry load in flight");
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" }, title: "replayed" });
-      await waitFor(() => [...f.chat.subagentTree().groups].some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.sessionId === "child-1")), "replay reached the tree");
+      await waitFor(() => rowsFor(f, "child-1").length > 0, "replay reached the tree");
       // True replay semantics: the SAME historical chunk (identical messageId)
       // re-sent — this is what the rollback must never re-append.
       f.mock.sendChildUpdate("child-1", text("child works"));
@@ -677,7 +712,7 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
       const rolledGroup = f.chat.subagentTree().groups.find((g) => g.parentSessionId === "s1");
       const rolledRows = rolledGroup === undefined
         ? []
-        : [...rolledGroup.rows, ...(rolledGroup.idleRows ?? [])].filter((r) => r.childId === node.childId);
+        : rowsInGroup(rolledGroup).filter((r) => r.childId === node.childId);
       assert.equal(rolledRows.length, 1, "the rolled-back candidate stays visible — exactly one row form");
       assert.equal(rolledRows[0]!.historical, true, "the rolled-back row renders historical");
       assert.equal(rolledGroup!.idleGroup?.childIds.includes(node.childId), true, "the rolled-back child lives in the inactive partition");
@@ -710,7 +745,7 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
       // (Announcement first — a real replay re-announces the child, then
       // replays its history; the chunk below lands on the replaced region.)
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
-      await waitFor(() => f.chat.subagentTree().groups.some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.sessionId === "child-1")), "replay announcement staged");
+      await waitFor(() => rowsFor(f, "child-1").length > 0, "replay announcement staged");
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
       f.mock.sendChildUpdate("child-1", text("retained works"));
       d.release();
@@ -744,7 +779,7 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
       // the candidate announcement restores routing first, then a FRESH
       // messageId chunk (live, not replayed history) lands in the window.
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
-      await waitFor(() => f.chat.subagentTree().groups.some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.sessionId === "child-1")), "candidate staged");
+      await waitFor(() => rowsFor(f, "child-1").length > 0, "candidate staged");
       f.mock.sendChildUpdate("child-1", text("live mid-restore"));
       await waitFor(
         () => f.chat.childNodes().find((n) => n.childSessionId === "child-1")!.snapshot().items.length === 1,
@@ -783,7 +818,7 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
       // The replay re-announces the child inside the window (retained
       // candidate) so the live request below scopes to it.
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
-      await waitFor(() => f.chat.subagentTree().groups.some((g) => [...g.rows, ...(g.idleRows ?? [])].some((r) => r.sessionId === "child-1")), "candidate staged");
+      await waitFor(() => rowsFor(f, "child-1").length > 0, "candidate staged");
       // A NEW live permission for the same child, arriving pre-response on
       // the still-usable transport (the settled gen-1 request can never be
       // re-registered — its audit record is generation-owned and the gen-2
@@ -835,7 +870,7 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
       assert.equal(f.chat.pendingInteractions().length, 1, "request-only card SURVIVES rollback");
       assert.ok(node.requestOnly() !== undefined, "node pins the request-only context");
       assert.equal(f.chat.cancelChildWork(node.childId).kind, "refused", "no mutation grant (capabilities undefined)");
-      const row = f.chat.subagentTree().groups.flatMap((g) => [...g.rows, ...(g.idleRows ?? [])]).find((r) => r.sessionId === "child-1");
+      const row = rowsOf(f.chat.subagentTree()).find((r) => r.sessionId === "child-1");
       assert.ok(row, "the request owner remains navigable without mutation grants");
       assert.equal(row.cancelPermitted, false);
       // Retirement settles it EXACTLY once.
@@ -854,15 +889,11 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
     // child announced during it; gen 3's restore SUCCEEDS.
     let attempt = 0;
     const d = deferredRestore();
-    const mock = createMockAgent({
-      initialize: LOAD_AUTH_CAPS,
-      auth: { methods: [{ id: "mock-login", name: "Mock login" }], gated: ["session/load"] },
+    const mock = loadAuthMock({
       loadSession: () => { attempt += 1; return attempt === 1 ? d.loadSession() : {}; },
     });
-    const f = makeTreeFixture(mock, "perchild-reconcile");
+    const f = await startedTreeFixture("perchild-reconcile", mock);
     try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
       await f.chat.reconnect();
       await waitFor(() => f.chat.state().binding.state === "auth-required", "gated");
       await f.chat.authenticate("mock-login");
@@ -904,16 +935,14 @@ describe("per-child staging/rollback + request-only e2e (23-03, RCVY-05)", () =>
 
 describe("historical children after a reconnect (item 7)", () => {
   it("a new live subagent keeps the swept historical children visible and unique", async () => {
-    const f = makeTreeFixture(createMockAgent({ initialize: RESUME_CAPS }), "historical-after-new");
+    const f = await startedTreeFixture("historical-after-new", createMockAgent({ initialize: RESUME_CAPS }));
     try {
-      await f.chat.start();
-      await f.chat.prompt("root turn");
       f.mock.announceSubagent("s1", "child-1", { title: "One", state: { state: "idle", stopReason: "end_turn" } });
       f.mock.announceSubagent("s1", "child-2", { title: "Two", state: { state: "idle", stopReason: "end_turn" } });
       await waitFor(() => f.chat.childNodes().length === 2, "two children");
       await f.chat.reconnect();
       await waitFor(() => f.chat.state().binding.state === "established", "reconnected");
-      const rows = () => f.chat.subagentTree().groups.flatMap((group) => [...group.rows, ...(group.idleRows ?? [])]);
+      const rows = () => rowsOf(f.chat.subagentTree());
       await waitFor(() => rows().length === 2, "swept children visible after reconnect");
       f.mock.announceSubagent("s1", "child-3", { title: "Three", state: { state: "running" } });
       await waitFor(() => rows().some((row) => row.sessionId === "child-3"), "new live child row");

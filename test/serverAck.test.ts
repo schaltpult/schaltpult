@@ -6,76 +6,40 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startIsolatedStandalone } from "./support/isolatedServer.js";
-import { waitForChatReady as waitForChatReadyIn, createMarkerReader } from "./support/serverWaits.js";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
-import { selectProjectId } from "./support/standaloneApi.js";
-import { delay } from "./support/ticks.js";
-import { SMOKE_AGENT } from "./support/smokeAgents.js";
-
+import { launchAndAwaitReady } from "./support/standaloneApi.js";
+import { SMOKE_AGENT, smokeAgentDefinition } from "./support/smokeAgents.js";
 
 type Card = { chatId: string; unread: boolean };
 type Overview = { snapshot: { cards: Card[] } };
 type Unseen = { chatId: string; firstUnseen: { itemId: string; revision: number } | null };
 
-
 async function ackServer() {
-  let projectDir = "";
   let otherDir = "";
-  let markerPath = "";
-  const runtime = await startIsolatedStandalone({
+  const server = await startStandaloneFixture({
     port: 0,
-    config: ({ root }) => ({ kind: "path", path: join(root, "agents.json") }),
-    prepare: async ({ root, projectDir: makeProjectDir }) => {
-      projectDir = await makeProjectDir("project-");
-      otherDir = await makeProjectDir("other-");
-      markerPath = join(root, "smoke-marker.log");
-      const agentDefinition = { command: process.execPath, args: [SMOKE_AGENT], displayName: "Agent One", env: { SMOKE_MARKER: markerPath } };
-      await writeFile(join(root, "agents.json"), JSON.stringify({ one: agentDefinition }));
-    },
+    markerTimeoutMs: 10_000,
+    prepare: async paths => { otherDir = await paths.projectDir("other-"); },
+    agents: (_paths, markerPath) => ({
+      one: smokeAgentDefinition({ script: SMOKE_AGENT, displayName: "Agent One", env: { SMOKE_MARKER: markerPath } }),
+    }),
   });
-  try {
-    const url = new URL(runtime.url);
-    const origin = url.origin;
-    const session = await fetch(`${origin}/api/session`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
-    });
-    assert.equal(session.status, 200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
-    const select = (directory: string): Promise<string> => selectProjectId(origin, cookie, directory);
-    const projectId = await select(projectDir);
-    const otherProjectId = await select(otherDir);
-    const markerLines = createMarkerReader(markerPath);
-    const waitForMarker = async (predicate: (lines: string[]) => boolean, label: string, timeoutMs = 10_000): Promise<void> => {
-      const started = Date.now();
-      while (Date.now() - started < timeoutMs) {
-        if (predicate(await markerLines())) return;
-        await delay(25);
-      }
-      throw new Error(`timed out waiting for ${label}`);
-    };
-    const chats = () => runtime.server.projects.get(projectId)?.application()?.registry.all() ?? [];
-    const waitForChatReady = (chatId: string): Promise<void> => waitForChatReadyIn(chats, chatId);
-    return { origin, cookie, projectId, otherProjectId, markerLines, waitForMarker, waitForChatReady, dispose: runtime.dispose };
-  } catch (error) {
-    await runtime.dispose().catch(() => {});
-    throw error;
-  }
+  const otherProjectId = (await server.selectProject(otherDir)).projectId;
+  return {
+    origin: server.origin,
+    cookie: server.cookie,
+    projectId: server.projectId,
+    otherProjectId,
+    markerLines: server.markerLines,
+    waitForMarker: server.waitForMarker,
+    waitForChatReady: server.waitForChatReady,
+    dispose: server.dispose,
+  };
 }
 
 async function launch(client: WsClient, server: Awaited<ReturnType<typeof ackServer>>): Promise<{ chatId: string }> {
-  const from = client.frames.length;
-  client.send({ command: "welcome/click", projectId: server.projectId, name: "one" });
-  const consent = await client.waitFor(frame => frame.t === "view" && frame.view === "consent", "consent", from);
-  const acceptedFrom = client.frames.length;
-  client.send({ command: "consent/accept", projectId: server.projectId, chatId: consent.chatId });
-  const chat = await client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "show-chat", acceptedFrom);
-  await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
-  const chatId = chat.chatId as string;
-  await server.waitForChatReady(chatId);
-  return { chatId };
+  return launchAndAwaitReady(client, server, "one", { labelPrefix: "" });
 }
 
 function activate(client: WsClient, projectId: string, chatId: string): void {
@@ -128,7 +92,7 @@ async function prompt(client: WsClient, server: Awaited<ReturnType<typeof ackSer
   await client.waitFor(
     frame => settled === "idle" ? isTurn(frame, "idle") : frame.t === "interactions" && frame.chatId === chatId,
     `turn settled ${text}`, running + 1, 20_000);
-  await delay(100);
+  await client.sync();
 }
 
 describe("server read acknowledgment (48-13, READ-01/READ-02)", () => {
@@ -166,8 +130,8 @@ describe("server read acknowledgment (48-13, READ-01/READ-02)", () => {
       await clientA.waitFor(frame => isUnseen(frame) && (frame as Unseen).firstUnseen === null, "A unseen cleared", aAckFrom);
       await clientA.waitFor(frame => isOverview(frame) && cardOf(frame, root.chatId)?.unread === false, "A card cleared", aAckFrom);
 
-      await delay(250);
-      assert.deepEqual(clientB.frames.slice(bBeforeAck), [], "A's ack produces no frame for the other connection");
+      await clientB.sync();
+      assert.deepEqual(clientB.frames.slice(bBeforeAck).filter(frame => frame.t !== "diagnostics"), [], "A's ack produces no frame for the other connection");
       assert.equal(unreadOf(clientB, root.chatId, fromB), true, "B's card and read state are unchanged");
     } finally {
       clientA?.ws.terminate();
@@ -284,7 +248,8 @@ describe("server read acknowledgment (48-13, READ-01/READ-02)", () => {
       clientA.send({ command: "roots/ack", projectId: server.projectId, chatId: "not-live", revision: latest });
       clientA.send({ command: "roots/ack", projectId: server.otherProjectId, chatId: root.chatId, revision: latest });
 
-      await delay(300);
+      await clientA.sync();
+      await clientB.sync();
       assert.deepEqual(clientA.frames.slice(fromA).filter(isUnseen), [], "no refused ack reaches the wire");
       assert.deepEqual(clientB.frames.slice(fromB).filter(isUnseen), [], "the other connection receives no unseen frame");
       assert.equal(unreadOf(clientA, root.chatId), true, "A's card stays unread");

@@ -10,8 +10,9 @@ import type { AuthHandoff } from "./auth.js";
 import { RESET_RESTART_EXIT_CODE, RESET_STOPPED_EXIT_CODE } from "./resetAll.js";
 
 import type { Log } from "../util/log.js";
+import { errorMessage } from "../util/errorMessage.js";
 export const CHILD_ENV_FLAG = "SCHALTPULT_RESTART_CHILD";
-export const HANDOFF_MESSAGE = "schaltpult/handoff";
+const HANDOFF_MESSAGE = "schaltpult/handoff";
 export const LISTENING_MESSAGE = "schaltpult/listening";
 export const RESTART_MESSAGE = "schaltpult/restart";
 export const FAILED_MESSAGE = "schaltpult/failed";
@@ -20,7 +21,7 @@ export const FAILED_MESSAGE = "schaltpult/failed";
 export type Handoff = { host?: string; port: number; auth: AuthHandoff };
 
 /** How long the wrapper waits for a child to report that it is listening. */
-export const CHILD_LISTEN_TIMEOUT_MS = 30_000;
+const CHILD_LISTEN_TIMEOUT_MS = 30_000;
 export const BIND_RETRY_MS = 5000;
 
 type Msg = { type: string; [key: string]: unknown };
@@ -43,7 +44,7 @@ export function receiveHandoff(proc: Pick<NodeJS.Process, "on" | "off">, timeout
   });
 }
 
-export type WrapperPorts = {
+type WrapperPorts = {
   /** Fork the server entry again (injectable for tests). */
   forkChild(): ChildProcess;
   log: Log;
@@ -136,7 +137,7 @@ export function createWrapper(ports: WrapperPorts): Wrapper {
   }
 
   function stopped(error: unknown): void {
-    const reason = error instanceof Error ? error.message : String(error);
+    const reason = errorMessage(error);
     ports.log.error(`reset complete, restart failed: ${reason}; start the server again`);
     ports.exit(RESET_STOPPED_EXIT_CODE);
   }
@@ -166,7 +167,7 @@ export function forkServerChild(): ChildProcess {
   });
 }
 
-export type RestartHookDeps = {
+type RestartHookDeps = {
   /** The running server, or undefined before it started. */
   server(): { address(): AddressInfo | string | null; authHandoff(): AuthHandoff; dispose(): Promise<void> } | undefined;
   /** True once a stop signal arrived: shutdown owns the exit, nothing may fork. */

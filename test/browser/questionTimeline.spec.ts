@@ -1,8 +1,6 @@
-import { test, expect } from "@playwright/test";
-import { openRenderer } from "./support/rendererHarness.js";
+import { expect, test } from "./support/fixtures.js";
 
-test("cancelled questions scroll away with their chronological chat position", async ({ context }) => {
-  const r = await openRenderer(context);
+test("cancelled questions scroll away with their chronological chat position", async ({ renderer: r }) => {
   await r.page.setViewportSize({ width: 400, height: 600 });
   await r.showChat();
   await r.receive({ t: "snapshot", chatId: "c1", rev: 1, items: [{ type: "agent", id: "before", html: "Earlier" }] });

@@ -6,7 +6,7 @@
 
 import { messageText } from "../messages/catalog.js";
 import type { MessageAnchor, MessageCode } from "../messages/model.js";
-import { SECTION_CARDS, SECTION_KEYS, statusMessage } from "../webview/legacyMessages.js";
+import { SECTION_CARDS, SECTION_KEYS, statusMessage } from "../messages/legacyMessages.js";
 import type { ShellController } from "./shell.js";
 import type { ViewSessionState } from "../client/viewSessionState.js";
 /** The catalog entry of each section's pointer: its heading, an info-level sticky pointer
@@ -20,7 +20,7 @@ const SECTION_CODES = {
 
 type SectionName = keyof typeof SECTION_CODES;
 
-export type SectionMessages = {
+type SectionMessages = {
   /** Re-read the sections and bring the bar's entries in line. */
   sync(): void;
   dispose(): void;

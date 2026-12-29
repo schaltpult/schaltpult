@@ -6,14 +6,14 @@ import type { AgentLiteralFormValues } from "../discovery/agentConfig.js";
 import type { SessionOptionsView } from "../domain/acpProjection.js";
 import type { Verdict } from "../protocol/intentVerdict.js";
 import { childTargetOf, isChildPermittedOperation, type ChildTarget } from "../subagents/restrictedActions.js";
-import type { RecoveryGate, ToolItemGate } from "./protocol.js";
+import type { AuthCardState, RecoveryGate, ToolItemGate } from "./protocol.js";
 import { strictUnknownKeyReason } from "../protocol/strictIntentKeys.js";
 import { isPlainObject } from "../util/guards.js";
 import { PANEL_COMMAND_SPECS, type IntentCommand, type OwnedChatId, type PanelIntent, type PanelIntentFields, type ViewGate } from "./panelIntents.js";
 export type { IntentCommand, PanelIntent, PanelIntentOf } from "./panelIntents.js";
 import { welcomeClick, welcomeChangeFolder, welcomeLauncherCancel, welcomeRemoveChoice } from "./intentRules/welcome.js";
 import { uiComposerHeight, uiDisplayMode, childCancelWork, childSelect, messageDismiss, messageAction, directedOpen } from "./intentRules/misc.js";
-import { chatSend, chatCancelTurn, chatStop, chatDismissHealth, chatListFiles, chatLimitAuto, chatLimitContinue, chatQueuedItem, chatQueueClear, chatQueueUpdate, chatSavedPromptRemove, chatSavedPromptSet, chatCancelLoad, chatReconnect, chatFork, chatRewind, chatCloseChoice, chatDraft, chatAttachPasteImage, chatAttachPasteUri, chatAttachClientFile, chatAttachRemove, chatAnchor, chatAuthPick, chatAuthReturn, chatAuthCancel, chatPermissionAnswer, chatElicitationAnswer, chatAutoApproveToggle, chatUrlOpen, chatOptionSelect, chatOptionFavorite, chatPopupState } from "./intentRules/chat.js";
+import { chatSend, chatCancelTurn, chatStop, chatDismissHealth, chatListFiles, chatLimitAuto, chatLimitContinue, chatQueuedItem, chatQueueClear, chatQueueUpdate, chatSavedPromptRemove, chatSavedPromptSet, chatCancelLoad, chatReconnect, chatFork, chatRewind, chatCloseChoice, chatDraft, chatAttachPasteImage, chatAttachPasteUri, chatAttachClientFile, chatAttachRemove, chatAnchor, chatAuthPick, chatAuthReturn, chatAuthCancel, chatPermissionAnswer, chatElicitationAnswer, chatPartialForm, chatAutoApproveToggle, chatUrlOpen, chatOptionSelect, chatOptionFavorite, chatPopupState } from "./intentRules/chat.js";
 import { toolOpenLocation, toolReviewDiff, toolCopyRaw, toolCancelItem } from "./intentRules/tool.js";
 import { recoveryRetry, recoveryNewSession, recoveryNewSessionChoice, recoveryRestartRequest, recoveryRestartChoice } from "./intentRules/recovery.js";
 import { agentFormSubmitArgv, agentFormOverrideAccept } from "./intentRules/agentForm.js";
@@ -31,7 +31,7 @@ export { APP_RESET_ALL_COMMAND };
 /** One settled permission card's gate: bounded id, display scope and location
  * count. Only `tool/open-location` reads this list; answer intents must match
  * `pendingInteractions` alone. */
-export type SettledPermissionGate = {
+type SettledPermissionGate = {
   interactionId: string;
   childId?: string;
   locationCount: number;
@@ -60,14 +60,7 @@ export type PanelHostState = {
   authFlow:
     | {
         chatId: string;
-        state:
-          | "waiting-pick"
-          | "agent-running"
-          | "terminal-waiting"
-          | "manual-waiting"
-          | "setup-failed"
-          | "auth-failed"
-          | "dismissed";
+        state: AuthCardState;
         methodIds: readonly string[];
       }
     | undefined;
@@ -119,7 +112,7 @@ export type PanelHostState = {
 };
 export type PanelViewName = "welcome" | "consent" | "add-form" | "show-chat" | "show-child" | "transitioning";
 
-export type IntentVerdict = Verdict<PanelIntent>;
+type IntentVerdict = Verdict<PanelIntent>;
 
 /** One rule per command: the compiler rejects a command without one. */
 type IntentRuleTable = { readonly [C in IntentCommand]: IntentRule<C> };
@@ -170,6 +163,7 @@ const INTENT_RULES: IntentRuleTable = {
   "chat/auth-cancel": chatAuthCancel,
   "chat/permission-answer": chatPermissionAnswer,
   "chat/elicitation-answer": chatElicitationAnswer,
+  "chat/partial-form": chatPartialForm,
   "chat/auto-approve-toggle": chatAutoApproveToggle,
   "tool/open-location": toolOpenLocation,
   "tool/review-diff": toolReviewDiff,
@@ -204,8 +198,9 @@ const INTENT_RULES: IntentRuleTable = {
   "welcome/remove-cancel": welcomeRemoveChoice,
 };
 
-/** Inbound intents — the exhaustive allow-list, derived from the rule table's keys. */
-export const ALLOWED_COMMANDS: ReadonlySet<string> = new Set<string>(Object.keys(INTENT_RULES));
+/** Inbound intents — the exhaustive allow-list, derived from the command
+ *  spec table (whose keys the rule table and the command list both satisfy). */
+export const ALLOWED_COMMANDS: ReadonlySet<string> = new Set<string>(Object.keys(PANEL_COMMAND_SPECS));
 
 function isIntentCommand(command: string): command is IntentCommand {
   return ALLOWED_COMMANDS.has(command);
@@ -279,7 +274,7 @@ export function validatePanelIntent(raw: unknown, state: PanelHostState): Intent
 // re-checks the phrase with the shared exact-match function. The browser
 // check is UX; the server is the guard.
 
-export type AppResetAllIntent = { command: typeof APP_RESET_ALL_COMMAND; phrase: string };
+type AppResetAllIntent = { command: typeof APP_RESET_ALL_COMMAND; phrase: string };
 
 export function validateAppResetIntent(raw: unknown): Verdict<AppResetAllIntent> {
   if (!isPlainObject(raw)) return reject("malformed payload");

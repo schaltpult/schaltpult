@@ -2,6 +2,8 @@
 // message/action through both validators (the panel's shared intent validator
 // and the standalone command authority) and the command table rows.
 import assert from "node:assert/strict";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { MAX_MESSAGE_ACTION_ID_LENGTH, MAX_MESSAGE_KEY_LENGTH } from "../src/messages/model.js";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
@@ -10,27 +12,18 @@ import { validatePanelIntent, type PanelHostState } from "../src/wire/intentVali
 const tabId = "0123456789abcdef";
 
 function facts(overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
-  return {
-    lease: () => "active",
-    tabId: () => tabId,
+  return authorityFacts({
     boundProjectId: () => "p1",
     projectExists: (projectId) => projectId === "p1" || projectId === "p2",
     chatExists: () => true,
     generationOf: () => 1,
     turnTokenOf: () => 1,
-    requestOwnerOf: () => "unknown",
-    authRetryable: () => false,
-    authFlowState: () => undefined,
     ...overrides,
-  };
+  });
 }
 
 function state(view: PanelHostState["view"], chatId = ""): PanelHostState {
-  return {
-    view, chatId, live: false, crashed: false, openChatIds: [], pendingCloseChatId: undefined,
-    pendingForm: undefined, pendingRemoveAgent: undefined, authFlow: undefined, pendingInteractions: [],
-    toolItems: [], sessionOptions: undefined, recovery: undefined,
-  } as unknown as PanelHostState;
+  return panelHostState({ view, chatId, live: false, openChatIds: [], sessionOptions: undefined });
 }
 
 const authority = (envelope: Record<string, unknown>, overrides: Partial<AuthorityFacts> = {}, view: PanelHostState["view"] = "show-chat") =>

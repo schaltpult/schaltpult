@@ -42,11 +42,11 @@ export type ProjectFilesIo = {
 
 const defaultIo: ProjectFilesIo = fsp;
 
-export type ReadProjectFileResult =
+type ReadProjectFileResult =
   | { ok: true; text: string; bytes: number; lineCount: number }
   | { ok: false; reason: FilesRefusal };
 
-export type ListProjectDirectoryResult =
+type ListProjectDirectoryResult =
   | { ok: true; entries: FilesEntryView[] }
   | { ok: false; reason: FilesRefusal };
 

@@ -83,7 +83,7 @@ describe("resolveWorkingDir", () => {
     const ui = fakeUi({
       dialog: async (opts: unknown) => {
         seen.push(opts);
-        return [{ fsPath: "/picked-dir" }] as never;
+        return [{ fsPath: "/picked-dir" }];
       },
     });
     assert.deepStrictEqual(await resolveWorkingDir({ config: {} }, ui), { dir: "/picked-dir" });

@@ -10,7 +10,7 @@ import { Scrollbar } from "./scrollbar.js";
 /** The row a drawn line shows, when the user can choose it. A choice stays
  * within one group. */
 export type Pickable = { readonly pick: number; readonly group: number } | undefined;
-export type LinePicker = {
+type LinePicker = {
   /** By line of the last `lines()`. */
   picks(): readonly Pickable[];
   /** Enter on the chosen rows, first and last included. */
@@ -22,6 +22,8 @@ export class LinesView implements Component, Focusable {
   readonly capturesViewportInput = true;
   private top = 0;
   private count = 0;
+  /** Contents lines drawn last, the indicator excluded. */
+  private room = 0;
   private readonly bar: Scrollbar;
   private picks: readonly Pickable[] = [];
   /** The row with the keyboard, and the other end of the choice. */
@@ -96,7 +98,7 @@ export class LinesView implements Component, Focusable {
     const click = clickOf(event);
     if (click !== undefined) {
       const row = this.picks[this.top + event.y];
-      if (row === undefined || event.y >= this.page + 1) return undefined;
+      if (row === undefined || event.y >= this.room) return undefined;
       if (click === "click") this.choose(row.pick, false);
       return { handled: true, render: true };
     }
@@ -126,6 +128,7 @@ export class LinesView implements Component, Focusable {
     }
     // The last line counts what is below, so nothing is cut unseen.
     const room = lines.length > height ? height - 1 : height;
+    this.room = room;
     this.top = Math.min(Math.max(this.top, 0), Math.max(0, lines.length - room));
     const below = lines.length - this.top - room;
     return [

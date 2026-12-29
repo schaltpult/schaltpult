@@ -18,7 +18,7 @@ type GitPatchLine = {
   noNewline?: boolean;
 };
 
-export type GitPatchHunk = {
+type GitPatchHunk = {
   oldStart: number;
   oldCount: number;
   newStart: number;
@@ -28,7 +28,7 @@ export type GitPatchHunk = {
   lines: GitPatchLine[];
 };
 
-export type GitPatchOperation = "add" | "delete" | "modify" | "move" | "copy";
+type GitPatchOperation = "add" | "delete" | "modify" | "move" | "copy";
 
 export type GitPatchFile = {
   /** Absolute path after the operation. */
@@ -41,7 +41,7 @@ export type GitPatchFile = {
   binary: boolean;
 };
 
-export type GitPatchResult =
+type GitPatchResult =
   | { ok: true; files: GitPatchFile[] }
   | { ok: false; reason: string };
 

@@ -44,7 +44,11 @@
 // with replay_complete before the current-state snapshot and the response.
 
 import { Readable, Writable } from "node:stream";
+import { join } from "node:path";
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { installTransportLifetime } from "./fixtureLifetime.ts";
+import { deferred, type Deferred } from "./deferred.ts";
+import { settle } from "./ticks.ts";
 import {
   agent,
   methods,
@@ -64,6 +68,28 @@ import {
   type ToolCallUpdate,
   type Stream,
 } from "@agentclientprotocol/sdk/experimental/v2/unstable";
+import type {
+  V2ChildRecord,
+  V2ScenarioClient,
+  V2ScenarioContext,
+  V2ScenarioHandler,
+  V2Work,
+  V2WorkRequest,
+} from "./v2Scenarios/context.ts";
+import { permissionScenarioHandlers, ruleRequestHandler } from "./v2Scenarios/permissions.ts";
+import { toolScenarioHandlers } from "./v2Scenarios/tools.ts";
+import { planScenarioHandlers } from "./v2Scenarios/plans.ts";
+import { diffScenarioHandlers } from "./v2Scenarios/diffs.ts";
+import { subagentScenarioHandlers } from "./v2Scenarios/subagents.ts";
+import { usageScenarioHandlers } from "./v2Scenarios/usage.ts";
+import { cancelScenarioHandlers, runCancelHeldPrompt, runDefaultWork } from "./v2Scenarios/cancel.ts";
+import { displayScenarioHandlers } from "./v2Scenarios/display.ts";
+import { canonicalPromptText, emitAfterResponse, emitBeforeResponse } from "./v2Scenarios/echo.ts";
+
+export type { V2ChildRecord } from "./v2Scenarios/context.ts";
+
+/** Script path the real-child tests launch with `--no-warnings`. */
+export const V2_AGENT_SCRIPT = join(process.cwd(), "test/support/v2Agent.ts");
 
 export type V2AgentReceived = {
   initialize: unknown[];
@@ -79,9 +105,6 @@ export type V2AgentReceived = {
 };
 
 export type V2SentUpdate = { sessionId: string; update: SessionUpdate };
-
-/** A child announced by the fake agent (V7 scenarios + resume replay). */
-export type V2ChildRecord = { childSessionId: string; title: string; description: string };
 
 export type V2Agent = {
   app: AgentApp;
@@ -119,13 +142,6 @@ export type V2AgentOptions = {
   sessionOptions?: (params: SessionOptionsRequest) => SessionOptionsResponse | Promise<SessionOptionsResponse>;
 };
 
-type Work = {
-  cancelled: boolean;
-  /** Resolves when session/cancel arrives. */
-  waitCancel: Promise<void>;
-  cancel(): void;
-};
-
 /** V9 (D6): one prompt held until the current foreground work reports idle. */
 type HeldPrompt = {
   text: string;
@@ -139,48 +155,74 @@ type HeldPrompt = {
 const textOf = (blocks: readonly ContentBlock[]): string =>
   blocks.map((block) => (block.type === "text" && typeof block.text === "string" ? block.text : "")).join("");
 
-const settle = (): Promise<void> => new Promise((resolve) => setImmediate(resolve));
-
-function scenarioOf(text: string): string {
+/** Ordered keyword table: first match wins, so branch order is data. */
+export const SCENARIO_MATCHERS: readonly { match: string | RegExp; scenario: string }[] = [
   // First, and as written: it carries paths.
-  if (text.includes("rule-request ")) return text.slice(text.indexOf("rule-request "));
+  { match: /rule-request /, scenario: "rule-request" },
+  { match: "drop-response", scenario: "drop-response" },
+  { match: "bad-response", scenario: "bad-response" },
+  { match: "slow", scenario: "slow" },
+  { match: "subagents-error", scenario: "subagents-error" },
+  { match: "notice-update", scenario: "notice-update" },
+  { match: "usage-limit-unknown", scenario: "usage-limit-unknown" },
+  { match: "usage-limit", scenario: "usage-limit" },
+  { match: "error-generic", scenario: "error-generic" },
+  { match: "subagents-parent-cancel", scenario: "subagents-parent-cancel" },
+  { match: "subagents-hold", scenario: "subagents-hold" },
+  { match: "subagents", scenario: "subagents" },
+  { match: "permission-command", scenario: "permission-command" },
+  { match: "permission-none", scenario: "permission-none" },
+  { match: "permission", scenario: "permission" },
+  { match: "terminal-cancel", scenario: "terminal-cancel" },
+  { match: "terminal", scenario: "terminal" },
+  { match: "tool-cancel", scenario: "tool-cancel" },
+  { match: /cancel-held|please hold/, scenario: "cancel-held" },
+  { match: /cancel|please stop/, scenario: "cancel-inserted" },
+  { match: "agent-work", scenario: "agent-work" },
+  { match: "toolchunks", scenario: "toolchunks" },
+  { match: "plans", scenario: "plans" },
+  { match: /two files/, scenario: "diffs-two-files" },
+  { match: "diffs", scenario: "diffs" },
+  { match: "replace", scenario: "replace" },
+  { match: "background-list", scenario: "background-list" },
+  { match: "background", scenario: "background" },
+  { match: "tools", scenario: "tools" },
+  { match: "error-after", scenario: "error-after" },
+  { match: "reject", scenario: "reject" },
+  { match: "echo-rename-before", scenario: "echo-rename-before" },
+  { match: "echo-rename-after", scenario: "echo-rename-after" },
+  { match: "echo-before", scenario: "echo-before" },
+  { match: "echo-chunks", scenario: "echo-chunks" },
+];
+
+export function scenarioOf(text: string): string {
   const value = text.toLowerCase();
-  if (value.includes("drop-response")) return "drop-response";
-  if (value.includes("bad-response")) return "bad-response";
-  if (value.includes("slow")) return "slow";
-  if (value.includes("subagents-error")) return "subagents-error";
-  if (value.includes("notice-update")) return "notice-update";
-  if (value.includes("usage-limit-unknown")) return "usage-limit-unknown";
-  if (value.includes("usage-limit")) return "usage-limit";
-  if (value.includes("error-generic")) return "error-generic";
-  if (value.includes("subagents-parent-cancel")) return "subagents-parent-cancel";
-  if (value.includes("subagents-hold")) return "subagents-hold";
-  if (value.includes("subagents")) return "subagents";
-  if (value.includes("permission-command")) return "permission-command";
-  if (value.includes("permission-none")) return "permission-none";
-  if (value.includes("permission")) return "permission";
-  if (value.includes("terminal-cancel")) return "terminal-cancel";
-  if (value.includes("terminal")) return "terminal";
-  if (value.includes("tool-cancel")) return "tool-cancel";
-  if (value.includes("cancel-held") || value.includes("please hold")) return "cancel-held";
-  if (value.includes("cancel") || value.includes("please stop")) return "cancel-inserted";
-  if (value.includes("agent-work")) return "agent-work";
-  if (value.includes("toolchunks")) return "toolchunks";
-  if (value.includes("plans")) return "plans";
-  if (value.includes("two files")) return "diffs-two-files";
-  if (value.includes("diffs")) return "diffs";
-  if (value.includes("replace")) return "replace";
-  if (value.includes("background-list")) return "background-list";
-  if (value.includes("background")) return "background";
-  if (value.includes("tools")) return "tools";
-  if (value.includes("error-after")) return "error-after";
-  if (value.includes("reject")) return "reject";
-  if (value.includes("echo-rename-before")) return "echo-rename-before";
-  if (value.includes("echo-rename-after")) return "echo-rename-after";
-  if (value.includes("echo-before")) return "echo-before";
-  if (value.includes("echo-chunks")) return "echo-chunks";
+  for (const entry of SCENARIO_MATCHERS) {
+    const hit = typeof entry.match === "string"
+      ? value.includes(entry.match)
+      : entry.match.test(value);
+    if (!hit) continue;
+    if (entry.scenario === "rule-request") return text.slice(text.indexOf("rule-request "));
+    return entry.scenario;
+  }
   return "echo-after";
 }
+
+/** The one named place an untyped draft update crosses the v2 SDK boundary. */
+export function draftUpdate(fields: Record<string, unknown>): SessionUpdate {
+  return fields as unknown as SessionUpdate;
+}
+
+const SCENARIO_HANDLERS: Record<string, V2ScenarioHandler> = {
+  ...permissionScenarioHandlers,
+  ...toolScenarioHandlers,
+  ...planScenarioHandlers,
+  ...diffScenarioHandlers,
+  ...subagentScenarioHandlers,
+  ...usageScenarioHandlers,
+  ...cancelScenarioHandlers,
+  ...displayScenarioHandlers,
+};
 
 export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
   const received: V2AgentReceived = { initialize: [], newSession: [], prompt: [], resume: [], list: [], sessionOptions: [], cancel: [], login: [], terminalCancel: [], toolCancel: [] };
@@ -196,15 +238,15 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
     send(client, sessionId, {
       sessionUpdate: "cursor_update", cursorId: `${position}-${messageId}`,
       capabilities: { fork: {}, ...(position === "before" ? { rewind: {} } : {}) }, anchor: { type, messageId, position },
-    } as unknown as SessionUpdate);
+    });
   const children = new Map<string, V2ChildRecord>();
-  const work = new Map<string, Work>();
+  const work = new Map<string, V2Work>();
   /** V9 (D6): prompts the agent holds while foreground work is active. */
   const held = new Map<string, HeldPrompt[]>();
   /** V9 (D6c): insertion by idempotency key, across connections/restarts. */
   const keyedMessageId = new Map<string, string>();
   const keyedPending = new Map<string, Promise<string>>();
-  const slowGates: Array<() => void> = [];
+  const slowGates: Deferred<void>[] = [];
   const insertionLog = process.env.V2_INSERTION_LOG;
   const logInsertion = (messageId: string, text: string): void => {
     if (insertionLog === undefined) return;
@@ -240,8 +282,7 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
   let messageSeq = 0;
   let authenticated = options.auth !== true;
   let connection: AgentConnection | undefined;
-  let resumeGate: Promise<void> | undefined;
-  let releaseResumeGate: (() => void) | undefined;
+  let resumeGate: Deferred<void> | undefined;
 
   const childFor = (rootSessionId: string): V2ChildRecord => {
     let child = children.get(rootSessionId);
@@ -256,13 +297,10 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
     return child;
   };
 
-  const send = async (client: AgentContext, sessionId: string, update: SessionUpdate): Promise<void> => {
+  const send = async (client: AgentContext, sessionId: string, fields: Record<string, unknown>): Promise<void> => {
+    const update = draftUpdate(fields);
     updates.push({ sessionId, update });
     await client.notify(methods.client.session.update, { sessionId, update });
-  };
-  const background = (client: AgentContext, sessionId: string, update: SessionUpdate): void => {
-    updates.push({ sessionId, update });
-    void client.notify(methods.client.session.update, { sessionId, update }).catch(() => {});
   };
   const stateUpdate = (
     client: AgentContext,
@@ -278,7 +316,7 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
       ...(stopReason !== undefined ? { stopReason } : {}),
       ...(error !== undefined ? { error } : {}),
       ...(background !== undefined ? { background } : {}),
-    } as unknown as SessionUpdate);
+    });
     // V9 (D6): an idle boundary inserts the next held prompt after the
     // ending work's entry has been cleared (`endWork` runs before this).
     if (state === "idle") {
@@ -291,27 +329,27 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
       sessionUpdate: "user_message",
       messageId,
       content: [{ type: "text", text }],
-    } as unknown as SessionUpdate);
+    });
   const agentChunk = (client: AgentContext, sessionId: string, messageId: string, text: string): Promise<void> =>
     send(client, sessionId, {
       sessionUpdate: "agent_message_chunk",
       messageId,
       content: { type: "text", text },
-    } as unknown as SessionUpdate);
+    });
   const agentMessage = (client: AgentContext, sessionId: string, messageId: string, text: string): Promise<void> =>
     send(client, sessionId, {
       sessionUpdate: "agent_message",
       messageId,
       content: [{ type: "text", text }],
-    } as unknown as SessionUpdate);
+    });
   const toolContentChunk = (client: AgentContext, sessionId: string, toolCallId: string, text: string): Promise<void> =>
     send(client, sessionId, {
       sessionUpdate: "tool_call_content_chunk",
       toolCallId,
       content: { type: "content", content: { type: "text", text } },
-    } as unknown as SessionUpdate);
+    });
   const planUpdate = (client: AgentContext, sessionId: string, plan: unknown): Promise<void> =>
-    send(client, sessionId, { sessionUpdate: "plan_update", plan } as unknown as SessionUpdate);
+    send(client, sessionId, { sessionUpdate: "plan_update", plan });
   const childState = (
     client: AgentContext,
     childSessionId: string,
@@ -324,13 +362,13 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
       state,
       ...(stopReason !== undefined ? { stopReason } : {}),
       ...(error !== undefined ? { error } : {}),
-    } as unknown as SessionUpdate);
+    });
   const childChunk = (client: AgentContext, childSessionId: string, messageId: string, text: string): Promise<void> =>
     send(client, childSessionId, {
       sessionUpdate: "agent_message_chunk",
       messageId,
       content: { type: "text", text },
-    } as unknown as SessionUpdate);
+    });
   const announceChild = (
     client: AgentContext,
     rootSessionId: string,
@@ -343,7 +381,7 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
       title: child.title,
       description: child.description,
       ...extra,
-    } as unknown as SessionUpdate);
+    });
 
   const configOptions: SessionConfigOption[] = [
     {
@@ -363,15 +401,52 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
   ];
   const availableCommands: AvailableCommand[] = [{ type: "command", name: "test", description: "Run the tests" }];
 
-  const beginWork = (sessionId: string): Work => {
-    let cancel!: () => void;
-    const waitCancel = new Promise<void>((resolve) => { cancel = resolve; });
-    const entry: Work = { cancelled: false, waitCancel, cancel: () => { entry.cancelled = true; cancel(); } };
+  const beginWork = (sessionId: string): V2Work => {
+    const waitCancel = deferred<void>();
+    const entry: V2Work = {
+      cancelled: false,
+      waitCancel: waitCancel.promise,
+      cancel: () => { entry.cancelled = true; waitCancel.resolve(); },
+    };
     work.set(sessionId, entry);
     return entry;
   };
-  const endWork = (sessionId: string, entry: Work): void => {
+  const endWork = (sessionId: string, entry: V2Work): void => {
     if (work.get(sessionId) === entry) work.delete(sessionId);
+  };
+
+  const asContext = (client: V2ScenarioClient): AgentContext => client as AgentContext;
+  const scenarioContext: V2ScenarioContext = {
+    send: (client, sessionId, fields) => send(asContext(client), sessionId, fields),
+    stateUpdate: (client, sessionId, state, stopReason, error, background) =>
+      stateUpdate(asContext(client), sessionId, state, stopReason, error, background),
+    userMessage: (client, sessionId, messageId, text) => userMessage(asContext(client), sessionId, messageId, text),
+    agentChunk: (client, sessionId, messageId, text) => agentChunk(asContext(client), sessionId, messageId, text),
+    agentMessage: (client, sessionId, messageId, text) => agentMessage(asContext(client), sessionId, messageId, text),
+    toolContentChunk: (client, sessionId, toolCallId, text) =>
+      toolContentChunk(asContext(client), sessionId, toolCallId, text),
+    planUpdate: (client, sessionId, plan) => planUpdate(asContext(client), sessionId, plan),
+    childState: (client, childSessionId, state, stopReason, error) =>
+      childState(asContext(client), childSessionId, state, stopReason, error),
+    childChunk: (client, childSessionId, messageId, text) =>
+      childChunk(asContext(client), childSessionId, messageId, text),
+    announceChild: (client, rootSessionId, child, extra) =>
+      announceChild(asContext(client), rootSessionId, child, extra),
+    childFor,
+    beginWork,
+    endWork,
+    requestPermission: (client, sessionId, params) =>
+      asContext(client).request(methods.client.session.requestPermission, { ...params, sessionId } as never),
+    currentMessageSeq: () => messageSeq,
+    waitSlow: () => {
+      if (process.env.ACP_V2_AGENT_CHILD === "1") return new Promise<void>((resolveNow) => setTimeout(resolveNow, 1500));
+      const gate = deferred<void>();
+      slowGates.push(gate);
+      return gate.promise;
+    },
+    waitForTerminalCancel: (terminalId) => new Promise<string>((resolveNow) => { terminalWaiters.set(terminalId, resolveNow); }),
+    waitForToolCancel: (toolCallId) => new Promise<void>((resolveNow) => { toolWaiters.set(toolCallId, resolveNow); }),
+    requestError: (code, message) => new RequestError(code, message),
   };
 
   /** V9 (D6): insert the next held prompt after an idle and start its work;
@@ -397,564 +472,21 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
     for (const item of queue) item.reject(new RequestError(-32800, "prompt cancelled before insertion"));
   }
 
-  const runPermission = async (client: AgentContext, sessionId: string, scenario: string, entry: Work): Promise<void> => {
-    const toolCall: ToolCallUpdate = {
-      toolCallId: "tool-permission",
-      title: scenario === "permission-command" ? "Run a command" : "Permission tool",
-      kind: scenario === "permission-command" ? "execute" : "read",
-      status: "pending",
-      ...(scenario === "permission-command" ? {} : { rawInput: { query: "permission" }, locations: [{ path: "/tmp/permission.txt", line: 1 }] }),
-    };
-    await send(client, sessionId, { sessionUpdate: "tool_call_update", ...toolCall } as unknown as SessionUpdate);
-    await stateUpdate(client, sessionId, "requires_action");
-    const subject: RequestPermissionSubject | undefined = scenario === "permission-none"
-      ? undefined
-      : scenario === "permission-command"
-        ? { type: "command", command: "echo permission", cwd: "/tmp", toolCallId: "tool-permission" }
-        : { type: "tool_call", toolCall };
-    const options: PermissionOption[] = [
-      { optionId: "allow", name: "Allow", kind: "allow_once" },
-      { optionId: "reject", name: "Reject", kind: "reject_once" },
-    ];
-    const answer = await client.request(methods.client.session.requestPermission, {
-      sessionId,
-      title: scenario === "permission-none" ? "Generic permission" : "Smoke permission",
-      description: "The agent wants to continue.",
-      ...(subject !== undefined ? { subject } : {}),
-      options,
-    });
-    if (entry.cancelled) return;
-    await stateUpdate(client, sessionId, "running");
-    const outcome = (answer as { outcome?: { outcome?: string; optionId?: string } }).outcome;
-    if (outcome?.outcome === "selected" && outcome.optionId === "allow") {
-      await send(client, sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-permission", status: "completed", content: [{ type: "content", content: { type: "text", text: "allowed" } }] } as unknown as SessionUpdate);
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, "Permission granted. Done.");
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-    } else {
-      await send(client, sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-permission", status: "cancelled" } as unknown as SessionUpdate);
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, "Permission declined. Done.");
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-    }
-    endWork(sessionId, entry);
-  };
-
-  const runWork = async (client: AgentContext, sessionId: string, scenario: string, entry: Work, userText: string): Promise<void> => {
+  const runWork = async (client: AgentContext, sessionId: string, scenario: string, entry: V2Work, userText: string): Promise<void> => {
     if (scenario === "reject") {
       throw new RequestError(-32602, "prompt rejected before insertion");
     }
-    if (scenario === "error-after") {
-      await stateUpdate(client, sessionId, "running");
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, "working then failing");
-      await stateUpdate(client, sessionId, "idle", "error", { code: -32000, message: "the work failed" });
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "error-generic") {
-      await stateUpdate(client, sessionId, "running");
-      await stateUpdate(client, sessionId, "idle", "error", { code: -32603, message: "rate limit exceeded, retry in 20s" });
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "usage-limit" || scenario === "usage-limit-unknown") {
-      await stateUpdate(client, sessionId, "running");
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, "half of the work");
-      const data = scenario === "usage-limit" ? { data: { poolId: "plan", meterId: "five_hour", resetsAt: new Date(Date.now() + 2 * 3_600_000).toISOString() } } : {};
-      await stateUpdate(client, sessionId, "idle", "error", { code: -32003, message: "5-hour limit reached", ...data });
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "notice-update") {
-      await stateUpdate(client, sessionId, "running");
-      await send(client, sessionId, {
-        sessionUpdate: "notice",
-        severity: "warning",
-        title: "MCP server unavailable",
-        description: "Continuing without it.",
-      } as unknown as SessionUpdate);
-      await send(client, sessionId, { sessionUpdate: "notice", severity: "mystery", title: "Heads up" } as unknown as SessionUpdate);
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, "Noticed.");
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "subagents-error") {
-      const child = childFor(sessionId);
-      await stateUpdate(client, sessionId, "running");
-      await announceChild(client, sessionId, child, { capabilities: { cancel: {} }, state: { state: "running" } });
-      await childState(client, child.childSessionId, "running");
-      await childState(client, child.childSessionId, "idle", "error", { code: -32603, message: "child exploded" });
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-      endWork(sessionId, entry);
-      return;
-    }
+    const request: V2WorkRequest = { client, sessionId, scenario, entry, userText };
     if (scenario.startsWith("rule-request ")) {
-      // The whole subject is the test's: what an "always allow" rule compares.
-      await stateUpdate(client, sessionId, "requires_action");
-      const answer = await client.request(methods.client.session.requestPermission, {
-        sessionId, title: "Rule request", subject: JSON.parse(scenario.slice("rule-request ".length)) as RequestPermissionSubject,
-        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }],
-      });
-      if (entry.cancelled) return;
-      await stateUpdate(client, sessionId, "running");
-      const { outcome } = answer as { outcome?: { outcome?: string } };
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, `Rule answer: ${outcome?.outcome}`);
-      await stateUpdate(client, sessionId, "idle");
-      endWork(sessionId, entry);
+      await ruleRequestHandler(scenarioContext, request);
       return;
     }
-    if (scenario === "permission" || scenario === "permission-command" || scenario === "permission-none") {
-      await stateUpdate(client, sessionId, "running");
-      await runPermission(client, sessionId, scenario, entry);
+    const handler = SCENARIO_HANDLERS[scenario];
+    if (handler !== undefined) {
+      await handler(scenarioContext, request);
       return;
     }
-    if (scenario === "subagents" || scenario === "subagents-hold" || scenario === "subagents-parent-cancel") {
-      const child = childFor(sessionId);
-      await stateUpdate(client, sessionId, "running");
-      // Replayable association + a current snapshot, exactly like a live agent.
-      await announceChild(client, sessionId, child, {
-        capabilities: { cancel: {} },
-        state: { state: "running" },
-      });
-      await childState(client, child.childSessionId, "running");
-      await childChunk(client, child.childSessionId, `child-${messageSeq}`, "child research");
-      // A directed message in both transcripts (the enclosing session is the
-      // view; participants are root → child).
-      await send(client, sessionId, {
-        sessionUpdate: "session_message",
-        messageId: `dm-root-${messageSeq}`,
-        senderSessionId: sessionId,
-        recipientSessionId: child.childSessionId,
-        content: [{ type: "text", text: "Please investigate" }],
-      } as unknown as SessionUpdate);
-      await send(client, child.childSessionId, {
-        sessionUpdate: "session_message",
-        messageId: `dm-child-${messageSeq}`,
-        senderSessionId: sessionId,
-        recipientSessionId: child.childSessionId,
-        senderMessageId: `dm-root-${messageSeq}`,
-        content: [{ type: "text", text: "Please investigate" }],
-      } as unknown as SessionUpdate);
-
-      if (scenario === "subagents-hold") {
-        const childWork = beginWork(child.childSessionId);
-        await childChunk(client, child.childSessionId, `child-${messageSeq}-working`, "child working");
-        await childWork.waitCancel;
-        await childChunk(client, child.childSessionId, `child-${messageSeq}-stop`, " child stopped.");
-        await childState(client, child.childSessionId, "idle", "cancelled");
-        endWork(child.childSessionId, childWork);
-        await stateUpdate(client, sessionId, "idle", "end_turn");
-        endWork(sessionId, entry);
-        return;
-      }
-
-      if (scenario === "subagents-parent-cancel") {
-        await send(client, child.childSessionId, {
-          sessionUpdate: "tool_call_update",
-          toolCallId: "child-tool",
-          title: "Child tool",
-          kind: "read",
-          status: "pending",
-        } as unknown as SessionUpdate);
-        // The client settles this card when the child reports idle(cancelled).
-        const pending = client.request(methods.client.session.requestPermission, {
-          sessionId: child.childSessionId,
-          title: "Child permission",
-          description: "The child wants to read a file.",
-          options: [
-            { optionId: "allow", name: "Allow", kind: "allow_once" },
-            { optionId: "reject", name: "Deny", kind: "reject_once" },
-          ],
-        });
-        void pending.catch(() => {});
-        const rootWork = beginWork(sessionId);
-        await rootWork.waitCancel;
-        // The agent decides the child's dependent work stops; the client
-        // learns it only from this report.
-        await childChunk(client, child.childSessionId, `child-${messageSeq}-stop`, " child stopped.");
-        await childState(client, child.childSessionId, "idle", "cancelled");
-        await stateUpdate(client, sessionId, "idle", "cancelled");
-        endWork(sessionId, rootWork);
-        return;
-      }
-
-      // subagents: a child permission the test answers, then both sides idle.
-      await send(client, child.childSessionId, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "child-tool",
-        title: "Child tool",
-        kind: "read",
-        status: "pending",
-      } as unknown as SessionUpdate);
-      await childState(client, child.childSessionId, "requires_action");
-      const answer = await client.request(methods.client.session.requestPermission, {
-        sessionId: child.childSessionId,
-        title: "Child permission",
-        description: "The child wants to read a file.",
-        subject: {
-          type: "tool_call",
-          toolCall: { toolCallId: "child-tool", title: "Child tool", kind: "read", status: "pending" },
-        },
-        options: [
-          { optionId: "allow", name: "Allow", kind: "allow_once" },
-          { optionId: "reject", name: "Deny", kind: "reject_once" },
-        ],
-      });
-      await childState(client, child.childSessionId, "running");
-      const outcome = (answer as { outcome?: { outcome?: string; optionId?: string } }).outcome;
-      const allowed = outcome?.outcome === "selected" && outcome.optionId === "allow";
-      await send(client, child.childSessionId, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "child-tool",
-        status: allowed ? "completed" : "cancelled",
-        content: [{ type: "content", content: { type: "text", text: allowed ? "child tool done" : "child tool denied" } }],
-      } as unknown as SessionUpdate);
-      await childChunk(client, child.childSessionId, `child-${messageSeq}-answer`, "child permission answered");
-      await childState(client, child.childSessionId, "idle", "end_turn");
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "tools") {
-      await stateUpdate(client, sessionId, "running");
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, "Checking the file. ");
-      await send(client, sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-1", title: "Read file", kind: "read", status: "pending" } as unknown as SessionUpdate);
-      await send(client, sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "in_progress", rawInput: { path: "/tmp/a.txt" } } as unknown as SessionUpdate);
-      await send(client, sessionId, { sessionUpdate: "tool_call_content_chunk", toolCallId: "tool-1", content: { type: "content", content: { type: "text", text: "Checked syntax..." } } } as unknown as SessionUpdate);
-      await send(client, sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-1", status: "completed", content: [{ type: "content", content: { type: "text", text: "File looks good" } }] } as unknown as SessionUpdate);
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, "All done.");
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "toolchunks") {
-      await stateUpdate(client, sessionId, "running");
-      await send(client, sessionId, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-chunks",
-        title: "Stream tool",
-        kind: "execute",
-        status: "pending",
-      } as unknown as SessionUpdate);
-      await toolContentChunk(client, sessionId, "tool-chunks", "chunk one ");
-      await toolContentChunk(client, sessionId, "tool-chunks", "chunk two");
-      await send(client, sessionId, { sessionUpdate: "tool_call_update", toolCallId: "tool-chunks", status: "completed" } as unknown as SessionUpdate);
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "replace") {
-      await stateUpdate(client, sessionId, "running");
-      await agentMessage(client, sessionId, "agent-msg-1", "First version.");
-      await agentChunk(client, sessionId, "agent-msg-1", " Appended.");
-      await agentMessage(client, sessionId, "agent-msg-2", "Second message.");
-      await agentMessage(client, sessionId, "agent-msg-1", "Replaced version.");
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "plans") {
-      await stateUpdate(client, sessionId, "running");
-      await planUpdate(client, sessionId, {
-        type: "items",
-        planId: "plan-a",
-        entries: [{ content: "First step", priority: "high", status: "pending" }],
-      });
-      await planUpdate(client, sessionId, {
-        type: "items",
-        planId: "plan-b",
-        entries: [
-          { content: "Second plan one", priority: "medium", status: "pending" },
-          { content: "Second plan two", priority: "low", status: "pending" },
-        ],
-      });
-      await planUpdate(client, sessionId, {
-        type: "items",
-        planId: "plan-a",
-        entries: [{ content: "First step", priority: "high", status: "completed" }],
-      });
-      await send(client, sessionId, { sessionUpdate: "plan_removed", planId: "plan-b" } as unknown as SessionUpdate);
-      await planUpdate(client, sessionId, {
-        type: "markdown",
-        planId: "plan-md",
-        content: "# Notes\n\n- markdown plan",
-      });
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "diffs") {
-      await stateUpdate(client, sessionId, "running");
-      const patchText = [
-        "diff --git /w/a.txt /w/a.txt",
-        "--- /w/a.txt",
-        "+++ /w/a.txt",
-        "@@ -1,3 +1,3 @@",
-        " {",
-        '-  \"debug\": false',
-        '+  \"debug\": true',
-        " }",
-        "",
-      ].join("\n");
-      await send(client, sessionId, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-diffs",
-        title: "Apply diff",
-        kind: "edit",
-        status: "completed",
-        content: [
-          {
-            type: "diff",
-            changes: [{ operation: "modify", path: "/w/a.txt", fileType: "text" }],
-            patch: { format: "git_patch", text: patchText },
-          },
-          {
-            type: "diff",
-            changes: [{ operation: "delete", path: "/w/old.txt", fileType: "text" }],
-          },
-          {
-            type: "diff",
-            changes: [{ operation: "modify", path: "/w/logo.png", fileType: "binary", mimeType: "image/png" }],
-          },
-        ],
-      } as unknown as SessionUpdate);
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "diffs-two-files") {
-      await stateUpdate(client, sessionId, "running");
-      const patch = (name: string): string => [
-        `diff --git /w/${name} /w/${name}`,
-        `--- /w/${name}`,
-        `+++ /w/${name}`,
-        "@@ -1 +1 @@",
-        "-old line",
-        "+new line",
-        "",
-      ].join("\n");
-      await send(client, sessionId, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-diffs",
-        title: "Apply diff",
-        kind: "edit",
-        status: "completed",
-        content: [
-          {
-            type: "diff",
-            changes: [{ operation: "modify", path: "/w/a.txt", fileType: "text" }],
-            patch: { format: "git_patch", text: patch("a.txt") },
-          },
-          {
-            type: "diff",
-            changes: [{ operation: "modify", path: "/w/b.txt", fileType: "text" }],
-            patch: { format: "git_patch", text: patch("b.txt") },
-          },
-        ],
-      } as unknown as SessionUpdate);
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "background") {
-      await stateUpdate(client, sessionId, "running");
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, "Background work running.");
-      await stateUpdate(client, sessionId, "idle", "end_turn", undefined, [
-        { type: "terminal", terminalId: "term-1" },
-        { type: "tool_call", toolCallId: "bg-1" },
-      ]);
-      endWork(sessionId, entry);
-      // A repeated idle snapshot is idempotent for the turn but still carries
-      // the current background list; the host must publish the empty one.
-      setTimeout(() => {
-        void stateUpdate(client, sessionId, "idle", "end_turn", undefined, []).catch(() => {});
-      }, 2000);
-      return;
-    }
-    if (scenario === "background-list") {
-      const watch = { type: "tool_call", toolCallId: "bg-watch" };
-      await stateUpdate(client, sessionId, "running");
-      await send(client, sessionId, {
-        sessionUpdate: "tool_call_update", toolCallId: "bg-server", title: "Start the dev server", kind: "execute",
-        status: "completed", content: [{ type: "terminal", terminalId: "bg-term" }],
-      } as unknown as SessionUpdate);
-      await send(client, sessionId, {
-        sessionUpdate: "terminal_update", terminalId: "bg-term", command: "npm run dev", cwd: "/workspace/project",
-        capabilities: { cancel: {} },
-      } as unknown as SessionUpdate);
-      await send(client, sessionId, {
-        sessionUpdate: "tool_call_update", toolCallId: "bg-watch", title: "Watch deploy logs", kind: "other",
-        status: "pending", capabilities: { cancel: {} },
-      } as unknown as SessionUpdate);
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, "The dev server is up.");
-      const terminalStopped = new Promise<string>((resolve) => { terminalWaiters.set("bg-term", resolve); });
-      const toolStopped = new Promise<void>((resolve) => { toolWaiters.set("bg-watch", resolve); });
-      await stateUpdate(client, sessionId, "idle", "end_turn", undefined, [{ type: "terminal", terminalId: "bg-term" }, watch]);
-      endWork(sessionId, entry);
-      void (async () => {
-        const signal = await terminalStopped;
-        await send(client, sessionId, {
-          sessionUpdate: "terminal_update", terminalId: "bg-term", capabilities: null, exitStatus: { signal },
-        } as unknown as SessionUpdate);
-        await stateUpdate(client, sessionId, "idle", "end_turn", undefined, [watch]);
-        await toolStopped;
-        await send(client, sessionId, {
-          sessionUpdate: "tool_call_update", toolCallId: "bg-watch", capabilities: null, status: "cancelled",
-        } as unknown as SessionUpdate);
-        await stateUpdate(client, sessionId, "idle", "end_turn", undefined, []);
-      })().catch(() => {});
-      return;
-    }
-    if (scenario === "terminal") {
-      await stateUpdate(client, sessionId, "running");
-      await send(client, sessionId, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-terminal",
-        title: "Run tests",
-        kind: "execute",
-        status: "in_progress",
-      } as unknown as SessionUpdate);
-      await send(client, sessionId, {
-        sessionUpdate: "terminal_update",
-        terminalId: "term-1",
-        command: "cargo test",
-        cwd: "/workspace/project",
-        capabilities: { cancel: {} },
-      } as unknown as SessionUpdate);
-      await send(client, sessionId, {
-        sessionUpdate: "terminal_output_chunk",
-        terminalId: "term-1",
-        data: Buffer.from("running 2 tests\r\n").toString("base64"),
-      } as unknown as SessionUpdate);
-      await send(client, sessionId, {
-        sessionUpdate: "terminal_output_chunk",
-        terminalId: "term-1",
-        // ANSI colour + an OSC title, both stripped by the transcript.
-        data: Buffer.from("\u001b]0;cargo test\u0007\u001b[32mtest one ok\u001b[0m\r\n").toString("base64"),
-      } as unknown as SessionUpdate);
-      await send(client, sessionId, {
-        sessionUpdate: "terminal_output_chunk",
-        terminalId: "term-1",
-        // A lone CR: the partial progress line is replaced, not piled up.
-        data: Buffer.from("progress 10%\rprogress 100%\r\n").toString("base64"),
-      } as unknown as SessionUpdate);
-      await send(client, sessionId, {
-        sessionUpdate: "terminal_update",
-        terminalId: "term-1",
-        capabilities: null,
-        exitStatus: { exitCode: 0, signal: null },
-      } as unknown as SessionUpdate);
-      await send(client, sessionId, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-terminal",
-        status: "completed",
-        content: [{ type: "terminal", terminalId: "term-1" }],
-      } as unknown as SessionUpdate);
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "terminal-cancel") {
-      await stateUpdate(client, sessionId, "running");
-      await send(client, sessionId, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-terminal-cancel",
-        title: "Run a long command",
-        kind: "execute",
-        status: "in_progress",
-        content: [{ type: "terminal", terminalId: "term-cancel" }],
-      } as unknown as SessionUpdate);
-      await send(client, sessionId, {
-        sessionUpdate: "terminal_update",
-        terminalId: "term-cancel",
-        command: "sleep 10",
-        cwd: "/workspace/project",
-        capabilities: { cancel: {} },
-        output: { data: Buffer.from("working...\n").toString("base64") },
-      } as unknown as SessionUpdate);
-      const signal = await new Promise<string>((resolve) => {
-        terminalWaiters.set("term-cancel", resolve);
-      });
-      // Confirmation is the concrete exit status, not the cancel response.
-      await send(client, sessionId, {
-        sessionUpdate: "terminal_update",
-        terminalId: "term-cancel",
-        capabilities: null,
-        exitStatus: { signal },
-      } as unknown as SessionUpdate);
-      await send(client, sessionId, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-terminal-cancel",
-        status: "cancelled",
-      } as unknown as SessionUpdate);
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "tool-cancel") {
-      await stateUpdate(client, sessionId, "running");
-      await send(client, sessionId, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-held",
-        title: "Hold a tool call",
-        kind: "execute",
-        status: "in_progress",
-        capabilities: { cancel: {} },
-      } as unknown as SessionUpdate);
-      await new Promise<void>((resolve) => {
-        toolWaiters.set("tool-held", resolve);
-      });
-      await send(client, sessionId, {
-        sessionUpdate: "tool_call_update",
-        toolCallId: "tool-held",
-        capabilities: null,
-        status: "cancelled",
-      } as unknown as SessionUpdate);
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "cancel-inserted") {
-      await stateUpdate(client, sessionId, "running");
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, "Working until stopped...");
-      await entry.waitCancel;
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, " stopped.");
-      await stateUpdate(client, sessionId, "idle", "cancelled");
-      endWork(sessionId, entry);
-      return;
-    }
-    if (scenario === "slow") {
-      await stateUpdate(client, sessionId, "running");
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, "working on the first turn");
-      if (process.env.ACP_V2_AGENT_CHILD === "1") {
-        await new Promise<void>((resolveNow) => setTimeout(resolveNow, 1500));
-      } else {
-        await new Promise<void>((resolveNow) => slowGates.push(resolveNow));
-      }
-      await agentChunk(client, sessionId, `agent-${messageSeq}`, " first turn done");
-      await stateUpdate(client, sessionId, "idle", "end_turn");
-      endWork(sessionId, entry);
-      return;
-    }
-    // Default: running → one streamed answer → idle.
-    await stateUpdate(client, sessionId, "running");
-    await agentChunk(client, sessionId, `agent-${messageSeq}`, `Answer to: ${userText}`);
-    await stateUpdate(client, sessionId, "idle", "end_turn");
-    endWork(sessionId, entry);
-    if (scenario === "agent-work") {
-      // Agent-initiated foreground work with no prompt (plan D7): running
-      // without a submission, stoppable with session/cancel.
-      setImmediate(() => {
-        const followUp = beginWork(sessionId);
-        void (async () => {
-          await stateUpdate(client, sessionId, "running");
-          await agentChunk(client, sessionId, `agent-${messageSeq}-goal`, "Pursuing a background goal...");
-          await followUp.waitCancel;
-          await agentChunk(client, sessionId, `agent-${messageSeq}-goal`, " goal stopped.");
-          await stateUpdate(client, sessionId, "idle", "cancelled");
-          endWork(sessionId, followUp);
-        })().catch(() => { endWork(sessionId, followUp); });
-      });
-    }
+    await runDefaultWork(scenarioContext, request);
   };
 
   const app = agent({ name: "v2-agent" })
@@ -1054,7 +586,7 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
     })
     .onRequest(methods.agent.session.rewind, async ({ params, client }) => {
       if (options.fork !== true) throw RequestError.methodNotFound("session/rewind");
-      await send(client, params.sessionId, { sessionUpdate: "session_rewound", cursorId: params.cursorId } as unknown as SessionUpdate);
+      await send(client, params.sessionId, { sessionUpdate: "session_rewound", cursorId: params.cursorId });
       return {};
     })
     .onRequest(methods.agent.session.resume, async ({ params, client }) => {
@@ -1070,12 +602,12 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
           sessionUpdate: "user_message",
           messageId: "history-user-1",
           content: [],
-        } as unknown as SessionUpdate);
+        });
         await send(client, request.sessionId, {
           sessionUpdate: "user_message_chunk",
           messageId: "history-user-1",
           content: { type: "text", text: retained },
-        } as unknown as SessionUpdate);
+        });
         if (options.fork === true) await forkCursor(client, request.sessionId, "user_message", "history-user-1", "before");
         await agentChunk(client, request.sessionId, "history-agent-1", "Replayed answer");
         if (options.fork === true) await forkCursor(client, request.sessionId, "agent_message", "history-agent-1", "after");
@@ -1089,9 +621,9 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
             state: { state: "running" },
           });
           await childChunk(client, child.childSessionId, "child-history-1", "Replayed child answer");
-          await send(client, child.childSessionId, { sessionUpdate: "replay_complete" } as unknown as SessionUpdate);
+          await send(client, child.childSessionId, { sessionUpdate: "replay_complete" });
         }
-        if (resumeGate !== undefined) await resumeGate;
+        if (resumeGate !== undefined) await resumeGate.promise;
         if (child !== undefined) {
           // Current state/capabilities follow the child's replay boundary.
           await announceChild(client, request.sessionId, child, {
@@ -1100,7 +632,7 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
           });
           await childState(client, child.childSessionId, "running");
         }
-        await send(client, request.sessionId, { sessionUpdate: "replay_complete" } as unknown as SessionUpdate);
+        await send(client, request.sessionId, { sessionUpdate: "replay_complete" });
       }
       // Current-state synchronization: after replay (when asked), before the
       // response — also for a resume without replayFrom.
@@ -1143,9 +675,7 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
       const messageId = `user-${messageSeq}`;
       // The agent owns the message content; the renamed scenarios prove the
       // client reconciles by messageId, never by the submitted text.
-      const canonicalText = scenario === "echo-rename-before" || scenario === "echo-rename-after"
-        ? `renamed: ${text}`
-        : text;
+      const canonicalText = canonicalPromptText(scenario, text);
       // D6: foreground work is active — hold it; the idle boundary inserts
       // held prompts in arrival order.
       if (work.has(request.sessionId)) {
@@ -1197,47 +727,22 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
       logInsertion(messageId, canonicalText);
       if (idempotencyKey !== undefined) persistKey(idempotencyKey, messageId);
       const entry = beginWork(request.sessionId);
-      if (scenario === "echo-before" || scenario === "echo-rename-before") {
-        await userMessage(client, request.sessionId, messageId, canonicalText);
-      }
+      await emitBeforeResponse(scenarioContext, {
+        client, sessionId: request.sessionId, scenario, entry, userText: text, messageId, canonicalText,
+      });
       // The response acknowledges insertion only; all foreground work follows.
       const startAfterResponse = (): void => {
-        if (scenario === "echo-chunks") {
-          void (async () => {
-            await send(client, request.sessionId, {
-              sessionUpdate: "user_message",
-              messageId,
-              content: [],
-            } as unknown as SessionUpdate);
-            await send(client, request.sessionId, {
-              sessionUpdate: "user_message_chunk",
-              messageId,
-              content: { type: "text", text: "hello " },
-            } as unknown as SessionUpdate);
-            await send(client, request.sessionId, {
-              sessionUpdate: "user_message_chunk",
-              messageId,
-              content: { type: "text", text: "echo" },
-            } as unknown as SessionUpdate);
-          })().catch(() => {});
-        }
-        // Every inserted prompt is reported live; echo-before already did it
-        // and echo-chunks uses streamed chunks instead.
-        if (scenario !== "echo-before" && scenario !== "echo-rename-before" && scenario !== "echo-chunks") {
-          void userMessage(client, request.sessionId, messageId, canonicalText).catch(() => {});
-        }
+        emitAfterResponse(scenarioContext, {
+          client, sessionId: request.sessionId, scenario, entry, userText: text, messageId, canonicalText,
+        });
         void runWork(client, request.sessionId, scenario, entry, text).catch(() => { endWork(request.sessionId, entry); });
       };
       if (scenario === "cancel-held") {
         // Held: the response stays pending until insertion; cancellation
         // answers -32800 after the final updates and idle(cancelled).
-        await stateUpdate(client, request.sessionId, "running");
-        await agentChunk(client, request.sessionId, `agent-${messageSeq}`, "Working until stopped...");
-        await entry.waitCancel;
-        await agentChunk(client, request.sessionId, `agent-${messageSeq}`, " stopped.");
-        await stateUpdate(client, request.sessionId, "idle", "cancelled");
-        endWork(request.sessionId, entry);
-        throw new RequestError(-32800, "prompt cancelled before insertion");
+        await runCancelHeldPrompt(scenarioContext, {
+          client, sessionId: request.sessionId, scenario, entry, userText: text,
+        });
       }
       if (scenario === "drop-response") {
         // Inserted, then the response is lost with the transport/process.
@@ -1308,20 +813,17 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
       return true;
     },
     holdResume() {
-      if (resumeGate === undefined) {
-        resumeGate = new Promise<void>((resolve) => { releaseResumeGate = resolve; });
-      }
+      resumeGate ??= deferred<void>();
       return () => {
-        const release = releaseResumeGate;
-        releaseResumeGate = undefined;
+        const gate = resumeGate;
         resumeGate = undefined;
-        release?.();
+        gate?.resolve();
       };
     },
     releaseSlow() {
-      const release = slowGates.shift();
-      release?.();
-      return release !== undefined;
+      const gate = slowGates.shift();
+      gate?.resolve();
+      return gate !== undefined;
     },
     childOf: (rootSessionId) => children.get(rootSessionId),
     connect(stream) {
@@ -1333,6 +835,7 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
 
 /** Child mode: NDJSON over stdio, indistinguishable from a real agent. */
 export function startChild(): AgentConnection {
+  installTransportLifetime();
   const harness = createV2Agent({ auth: process.env.V2_AGENT_AUTH === "1", authStatus: process.env.V2_AGENT_AUTH_STATUS === "1", authFile: process.env.V2_AGENT_AUTH_FILE, fork: process.env.V2_AGENT_FORK === "1" });
   const stream = ndJsonStream(
     Writable.toWeb(process.stdout) as unknown as WritableStream<Uint8Array>,

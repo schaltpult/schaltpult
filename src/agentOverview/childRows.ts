@@ -11,7 +11,7 @@ import {
 } from "./treeProjection.js";
 import { formatDescendantSummary } from "./projection.js";
 import type { ChildRowSummary, OverviewIdleGroupSummary } from "./contract.js";
-import type { DescendantAttention } from "../subagents/attention.js";
+import { summarizeDescendants, type DescendantAttention } from "../subagents/attention.js";
 
 /** The ONE parent-key scheme: the idle group's parent identity as the
  * parent branch's childId, or "root" for root-level groups. */
@@ -24,6 +24,26 @@ export function parentKeyOf(
     return "root";
   }
   return childIdBySessionId.get(parentSessionId) ?? "root";
+}
+
+/** The idle-group row id for one parent key ("root" or a childId). */
+export function idleGroupIdOf(parentKey: string): string {
+  return `ig:${parentKey}`;
+}
+
+/** The parent key carried by an idle-group row id; undefined for any other id. */
+export function idleGroupParentKeyOf(id: string): string | undefined {
+  return id.startsWith("ig:") ? id.slice("ig:".length) : undefined;
+}
+
+/** Every live idle-group row id of a view, in group order. */
+export function idleGroupIdsOf(view: SubagentTreeView): readonly string[] {
+  const childIdBySessionId = new Map(
+    flattenSubagentRows(view).map((row) => [row.sessionId, row.childId]),
+  );
+  return view.groups
+    .filter((group) => group.idleRows !== undefined && group.idleRows.length > 0)
+    .map((group) => idleGroupIdOf(parentKeyOf(view, childIdBySessionId, group.parentSessionId)));
 }
 
 /** The host-minted read-only path set for the selected child — its own chain
@@ -49,7 +69,7 @@ export function selectionPathOf(
   return { chain, idleGroupKeys };
 }
 
-export type ChildRowsInput = {
+type ChildRowsInput = {
   view: SubagentTreeView | undefined;
   /** Explicit user collapses (absent = expanded). */
   collapsed: ReadonlySet<string>;
@@ -96,7 +116,7 @@ export function projectChildRows(input: ChildRowsInput): readonly ChildRowSummar
     const parentKey = parentKeyOf(view, childIdBySessionId, group.parentSessionId);
     const parentRow = parentKey === "root" ? undefined : rowsByChildId.get(parentKey);
     const info: IdleGroupInfo = {
-      groupId: `ig:${parentKey}`,
+      groupId: idleGroupIdOf(parentKey),
       parentKey,
       ancestorIds: parentRow === undefined ? [] : [...(parentRow.ancestorIds ?? []), parentRow.childId],
       ancestorTitles: parentRow === undefined ? [] : [...parentRow.ancestorTitles, parentRow.title],
@@ -194,12 +214,19 @@ export function realChildRows(rows: readonly ChildRowSummary[]): readonly ChildR
   return rows.filter((r) => r.idleGroup === undefined);
 }
 
+/** True when childId is a REAL announced child row of the view — the
+ * synthesized `ig:` group rows and unknown ids are never members. */
+export function hasRealChildRow(view: SubagentTreeView | undefined, childId: string): boolean {
+  return view !== undefined && flattenSubagentRows(view).some((row) => row.childId === childId);
+}
+
 /** Descendant rollup copy — present exactly when a descendant needs input or
  * has unread activity; never reports errors; partition-blind. */
 export function descendantSummaryOf(children: readonly ChildRowSummary[]): string | undefined {
+  const rollups = descendantAttentionFromRows(children).map(summarizeDescendants);
   return formatDescendantSummary({
-    pendingRequests: children.filter((r) => r.needsInput).length,
-    unreadChildren: children.filter((r) => r.unread).length,
+    pendingRequests: rollups.reduce((sum, r) => sum + r.pendingRequests, 0),
+    unreadChildren: rollups.reduce((sum, r) => sum + r.unreadChildren, 0),
     errorChildren: children.filter((r) => r.errorTag).length,
   });
 }
@@ -211,12 +238,21 @@ type BuiltDescendant = {
   children: BuiltDescendant[];
 };
 
-/** The descendant attention records the native
- * coordinator builds inline, projected from the same host rows so both hosts
- * feed `nextInputOwner` one shape. Nested by ancestry (immediate parent last
- * in `ancestorIds`); the synthesized `ig:` group rows are never owners. */
-export function attentionDescendantsOf(
-  rows: readonly ChildRowSummary[],
+/** The minimal row facts the descendant attention builder reads — satisfied
+ * by both wire `ChildRowSummary` rows and raw `SubagentTreeRow` rows. */
+export type DescendantAttentionRow = {
+  childId: string;
+  needsInput: boolean;
+  unread: boolean;
+  ancestorIds?: readonly string[];
+  idleGroup?: unknown;
+};
+
+/** The descendant attention records both hosts feed `nextInputOwner` —
+ * nested by ancestry (immediate parent last in `ancestorIds`) in pre-order;
+ * the synthesized `ig:` group rows are never owners. */
+export function descendantAttentionFromRows(
+  rows: readonly DescendantAttentionRow[],
 ): readonly DescendantAttention[] {
   const real = rows.filter((r) => r.idleGroup === undefined);
   const built = new Map<string, BuiltDescendant>();

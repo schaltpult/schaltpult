@@ -3,8 +3,7 @@
 // local one, and a later agent-side session_info_update shows through.
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, mkdtemp, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { client } from "@agentclientprotocol/sdk/unstable";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
@@ -22,6 +21,7 @@ import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE, type MockAgent } from "./
 import { mockSpawnedAgent } from "./support/agentFixtures.js";
 import { deferred } from "./support/deferred.js";
 import { settle, until } from "./support/ticks.js";
+import { withTempDir } from "./support/tempDir.js";
 import { testV1Connection } from "./support/testInitialize.js";
 import { flushTwice, loadHostPanel, renameConversation, startChatted } from "./support/panelHostHarness.js";
 
@@ -34,109 +34,109 @@ describe("session title sync in the hosts", function () {
   this.timeout(15_000);
 
   it("web runtime path: visible title never flips back to the old name", async () => {
-    const root = await mkdtemp(join(tmpdir(), "acp-title-web-"));
-    const stateDir = join(root, "state");
-    await mkdir(stateDir);
-    const projectDir = await realpath(await mkdtemp(join(root, "project-")));
-    const projects = createProjectRuntimes(createProjectCatalog({ stateDir, log: noopLog }));
     let runtime: ProjectRuntime | undefined;
     let mock: MockAgent | undefined;
     let offTitle: (() => void) | undefined;
     let offFacts: (() => void) | undefined;
-    try {
-      const selected = await projects.select(projectDir);
-      assert.equal(selected.ok, true);
-      if (!selected.ok) throw new Error("project select failed");
-      runtime = projects.get(selected.projectId)!;
-      runtime.consent.grant(ENTRY.name, ENTRY.agentDefinition);
-      const pending = deferred<{ title: string }>();
-      const createHostDeps = (): HostAggregateDeps => ({
-        spawnAgent: () => mockSpawnedAgent(),
-        createConnection: (_child, hooks) => {
-          const agent = createMockAgent({
-            initialize: {
-              ...DEFAULT_INITIALIZE_RESPONSE,
-              agentCapabilities: { sessionCapabilities: { title: {} } },
-            },
-            setTitle: () => pending.promise,
-          });
-          mock = agent;
-          const app = registerAgentRequestHandlers(
-            registerSessionUpdateListener(client({ name: "title-web-test" }), hooks),
-            hooks,
-          );
-          return testV1Connection(app.connect(agent.app));
-        },
-        initialize: (peer) => peer.initialize(),
-        isAuthIntent,
-        isAuthRequired,
-        log: noopLog,
-      });
-      const { application } = runtime.activate({
-        catalog: () => [ENTRY],
-        createHostDeps,
-        log: noopLog,
-      });
-      const started = await application.service.startConversation(ENTRY, { cwdDir: runtime.canonicalDir });
-      assert.equal(started.status, "started");
-      if (started.status !== "started") throw new Error("start failed");
-      const chatId = started.chatId;
-      const submitted = await application.service.submitPrompt(chatId, "hello");
-      assert.equal(submitted.status, "sent");
-      const sessionId = application.registry.get(chatId)!.chat.state().sessionId;
-      assert.equal(sessionId, "s1");
-      assert.ok(mock !== undefined);
-      const agent = mock;
+    await withTempDir("acp-title-web-", async (root) => {
+      const stateDir = join(root, "state");
+      await mkdir(stateDir);
+      const projectDir = await realpath(await mkdtemp(join(root, "project-")));
+      const projects = createProjectRuntimes(createProjectCatalog({ stateDir, log: noopLog }));
+      try {
+        const selected = await projects.select(projectDir);
+        assert.equal(selected.ok, true);
+        if (!selected.ok) throw new Error("project select failed");
+        runtime = projects.get(selected.projectId)!;
+        runtime.consent.grant(ENTRY.name, ENTRY.agentDefinition);
+        const pending = deferred<{ title: string }>();
+        const createHostDeps = (): HostAggregateDeps => ({
+          spawnAgent: () => mockSpawnedAgent(),
+          createConnection: (_child, hooks) => {
+            const agent = createMockAgent({
+              initialize: {
+                ...DEFAULT_INITIALIZE_RESPONSE,
+                agentCapabilities: { sessionCapabilities: { title: {} } },
+              },
+              setTitle: () => pending.promise,
+            });
+            mock = agent;
+            const app = registerAgentRequestHandlers(
+              registerSessionUpdateListener(client({ name: "title-web-test" }), hooks),
+              hooks,
+            );
+            return testV1Connection(app.connect(agent.app));
+          },
+          initialize: (peer) => peer.initialize(),
+          isAuthIntent,
+          isAuthRequired,
+          log: noopLog,
+        });
+        const { application } = runtime.activate({
+          catalog: () => [ENTRY],
+          createHostDeps,
+          log: noopLog,
+        });
+        const started = await application.service.startConversation(ENTRY, { cwdDir: runtime.canonicalDir });
+        assert.equal(started.status, "started");
+        if (started.status !== "started") throw new Error("start failed");
+        const chatId = started.chatId;
+        const submitted = await application.service.submitPrompt(chatId, "hello");
+        assert.equal(submitted.status, "sent");
+        const sessionId = application.registry.get(chatId)!.chat.state().sessionId;
+        assert.equal(sessionId, "s1");
+        assert.ok(mock !== undefined);
+        const agent = mock;
 
-      const presentation = createRootsPresentation({ runtime });
-      const seen: string[] = [];
-      const record = (): void => {
-        // The channel's title listener calls publishRoots; snapshot() is the
-        // exact card projection, titleOf() covers a deduped unchanged frame.
-        const snapshot = presentation.snapshot();
-        const title = snapshot?.cards.find((card) => card.chatId === chatId)?.title
-          ?? presentation.titleOf(chatId);
-        if (title !== undefined) seen.push(title);
-      };
-      offTitle = runtime.onTitleChange(() => record());
-      offFacts = application.facts.subscribe((event) => {
-        if (event.type === "aggregate" && event.seam === "onSessionInfo" && event.chatId === chatId) record();
-      });
+        const presentation = createRootsPresentation({ runtime });
+        const seen: string[] = [];
+        const record = (): void => {
+          // The channel's title listener calls publishRoots; snapshot() is the
+          // exact card projection, titleOf() covers a deduped unchanged frame.
+          const snapshot = presentation.snapshot();
+          const title = snapshot?.cards.find((card) => card.chatId === chatId)?.title
+            ?? presentation.titleOf(chatId);
+          if (title !== undefined) seen.push(title);
+        };
+        offTitle = runtime.onTitleChange(() => record());
+        offFacts = application.facts.subscribe((event) => {
+          if (event.type === "aggregate" && event.seam === "onSessionInfo" && event.chatId === chatId) record();
+        });
 
-      agent.emitSessionUpdate(sessionId!, { sessionUpdate: "session_info_update", title: "Old web title" } as never);
-      await until(() => presentation.titleOf(chatId) === "Old web title", "old web title");
+        agent.emitSessionUpdate(sessionId!, { sessionUpdate: "session_info_update", title: "Old web title" } as never);
+        await until(() => presentation.titleOf(chatId) === "Old web title", "old web title");
 
-      const history = runtime.stores().history;
-      const storedTitle = (): string | undefined =>
-        history.entryFor(ENTRY.name, runtime!.canonicalDir, sessionId!)?.title;
+        const history = runtime.stores().history;
+        const storedTitle = (): string | undefined =>
+          history.entryFor(ENTRY.name, runtime!.canonicalDir, sessionId!)?.title;
 
-      seen.length = 0;
-      application.service.renameChat(chatId, "  Mine  ", runtime.titles());
-      assert.equal(presentation.titleOf(chatId), "Mine", "the local title applies at once");
-      assert.equal(storedTitle(), "Mine", "the web host now persists the local title to history");
-      await until(() => agent.received.setTitle.length === 1, "web set_title request");
-      assert.equal(seen.includes("Old web title"), false, "no projection before the answer shows the old name");
-      assert.ok(seen.includes("Mine"));
+        seen.length = 0;
+        application.service.renameChat(chatId, "  Mine  ", runtime.titles());
+        assert.equal(presentation.titleOf(chatId), "Mine", "the local title applies at once");
+        assert.equal(storedTitle(), "Mine", "the web host now persists the local title to history");
+        await until(() => agent.received.setTitle.length === 1, "web set_title request");
+        assert.equal(seen.includes("Old web title"), false, "no projection before the answer shows the old name");
+        assert.ok(seen.includes("Mine"));
 
-      pending.resolve({ title: "Normalized" });
-      await until(() => presentation.titleOf(chatId) === "Normalized", "normalized web title");
-      await until(() => storedTitle() === "Normalized", "normalized history title");
-      await settle();
-      assert.equal(seen.includes("Old web title"), false, "no projection in between falls back to the old name");
-      assert.ok(seen.includes("Normalized"));
-      assert.equal(runtime.titles().titleOf(chatId), undefined, "the local user title is dropped");
-      assert.equal(presentation.titleOf(chatId), "Normalized");
+        pending.resolve({ title: "Normalized" });
+        await until(() => presentation.titleOf(chatId) === "Normalized", "normalized web title");
+        await until(() => storedTitle() === "Normalized", "normalized history title");
+        await settle();
+        assert.equal(seen.includes("Old web title"), false, "no projection in between falls back to the old name");
+        assert.ok(seen.includes("Normalized"));
+        assert.equal(runtime.titles().titleOf(chatId), undefined, "the local user title is dropped");
+        assert.equal(presentation.titleOf(chatId), "Normalized");
 
-      agent.emitSessionUpdate(sessionId!, { sessionUpdate: "session_info_update", title: "Agent /rename" } as never);
-      await until(() => presentation.titleOf(chatId) === "Agent /rename", "agent rename shows");
-    } finally {
-      offTitle?.();
-      offFacts?.();
-      if (runtime !== undefined) {
-        try { await runtime.shutdown(); } finally { runtime.dispose(); }
+        agent.emitSessionUpdate(sessionId!, { sessionUpdate: "session_info_update", title: "Agent /rename" } as never);
+        await until(() => presentation.titleOf(chatId) === "Agent /rename", "agent rename shows");
+      } finally {
+        offTitle?.();
+        offFacts?.();
+        if (runtime !== undefined) {
+          try { await runtime.shutdown(); } finally { runtime.dispose(); }
+        }
       }
-      await rm(root, { recursive: true, force: true });
-    }
+    });
   });
 
   it("VS Code panel path: visible title never flips back to the old name", async () => {

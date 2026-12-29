@@ -19,10 +19,10 @@ import {
 } from "../messages/refusalMessages.js";
 
 import type { Log } from "../util/log.js";
-export type IngressCapabilities = { image?: boolean } | null;
+type IngressCapabilities = { image?: boolean } | null;
 
 
-export type IngressDeps = {
+type IngressDeps = {
   /** The live runtime byte store getter — one store per project runtime. */
   bytes(): ByteOwnership;
   /** Existence check for the authorized chat (count/presence only). */
@@ -40,7 +40,7 @@ export type IngressDeps = {
   tabId?: string;
 };
 
-export type IngressInput = {
+type IngressInput = {
   bytesBase64: string;
   fileName?: string;
   declaredMime?: string;

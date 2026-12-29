@@ -1,0 +1,45 @@
+---
+// The site menu, in front of the GitHub link. Starlight renders this component in
+// the header and in the mobile menu, so both carry the same links.
+import Default from '@astrojs/starlight/components/SocialIcons.astro';
+import { menu } from '../lib/links';
+
+const { id } = Astro.locals.starlightRoute;
+const landing = Astro.url.pathname === '/';
+const current = (href: string) => {
+  if (href === '/security/') return id === 'security';
+  return href === '/getting-started/' && !landing && id !== 'security' && id !== '404';
+};
+---
+
+<nav class="site-nav" aria-label="Site">
+  {menu.map(({ label, href }) => <a href={href} aria-current={current(href) ? 'true' : undefined}>{label}</a>)}
+</nav>
+<Default />
+
+<style>
+  .site-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 24px;
+    margin-inline-end: 8px;
+  }
+  a {
+    padding-block: 8px;
+    color: var(--site-heading);
+    font-size: 1rem;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+  }
+  a:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.25em;
+  }
+  a[aria-current] {
+    text-decoration: underline;
+    text-decoration-thickness: 3px;
+    text-decoration-color: var(--sp-accent);
+    text-underline-offset: 0.4em;
+  }
+</style>

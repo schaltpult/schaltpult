@@ -78,3 +78,36 @@ describe("report protocol version (V8)", () => {
     );
   });
 });
+
+describe("report protocol projection parity", () => {
+  it("both builders project protocolVersion/fellBackFromV2 identically for null, number and malformed input", () => {
+    const pairs: { label: string; version: unknown; fellBack: unknown }[] = [
+      { label: "null version", version: null, fellBack: true },
+      { label: "number version", version: 42, fellBack: true },
+      { label: "string version", version: "2", fellBack: false },
+      { label: "missing version", version: undefined, fellBack: true },
+      { label: "valid v1 false", version: 1, fellBack: false },
+      { label: "valid v1 true", version: 1, fellBack: true },
+      { label: "valid v2 false", version: 2, fellBack: false },
+      { label: "valid v2 true", version: 2, fellBack: true },
+      { label: "malformed flag", version: 2, fellBack: "true" },
+    ];
+    for (const c of pairs) {
+      const debug = debugReport({ legacy: { version: c.version, fellBackFromV2: c.fellBack } }).agentInfo.legacy;
+      const standalone = standaloneReport({
+        legacy: { name: "legacy", version: "1.0", protocolVersion: c.version, fellBackFromV2: c.fellBack },
+      }).project?.agentInfo[0];
+      const fromDebug = { protocolVersion: debug.protocolVersion, fellBackFromV2: debug.fellBackFromV2 };
+      const fromStandalone = { protocolVersion: standalone?.protocolVersion, fellBackFromV2: standalone?.fellBackFromV2 };
+      assert.deepEqual(fromDebug, fromStandalone, c.label);
+    }
+    for (const raw of [null, 42, "malformed"]) {
+      const debug = debugReport(raw).agentInfo.legacy;
+      const standalone = standaloneReport(raw).project?.agentInfo[0];
+      assert.equal(debug.protocolVersion, undefined);
+      assert.equal(debug.fellBackFromV2, undefined);
+      assert.equal(standalone?.protocolVersion, undefined, JSON.stringify(raw));
+      assert.equal(standalone?.fellBackFromV2, undefined, JSON.stringify(raw));
+    }
+  });
+});

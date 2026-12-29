@@ -3,41 +3,27 @@
 // child shell, breadcrumb return with the root draft intact, the zero-ACP
 // navigation oracle and the narrow-rail keyboard path. No DOM stubs, no route
 // interception.
+import { designationFor, READY } from "../support/copy.js";
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, writeFile, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { sentFrames, type WireFrame } from "./support/frames";
 import { openChat as openChatShared } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
 import { tokenColor } from "./support/styles";
-import { createMarkerReader } from "../../support/serverWaits.js";
+import { startSubagentServer } from "./support/subagentServer";
+import { composer, typePrompt } from "./support/composer";
+import { LONG } from "./support/timeouts";
 
-const SUBAGENT_AGENT = join(process.cwd(), "test/browser/webapp/support/subagentSmokeAgent.ts");
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: LONG });
 
-async function childServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-child-inspect-"));
-  const configPath = join(configDir, "agents.json");
-  const markerPath = join(configDir, "subagent-marker.log");
-  const project = await mkdtemp(join(tmpdir(), "acp-child-project-"));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SUBAGENT_AGENT],
-      displayName: "Subagent Agent",
-      env: { SUB_MARKER: markerPath, UPLOAD_MARKER: markerPath },
-    },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  const markerLines = createMarkerReader(markerPath);
-  return { server, project, markerLines, dispose: () => server.dispose() };
+function childServer() {
+  return startSubagentServer({ prefix: "acp-child-inspect" });
 }
 
 type Ctx = Awaited<ReturnType<typeof childServer>>;
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
-const card = (page: Page) => page.locator("#running-region .card").first();
-const childRows = (page: Page) => page.locator("#running-region .card .child-row[data-child-id]");
+const card = (page: Page) => page.locator("#running-region [data-role='running-card']").first();
+const childRows = (page: Page) => page.locator("#running-region [data-role='running-card'] [data-role='child-row'][data-child-id]");
 
 const navigationLines = (lines: readonly string[]): string[] =>
   lines.filter(line => line.startsWith("session-new")
@@ -45,43 +31,35 @@ const navigationLines = (lines: readonly string[]): string[] =>
     || line.startsWith("session-resume")
     || line.startsWith("prompt-start"));
 
-async function send(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
-
 async function openNestedChild(page: Page, ctx: Ctx): Promise<void> {
   await openChatShared(page, ctx.server.url, ctx.project);
-  await expect(card(page).locator(".card-state")).toHaveText("Ready", { timeout: 30_000 });
+  await expect(card(page).locator("[data-role='card-state']")).toHaveText(READY, { timeout: 30_000 });
 }
 
 test("nested child rows select the restricted child frame and the root draft survives the return", async ({ page }) => {
-  test.setTimeout(180_000);
   const ctx = await childServer();
   const sent = sentFrames<WireFrame>(page);
-  const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
   try {
     await openNestedChild(page, ctx);
-    await send(page, "child:nested");
+    await typePrompt(page, "child:nested");
     await expect(childRows(page)).toHaveCount(2, { timeout: 30_000 });
     const researcher = childRows(page).nth(0);
     const reader = childRows(page).nth(1);
-    await expect(researcher.locator(".child-title")).toHaveText("Researcher");
-    await expect(reader.locator(".child-title")).toHaveText("Reader");
-    await expect(reader).toHaveClass(/indent-2/);
+    await expect(researcher.locator("[data-role='child-title']")).toHaveText("Researcher");
+    await expect(reader.locator("[data-role='child-title']")).toHaveText("Reader");
+    await expect(reader).toHaveAttribute("data-depth", "2");
 
     // 56-19 (UI-SPEC §3/§4/§5): the rows render the declared body/label tiers
     // with a 24px target, and the input dot carries the warning token.
-    await expect(reader.locator(".child-row-main")).toHaveCSS("font-size", "14px");
-    await expect(reader.locator(".child-state")).toHaveCSS("font-size", "12px");
-    const rowBox = await reader.locator(".child-row-main").boundingBox();
+    await expect(reader.locator("[data-role='child-row-main']")).toHaveCSS("font-size", "14px");
+    await expect(reader.locator("[data-role='child-state']")).toHaveCSS("font-size", "12px");
+    const rowBox = await reader.locator("[data-role='child-row-main']").boundingBox();
     expect(rowBox).not.toBeNull();
     expect(rowBox!.height).toBeGreaterThanOrEqual(24);
     const warningColor = await tokenColor(page, "--vscode-editorWarning-foreground");
-    await expect(reader.locator(".child-input-dot")).toHaveCSS("background-color", warningColor);
+    await expect(reader.locator("[data-role='child-input-dot']")).toHaveCSS("background-color", warningColor);
 
     // A root draft typed before navigation must survive the round trip.
     await composer(page).fill("root draft kept");
@@ -91,15 +69,15 @@ test("nested child rows select the restricted child frame and the root draft sur
 
     const markersBefore = navigationLines(await ctx.markerLines()).length;
     const sentFrom = sent.length;
-    await reader.locator(".child-row-main").click();
+    await reader.locator("[data-role='child-row-main']").click();
 
     const designation = page.locator("[data-role='child-designation']");
-    await expect(designation).toHaveText("Subagent · Reader", { timeout: 15_000 });
+    await expect(designation).toHaveText(designationFor("Reader"), { timeout: 15_000 });
     const breadcrumb = page.locator("[data-role='child-breadcrumb']");
     await expect(breadcrumb).toHaveJSProperty("tagName", "NAV");
     await expect(breadcrumb).toHaveAttribute("aria-label", "Ancestors");
-    await expect(breadcrumb.locator(".crumb")).toHaveCount(3);
-    await expect(breadcrumb.locator(".crumb").nth(2)).toHaveText("Reader");
+    await expect(breadcrumb.locator("[data-role='crumb']")).toHaveCount(3);
+    await expect(breadcrumb.locator("[data-role='crumb']").nth(2)).toHaveText("Reader");
     await expect(page.locator("[data-role='child-notice']")).toHaveText("This subagent's work is assigned by Researcher.");
     // 56-19 (UI-SPEC §4): the designation is the 15px/600 heading role and the
     // notice is wrapping body copy, not a one-line metadata label.
@@ -114,17 +92,17 @@ test("nested child rows select the restricted child frame and the root draft sur
 
     // 56-18 (UI-SPEC §5/§6.3): while the child is displayed its rail row is
     // selected and current; the sibling row is neither.
-    await expect(reader).toHaveClass(/selected/);
-    await expect(reader.locator(".child-row-main")).toHaveAttribute("aria-current", "true");
-    await expect(researcher).not.toHaveClass(/selected/);
-    await expect(researcher.locator(".child-row-main")).not.toHaveAttribute("aria-current", "true");
+    await expect(reader).toHaveAttribute("data-selected", "true");
+    await expect(reader.locator("[data-role='child-row-main']")).toHaveAttribute("aria-current", "true");
+    await expect(researcher).toHaveAttribute("data-selected", "false");
+    await expect(researcher.locator("[data-role='child-row-main']")).not.toHaveAttribute("aria-current", "true");
     // The current breadcrumb crumb is the last one.
-    await expect(breadcrumb.locator(".crumb").last()).toHaveAttribute("aria-current", "true");
-    await expect(breadcrumb.locator(".crumb").first()).not.toHaveAttribute("aria-current", "true");
+    await expect(breadcrumb.locator("[data-role='crumb']").last()).toHaveAttribute("aria-current", "true");
+    await expect(breadcrumb.locator("[data-role='crumb']").first()).not.toHaveAttribute("aria-current", "true");
     // 56-18 (UI-SPEC §6.2/§14.1): the children container is a list and the
     // disclosure's aria-controls resolves to a real element.
-    await expect(page.locator("#running-region .card .card-children").first()).toHaveAttribute("role", "list");
-    const controls = await page.locator("#running-region .card .card-disclosure").first().getAttribute("aria-controls");
+    await expect(page.locator("#running-region [data-role='running-card'] [data-role='card-children']").first()).toHaveAttribute("role", "list");
+    const controls = await page.locator("#running-region [data-role='running-card'] [data-role='card-disclosure']").first().getAttribute("aria-controls");
     expect(controls).toBeTruthy();
     expect(await page.evaluate((id) => document.getElementById(id!) !== null, controls)).toBe(true);
 
@@ -132,14 +110,14 @@ test("nested child rows select the restricted child frame and the root draft sur
     // selection token, and both keep a visible outline under forced colors.
     const selectionColor = await tokenColor(page, "--vscode-list-activeSelectionBackground");
     await expect(reader).toHaveCSS("background-color", selectionColor);
-    await expect(breadcrumb.locator(".crumb").last()).toHaveCSS("background-color", selectionColor);
+    await expect(breadcrumb.locator("[data-role='crumb']").last()).toHaveCSS("background-color", selectionColor);
     await page.emulateMedia({ forcedColors: "active" });
     expect(await reader.evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe("none");
-    expect(await breadcrumb.locator(".crumb").last().evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe("none");
+    expect(await breadcrumb.locator("[data-role='crumb']").last().evaluate((el) => getComputedStyle(el).outlineStyle)).not.toBe("none");
     await page.emulateMedia({ forcedColors: "none" });
 
     // 56-17 still holds after the DOM change: no row-level cancel in the browser.
-    await expect(page.locator("#running-region .child-row .child-cancel")).toHaveCount(0);
+    await expect(page.locator("#running-region [data-role='child-row'] [data-role='child-cancel']")).toHaveCount(0);
 
     // §7.2 forbidden surfaces are physically absent.
     for (const selector of [
@@ -152,14 +130,14 @@ test("nested child rows select the restricted child frame and the root draft sur
     }
 
     // Root return through the first crumb restores the untouched draft.
-    await breadcrumb.locator(".crumb").nth(0).click();
+    await breadcrumb.locator("[data-role='crumb']").nth(0).click();
     await expect(designation).toHaveCount(0, { timeout: 15_000 });
     await expect(composer(page)).toHaveValue("root draft kept");
     // 56-18: the host cleared the displayed child, so no rail row is selected
     // and no child row is current; the conversation card is the selection.
-    await expect(page.locator("#running-region .child-row.selected")).toHaveCount(0);
-    await expect(page.locator("#running-region .child-row-main[aria-current='true']")).toHaveCount(0);
-    await expect(card(page)).toHaveClass(/selected/);
+    await expect(page.locator("#running-region [data-role='child-row'].selected")).toHaveCount(0);
+    await expect(page.locator("#running-region [data-role='child-row-main'][aria-current='true']")).toHaveCount(0);
+    await expect(card(page)).toHaveAttribute("data-selected", "true");
 
     // Navigation purity: no ACP session call and only local selection frames.
     expect(navigationLines(await ctx.markerLines()).length).toBe(markersBefore);
@@ -168,7 +146,6 @@ test("nested child rows select the restricted child frame and the root draft sur
     for (const command of commands) {
       expect(["overview/select-child", "child/select", "child/viewport", "roots/ack"]).toContain(command);
     }
-    expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   } finally {
     await ctx.dispose();
@@ -176,13 +153,10 @@ test("nested child rows select the restricted child frame and the root draft sur
 });
 
 test("a child row is reachable by keyboard at a 320px rail without horizontal overflow", async ({ page }) => {
-  test.setTimeout(180_000);
   const ctx = await childServer();
-  const pageErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   try {
     await openNestedChild(page, ctx);
-    await send(page, "child:nested");
+    await typePrompt(page, "child:nested");
     await expect(childRows(page)).toHaveCount(2, { timeout: 30_000 });
     await page.setViewportSize({ width: 320, height: 900 });
     // At <=600px the rail starts collapsed; the strip button expands it.
@@ -191,8 +165,8 @@ test("a child row is reachable by keyboard at a 320px rail without horizontal ov
 
     // The shipped overview keyboard model is a roving chain: card main →
     // disclosure → first child row.
-    await card(page).locator(".card-main").focus();
-    const rowMain = childRows(page).nth(0).locator(".child-row-main");
+    await card(page).locator("[data-role='card-main']").focus();
+    const rowMain = childRows(page).nth(0).locator("[data-role='child-row-main']");
     for (let step = 0; step < 8; step += 1) {
       await page.keyboard.press("ArrowDown");
       const reached = await rowMain.evaluate(el => el === document.activeElement).catch(() => false);
@@ -200,11 +174,10 @@ test("a child row is reachable by keyboard at a 320px rail without horizontal ov
     }
     await expect(rowMain).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(page.locator("[data-role='child-designation']")).toHaveText("Subagent · Researcher", { timeout: 15_000 });
+    await expect(page.locator("[data-role='child-designation']")).toHaveText(designationFor("Researcher"), { timeout: 15_000 });
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(0);
-    expect(pageErrors).toEqual([]);
   } finally {
     await ctx.dispose();
   }

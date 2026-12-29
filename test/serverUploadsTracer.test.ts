@@ -4,17 +4,20 @@
 // once the submission settles sent. Every spawned server/agent is disposed in
 // finally; a failed setup disposes before rethrowing (AGENTS.md).
 import assert from "node:assert/strict";
-import { attachmentsOf, attachmentsFrame, startUploadServer, type UploadClient } from "./support/uploadServerHarness.js";
+import {
+  attachText,
+  attachmentsOf,
+  attachmentsFrame,
+  promptBlockCount,
+  promptBlocks,
+  startUploadServer,
+  storeOf,
+  waitForAttachmentSupport,
+} from "./support/uploadServerHarness.js";
 
 const BODY = "tracer bytes";
 const BASE64_BODY = Buffer.from(BODY).toString("base64");
 const ID_SHAPE = /^up-[0-9a-f]{8}-\d+$/;
-
-const blocksLine = (lines: string[]): Array<Record<string, unknown>> | undefined => {
-  const line = lines.find(candidate => candidate.startsWith("prompt-blocks "));
-  if (line === undefined) return undefined;
-  return JSON.parse(line.slice("prompt-blocks ".length)) as Array<Record<string, unknown>>;
-};
 
 const textLine = (lines: string[]): string | undefined =>
   lines.find(candidate => candidate.startsWith("prompt-text "))?.slice("prompt-text ".length);
@@ -23,41 +26,19 @@ describe("55-01 uploads tracer (real server, real agent)", () => {
   it("carries picker bytes to an embedded block, then releases the draft handle", async function () {
     this.timeout(120_000);
     const server = await startUploadServer();
-    const clients: UploadClient[] = [];
     try {
       const client = await server.connect();
-      clients.push(client);
       const { chatId } = await server.launch(client);
       const projectId = server.project.projectId;
 
       // Capabilities arrive from the agent's initialize; only then does the
       // host claim attachment support.
-      const supported = await client.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
+      const supported = await waitForAttachmentSupport(client, chatId);
       assert.deepEqual(attachmentsOf(supported), [], "no chips before an attach");
 
-      const attachFrom = client.frames.length;
-      client.send({
-        command: "chat/attach-client-file",
-        projectId,
-        chatId,
-        bytesBase64: BASE64_BODY,
-        name: "notes.txt",
-        mimeType: "text/plain",
+      const chip = await attachText(client, {
+        projectId, chatId, bytesBase64: BASE64_BODY, name: "notes.txt", mimeType: "text/plain",
       });
-      // 55-07: the host posts the pending chip first; wait for the accepted one.
-      const chipFrame = await client.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && attachmentsOf(frame).length === 1 && attachmentsOf(frame)[0]!.pending === undefined,
-        "one accepted chip",
-        attachFrom,
-      );
-      const chips = attachmentsOf(chipFrame);
-      assert.equal(chips.length, 1);
-      const chip = chips[0]!;
       assert.deepEqual(Object.keys(chip).sort(), ["id", "name", "size"], "the chip carries id, name and size only");
       assert.match(String(chip.id), ID_SHAPE);
       assert.equal(chip.name, "notes.txt");
@@ -101,18 +82,17 @@ describe("55-01 uploads tracer (real server, real agent)", () => {
         "prompt delivered",
       );
       const lines = await server.markerLines();
-      const blocks = blocksLine(lines);
+      const blocks = promptBlocks(lines)[0];
       assert.ok(blocks !== undefined, "the agent recorded its prompt blocks");
       assert.deepEqual(blocks.map(block => block.type), ["text", "resource"], "text block then embedded resource block");
       assert.equal(blocks[1]!.textLength, Buffer.byteLength(BODY));
       assert.equal(textLine(lines), "read this");
 
       // Release: the submission owner frees the bytes once sent.
-      const runtime = server.runtime.server.projects.get(projectId)! as unknown as { bytes(): { size(): number } };
-      assert.equal(runtime.bytes().size(), 0, "the byte store holds nothing after a sent submission");
+      assert.equal(storeOf(server, projectId).size(), 0, "the byte store holds nothing after a sent submission");
 
       // A handle this tab does not own resolves to nothing and mutates nothing.
-      const promptsBefore = (await server.markerLines()).filter(line => line.startsWith("prompt-blocks ")).length;
+      const promptsBefore = promptBlockCount(await server.markerLines());
       const foreignFrom = client.frames.length;
       client.send({
         command: "chat/send",
@@ -133,8 +113,8 @@ describe("55-01 uploads tracer (real server, real agent)", () => {
         [],
         "a foreign handle is refused before any receipt",
       );
-      await new Promise(resolve => setTimeout(resolve, 250));
-      const promptsAfter = (await server.markerLines()).filter(line => line.startsWith("prompt-blocks ")).length;
+      await client.sync();
+      const promptsAfter = promptBlockCount(await server.markerLines());
       assert.equal(promptsAfter, promptsBefore, "the agent received nothing for the refused send");
 
       // Nothing byte-shaped or path-shaped ever reached this connection.
@@ -144,7 +124,6 @@ describe("55-01 uploads tracer (real server, real agent)", () => {
       assert.equal(received.includes(server.markerPath), false, "no received frame carries an upload temp path");
       assert.equal(received.includes("/notes.txt"), false, "no received frame carries a path-shaped attachment reference");
     } finally {
-      for (const client of clients) client.ws.terminate();
       await server.dispose();
     }
   });

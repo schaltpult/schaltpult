@@ -3,7 +3,7 @@
 // The `clone=` branch is mutually exclusive with the bootstrap-token branch, so
 // a clone fragment can never be posted to /api/session as a credential.
 
-export type FragmentKind =
+type FragmentKind =
   | { kind: "none" }
   | { kind: "token"; token: string }
   | { kind: "clone"; ticket: string }

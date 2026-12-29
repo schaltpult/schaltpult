@@ -44,7 +44,7 @@ export type ConsentStore = {
   flush(): Promise<void>;
 };
 
-export type ConsentStoreDeps = {
+type ConsentStoreDeps = {
   log?: Log;
   /** Fired after a grant was written — while `has()` already answers true for
    * it — so the host re-evaluates whatever the consent gate held back (the

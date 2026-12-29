@@ -8,6 +8,32 @@ import type { ChatOnlyCommand, IntentCommand, OwnedChatId, PanelIntentFields } f
 
 export { reject };
 
+/** One captured turn identity: each present field must be an integer >= 1.
+ * `paired` additionally rejects a lone generation or turn token. */
+export function capturedTurnOf(
+  raw: Record<string, unknown>,
+  options: { paired: boolean },
+): { ok: true; fields: { generation?: number; turnToken?: number } }
+  | { ok: false; kind: "generation" | "turnToken" | "pair" } {
+  const { generation, turnToken } = raw;
+  if (generation !== undefined && (typeof generation !== "number" || !Number.isInteger(generation) || generation < 1)) {
+    return { ok: false, kind: "generation" };
+  }
+  if (turnToken !== undefined && (typeof turnToken !== "number" || !Number.isInteger(turnToken) || turnToken < 1)) {
+    return { ok: false, kind: "turnToken" };
+  }
+  if (options.paired && ((generation === undefined) !== (turnToken === undefined))) {
+    return { ok: false, kind: "pair" };
+  }
+  return {
+    ok: true,
+    fields: {
+      ...(typeof generation === "number" ? { generation } : {}),
+      ...(typeof turnToken === "number" ? { turnToken } : {}),
+    },
+  };
+}
+
 /** What every rule gets besides the message and the state: the command
  * (narrowed to the rule's own), the shown chat it named, the recognised child
  * target, and whether that target owns a card. */

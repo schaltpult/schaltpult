@@ -21,32 +21,17 @@
 // disposer; bodies dispose in `finally`; a hang is a finding — never --exit.
 
 import assert from "node:assert/strict";
-import { activateChat, startChat, waitFor } from "../support/panelHostHarness.js";
+import { activateChat, startChat, waitUntil } from "../support/panelHostHarness.js";
 import type { HostAggregateDeps } from "../../src/application/chatService.js";
 import { createTurnWatchdog } from "../../src/host/turnWatchdog.js";
-import { startSoakHarness } from "./support/soakDriver.js";
+import { startSoakHarness, waitForChatReady, withSoak } from "./support/soakDriver.js";
+import { liveChildProcessCount } from "../support/pids.js";
+import { manualPorts } from "../support/manualTimer.js";
+import { waitFor as waitForCondition } from "../support/waitFor.js";
 
 const SETUP_RETIRE_ROUNDS = 5;
 const VIEW_RELOAD_CYCLES = 8;
 const RECONNECT_ROUNDS = 3;
-const INERT_WATCHDOG_PORTS = {
-  clock: { now: () => 0 },
-  timer: { schedule: () => 0, cancel: () => undefined },
-};
-
-type LiveHandle = { constructor?: { name?: string }; killed?: boolean };
-
-/** Live (unkilled) ChildProcess handles in this process (must-have backstop). */
-function liveChildCount(): number {
-  const handles = (process as unknown as {
-    _getActiveHandles?(): unknown[];
-  })._getActiveHandles?.() ?? [];
-  return handles.filter(
-    (h) =>
-      (h as LiveHandle)?.constructor?.name === "ChildProcess" &&
-      (h as LiveHandle).killed === false,
-  ).length;
-}
 
 type Counters = {
   spawns: number;
@@ -104,7 +89,7 @@ function instrument(c: Counters) {
       },
       createWatchdog: (inputs) => {
         c.watchdogsCreated += 1;
-        const watchdog = createTurnWatchdog(INERT_WATCHDOG_PORTS, inputs.onHealthChange);
+        const watchdog = createTurnWatchdog(manualPorts(), inputs.onHealthChange);
         return {
           ...watchdog,
           dispose: () => {
@@ -121,7 +106,7 @@ type Soak = Awaited<ReturnType<typeof startSoakHarness>>;
 
 function baselineSnapshot(s: Soak, c: Counters) {
   return {
-    children: liveChildCount(),
+    children: liveChildProcessCount(),
     connections: c.connectionsOpened - c.connectionsClosed,
     resolvers: s.harness.registry
       .all()
@@ -140,34 +125,26 @@ async function assertRestored(
   label: string,
   ms = 10_000,
 ): Promise<void> {
-  const deadline = Date.now() + ms;
-  for (;;) {
-    const snap = baselineSnapshot(s, c);
-    const stable =
-      snap.children === baseline.children &&
-      snap.connections === baseline.connections &&
-      snap.resolvers === baseline.resolvers &&
-      snap.cards === baseline.cards &&
-      snap.watchdogs === baseline.watchdogs;
-    if (stable) return;
-    if (Date.now() > deadline) {
-      assert.fail(`${label}: not restored to baseline — ${JSON.stringify(snap)} vs ${JSON.stringify(baseline)}`);
-    }
-    await new Promise((r) => setTimeout(r, 25));
-  }
+  let snap = baselineSnapshot(s, c);
+  const stable = (current: ReturnType<typeof baselineSnapshot>): boolean =>
+    current.children === baseline.children &&
+    current.connections === baseline.connections &&
+    current.resolvers === baseline.resolvers &&
+    current.cards === baseline.cards &&
+    current.watchdogs === baseline.watchdogs;
+  await waitForCondition(
+    () => {
+      snap = baselineSnapshot(s, c);
+      return stable(snap);
+    },
+    () => `${label}: not restored to baseline — ${JSON.stringify(snap)} vs ${JSON.stringify(baseline)}`,
+    { intervalMs: 25, timeoutMs: ms },
+  );
+  if (!stable(snap)) assert.fail(`${label}: not restored to baseline — ${JSON.stringify(snap)} vs ${JSON.stringify(baseline)}`);
 }
 
 async function waitReady(s: Soak, chatId: string, ms = 15_000): Promise<void> {
-  const deadline = Date.now() + ms;
-  for (;;) {
-    const entry = s.harness.registry.get(chatId);
-    if (entry === undefined) throw new Error(`waitReady: ${chatId} left the registry`);
-    if (entry.chat.state().lifecycle.phase === "ready") return;
-    if (Date.now() > deadline) {
-      throw new Error(`waitReady: ${chatId} stuck in ${entry.chat.state().lifecycle.phase}`);
-    }
-    await new Promise((r) => setTimeout(r, 10));
-  }
+  await waitForChatReady(s.harness, chatId, ms);
 }
 
 describe("cleanup soak (exact-set restoration loops)", function () {
@@ -176,8 +153,7 @@ describe("cleanup soak (exact-set restoration loops)", function () {
   it("chat setup/retirement loops restore every resource class to baseline exactly", async function () {
     const t0 = Date.now();
     const c = makeCounters();
-    const s = await startSoakHarness([6, 6], { instrument: instrument(c) });
-    try {
+    await withSoak([6, 6], instrument(c), async (s) => {
       const baseline = baselineSnapshot(s, c);
       assert.ok(baseline.children >= 2, `baseline spawns children (${baseline.children})`);
       assert.equal(baseline.cards, 2);
@@ -194,16 +170,13 @@ describe("cleanup soak (exact-set restoration loops)", function () {
       console.log(
         `[soak] cleanup setup/retire: ${SETUP_RETIRE_ROUNDS} rounds, ${Date.now() - t0} ms, baseline=${JSON.stringify(baseline)}`,
       );
-    } finally {
-      await s.dispose();
-    }
+    });
   });
 
   it("view reload cycles leave all five classes untouched at baseline", async function () {
     const t0 = Date.now();
     const c = makeCounters();
-    const s = await startSoakHarness([6, 6, 6], { instrument: instrument(c) });
-    try {
+    await withSoak([6, 6, 6], instrument(c), async (s) => {
       const baseline = baselineSnapshot(s, c);
       assert.equal(baseline.cards, 3);
       for (let i = 0; i < VIEW_RELOAD_CYCLES; i++) {
@@ -213,16 +186,13 @@ describe("cleanup soak (exact-set restoration loops)", function () {
         await assertRestored(s, c, baseline, `view reload cycle ${i}`);
       }
       console.log(`[soak] cleanup view reload: ${VIEW_RELOAD_CYCLES} cycles, ${Date.now() - t0} ms`);
-    } finally {
-      await s.dispose();
-    }
+    });
   });
 
   it("reconnect loops re-spawn and re-close exactly — no accumulation in any class", async function () {
     const t0 = Date.now();
     const c = makeCounters();
-    const s = await startSoakHarness([6, 6], { instrument: instrument(c) });
-    try {
+    await withSoak([6, 6], instrument(c), async (s) => {
       const baseline = baselineSnapshot(s, c);
       for (let round = 0; round < RECONNECT_ROUNDS; round++) {
         for (const chatId of s.chatIds) {
@@ -231,16 +201,13 @@ describe("cleanup soak (exact-set restoration loops)", function () {
         }
       }
       console.log(`[soak] cleanup reconnect: ${RECONNECT_ROUNDS} rounds × ${s.chatIds.length}, ${Date.now() - t0} ms`);
-    } finally {
-      await s.dispose();
-    }
+    });
   });
 
   it("close-all empties the registry and shutdown honors the shared 3 s / 5 s policy", async function () {
     const t0 = Date.now();
     const c = makeCounters();
-    const s = await startSoakHarness([6, 6, 6], { instrument: instrument(c) });
-    try {
+    await withSoak([6, 6, 6], instrument(c), async (s) => {
       const baseline = baselineSnapshot(s, c);
       assert.equal(baseline.cards, 3);
       for (const chatId of s.chatIds) await s.harness.registry.close(chatId);
@@ -258,54 +225,41 @@ describe("cleanup soak (exact-set restoration loops)", function () {
       // budget, and every tree kill completes within the 5 s escalation.
       // Re-verified by measurement — nothing here modifies the policy.
       const c2 = makeCounters();
-      const s2 = await startSoakHarness([6], { instrument: instrument(c2) });
-      try {
+      await withSoak([6], instrument(c2), async (s2) => {
         const shutdownStart = Date.now();
         await s2.harness.registry.shutdownAll(3000);
         const shutdownMs = Date.now() - shutdownStart;
         assert.ok(shutdownMs <= 3500, `shutdownAll respected the 3 s budget (${shutdownMs} ms)`);
         assert.equal(s2.harness.registry.all().length, 0);
-        const deadline = Date.now() + 5000;
-        while (liveChildCount() > 0 && Date.now() < deadline) {
-          await new Promise((r) => setTimeout(r, 25));
-        }
-        assert.equal(liveChildCount(), 0, "5 s escalation window cleared every tree kill");
+        await waitForCondition(() => liveChildProcessCount() === 0, "5 s escalation window cleared every tree kill", { intervalMs: 25, timeoutMs: 5000 });
+        assert.equal(liveChildProcessCount(), 0, "5 s escalation window cleared every tree kill");
         console.log(`[soak] cleanup shutdown: budget ${shutdownMs} ms, total ${Date.now() - t0} ms`);
-      } finally {
-        await s2.dispose();
-      }
-    } finally {
-      await s.dispose();
-    }
+      });
+    });
   });
 
   it("a mid-setup throw inside a loop iteration leaves zero live ChildProcess handles", async function () {
     const c = makeCounters();
-    c.connectionThrows.add(2); // the NEXT registration (after the two baseline chats)
-    const s = await startSoakHarness([6, 6], { instrument: instrument(c) });
-    try {
+    await withSoak([6, 6], instrument(c), async (s) => {
+      // The NEXT aggregate registration after the baseline chats, derived from
+      // the driver rather than assumed.
+      const failingIndex = s.aggregateCalls();
+      c.connectionThrows.add(failingIndex);
       const baseline = baselineSnapshot(s, c);
       await startChat(s.harness);
-      await waitFor(() => s.harness.log.some((line) =>
-        line.includes("chatService: chat start failed: cleanup-soak: mid-setup boom at chatIndex 2"),
-      ) ? true : undefined, 10_000);
+      await waitUntil(() => s.harness.log.some((line) =>
+        line.includes(`chatService: chat start failed: cleanup-soak: mid-setup boom at chatIndex ${failingIndex}`),
+      ), "the cleanup failure to be logged", 10_000);
       assert.equal(c.spawns, 3, "failed iteration spawned a child");
       // Disposer discipline: retire every chat the failed iteration created.
       for (const entry of s.harness.registry.all()) {
         if (!s.chatIds.includes(entry.chatId)) await s.harness.registry.close(entry.chatId);
       }
       await assertRestored(s, c, baseline, "mid-setup-throw iteration");
-      // The must-have backstop: zero ChildProcess handles with killed=false
-      // beyond the baseline set (the failed spawn is gone, the two baseline
-      // children remain exactly).
-      await s.dispose();
-      const deadline = Date.now() + 5000;
-      while (liveChildCount() > 0 && Date.now() < deadline) {
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      assert.equal(liveChildCount(), 0, "no killed=false ChildProcess handle survives the failed iteration + dispose");
-    } finally {
-      await s.dispose();
-    }
+    });
+    // The must-have backstop: zero ChildProcess handles with killed=false
+    // survive the failed iteration + dispose.
+    await waitForCondition(() => liveChildProcessCount() === 0, "no killed=false ChildProcess handle survives", { intervalMs: 25, timeoutMs: 5000 });
+    assert.equal(liveChildProcessCount(), 0, "no killed=false ChildProcess handle survives the failed iteration + dispose");
   });
 });

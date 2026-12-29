@@ -8,8 +8,7 @@ import { testV1Connection } from "./support/testInitialize.js";
 
 import { cancelCapturedTurn } from "./support/capturedCancel.js";
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
-import { client, methods, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
+import { client, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
 import {
   createConversationRecovery,
   type ConversationRecovery,
@@ -18,15 +17,17 @@ import {
 import { mapPeerCapabilities } from "../src/connection/connection.js";
 import { noopLog } from "../src/util/log.js";
 import { createRecordingLog } from "./support/recordingLog.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatAggregateDeps, ChatHooks } from "../src/chat/chatTypes.js";
 import { createMockAgent } from "./mocks/agent.js";
 import {
+  disposeHost,
   loadHostPanel,
   startChat,
-  type HostHarness,
 } from "./support/panelHostHarness.js";
+import { until } from "./support/ticks.js";
 
 // --- Controller units (fake ports) -------------------------------------------
 
@@ -63,7 +64,7 @@ function makeController() {
   return { chats, logEntries: recorded.entries, ctl };
 }
 
-describe("conversation recovery", () => {
+describe("conversation recovery controller units", () => {
   it("Restart is offered exactly while the named chat's turn is running or cancelling — never as a failure label or timer", () => {
     const w = makeController();
     w.chats.set("a", { live: true, generation: 3, turn: "other", prompts: 0, restarts: [] });
@@ -188,7 +189,7 @@ describe("conversation recovery", () => {
 
 // --- Real-aggregate integration: hanging cancellation, restored session ------
 
-describe("conversation recovery", () => {
+describe("conversation recovery real-aggregate integration", () => {
   function aggregateFixture(resumeAdvertised: boolean) {
     const restarts: number[] = [];
     let hooks!: ChatHooks;
@@ -197,7 +198,7 @@ describe("conversation recovery", () => {
       resumeSession: async () => ({}),
     });
     const chat = createChatAggregate({ chatId: "c", agentDefinition: { command: "mock" }, cwd: "/ws", deps: {
-      spawnAgent: () => ({ child: {} as ChildProcess, mechanism: "posix" as const, exited: new Promise(() => {}), onStderrLine() {}, onCrash() {}, async kill() {}, forceKill() {} }),
+      spawnAgent: () => fakeSpawned(),
       createConnection: (_child: unknown, h: ChatHooks) => {
         hooks = h;
         const conn = client({ name: "recovery" }).connect(mock.app) as unknown as ClientConnection;
@@ -247,7 +248,7 @@ describe("conversation recovery", () => {
     const f = aggregateFixture(true);
     await f.chat.start();
     const prompt = f.chat.prompt("hello"); // never settles
-    await new Promise((r) => setTimeout(r, 20));
+    await until(() => f.chat.state().turn.phase === "running", "turn running");
     const before = f.chat.connectionIdentity()!.generation;
     assert.equal(f.chat.state().turn.phase, "running");
     await cancelCapturedTurn(f.chat);
@@ -270,7 +271,7 @@ describe("conversation recovery", () => {
     const f = aggregateFixture(false);
     await f.chat.start();
     const prompt = f.chat.prompt("hello");
-    await new Promise((r) => setTimeout(r, 20));
+    await until(() => f.chat.state().turn.phase === "running", "turn running");
     await cancelCapturedTurn(f.chat);
     assert.equal(f.ctl.requestRestart("c"), "armed");
     assert.equal(await f.ctl.confirmRestart("c"), "started");
@@ -285,9 +286,9 @@ describe("conversation recovery", () => {
 
 // --- Panel flow: reachable Restart controls while the prompt hangs -----------
 
-describe("conversation recovery", () => {
+describe("conversation recovery panel flow", () => {
   function hangingPanel() {
-    const h = loadHostPanel((getMock) => ({
+    const h = loadHostPanel(() => ({
       prompt: () => new Promise(() => {}), // cancellation never settles
     }));
     return h;
@@ -308,7 +309,7 @@ describe("conversation recovery", () => {
     const cancelled = [...h.posts].filter((p) => p.t === "restart" && p.chatId === a).at(-1)!;
     assert.notEqual(cancelled.confirmRestart, true, "keep-waiting disarms the confirmation");
     assert.equal(h.registry.get(a)!.chat.state().turn.phase, "running", "no restart happened");
-    await h.registry.shutdownAll(1000);
+    await disposeHost(h);
   });
 
   it("a confirmed Restart retires the hanging turn without waiting for it; the confirmation withdraws on the idle turn", async () => {
@@ -317,7 +318,10 @@ describe("conversation recovery", () => {
     await h.receive({ command: "chat/send", chatId: a, text: "hello" });
     await h.receive({ command: "recovery/restart-request", chatId: a });
     await h.receive({ command: "recovery/restart-confirm", chatId: a });
-    await new Promise((r) => setTimeout(r, 30));
+    await until(() =>
+      h.registry.get(a)!.chat.state().turn.phase === "idle"
+      && [...h.posts].filter((p) => p.t === "restart" && p.chatId === a).at(-1)?.confirmRestart !== true,
+      "restart retired the turn and withdrew its confirmation");
     const state = h.registry.get(a)!.chat.state();
     assert.equal(state.turn.phase, "idle", "the turn is retired even though the prompt never settled");
     const last = [...h.posts].filter((p) => p.t === "restart" && p.chatId === a).at(-1)!;
@@ -326,6 +330,6 @@ describe("conversation recovery", () => {
     await h.receive({ command: "recovery/restart-confirm", chatId: a });
     const stillIdle = h.registry.get(a)!.chat.state().turn.phase;
     assert.equal(stillIdle, "idle");
-    await h.registry.shutdownAll(1000);
+    await disposeHost(h);
   });
 });

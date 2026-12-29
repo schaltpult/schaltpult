@@ -1,4 +1,10 @@
 /** External download and store addresses, shared by the landing page and the docs. */
-export const RELEASES = 'https://github.com/schaltpult/schaltpult/releases';
-export const MARKETPLACE = 'https://marketplace.visualstudio.com/items?itemName=schaltpult-dev.schaltpult';
-export const OPEN_VSX = 'https://open-vsx.org/extension/schaltpult-dev/schaltpult';
+export { FEATURE_MATRIX, MARKETPLACE, OPEN_VSX, RELEASES, SOURCE } from './urls.mjs';
+
+/** The site menu: header, mobile menu and, on phones, the landing page. */
+export const menu = [
+  { label: 'Docs', href: '/getting-started/' },
+  { label: 'Install', href: '/#install' },
+  { label: 'Agents', href: '/#agents' },
+  { label: 'Security', href: '/security/' },
+] as const;

@@ -12,14 +12,10 @@ import { createQuoteButton } from "./quoteButton.js";
 import { quoted } from "../presentation/messageParts.js";
 import type { ChatMemory } from "../presentation/chatMemory.js";
 import type { ChatHeaderView, UsageView } from "../wire/protocol.js";
-import type { SessionOptionsLite } from "./statusBar.js";
-import { createTimelineView } from "./timelineView.js";
-import { createQuestionTimeline } from "./questionTimeline.js";
+import type { SessionOptionsView } from "../domain/acpProjection.js";
 import type { InteractionCapabilities } from "./capabilities.js";
 import { createInteractionForms } from "./interactionForms.js";
-import { createJumpToLatest } from "./jumpToLatest.js";
-import { createAnchorReporter } from "./anchorReporter.js";
-import { resetForChatShell, timelineAnchorRead, type ChatViewState } from "./chatViewState.js";
+import { resetForChatShell, type ChatViewState } from "./chatViewState.js";
 import type { ChatVisibility, VisibilityKey } from "./chatVisibility.js";
 import type { ViewPreferences } from "./viewPreferences.js";
 import type { createChildStrip } from "./childStrip.js";
@@ -34,13 +30,13 @@ import { basename } from "../util/format.js";
 import { messageText } from "../messages/catalog.js";
 import type { FieldRef } from "../messages/model.js";
 import type { ChatHeaderHandle } from "./chatHeader.js";
-import { disposeJumpToLatest, mountFindBar, mountReviewPanel, tearDownChatView } from "./chatSurface.js";
+import { captureComposerForRebuild, mountTranscriptSurface, tearDownChatView } from "./chatSurface.js";
 
 /** Mount-scope state and services the chat shell closes over. The per-chat
  * state is the one `ChatViewState` record `mountChatView` also reads and
  * writes (shared by reference with the child shell); the rest are
  * services. */
-export type ChatShellCtx = {
+type ChatShellCtx = {
   viewState: ChatViewState;
   capabilities: InteractionCapabilities;
   readonly memory: ChatMemory;
@@ -49,7 +45,6 @@ export type ChatShellCtx = {
   childStrip: ReturnType<typeof createChildStrip>;
   byId(id: string): HTMLElement | null;
   readonly emit: EmitCommand;
-  disposeComposer(): void;
   header: ChatHeaderHandle;
   formsUpdate(): void;
   renderLoadOverlay(): void;
@@ -63,14 +58,16 @@ export type ChatShellCtx = {
   findIdOr(id: string): HTMLElement | undefined;
   composerUpdate(): void;
   chatConnectionLive(): boolean;
+  /** Wall clock for the composer; absent = Date.now. */
+  now?: () => number;
   updateContextNotice(): void;
   persistComposerHeight(px: number): void;
 };
 
-export type ChatShellMeta = {
+type ChatShellMeta = {
   autoApprove?: boolean;
   availableCommands?: SlashCommandLite[] | null;
-  sessionOptions?: SessionOptionsLite | null;
+  sessionOptions?: SessionOptionsView | null;
   loadInProgress?: boolean;
   loadLabel?: string | null;
   header?: ChatHeaderView | null;
@@ -105,10 +102,15 @@ function chatShell(
   ctx.viewState.session.optionsView?.close();
   // A same-chat re-presentation rebuilds the composer, and its draft may
   // predate what the user has typed since. Captured before the DOM goes.
-  const composer = ctx.viewState.compose.handle;
-  const carried = composer !== null && composer.chatId === chatId ? composer.carryOver() : null;
+  const carried = captureComposerForRebuild(ctx.viewState, chatId);
   app.textContent = "";
-  tearDownChatView(ctx.viewState, ctx.childStrip, () => ctx.header.disposeChildRecovery()); // Mounted component state dies with the view
+  // Mounted component state dies with the view; a same-chat rebuild keeps the
+  // root interaction forms and options view.
+  tearDownChatView(ctx.viewState, {
+    childStrip: ctx.childStrip,
+    disposeChildRecovery: () => ctx.header.disposeChildRecovery(),
+    retainForChatId: chatId,
+  });
   // Line 1, the composer hint and every live header patch share the shared
   // header projection's title; bannerTitle is only the headerless fallback.
   const header = meta?.header ?? null;
@@ -127,8 +129,6 @@ function chatShell(
     // full title still survives the ellipsis on the span's title attribute.
     const titleText = h("span", "banner-title-text");
     titleText.dataset.role = "banner-title-text";
-    titleText.textContent = displayTitle;
-    titleText.title = displayTitle;
     line1.appendChild(titleText);
     // The shared visibility builder — root keys scope "root". The browser
     // shell owns the slider toggle and re-parents the groups into its View menu.
@@ -152,32 +152,30 @@ function chatShell(
     line2.dataset.role = "banner-sub";
     const agent = h("span", "agent");
     agent.dataset.role = "banner-agent";
-    agent.textContent = header?.agent ?? "";
-    agent.title = header?.agent ?? "";
     const sep1 = h("span", "sep");
     sep1.setAttribute("aria-hidden", "true");
     sep1.textContent = "·";
     const dir = h("span", "dir");
     dir.dataset.role = "banner-dir";
-    dir.textContent = header?.directoryLabel ?? basename(cwd);
-    // Long paths never displace state — the full directory survives
-    // the ellipsis on the accessible title.
-    dir.title = header?.directory ?? cwd;
-    dir.setAttribute("aria-label", header?.directory ?? cwd);
     const sep2 = h("span", "sep");
     sep2.setAttribute("aria-hidden", "true");
     sep2.textContent = "·";
-    const stateWord = header?.stateWord ?? "";
-    const state = h("span", ctx.header.stateSpanClass(stateWord));
+    const state = h("span");
     state.dataset.role = "banner-state";
-    state.textContent = stateWord;
-    state.title = stateWord;
     line2.append(agent, sep1, dir, sep2, state);
     banner.append(line1, line2);
     app.appendChild(banner); // Cwd visible before first send
+    // All banner text and attributes are written by the shared header module.
+    ctx.header.patchHeaderFields({
+      title: displayTitle,
+      agent: header?.agent ?? "",
+      directoryLabel: header?.directoryLabel ?? basename(cwd),
+      directory: header?.directory ?? cwd,
+      stateWord: header?.stateWord ?? "",
+    });
     // v1 keeps exactly three parts; the v2 indicator is additive only when the
     // host actually reported background work. This also feeds the status bar.
-    ctx.header.applyBackground(header?.backgroundText, header?.backgroundItems);
+    ctx.header.setBannerBackground(header?.backgroundText, header?.backgroundItems);
     // New conversation lives in the overview view title + the
     // unified launcher + the palette command — never in the Chat view.
   }
@@ -197,102 +195,72 @@ function chatShell(
   app.appendChild(middle);
   // The timeline view owns keyed rows, the scroll burst and
   // the empty state for this chat's sole conversation scroll region.
-  ctx.viewState.interactions.questionTimeline = createQuestionTimeline(timeline);
-  ctx.viewState.handles.timelineView = createTimelineView(timeline, {
-    chatId: () => ctx.viewState.session.currentChatId,
-    scope: () => "root",
-    prefs: ctx.viewPrefs,
-    hostConfirmedCopy: ctx.capabilities.hostConfirmedCopy,
-    hostDiffReview: ctx.capabilities.hostDiffReview,
-    // A consent view (cwd null) has no session guidance.
-    ...(cwd !== null ? { sessionState: () => ({ agentName: ctx.viewState.session.sessionAgentName, ready: ctx.viewState.session.sessionReady }) } : {}),
-    copyText: ctx.capabilities.copyText, // 3d.7: code-block chrome
-    visibility: ctx.chatVisibility, // Banner mode drives thought-row re-resolve
-    emit: ctx.emit,
+  const restoreFocus = (): void => ctx.viewState.compose.handle?.focus();
+  mountTranscriptSurface(ctx, { app, middle, timeline }, {
+    scope: "root",
     onCrashSeen: () => {
       noteCrashRow(ctx.viewState);
       ctx.composerUpdate();
     },
-    unseenLinks: { files: () => openReview(ctx.viewState), questions: () => ctx.viewState.compose.handle?.revealQuestion() },
+    restoreFocus,
+    includePanels: cwd !== null,
+    ...(cwd !== null ? {
+      // A consent view (cwd null) has no session guidance.
+      sessionState: () => ({ agentName: ctx.viewState.session.sessionAgentName, ready: ctx.viewState.session.sessionReady }),
+      mountRootPanels: ({ middle, timeline, restoreFocus }) => {
+        ctx.viewState.handles.promptSearch = createPromptSearchPanel(middle, {
+          request: () => {
+            if (!ctx.chatConnectionLive()) return false;
+            ctx.emit("chat/prompts", { chatId });
+            return true;
+          },
+          choose: text => ctx.viewState.compose.handle?.insertText(text),
+          transcript: timeline,
+          restoreFocus,
+        });
+        ctx.viewState.handles.savedPrompts = createSavedPromptsPanel(middle, {
+          request: () => {
+            if (!ctx.chatConnectionLive()) return false;
+            ctx.emit("chat/saved-prompts", { chatId });
+            return true;
+          },
+          draft: () => ctx.viewState.compose.handle?.input.value ?? "",
+          save: (name, text) => ctx.emit("chat/saved-prompt-set", { chatId, name, text }),
+          remove: name => ctx.emit("chat/saved-prompt-remove", { chatId, name }),
+          choose: text => ctx.viewState.compose.handle?.insertText(text),
+          transcript: timeline,
+          restoreFocus,
+        });
+        ctx.viewState.handles.ownPrompts = createOwnPromptsPanel(middle, {
+          items: () => ctx.viewState.handles.timelineView?.items() ?? [],
+          goTo: id => { ctx.viewState.handles.timelineView?.goTo(id); },
+          transcript: timeline,
+          restoreFocus,
+        });
+        ctx.viewState.handles.quoteButton = createQuoteButton({
+          container: middle, transcript: timeline,
+          quote: text => {
+            const composer = ctx.viewState.compose.handle;
+            if (composer !== null && !composer.append(quoted(text)) && !composer.fits(quoted(text))) composer.showPasteRefusal(messageText("chat.message-full"));
+          },
+        });
+      },
+      reviewComments: { notes: ctx.memory.reviewNotes(chatId), insert: text => ctx.viewState.compose.handle?.append(text) === true },
+      reviewDirectory: header?.directory ?? cwd,
+    } : {}),
+    unseenLinks: { files: () => openReview(ctx.viewState), questions: () => ctx.viewState.interactions.forms?.revealActive() },
     receipts: true,
-    onToolsChanged: () => ctx.viewState.handles.reviewPanel?.changed(),
-    onViewport: (state) => {
-      syncScrollbarWidth(app, timeline);
-      ctx.viewState.handles.jumpToLatest?.update(state);
-    },
+    // The browser shell reports its reading position on a
+    // trailing scroll idle; the native mount (no capability) never attaches it,
+    // and the consent shell's non-transcript timeline owns no reading position.
+    ...(mountJumpToLatest ? { postAnchor: report => ctx.emit("chat/anchor", { ...report }) } : {}),
+    // The pill mounts inside .middle, after [data-role='timeline'], so it
+    // consumes no layout; one explicit activation is the only scroll path.
+    jumpToLatest: mountJumpToLatest,
   });
-  if (cwd !== null) {
-    ctx.viewState.handles.promptSearch = createPromptSearchPanel(middle, {
-      request: () => {
-        if (!ctx.chatConnectionLive()) return false;
-        ctx.emit("chat/prompts", { chatId });
-        return true;
-      },
-      choose: text => ctx.viewState.compose.handle?.insertText(text),
-      transcript: timeline,
-      restoreFocus: () => ctx.viewState.compose.handle?.focus(),
-    });
-    ctx.viewState.handles.savedPrompts = createSavedPromptsPanel(middle, {
-      request: () => {
-        if (!ctx.chatConnectionLive()) return false;
-        ctx.emit("chat/saved-prompts", { chatId });
-        return true;
-      },
-      draft: () => ctx.viewState.compose.handle?.input.value ?? "",
-      save: (name, text) => ctx.emit("chat/saved-prompt-set", { chatId, name, text }),
-      remove: name => ctx.emit("chat/saved-prompt-remove", { chatId, name }),
-      choose: text => ctx.viewState.compose.handle?.insertText(text),
-      transcript: timeline,
-      restoreFocus: () => ctx.viewState.compose.handle?.focus(),
-    });
-    ctx.viewState.handles.ownPrompts = createOwnPromptsPanel(middle, {
-      items: () => ctx.viewState.handles.timelineView?.items() ?? [],
-      goTo: id => { ctx.viewState.handles.timelineView?.goTo(id); },
-      transcript: timeline,
-      restoreFocus: () => ctx.viewState.compose.handle?.focus(),
-    });
-    ctx.viewState.handles.quoteButton = createQuoteButton({
-      container: middle, transcript: timeline,
-      quote: text => {
-        const composer = ctx.viewState.compose.handle;
-        if (composer !== null && !composer.append(quoted(text)) && !composer.fits(quoted(text))) composer.showPasteRefusal(messageText("chat.message-full"));
-      },
-    });
-    mountFindBar(ctx, { middle, timeline, restoreFocus: () => ctx.viewState.compose.handle?.focus() });
-    mountReviewPanel(ctx, {
-      comments: { notes: ctx.memory.reviewNotes(chatId), insert: text => ctx.viewState.compose.handle?.append(text) === true },
-      middle, timeline, scope: "root", directory: header?.directory ?? cwd,
-      restoreFocus: () => ctx.viewState.compose.handle?.focus(),
-    });
-  }
-  // The browser shell reports its reading position on a
-  // trailing scroll idle; the native mount (no capability) never attaches it,
-  // and the consent shell's non-transcript timeline owns no reading position.
-  if (ctx.capabilities.viewportReports === true && mountJumpToLatest) {
-    ctx.viewState.handles.anchorReporter = createAnchorReporter({
-      read: () => timelineAnchorRead(ctx.viewState),
-      post: report => ctx.emit("chat/anchor", { ...report }),
-      chatId: () => ctx.viewState.session.currentChatId,
-    });
-    const listener = (): void => ctx.viewState.handles.anchorReporter?.notifyScroll();
-    timeline.addEventListener("scroll", listener, { passive: true });
-    ctx.viewState.handles.anchorScroll = { element: timeline, listener };
-  }
-  // The pill mounts inside .middle, after [data-role='timeline'], so it
-  // consumes no layout; one explicit activation is the only scroll path.
-  disposeJumpToLatest(ctx.viewState);
-  if (mountJumpToLatest) {
-    const jumpToLatest = createJumpToLatest({
-      onJump: () => ctx.viewState.handles.timelineView?.scrollToBottom(),
-      focusNewest: () => ctx.viewState.handles.timelineView?.focusNewest() ?? false,
-    });
-    ctx.viewState.handles.jumpToLatest = jumpToLatest;
-    middle.appendChild(jumpToLatest.root);
-  }
 
   // The mounted composer owns textarea/Send/Stop, the preferred
   // height and the slash child; intents are chat-scoped and die with the handle.
-  ctx.disposeComposer(); // The previous chat's listeners die with its view
   const c = createComposer({
     chatId,
     initialHeight: ctx.viewState.compose.height,
@@ -302,6 +270,7 @@ function chatShell(
     connectionLive: ctx.chatConnectionLive,
     longTexts: ctx.memory.longTexts,
     submission: ctx.memory.submissions.of(chatId),
+    ...(ctx.now !== undefined ? { now: ctx.now } : {}),
     intents: {
       send: (text, attachmentIds, mode, sendAt) =>
         ctx.emit("chat/send", {
@@ -365,6 +334,7 @@ function chatShell(
         ctx.emit("chat/list-files", { chatId, path });
         return true;
       },
+      revealQuestion: () => ctx.viewState.interactions.forms?.revealActive(),
     },
   });
   ctx.viewState.compose.handle = c;
@@ -376,7 +346,7 @@ function chatShell(
   // keyed mounts, native group semantics, disposal with the view. A same-chat
   // re-shell re-mounts into the fresh slot keeping entry values (user input).
   let forms = ctx.viewState.interactions.forms;
-  if (forms === null || forms.chatId !== chatId) {
+  if (forms === null || forms.chatId !== chatId || forms.childId !== undefined) {
     forms?.dispose();
     forms = createInteractionForms({
       chatId,

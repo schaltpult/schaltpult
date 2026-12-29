@@ -2,41 +2,39 @@
 // projects, submits the inline open-folder form through the shared path, and
 // collapses the empty rail regions while no project is open.
 import { expect } from "@playwright/test";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { agentServer } from "./support/agentServer";
+import { realpath, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import { test, startServerWith } from "./support/serverHarness";
+import { test, tempDir } from "./support/serverHarness";
+import { SHORT } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SHORT });
 
 async function seededServer() {
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-start-state-"));
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-start-project-")));
-  await writeFile(join(stateDir, "projects.json"), JSON.stringify({
-    version: 1,
-    projects: [{
-      id: "saved-one",
-      displayName: basename(project),
-      chosenPath: project,
-      canonicalDir: project,
-      createdAt: "2026-11-13T00:00:00.000Z",
-      lastOpenedAt: "2026-11-13T00:00:00.000Z",
-    }],
-  }));
-  const configDir = await mkdtemp(join(tmpdir(), "acp-start-config-"));
-  const configPath = join(configDir, "agents.json");
-  await writeFile(configPath, JSON.stringify({ "demo-agent": { command: "demo-agent", args: ["--acp"] } }));
-  const server = await startServerWith({ stateDir, env: { SCHALTPULT_CONFIG: configPath } });
-  return { server, stateDir, project, dispose: async () => {
-    await server.dispose();
-    await rm(stateDir, { recursive: true, force: true });
-    await rm(configDir, { recursive: true, force: true });
-  } };
+  const ctx = await agentServer({
+    configPrefix: "acp-start-config-",
+    projectPrefix: "acp-start-project-",
+    rawAgents: { "demo-agent": { command: "demo-agent", args: ["--acp"] } },
+    prepareState: async (stateDir, project) => {
+      await writeFile(join(stateDir, "projects.json"), JSON.stringify({
+        version: 1,
+        projects: [{
+          id: "saved-one",
+          displayName: basename(project),
+          chosenPath: project,
+          canonicalDir: project,
+          createdAt: "2026-11-13T00:00:00.000Z",
+          lastOpenedAt: "2026-11-13T00:00:00.000Z",
+        }],
+      }));
+    },
+  });
+  return { server: ctx.server, stateDir: ctx.stateDir, project: ctx.project, dispose: ctx.dispose };
 }
 
 test("start page centres recent projects, opens one, and collapses the empty rail", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await seededServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(ctx.server.url);
@@ -91,18 +89,14 @@ test("start page centres recent projects, opens one, and collapses the empty rai
     await expect(page.locator("#app")).toHaveAttribute("data-project", "saved-one");
     await expect(page.locator("#shell-project-name")).toHaveText(basename(ctx.project));
     await expect(page.locator("[data-role='chat-empty']")).toHaveAttribute("data-kind", "no-selection");
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("start page inline open-folder form submits through the shared directory path", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await seededServer();
-  const project2 = await realpath(await mkdtemp(join(tmpdir(), "acp-start-new-")));
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
+  const project2 = await realpath(await tempDir("acp-start-new-"));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -126,7 +120,6 @@ test("start page inline open-folder form submits through the shared directory pa
     await expect(page.locator("#app")).toHaveAttribute("data-project", /.+/);
     await expect(page.locator("#shell-project-name")).toHaveText(basename(project2));
     await expect(page.locator("[data-role='launcher']")).toBeVisible();
-    expect(errors).toEqual([]);
   } finally {
     await rm(project2, { recursive: true, force: true });
     await ctx.dispose();

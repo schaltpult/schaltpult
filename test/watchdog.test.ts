@@ -8,10 +8,7 @@ import { resolveEffectiveSettings } from "../src/server/settings.js";
 import { createTurnWatchdog, type TurnHealth } from "../src/host/turnWatchdog.js";
 import { manualPorts } from "./support/manualTimer.js";
 import { noopLog } from "../src/util/log.js";
-
-function startRunning(wd: { turnState(identity: { generation: number; turnToken: number }, turn: { phase: string; pending: number }): void }): void {
-  wd.turnState({ generation: 1, turnToken: 1 }, { phase: "running", pending: 0 });
-}
+import { startWatchdogTurn as startRunning } from "./support/watchdogFixture.js";
 
 describe("inactivity wiring live refresh (SET-04, D-07)", () => {
   it("re-derives a changed threshold against preserved elapsed progress", () => {

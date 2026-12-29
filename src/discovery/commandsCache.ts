@@ -6,10 +6,10 @@
 
 import type { SlashCommandView } from "../domain/acpProjection.js";
 import type { WorkspaceStateLike } from "./consent.js";
-import { cloneDictionary, getOwnValue, readValidatedDictionary, setOwnValue } from "../storage/dictionary.js";
-import { createVersionedWriter, type Latchable, type VersionedWriter } from "../storage/versionedWriter.js";
+import { createAgentsEntryCache } from "../storage/agentsEntryCache.js";
+import type { Latchable } from "../storage/versionedWriter.js";
 import { isObjectLike } from "../util/guards.js";
-import { noopLog, type Log } from "../util/log.js";
+import type { Log } from "../util/log.js";
 
 export const COMMANDS_CACHE_STORAGE_KEY = "schaltpult.commandsCache";
 export const COMMANDS_CACHE_VERSION = 1;
@@ -32,60 +32,25 @@ function isSlashCommandView(v: unknown): v is SlashCommandView {
     (r.inputHint === undefined || typeof r.inputHint === "string");
 }
 
-function readAgents(state: WorkspaceStateLike): Record<string, SlashCommandView[]> {
-  const raw = state.get(COMMANDS_CACHE_STORAGE_KEY);
-  if (!isObjectLike(raw)) return {};
-  const shape = raw;
-  if (shape.version !== COMMANDS_CACHE_VERSION || typeof shape.agents !== "object" || shape.agents === null) {
-    return {};
-  }
-  return readValidatedDictionary(
-    shape.agents,
-    (v): v is SlashCommandView[] => Array.isArray(v) && v.every(isSlashCommandView),
-  );
-}
-
-function sameView(a: SlashCommandView[], b: SlashCommandView[]): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
-}
-
 export function createCommandsCache(
   state: WorkspaceStateLike,
   deps: { log?: Log } = {},
 ): CommandsCache & Latchable {
-  let agents = readAgents(state);
-  const writer: VersionedWriter = createVersionedWriter({
-    update: (key, value) => state.update(key, value),
-    log: deps.log ?? noopLog,
+  const cache = createAgentsEntryCache<SlashCommandView[]>(state, {
+    key: COMMANDS_CACHE_STORAGE_KEY,
+    version: COMMANDS_CACHE_VERSION,
+    validateItem: (value): value is SlashCommandView[] =>
+      Array.isArray(value) && value.every(isSlashCommandView),
+    // Stored snapshots are returned as deep copies: callers must not mutate the cache.
+    clone: structuredClone,
+    // Identical consecutive snapshots are a no-op write (no churn).
+    suppressEqualWrites: true,
+    ...(deps.log === undefined ? {} : { log: deps.log }),
   });
-
-  function persist(): void {
-    writer.write(COMMANDS_CACHE_STORAGE_KEY, {
-      version: COMMANDS_CACHE_VERSION,
-      agents,
-    });
-  }
-
   return {
-    update(agentName, view) {
-      const current = getOwnValue(agents, agentName);
-      // Identical consecutive snapshots are a no-op write (no churn).
-      if (current !== undefined && sameView(current, view)) return;
-      const next = cloneDictionary(agents);
-      setOwnValue(next, agentName, view);
-      agents = next;
-      persist();
-    },
-    get(agentName) {
-      const view = getOwnValue(agents, agentName);
-      // Clone defensively — callers must not mutate the cached snapshot.
-      return view === undefined ? undefined : structuredClone(view);
-    },
-    flush() {
-      return writer.flush();
-    },
-    latch() {
-      writer.latch();
-    },
+    update: (agentName, view) => cache.update(agentName, view),
+    get: agentName => cache.get(agentName),
+    flush: () => cache.flush(),
+    latch: () => cache.latch(),
   };
 }

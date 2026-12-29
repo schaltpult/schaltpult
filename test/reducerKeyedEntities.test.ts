@@ -4,35 +4,13 @@
 // producing a new row instead of retargeting the earlier entity.
 
 import assert from "node:assert/strict";
-import { createV1TimelineReducer } from "./support/v1Updates.js";
-import type { Envelope, TimelineItem, ToolItem } from "../src/timeline/types.js";
-import { CLEAR, KEEP, set, type NormalizedToolFields, type NormalizedUpdate } from "../src/protocol/normalized.js";
+import { agentTexts, makeReducer, messageChunk, text, tool, toolsOf } from "./support/reducerFixtures.js";
+import type { Envelope, ToolItem } from "../src/timeline/types.js";
+import { CLEAR, set } from "../src/protocol/normalized.js";
 
-const FIXED_NOW = 1_760_000_000_000;
-const make = () => createV1TimelineReducer("keyed", { now: () => FIXED_NOW });
-const text = (value: string) => ({ type: "text", text: value });
-const chunk = (role: "user" | "agent" | "thought", value: string, messageId?: string): NormalizedUpdate => ({
-  kind: "messageChunk", keyed: true,
-  role,
-  ...(messageId !== undefined ? { messageId } : {}),
-  append: text(value),
-});
-const fields = (overrides: Partial<NormalizedToolFields> = {}): NormalizedToolFields => ({
-  title: KEEP,
-  kind: KEEP,
-  status: KEEP,
-  content: KEEP,
-  locations: KEEP,
-  rawInput: KEEP,
-  rawOutput: KEEP,
-  ...overrides,
-});
-const tool = (toolCallId: string, create: boolean, overrides: Partial<NormalizedToolFields> = {}): NormalizedUpdate => ({
-  kind: "tool", toolCallId, create, fields: fields(overrides),
-});
-const tools = (items: TimelineItem[]): ToolItem[] => items.filter((item): item is ToolItem => item.type === "tool");
-const agentTexts = (items: TimelineItem[]): string[] =>
-  items.filter((item): item is TimelineItem & { type: "agent" } => item.type === "agent").map((item) => item.text);
+const make = () => makeReducer({ chatId: "keyed" });
+const chunk = messageChunk;
+const tools = toolsOf;
 
 describe("timeline reducer keyed entities (V2)", () => {
   it("patches a tool by toolCallId and ignores an update for an unknown id", () => {
@@ -96,7 +74,7 @@ describe("timeline reducer keyed entities (V2)", () => {
     assert.ok(first && first.op.kind === "append");
     const merged = r.apply(chunk("agent", "b"));
     assert.ok(merged && merged.op.kind === "patch", "same anonymous run merges");
-    r.apply({ kind: "tool", toolCallId: "t", create: true, fields: fields() }); // boundary
+    r.apply(tool("t", true)); // boundary
     const afterBoundary = r.apply(chunk("agent", "c"));
     assert.ok(afterBoundary && afterBoundary.op.kind === "append", "a boundary starts a new anonymous row");
     // A chunk whose id interleaves another entity patches its own entity and

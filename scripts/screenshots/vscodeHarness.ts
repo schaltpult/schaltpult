@@ -3,12 +3,16 @@
 // as a VSIX, installs it into a throwaway extensions dir and launches the
 // workbench through Playwright's Electron driver. Headless Ozone needs no X
 // server; the window is resized to 1920x1080 from the main process.
-import { _electron, type ElectronApplication, type Frame, type Page } from "@playwright/test";
+import { _electron, expect, type ElectronApplication, type Frame, type Page } from "@playwright/test";
 import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath } from "@vscode/test-electron";
 import { execFileSync } from "node:child_process";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEMO_AGENT, VIEWPORT, type Scheme } from "./shared";
+import { execTool } from "../lib/exec.mjs";
+import { vscePackageArgs } from "../package-version.mjs";
+import { syncMarketplace } from "./marketplace.mjs";
+import { VIEWPORT, demoAgents, type Scheme } from "./shared";
 
 const FONTS = join(process.cwd(), "scripts/screenshots/fonts.conf");
 
@@ -29,7 +33,7 @@ export async function downloadVsCode(): Promise<string> {
 /** `vsce package` into `outDir`; no version bump, no package.json write. */
 export function packageVsix(outDir: string): string {
   const vsix = join(outDir, "schaltpult.vsix");
-  execFileSync("npx", ["vsce", "package", "--no-dependencies", "--no-update-package-json", "-o", vsix], { stdio: "ignore" });
+  execTool("npx", vscePackageArgs({ out: vsix }), { stdio: "ignore" });
   return vsix;
 }
 
@@ -58,12 +62,49 @@ export async function writeUserSettings(userDataDir: string, scheme: Scheme, dem
     "extensions.ignoreRecommendations": true,
     "git.enabled": false,
     "editor.minimap.enabled": false,
-    "schaltpult.agents": {
-      demo: { command: process.execPath, args: [DEMO_AGENT], displayName: "Demo Agent", env: { NODE_NO_WARNINGS: "1", ...demoEnv }, hiddenOptions: ["busy_prompt"] },
-      // Generic second agent so captures show more than one entry.
-      "demo-agent": { command: "demo-agent", args: ["--acp"], displayName: "ACP Agent", hiddenOptions: ["busy_prompt"] },
-    },
+    "schaltpult.agents": demoAgents(demoEnv),
   }, null, 2));
+}
+
+export type VsCodeFixture = {
+  readonly executable: string;
+  readonly vsix: string;
+  dispose(): Promise<void>;
+};
+
+/** Download VS Code once and package the current build as a VSIX for a run. */
+export async function openVsCodeFixture(options: { syncMarketplaceOnDispose?: boolean } = {}): Promise<VsCodeFixture> {
+  const executable = await downloadVsCode();
+  const buildDir = await mkdtemp(join(tmpdir(), "schaltpult-vsix-"));
+  let vsix: string;
+  try {
+    vsix = packageVsix(buildDir);
+  } catch (error) {
+    await rm(buildDir, { recursive: true, force: true });
+    throw error;
+  }
+  return {
+    executable,
+    vsix,
+    async dispose() {
+      await rm(buildDir, { recursive: true, force: true });
+      if (options.syncMarketplaceOnDispose) {
+        const missing = await syncMarketplace();
+        if (missing.length > 0) console.log(`[marketplace] missing generated assets: ${missing.join(", ")}`);
+      }
+    },
+  };
+}
+
+/** Fold a side bar pane (the Agents tree) so the chat gets the height. */
+export async function collapsePane(page: Page, title: RegExp): Promise<void> {
+  const header = page.locator(".part.sidebar .pane-header").filter({ hasText: title }).first();
+  if ((await header.getAttribute("aria-expanded")) === "true") await header.click();
+}
+
+/** Wait out the transient "message was accepted" banner so it cannot sit over the composer footer. */
+export async function waitForQuietMessages(chat: Frame): Promise<void> {
+  await expect(chat.locator(".mbar-quiet:visible").first()).toBeVisible({ timeout: 20_000 });
 }
 
 export type Workbench = { app: ElectronApplication; page: Page };

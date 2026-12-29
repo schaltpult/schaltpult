@@ -3,9 +3,8 @@
 // wire intent through a real in-process server.
 
 import assert from "node:assert/strict";
-import http from "node:http";
 import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { globSync } from "node:fs";
@@ -23,39 +22,48 @@ import { runReset, RESET_PHRASE } from "../src/application/resetAll.js";
 import { validateAppResetIntent } from "../src/wire/intentValidator.js";
 import { RUNTIME_TAG_HEADER } from "../src/wire/resetPhrase.js";
 import { startStandalone } from "../src/server/server.js";
+import { redeemCookie } from "./support/httpServer.js";
 import { connectClient } from "./support/wsClient.js";
 import { LOCAL_SERVER_FILE } from "../src/util/localServer.js";
 import { noopLog } from "../src/util/log.js";
+import { callSites, stringConstants } from "./support/sourceScan.js";
 
 async function tempRoot(): Promise<string> {
   return mkdtemp(join(tmpdir(), "acp-reset-"));
 }
 
 describe("reset-all file list", () => {
-  it("every writeAtomicFile target under src/server is in the exported lists", () => {
+  it("every static writeAtomicFile target under src/server is in the exported lists; dynamic targets are only the config and credential paths", () => {
     const known = new Set<string>([...STATE_DIR_RESET_FILES, ...STATE_DIR_KEPT_FILES, ...CONFIG_DIR_RESET_FILES]);
-    const targets: Array<{ file: string; name: string }> = [];
+    const targets: Array<{ file: string; line: number; name: string }> = [];
+    const dynamic: Array<{ file: string; line: number; expression: string }> = [];
     for (const file of globSync("src/server/**/*.ts")) {
-      const source = readFileSync(file, "utf8");
-      const constants = new Map<string, string>([["LOCAL_SERVER_FILE", LOCAL_SERVER_FILE]]); // imported, not declared here
-      for (const match of source.matchAll(/const ([A-Z_]+) = "([^"]+\.json)"/g)) constants.set(match[1], match[2]);
-      for (const match of source.matchAll(/writeAtomicFile\(\s*[^,]+,\s*([^,]+),/g)) {
-        const arg = match[1].trim();
-        if (/^basename\(/.test(arg)) { targets.push({ file, name: "agents.json" }); continue; }
-        const literal = /^"([^"]+)"$/.exec(arg);
-        const name = literal?.[1] ?? constants.get(arg) ?? "";
-        targets.push({ file, name: name === "" ? `<unresolved ${arg}>` : name });
+      const constants = new Map<string, string>(stringConstants(file).map((c) => [c.name, c.value]));
+      constants.set("LOCAL_SERVER_FILE", LOCAL_SERVER_FILE); // imported, not declared here
+      for (const call of callSites(file, "writeAtomicFile")) {
+        const arg = call.args[1]?.trim() ?? "";
+        const literal = /^(["'])(.*)\1$/.exec(arg);
+        const name = literal?.[2] ?? constants.get(arg);
+        if (name === undefined) dynamic.push({ file, line: call.line, expression: arg });
+        else targets.push({ file, line: call.line, name });
       }
     }
-    assert.ok(targets.length >= 8, `found ${targets.length} writeAtomicFile call sites`);
-    for (const { file, name } of targets) {
-      // historyDocuments passes a per-document variable: its four names are checked below.
-      if (name.startsWith("<unresolved fileName") || name.startsWith("<unresolved options.fileName")) continue;
-      assert.ok(known.has(name), `${file}: ${name} is not in the reset lists`);
+    assert.ok(targets.length >= 8, `found ${targets.length} static writeAtomicFile call sites`);
+    for (const { file, line, name } of targets) {
+      assert.ok(known.has(name), `${file}:${line}: ${name} is not in the reset lists`);
     }
-    const historySource = readFileSync("src/server/historyDocuments.ts", "utf8");
-    for (const match of historySource.matchAll(/const [A-Z_]+_FILE = "([^"]+)"/g)) {
-      assert.ok(known.has(match[1]), `history document ${match[1]} missing from the reset list`);
+    assert.deepEqual(
+      dynamic.map((entry) => `${entry.file}: ${entry.expression}`).sort(),
+      [
+        "src/server/authFile.ts: basename(path)",
+        "src/server/config.ts: fileName",
+      ],
+      "only the credential file and the configured agents file have dynamic write targets",
+    );
+    const historyConstants = stringConstants("src/server/historyDocuments.ts").filter((c) => c.name.endsWith("_FILE"));
+    assert.ok(historyConstants.length >= 6, `found ${historyConstants.length} history document files`);
+    for (const { name, value } of historyConstants) {
+      assert.ok(known.has(value), `history document ${value} (${name}) missing from the reset list`);
     }
     assert.ok(STATE_DIR_KEPT_FILES.includes("projects.json") && !STATE_DIR_RESET_FILES.includes("projects.json"));
   });
@@ -195,19 +203,6 @@ describe("app/reset-all intent validation", () => {
   });
 });
 
-function sessionCookie(origin: string, token: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const url = new URL(origin);
-    const req = http.request({ host: url.hostname, port: url.port, path: "/api/session", method: "POST", headers: { origin, host: url.host, "content-type": "application/json" } }, (res) => {
-      res.resume();
-      const raw = res.headers["set-cookie"]?.[0];
-      res.on("end", () => (raw === undefined ? reject(new Error(`no cookie (${res.statusCode})`)) : resolve(raw.split(";")[0])));
-    });
-    req.on("error", reject);
-    req.end(JSON.stringify({ token }));
-  });
-}
-
 describe("app/reset-all through a real server", () => {
   afterEach(() => clearWriteLatchesForTest());
 
@@ -229,7 +224,7 @@ describe("app/reset-all through a real server", () => {
         resetHooks: { restart: async () => { restarts.push("restart"); }, stop: () => {} },
       });
       const origin = new URL(runtime.url).origin;
-      const cookie = await sessionCookie(origin, new URL(runtime.url).hash.slice(1));
+      const cookie = await redeemCookie(Number(new URL(origin).port), new URL(runtime.url).hash.slice(1));
       const first = await connectClient(origin, cookie);
       const second = await connectClient(origin, cookie);
       clients.push(first, second);

@@ -1,7 +1,8 @@
 import { Readable, Writable } from 'node:stream';
-import { appendFileSync, existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { agent, methods, ndJsonStream, type AgentConnection } from '@agentclientprotocol/sdk/unstable';
+import { agent, methods, ndJsonStream, type AgentConnection, type LoadSessionResponse } from '@agentclientprotocol/sdk/unstable';
+import { installTransportLifetime } from "../../../support/fixtureLifetime.ts";
+import { capsFromEnv, delayWithSignal, markerMark, waitForFile } from "../../../support/smokeAgentKit.ts";
 
 // 56-02: the child-subagent evidence fixture. A real ACP agent whose root turn
 // announces nested children over `subagent_update` and streams child-addressed
@@ -55,12 +56,9 @@ import { agent, methods, ndJsonStream, type AgentConnection } from '@agentclient
 // children. Markers bracket the phases so a test can measure switches while
 // the streams are live and prove no ACP navigation happened.
 
-const MARKER = process.env.SUB_MARKER ?? process.env.UPLOAD_MARKER;
-const mark = (line: string): void => {
-  if (MARKER !== undefined) {
-    try { appendFileSync(MARKER, `${line}\n`); } catch { /* markers are best-effort evidence */ }
-  }
-};
+const MARKER_ENV = process.env.SUB_MARKER !== undefined ? "SUB_MARKER" : "UPLOAD_MARKER";
+const mark = markerMark(MARKER_ENV);
+const transportClosed = installTransportLifetime(mark);
 
 // 56-11: the spawned agent's cwd is the project directory; stored locations
 // are reported relative to it (an absolute in-project path and an absolute
@@ -75,17 +73,6 @@ const CAPTURED_NEW = 'new captured line';
 const RAW_INPUT = '{"path":"src/inside.ts"}';
 const RAW_OUTPUT_OVER_CAP = 'x'.repeat(110_000);
 const TRUNCATED_DIFF_NEW = 'y'.repeat(110_000);
-
-/** 56-11: the prompt capability profile, from the agent definition env. */
-const capsFromEnv = (): Record<string, boolean> => {
-  const raw = process.env.SUB_CAPS;
-  const names = raw === undefined ? ['embedded'] : raw.split(',').map(name => name.trim()).filter(name => name.length > 0);
-  return {
-    image: names.includes('image'),
-    audio: names.includes('audio'),
-    embeddedContext: names.includes('embedded'),
-  };
-};
 
 type PromptBlock = {
   type: string;
@@ -156,19 +143,17 @@ const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8
 const NOT_AN_IMAGE = Buffer.from('this is not an image at all', 'utf8').toString('base64');
 
 const RELEASE = process.env.UPLOAD_RELEASE;
-const pause = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 100));
+const pause = (): Promise<void> => delayWithSignal(100, transportClosed);
 /** 56-07: the observable pending window between a child cancel and its idle —
  * long enough for a slow browser round-trip to see `Cancelling…`. */
-const pendingWindow = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 400));
+const pendingWindow = (): Promise<void> => delayWithSignal(400, transportClosed);
 /** 56-07: the observable idle gap between two work episodes — the strip must
  * be seen without its control before the fresh grant arrives. */
-const episodeGap = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 800));
+const episodeGap = (): Promise<void> => delayWithSignal(800, transportClosed);
 
 /** A release token is consumed (removed) so the next held prompt waits again. */
-async function waitForRelease(): Promise<void> {
-  if (RELEASE === undefined) return;
-  while (!existsSync(RELEASE)) await new Promise<void>(resolve => setTimeout(resolve, 20));
-  try { rmSync(RELEASE, { force: true }); } catch { /* a lost token only re-waits */ }
+async function waitForRelease(signal: AbortSignal = transportClosed): Promise<void> {
+  await waitForFile(RELEASE, signal, { remove: true });
 }
 
 let connection: AgentConnection;
@@ -208,7 +193,7 @@ const requestRestorePermission = (childSessionId: string, toolCallId: string): P
 /** 56-09: one restore answer per SUB_RESTORE mode. A thrown error becomes the
  * JSON-RPC error the host rolls back on; frames announced before it stay
  * staged (and are discarded by the host on rollback). */
-async function restoreSession(sessionId: string): Promise<unknown> {
+async function restoreSession(sessionId: string): Promise<LoadSessionResponse> {
   restoreAttempt += 1;
   const attempt = restoreAttempt;
   if (RESTORE_MODE === 'empty') {
@@ -293,7 +278,7 @@ const app = agent({ name: 'subagent-smoke' })
     const sessionCapabilities: Record<string, unknown> = {};
     if (RESUME_CAPABILITY) sessionCapabilities.resume = {};
     // 56-11: byte sends need an advertised prompt capability profile.
-    const agentCapabilities: Record<string, unknown> = { promptCapabilities: capsFromEnv() };
+    const agentCapabilities: Record<string, unknown> = { promptCapabilities: capsFromEnv("SUB_CAPS", ["embedded"]) };
     if (Object.keys(sessionCapabilities).length > 0) agentCapabilities.sessionCapabilities = sessionCapabilities;
     if (LOAD_CAPABILITY) agentCapabilities.loadSession = true;
     return { protocolVersion: 1, agentCapabilities, agentInfo: { name: 'subagent-smoke', version: '1' }, authMethods: [] };
@@ -1077,7 +1062,7 @@ const app = agent({ name: 'subagent-smoke' })
       mark('child-announced:Researcher');
       await announce(sessionId, RESEARCHER_SESSION, 'Analyst', running);
       mark('child-retitled:Analyst');
-      await new Promise(resolve => setTimeout(resolve, 600));
+      await delayWithSignal(600, transportClosed);
       await announce(sessionId, RESEARCHER_SESSION, null, running);
       mark('child-retitled:fallback');
       mark('prompt-done');

@@ -11,8 +11,10 @@ import { chatMessagePort } from "../src/messages/chatPort.js";
 import { createMemoryDismissalStore } from "./support/memoryDismissals.js";
 import { createMessageCenter } from "../src/messages/messageCenter.js";
 import type { MessageFrame } from "../src/messages/messageCenter.js";
+import { messageText } from "../src/messages/catalog.js";
 import type { AgentDefinition } from "../src/connection/spawnTypes.js";
-import type { TurnHealth, TurnWatchdog } from "../src/host/turnWatchdog.js";
+import type { TurnHealth } from "../src/host/turnWatchdog.js";
+import { inertWatchdog } from "./support/watchdogFixture.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { isAuthRequired } from "../src/util/errors.js";
 import { createMockAgent } from "./mocks/agent.js";
@@ -20,19 +22,6 @@ import { connectMockAgent } from "./support/agentFixtures.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { settle, until } from "./support/ticks.js";
 import { noopLog } from "../src/util/log.js";
-
-function inertWatchdog(): TurnWatchdog {
-  return {
-    configure: () => {},
-    turnState: () => {},
-    progress: () => {},
-    descendantWait: () => {},
-    settle: () => {},
-    retire: () => {},
-    health: () => ({ state: "healthy" }),
-    dispose: () => {},
-  } as unknown as TurnWatchdog;
-}
 
 function fixture(mock = createMockAgent()) {
   const frames: MessageFrame[] = [];
@@ -81,7 +70,7 @@ describe("aggregate card messages (4D)", () => {
       f.stall(450);
       const message = f.center.get(KEY)!;
       assert.equal(message.code, "turn.stalled");
-      assert.equal(message.text, "No agent activity for 450s (inactivity warning after 120s). The agent may still be working — this is not proof of a problem.");
+      assert.equal(message.text, messageText("turn.stalled", { secondsSinceProgress: 450, thresholdSeconds: 120 }));
       assert.equal(message.lifetime, "sticky");
       assert.equal(message.severity, "warning");
       assert.equal(message.dismissible, true);
@@ -101,7 +90,7 @@ describe("aggregate card messages (4D)", () => {
       assert.equal(f.frames.filter((frame) => frame.t === "message/set").length, 1, "the same sentence again publishes nothing");
       f.stall(460);
       const refreshed = f.center.get(KEY)!;
-      assert.match(refreshed.text, /^No agent activity for 460s/);
+      assert.equal(refreshed.text, messageText("turn.stalled", { secondsSinceProgress: 460, thresholdSeconds: 120 }));
       assert.equal(refreshed.silent, true);
       assert.equal(refreshed.episode, first.episode);
       assert.equal(refreshed.count, undefined);
@@ -202,7 +191,7 @@ describe("aggregate card messages (4D)", () => {
       await assert.rejects(f.chat.loadExisting("s-gone"));
       const message = f.center.get(recoveryCardKey("chat-card"))!;
       assert.equal(message.code, "recovery.unsupported");
-      assert.equal(message.text, "This agent cannot restore the previous session. Start a new session to continue with new agent context.");
+      assert.equal(message.text, messageText("recovery.unsupported"));
       assert.equal(message.needsAction, true);
       assert.equal(message.lifetime, "sticky");
       assert.deepEqual(message.anchor, { kind: "card", cardId: CARD_RECOVERY });

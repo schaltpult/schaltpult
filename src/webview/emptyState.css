@@ -1,0 +1,22 @@
+  .acp-empty {
+    display: flex; flex-direction: column; align-items: flex-start;
+    gap: var(--ui-space-lg); min-width: 0; color: var(--ui-text);
+  }
+  .acp-empty-icon {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 56px; height: 56px; flex: none;
+    border-radius: var(--ui-radius-pill);
+    background: var(--ui-accent-soft); color: var(--ui-accent-text);
+  }
+  .acp-empty-title {
+    margin: 0; font-size: var(--ui-text-xl); font-weight: 600;
+    line-height: var(--ui-leading-tight);
+  }
+  .acp-empty-body {
+    margin: 0; max-width: 64ch; font-size: var(--ui-text-base);
+    line-height: var(--ui-leading-body); color: var(--ui-text-muted); overflow-wrap: anywhere;
+  }
+  .acp-empty-extra { display: flex; flex-direction: column; gap: var(--ui-space-md); width: 100%; min-width: 0; }
+  .acp-empty-actions { display: flex; flex-wrap: wrap; gap: var(--ui-space-md); }
+  [data-role="chat-empty"] { padding: var(--ui-space-3xl); max-width: 640px; }
+  [data-role="chat-empty"] .acp-empty { width: 100%; }

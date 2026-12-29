@@ -4,9 +4,10 @@
 
 import assert from "node:assert";
 import { client, methods } from "@agentclientprotocol/sdk/unstable";
-import { createRequestTracker, type Resolution } from "../src/chat/requestTracker.js";
+import { createRequestTracker } from "../src/chat/requestTracker.js";
 import { createMockAgent } from "./mocks/agent.js";
 import { createRecordingLog } from "./support/recordingLog.js";
+import { deferred } from "./support/deferred.js";
 
 type PermResponse = { outcome: { outcome: "cancelled" } };
 
@@ -26,11 +27,6 @@ function fakeResponder<R>() {
 }
 
 const cancelledResult: PermResponse = { outcome: { outcome: "cancelled" } };
-
-function trackCancelled<R = PermResponse>(res: R): Resolution<R> {
-  return { kind: "cancelled" };
-}
-void trackCancelled;
 
 describe("createRequestTracker", () => {
   it("cancel-before-click: abort dismisses UI and responds cancelled exactly once; later click is a no-op", () => {
@@ -66,8 +62,6 @@ describe("createRequestTracker", () => {
       cancelledResult,
       log: recorded.log,
     });
-    const allow: PermResponse = { outcome: { outcome: "cancelled" } };
-    void allow;
     assert.strictEqual(tracked.resolveOnce({ kind: "result", result: cancelledResult }), true);
     ac.abort();
     assert.strictEqual(calls.length, 1, "still exactly one response");
@@ -144,6 +138,7 @@ describe("createRequestTracker", () => {
   it("in-process: mock agent sends session/request_permission then cancels it; tracker responds cancelled once", async () => {
     const mock = createMockAgent();
     const tracker = createRequestTracker<PermResponse>();
+    const reached = deferred<void>();
     const app = client({ name: "test" }).onRequest(
       methods.client.session.requestPermission,
       (ctx) =>
@@ -156,6 +151,7 @@ describe("createRequestTracker", () => {
             signal: ctx.signal,
             cancelledResult,
           });
+          reached.resolve();
         }),
     );
     app.connect(mock.app);
@@ -174,8 +170,8 @@ describe("createRequestTracker", () => {
       },
       { cancellationSignal: ac.signal },
     );
-    // Give the request time to reach the client handler, then cancel it.
-    await new Promise((r) => setTimeout(r, 50));
+    // Cancel only once the request handler has registered the tracker entry.
+    await reached.promise;
     ac.abort();
     const response = (await pending) as PermResponse;
     assert.deepStrictEqual(response, cancelledResult);

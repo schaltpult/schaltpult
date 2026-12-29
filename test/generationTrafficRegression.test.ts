@@ -12,6 +12,8 @@ import type { InitializeResult } from "../src/connection/initializeTypes.js";
 import { createAuthController } from "../src/connection/authController.js";
 import { deferred } from "./support/deferred.js";
 import { tick } from "./support/ticks.js";
+import { createVscodeApi, loadCompiledExtension } from "./support/vscodeStub.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
 
 const init = (name: string) => ({ authMethods: [{ id: name, name }], agentInfo: { name }, protocolVersion: 1 } as InitializeResult);
 const update = { sessionId: "same", update: { sessionUpdate: "agent_message_chunk", messageId: "same", content: { type: "text", text: "retired" } } };
@@ -29,15 +31,15 @@ function fixture() {
         handshake: deferred<InitializeResult>(), kill: deferred<void>(), kills: 0, closes: 0,
         request: async (method: string): Promise<unknown> => method === "session/new" ? { sessionId: "same" } : { stopReason: "end_turn" } };
       owners.push(owner);
-      return {
-        child: {} as ChildProcess,
-        mechanism: "posix" as const,
-        exited: new Promise<never>(() => {}),
-        kill: () => { owner.kills++; return owner.kill.promise; },
+      const spawned = fakeSpawned({
+        onKill: () => { owner.kills++; },
+        kill: () => owner.kill.promise,
         // Required force signature ahead of the public contract (28-05).
-        forceKill: () => { owner.kills++; },
-        onStderrLine: (cb) => { owner.stderr = cb; }, onCrash: (cb) => { owner.crash = cb; },
-      } satisfies SpawnedAgent & { forceKill(): void };
+        onForceKill: () => { owner.kills++; },
+      });
+      owner.stderr = (line) => spawned.emitStderr(line);
+      owner.crash = (info) => spawned.emitCrash(info);
+      return spawned;
     },
     createConnection: (_, hooks) => {
       const owner = owners[owners.length - 1]; owner.hooks = hooks;
@@ -196,43 +198,50 @@ function production() {
   let configCallback!: (event: { affectsConfiguration(key: string): boolean }) => void;
   let hostFactory!: () => Omit<ChatAggregateDeps, "emit" | "onStateChange">;
   const children: Array<{ child: ChildProcess; stdin: PassThrough; stdout: PassThrough }> = [];
-  const vscode = {
-    EventEmitter: class { event = () => ({ dispose: () => undefined }); fire() {} dispose() {} },
-    languages: { registerCodeActionsProvider: () => ({ dispose() {} }) },
-    CodeActionKind: { QuickFix: "quickfix" },
-    workspace: { isTrusted: true, getConfiguration: () => ({ get: (key: string) => key === "logTraffic" ? settings.logTraffic : undefined }),
-      registerFileSystemProvider: () => ({ dispose: () => undefined }),
-      onDidCloseTextDocument: () => ({ dispose: () => undefined }),
-      registerTextDocumentContentProvider: () => ({ dispose: () => undefined }),
-      onDidChangeConfiguration: (cb: typeof configCallback) => { configCallback = cb; return { dispose() {} }; }, onDidChangeWorkspaceFolders: () => ({ dispose() {} }) },
-    env: { createTelemetryLogger: () => ({ logUsage: () => undefined, logError: () => undefined }) },
-    window: { createOutputChannel: (name: string) => { const own: string[] = []; lines.set(name, own); return { appendLine: (line: string) => own.push(line) }; },
-      registerWebviewPanelSerializer: () => ({ dispose: () => undefined }),
-      registerWebviewViewProvider: () => ({ dispose() {} }),
-      onDidCloseTerminal: () => ({ dispose: () => undefined }),
-      createTreeView: () => ({ dispose: () => undefined, reveal: () => undefined, onDidCollapseElement: () => ({ dispose: () => undefined }), onDidExpandElement: () => ({ dispose: () => undefined }) }) },
-    commands: { registerCommand: () => ({ dispose() {} }), executeCommand: async () => {} },
-  };
-  const Module = require("node:module") as { _load: (...args: unknown[]) => unknown };
-  const original = Module._load;
-  const extensionPath = require.resolve("../src/extension.js");
-  delete require.cache[extensionPath];
-  Module._load = function (this: unknown, request: unknown, ...args: unknown[]) {
-    if (request === "vscode") return vscode;
-    if (request === "./application/chatApplication.js") {
-      const real = original.apply(this, [request, ...args]) as {
-        createChatApplication(d: { createHostDeps: typeof hostFactory }): unknown;
-      };
-      return {
-        ...real,
-        createChatApplication: (d: { createHostDeps: typeof hostFactory }) => {
-          hostFactory = d.createHostDeps;
-          return real.createChatApplication(d);
-        },
-      };
-    }
-    if (request === "./vscode/panel.js") return { PANEL_VIEW_ID: "panel", createPanel: () => ({
-      overviewPort: {
+  const vscode = createVscodeApi({
+    workspace: {
+      isTrusted: true,
+      getConfiguration: () => ({ get: (key: string) => key === "logTraffic" ? settings.logTraffic : undefined }),
+      onDidChangeConfiguration: (cb: typeof configCallback) => { configCallback = cb; return { dispose() {} }; },
+    },
+    window: {
+      createOutputChannel: (name: string) => {
+        const own: string[] = [];
+        lines.set(name, own);
+        return { appendLine: (line: string) => own.push(line) };
+      },
+    },
+  });
+  loadCompiledExtension<{ activate(context: unknown): void }>({
+    api: vscode,
+    context: {
+      subscriptions: [],
+      workspaceState: { get: () => undefined, update: async () => {} },
+      extension: { packageJSON: { version: "9.9.9-traffic" } },
+    },
+    intercept: ({ request, rest, origLoad }) => {
+      if (request === "./application/chatApplication.js") {
+        const real = origLoad(request, ...rest) as {
+          createChatApplication(d: { createHostDeps: typeof hostFactory }): unknown;
+        };
+        return {
+          matched: true,
+          value: {
+            ...real,
+            createChatApplication: (d: { createHostDeps: typeof hostFactory }) => {
+              hostFactory = d.createHostDeps;
+              return real.createChatApplication(d);
+            },
+          },
+        };
+      }
+      if (request === "./vscode/panel.js") {
+        return {
+          matched: true,
+          value: {
+            PANEL_VIEW_ID: "panel",
+            createPanel: () => ({
+              overviewPort: {
                 subscribe: () => () => undefined,
                 snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
                 openChatIds: () => [],
@@ -256,56 +265,60 @@ function production() {
                   closeCancel: () => undefined,
                 },
               },
-      overview: {
-        subscribe: () => () => undefined,
-        snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
-        openChatIds: () => [],
-      },
-      onAuthFlowChange() {},
-      // The chat's message port raises through the panel's center; this production wiring test has no bar.
-      messages: { raise: () => undefined, clear: () => false, dismiss: () => false },
-      flushMessageDismissals: async () => undefined,
-      notify: () => undefined,
-      reportFailure: () => undefined,
-      commands: {},
-    }) };
-    if (request === "./connection/spawn.js") return { warmShellEnv: async () => {}, captureShellEnv: async () => ({}),
-      spawnAgent: (): SpawnedAgent & { forceKill(): void } => {
-      const stdin = new PassThrough(), stdout = new PassThrough(); const child = { stdin, stdout } as unknown as ChildProcess;
-      let partial = "";
-      stdin.on("data", (bytes: Buffer) => {
-        partial += bytes.toString(); const frames = partial.split("\n"); partial = frames.pop()!;
-        for (const frame of frames.filter(Boolean)) {
-          const msg = JSON.parse(frame);
-          if (msg.id !== undefined && msg.method) {
-            const result = msg.method === "initialize" ? { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: "same", version: "1" }, authMethods: [] }
-              : msg.method === "session/new" ? { sessionId: "same" } : { stopReason: "end_turn" };
-            stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
-          }
-        }
-      });
-      children.push({ child, stdin, stdout });
-      return {
-        child,
-        mechanism: "posix" as const,
-        exited: new Promise<never>(() => {}),
-        kill: async () => { stdout.end(); },
-        // Required force signature ahead of the public contract (28-05).
-        forceKill() { stdout.end(); },
-        onStderrLine() {},
-        onCrash() {},
-      };
-    } };
-    return original.apply(this, [request, ...args]);
-  };
-  try {
-    const ext = require(extensionPath) as { activate(context: unknown): void };
-    ext.activate({
-      subscriptions: [],
-      workspaceState: { get: () => undefined, update: async () => {} },
-      extension: { packageJSON: { version: "9.9.9-traffic" } },
-    });
-  } finally { Module._load = original; delete require.cache[extensionPath]; }
+              overview: {
+                subscribe: () => () => undefined,
+                snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
+                openChatIds: () => [],
+              },
+              onAuthFlowChange() {},
+              // The chat's message port raises through the panel's center; this production wiring test has no bar.
+              messages: { raise: () => undefined, clear: () => false, dismiss: () => false },
+              flushMessageDismissals: async () => undefined,
+              notify: () => undefined,
+              reportFailure: () => undefined,
+              commands: {},
+            }),
+          },
+        };
+      }
+      if (request === "./connection/spawn.js") {
+        return {
+          matched: true,
+          value: {
+            warmShellEnv: async () => {},
+            captureShellEnv: async () => ({}),
+            spawnAgent: (): SpawnedAgent & { forceKill(): void } => {
+              const stdin = new PassThrough(), stdout = new PassThrough();
+              const child = { stdin, stdout } as unknown as ChildProcess;
+              let partial = "";
+              stdin.on("data", (bytes: Buffer) => {
+                partial += bytes.toString();
+                const frames = partial.split("\n");
+                partial = frames.pop()!;
+                for (const frame of frames.filter(Boolean)) {
+                  const msg = JSON.parse(frame);
+                  if (msg.id !== undefined && msg.method) {
+                    const result = msg.method === "initialize"
+                      ? { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: "same", version: "1" }, authMethods: [] }
+                      : msg.method === "session/new" ? { sessionId: "same" } : { stopReason: "end_turn" };
+                    stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
+                  }
+                }
+              });
+              children.push({ child, stdin, stdout });
+              return fakeSpawned({
+                child,
+                kill: async () => { stdout.end(); },
+                // Required force signature ahead of the public contract (28-05).
+                onForceKill: () => { stdout.end(); },
+              });
+            },
+          },
+        };
+      }
+      return { matched: false };
+    },
+  });
   const make = (chatId: string) => createChatAggregate({ chatId, cwd: "/ws", agentDefinition: { command: "mock" }, deps: { ...hostFactory(), emit() {}, onStateChange() {} } });
   return { make, lines, children, disable: () => { settings.logTraffic = false; configCallback({ affectsConfiguration: (s) => s === "schaltpult.logTraffic" }); } };
 }

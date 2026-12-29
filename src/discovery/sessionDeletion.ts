@@ -5,9 +5,8 @@
 // A deletion cannot be undone, so the outcome says exactly what is known: after
 // the request was sent, only the agent's answer proves what happened to it.
 
-import type { InitializeResult } from "../connection/initializeTypes.js";
 import type { AgentDefinition, CrashInfo, SpawnedAgent } from "../connection/spawnTypes.js";
-import { retireOwned } from "../host/ownedRetirement.js";
+import { createShortLivedAgent, createShortLivedAttempt } from "./shortLivedAgent.js";
 import { negotiateProtocol } from "../protocol/negotiate.js";
 import type { AcpPeer } from "../protocol/peer.js";
 import { errorMessage } from "../util/errorMessage.js";
@@ -63,23 +62,17 @@ export function createSessionDeletion(deps: SessionDeletionDeps): SessionDeletio
     const retire = (attempt: typeof current): Promise<void> => {
       if (attempt === undefined) return Promise.resolve();
       if (current === attempt) current = undefined;
-      return retireOwned("discovery", {
-        publish: () => {},
-        revoke: () => {},
-        abort: () => {},
-        optionalClose: async () => {},
-        closeTransport() {
-          try { attempt.connection?.close(); } catch { /* already closed */ }
-        },
-        kill: () => attempt.process.kill(),
-        exited: attempt.process.exited,
+      return createShortLivedAgent({
+        process: attempt.process,
+        ...(attempt.connection !== undefined ? { connection: attempt.connection } : {}),
+        reason: "discovery",
         track(termination) {
           terminations.add(termination);
           const settled = (): void => { terminations.delete(termination); };
           void termination.then(settled, settled);
         },
         log,
-      });
+      }).retire();
     };
 
     let timer = setTimeout(() => end(NOT_STARTED), deps.startTimeoutMs ?? START_TIMEOUT_MS);
@@ -90,27 +83,43 @@ export function createSessionDeletion(deps: SessionDeletionDeps): SessionDeletio
         definition: agentDefinition,
         ...(deps.versionCache === undefined ? {} : { cache: deps.versionCache }),
         attempt(_version, negotiated) {
-          if (abort.signal.aborted) throw new Ended("Stopped.");
-          const process = deps.spawnAgent(agentDefinition, cwd);
-          const attempt: NonNullable<typeof current> = { process };
-          current = attempt;
+          let attempt: NonNullable<typeof current> | undefined;
           const died = (info?: Partial<CrashInfo>): void => {
             // The discarded v2 attempt of an `auto` definition ends on purpose.
-            if (current !== attempt) return;
+            if (attempt === undefined || current !== attempt) return;
             const stderr = redact(info?.stderr ?? "").trim().slice(-500);
             end(`The agent stopped.${stderr === "" ? "" : ` ${stderr}`}`);
           };
-          process.onStderrLine(line => log.debug(redact(line)));
-          if (process.onExitComplete !== undefined) process.onExitComplete(died);
-          else process.exited.then(died, () => died());
-          // A process that never started has no exit to complete.
-          process.exited.catch(error => { if (current === attempt) end(redact(errorMessage(error))); });
-          const connection = deps.connect(process.child, agentName, negotiated);
-          attempt.connection = connection;
-          return {
-            initialize: (): Promise<InitializeResult> => deps.initialize(agentName, connection.peer, negotiated),
-            discard: () => retire(attempt),
-          };
+          return createShortLivedAttempt({
+            agentName,
+            guard: () => {
+              if (abort.signal.aborted) throw new Ended("Stopped.");
+            },
+            spawn: () => deps.spawnAgent(agentDefinition, cwd),
+            redact,
+            stderr: (line) => log.debug(line),
+            onProcess: (process) => {
+              attempt = { process };
+              current = attempt;
+            },
+            exit: {
+              onExitRejected: "terminal",
+              crashCallbacks: false,
+              terminal: died,
+              exitWithoutComplete: died,
+              // A process that never started has no exit to complete.
+              exitError: (error) => {
+                if (attempt !== undefined && current === attempt) end(redact(errorMessage(error)));
+              },
+            },
+            connect: (child, name, negotiatedVersion) => deps.connect(child, name, negotiatedVersion),
+            onConnection: (connection) => {
+              if (attempt !== undefined) attempt.connection = connection;
+            },
+            initialize: (connection, negotiatedVersion) => deps.initialize(agentName, connection.peer, negotiatedVersion),
+            discard: ({ process, connection }) => retire(attempt ?? { process, connection }),
+            negotiated,
+          });
         },
         log,
       });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { LOGIN_URL_VARIABLE, parseLoginLink, parseOptions, UsageError } from "../src/tui/options.js";
+import { parseBindHost } from "../src/util/bindAddress.js";
 
 const TOKEN = "A".repeat(43);
 const parse = (args: string[], env: NodeJS.ProcessEnv = {}) => parseOptions(args, env, "/work");
@@ -26,6 +27,8 @@ describe("terminal client options", () => {
       kind: "run", target: { kind: "own", serverArgs: ["--host", "0.0.0.0", "--port", "8080", "--auth-file", "/work/auth.json"], exposedHost: "0.0.0.0" },
     });
     assert.deepEqual(parse(["--host", "[::1]"]), { kind: "run", target: { kind: "own", serverArgs: ["--host", "::1"] } });
+    assert.equal(parseBindHost("[]"), undefined, "an empty bracketed address is no host");
+    refused(["--host", "[]"], {}, /--host needs/);
     refused(["--host", "a b"], {}, /--host needs/);
     refused(["--port", "70000"], {}, /--port needs/);
     refused(["--server", "http://box", "--host", "0.0.0.0"], {}, /--host only applies/);

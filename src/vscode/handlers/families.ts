@@ -66,6 +66,7 @@ export const CHAT_COMMANDS = [
   "chat/auth-sign-out",
   "chat/permission-answer",
   "chat/elicitation-answer",
+  "chat/partial-form",
   "chat/auto-approve-toggle",
   "chat/url-open",
   "chat/option-select",

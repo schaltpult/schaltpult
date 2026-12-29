@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { stripVTControlCharacters } from "node:util";
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { createTheme } from "../src/tui/theme.js";
+import { chatLabel, spaced } from "../src/tui/views/groupRows.js";
 import { ListView, type ListRow } from "../src/tui/views/listView.js";
 
 describe("the list of the terminal client", () => {
@@ -103,6 +104,34 @@ describe("the list of the terminal client", () => {
       assert.equal(first(view), "row 30", "a click below it goes there and opens nothing");
       assert.equal(view.selectedId(), "r0");
     } finally { bars = false; }
+  });
+
+  it("gives a row only the lines it needs, and a gap belongs to no row", () => {
+    const opened: string[] = [];
+    let height = 20;
+    const view = new ListView({ theme: createTheme({ NO_COLOR: "1" }), title: "Rows", empty: "", height: () => height, scrollbars: () => false, onOpen: id => opened.push(id) });
+    const shown = (): string[] => view.render(20).slice(1).map(line => stripVTControlCharacters(line).trim());
+    view.setRows([{ id: "a", label: "a", gap: true, detail: "pinned" }, { id: "a1", label: "a1" }, { id: "b", label: "b", gap: true, detail: "" }, { id: "c", label: "c", gap: true }]);
+    assert.deepEqual(shown(), ["a", "pinned", "a1", "", "b", "", "c"]);
+    for (const y of [2, 4, 5]) mouse(view, { type: "click", button: "left", y });
+    assert.deepEqual(opened, ["a", "b"]);
+    height = 4;
+    shown();
+    view.handleInput("\x1b[B");
+    assert.deepEqual(shown(), ["b", "", "c"], "the selected row is in view");
+    view.handleInput("\x1b[H");
+    assert.deepEqual(shown(), ["a", "pinned", "a1"]);
+    view.handleInput("\x1b[6~");
+    assert.equal(view.selectedId(), "a1", "a page is counted in lines");
+  });
+
+  it("names the agent before the title and parts the chats, not their subagents", () => {
+    const theme = createTheme({ NO_COLOR: "1" });
+    assert.equal(stripVTControlCharacters(chatLabel("nobs", "Fix it", theme)), "[nobs] Fix it");
+    assert.equal(stripVTControlCharacters(chatLabel("A very long agent", "Fix it", theme)), "[A very long…] Fix it");
+    const row = (id: string): ListRow => ({ id, label: id });
+    const rows = spaced(["group:p", "chat1", "child", "chat2", "group:q", "group:r"].map(row), id => id !== "child");
+    assert.deepEqual(rows.filter(({ gap }) => gap === true).map(({ id }) => id), ["chat2", "group:q"]);
   });
 
   it("filters a tree by the words of a row and of the rows above it", () => {

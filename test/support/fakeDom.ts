@@ -7,8 +7,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { runInNewContext } from "node:vm";
+import type { HostMessage } from "../../src/wire/protocol.js";
 
-type Listener = (event: { stopPropagation(): void; preventDefault(): void; key?: string; shiftKey?: boolean; clientY?: number }) => void;
+type Listener = (event: { stopPropagation(): void; preventDefault(): void; key?: string; shiftKey?: boolean; altKey?: boolean; clientY?: number }) => void;
 
 export class Element {
   children: Element[] = [];
@@ -18,6 +19,8 @@ export class Element {
   innerHTML = "";
   title = "";
   placeholder = "";
+  /** HTMLButtonElement/HTMLInputElement `type` IDL property (renderer sets it). */
+  type = "";
   /** Checkbox state (auto-approve toggle, elicitation forms — 05-03). */
   checked = false;
   /** <option> selected state (select/option semantics — 06.1). */
@@ -435,19 +438,212 @@ export function findAll(el: Element, cls: string): Element[] {
   return out;
 }
 
+/** The harness element as the real-DOM type a production signature expects. */
+export function asHTMLElement(el: Element): HTMLElement {
+  return el as unknown as HTMLElement;
+}
+
+/** Descendant-or-self lookup by element id or `data-role`. */
+export function findById(root: Element, id: string): Element | undefined {
+  if (root.id === id || root.dataset.role === id) return root;
+  for (const child of root.children) {
+    const found = findById(child, id);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/** Shell-suite alias for `findById`: descendant-or-self by id or data-role. */
+export const byId = findById;
+
+/** Every descendant-or-self in depth-first pre-order. */
+export function allElements(el: Element): Element[] {
+  return [el, ...el.children.flatMap(allElements)];
+}
+
+/** Every descendant-or-self whose class list contains `cls` and that is not hidden. */
+export function findVisible(el: Element, cls: string): Element[] {
+  return findAll(el, cls).filter((node) => !node.hidden);
+}
+
+/** First descendant whose own textContent equals `text` (document order). */
+export function findByText(el: Element, text: string): Element | undefined {
+  return allElements(el).find((node) => node !== el && node.textContent === text);
+}
+
+/** Like findByText, but asserts the element exists (test-side query). */
+export function byText(el: Element, text: string): Element {
+  const hit = findByText(el, text);
+  assert.ok(hit, `element with text ${text} exists`);
+  return hit;
+}
+
+/** First descendant-or-self carrying `data-role="role"`. */
+export function byRole(root: Element, role: string): Element | undefined {
+  return root.find((el) => el.dataset.role === role);
+}
+
+/** Like byRole, but asserts the element exists (test-side query). */
+export function requireByRole(root: Element, role: string, what = `element with data-role "${role}" exists`): Element {
+  const hit = byRole(root, role);
+  assert.ok(hit, what);
+  return hit;
+}
+
+/** First descendant-or-self whose class list contains `cls`. */
+export function byClass(root: Element, cls: string): Element | undefined {
+  return root.find((el) => el.classList.contains(cls));
+}
+
+/** Like byClass, but asserts the element exists (test-side query). */
+export function requireByClass(root: Element, cls: string, what = `element with class "${cls}" exists`): Element {
+  const hit = byClass(root, cls);
+  assert.ok(hit, what);
+  return hit;
+}
+
+/** Set a control's value and dispatch its input event. */
+export function typeInto(el: Element, text: string): void {
+  el.value = text;
+  el.dispatch("input");
+}
+
+/** Press Enter on a control, optionally with modifiers. */
+export function pressEnter(el: Element, modifiers: { altKey?: boolean; shiftKey?: boolean } = {}): void {
+  el.dispatch("keydown", { key: "Enter", ...modifiers });
+}
+
+/** Every descendant-or-self with the given tag name (document order). */
+export function byTag(el: Element, tag: string): Element[] {
+  return allElements(el).filter((node) => node.tag === tag);
+}
+
+/** Deep JSON clone across the VM boundary for strict deepEqual parity. */
+export function plain<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+const AMBIENT = globalThis as { document?: unknown; HTMLElement?: unknown };
+
+/** Install `doc` as the ambient `document`; returns the restore function. */
+export function installDocument(doc: unknown): () => void {
+  const previous = AMBIENT.document;
+  AMBIENT.document = doc;
+  return () => { AMBIENT.document = previous; };
+}
+
+/** Run `fn` with `doc` as the ambient `document`, restoring the previous one. */
+export function withDocument<T>(doc: unknown, fn: () => T): T {
+  const restore = installDocument(doc);
+  try {
+    return fn();
+  } finally {
+    restore();
+  }
+}
+
+/** Install both the fake `document` and `HTMLElement` from `env`; returns the restore function. */
+export function installGlobalDocument(env: MinimalContext): () => void {
+  const previousDocument = AMBIENT.document;
+  const previousHTMLElement = AMBIENT.HTMLElement;
+  AMBIENT.document = env.context.document;
+  AMBIENT.HTMLElement = env.context.HTMLElement;
+  return () => {
+    AMBIENT.document = previousDocument;
+    AMBIENT.HTMLElement = previousHTMLElement;
+  };
+}
+
+/** Run `fn` with both the fake `document` and `HTMLElement` installed from `env`. */
+export function withGlobalDocument<T>(env: MinimalContext, fn: () => T): T {
+  const restore = installGlobalDocument(env);
+  try {
+    return fn();
+  } finally {
+    restore();
+  }
+}
+
+export type DocumentLike = {
+  activeElement: Element | null;
+  getElementById(id: string): Element | undefined;
+};
+
+/** The one document/window shell every harness (minimalContext and the entry
+ *  renderers) shares. Extending the DOM surface happens here once. */
+function createDocumentShell(app: Element) {
+  const body = new Element("body");
+  const documentListeners = new Map<string, Array<(event: Record<string, unknown>) => void>>();
+  const addDocumentListener = (type: string, listener: (event: Record<string, unknown>) => void): void => {
+    documentListeners.set(type, [...(documentListeners.get(type) ?? []), listener]);
+  };
+  const removeDocumentListener = (type: string, listener: (event: Record<string, unknown>) => void): void => {
+    documentListeners.set(type, (documentListeners.get(type) ?? []).filter(l => l !== listener));
+  };
+  const documentElement = new Element("html");
+  const createElementFor = (tag: string): Element => {
+    const el = new Element(tag);
+    el.ownerDocument = doc;
+    return el;
+  };
+  const doc: FakeDocument = {
+    activeElement: null,
+    visibilityState: "visible",
+    documentElement,
+    getElementById: (id: string) => findById(app, id),
+    addEventListener: addDocumentListener,
+    removeEventListener: removeDocumentListener,
+    hasFocus: () => false,
+    createElement: createElementFor,
+    createElementNS: (_ns: string, tag: string) => createElementFor(tag),
+    createTextNode: (text: string) => {
+      const el = createElementFor("#text");
+      el.textContent = text;
+      return el;
+    },
+    querySelector: (selector: string) => app.querySelector(selector) ?? null,
+    querySelectorAll: (selector: string) => app.querySelectorAll(selector),
+    execCommand: () => false,
+    body,
+  };
+  body.ownerDocument = doc;
+  app.ownerDocument = doc;
+  documentElement.ownerDocument = doc;
+  const dispatchDocument = (type: string, event: Record<string, unknown> = {}): boolean => {
+    let prevented = false;
+    const e = {
+      ...event,
+      type,
+      preventDefault: () => { prevented = true; },
+      stopPropagation: () => {},
+    };
+    for (const listener of documentListeners.get(type) ?? []) listener(e);
+    return prevented;
+  };
+  return { doc, body, document: doc, dispatchDocument };
+}
+
+export type FakeDocument = DocumentLike & {
+  readonly body: Element;
+  visibilityState: string;
+  readonly documentElement: Element;
+  hasFocus(): boolean;
+  createElement(tag: string): Element;
+  createElementNS(ns: string, tag: string): Element;
+  createTextNode(text: string): Element;
+  addEventListener(type: string, listener: (event: Record<string, unknown>) => void): void;
+  removeEventListener(type: string, listener: (event: Record<string, unknown>) => void): void;
+  querySelector(selector: string): Element | null;
+  querySelectorAll(selector: string): Element[];
+  execCommand(command: string): boolean;
+};
+
 /** IN-03: the one minimal renderer context for direct component mounts.
  * Private `document`/`window` objects in test files are the drift surface
  * AGENTS.md warns about — extend this helper instead. */
 export interface MinimalContext {
   context: Record<string, unknown>;
-  document: {
-    activeElement: Element | null;
-    getElementById(id: string): Element | undefined;
-    /** 8F5: document-level listeners (the palette's Ctrl-K) with a dispatcher. */
-    addEventListener(type: string, listener: (event: Record<string, unknown>) => void): void;
-    removeEventListener(type: string, listener: (event: Record<string, unknown>) => void): void;
-    readonly body: Element;
-  };
+  document: FakeDocument;
   root: Element;
   /** 47-01: attach a fresh mount point under the harness root (multi-root
    * component mounts share one document and one activeElement tracker). */
@@ -458,29 +654,17 @@ export interface MinimalContext {
   dispatchDocument(type: string, event?: Record<string, unknown>): boolean;
 }
 
-export function minimalContext(): MinimalContext {
+export type MinimalContextOptions = {
+  timers?: Record<string, unknown>;
+  globals?: Record<string, unknown>;
+};
+
+export function minimalContext(options: MinimalContextOptions = {}): MinimalContext {
   const app = new Element("div");
   app.id = "app";
   app.isRoot = true;
-  const body = new Element("body");
-  const documentListeners = new Map<string, Array<(event: Record<string, unknown>) => void>>();
-  const addDocumentListener = (type: string, listener: (event: Record<string, unknown>) => void): void => {
-    documentListeners.set(type, [...(documentListeners.get(type) ?? []), listener]);
-  };
-  const removeDocumentListener = (type: string, listener: (event: Record<string, unknown>) => void): void => {
-    documentListeners.set(type, (documentListeners.get(type) ?? []).filter(l => l !== listener));
-  };
-  const doc = {
-    activeElement: null as Element | null,
-    getElementById: (id: string) => find(app, id),
-    addEventListener: addDocumentListener,
-    removeEventListener: removeDocumentListener,
-    body,
-  };
-  body.ownerDocument = doc;
-  app.ownerDocument = doc; // real-DOM parity: the mount root can receive focus
-  const find = (el: Element, id: string): Element | undefined =>
-    (el.id === id || el.dataset.role === id) ? el : el.children.map((child) => find(child, id)).find(Boolean);
+  const shell = createDocumentShell(app);
+  const { doc } = shell;
   const observers: { callback: () => void; disconnected: boolean }[] = [];
   class FakeResizeObserver {
     private readonly record: { callback: () => void; disconnected: boolean };
@@ -494,7 +678,10 @@ export function minimalContext(): MinimalContext {
   }
   return {
     context: {
+      ...(options.globals ?? {}),
       HTMLElement: Element,
+      Element,
+      Node: Element,
       // Real-browser parity: web modules mint opaque ids with getRandomValues.
       crypto: globalThis.crypto,
       AbortController: globalThis.AbortController,
@@ -502,39 +689,14 @@ export function minimalContext(): MinimalContext {
       // 8F7: the projects surface reads an <input> with `instanceof` (server
       // directory field); the harness element is the node type.
       HTMLInputElement: Element,
-      document: {
-        get activeElement(): Element | null { return doc.activeElement; },
-        hasFocus: () => false,
-        body,
-        addEventListener: addDocumentListener,
-        removeEventListener: removeDocumentListener,
-        createElement: (tag: string) => {
-          const el = new Element(tag);
-          el.ownerDocument = doc;
-          return el;
-        },
-        createElementNS: (_ns: string, tag: string) => {
-          const el = new Element(tag);
-          el.ownerDocument = doc;
-          return el;
-        },
-        // Real-DOM parity: renderers insert untrusted text as text nodes
-        // (53-03 filesView); a private stub for this is the drift AGENTS.md bans.
-        createTextNode: (text: string) => {
-          const el = new Element("#text");
-          el.textContent = text;
-          el.ownerDocument = doc;
-          return el;
-        },
-        getElementById: (id: string) => find(app, id),
-        querySelectorAll: (selector: string) => app.querySelectorAll(selector),
-      },
+      document: shell.document,
       window: {
         matchMedia: () => ({ matches: false, addEventListener: () => {}, removeEventListener: () => {} }),
         addEventListener: () => undefined,
         removeEventListener: () => undefined,
       },
       ResizeObserver: FakeResizeObserver,
+      ...(options.timers ?? {}),
     },
     document: doc,
     root: app,
@@ -547,17 +709,7 @@ export function minimalContext(): MinimalContext {
     resize(): void {
       for (const observer of observers) if (!observer.disconnected) observer.callback();
     },
-    dispatchDocument(type: string, event: Record<string, unknown> = {}): boolean {
-      let prevented = false;
-      const e = {
-        ...event,
-        type,
-        preventDefault: () => { prevented = true; },
-        stopPropagation: () => {},
-      };
-      for (const listener of documentListeners.get(type) ?? []) listener(e);
-      return prevented;
-    },
+    dispatchDocument: shell.dispatchDocument,
   };
 }
 
@@ -625,6 +777,101 @@ export function loadWebviewModule(
   return m.exports;
 }
 
+/** Load a compiled source module into the fake-DOM VM context. `relativePath`
+ * is relative to the repo root (e.g. "src/webview/chatMount.js"). */
+export function loadSourceModule<T = Record<string, unknown>>(
+  env: Pick<MinimalContext, "context">,
+  relativePath: string,
+  overrides: Readonly<Record<string, Record<string, unknown>>> = {},
+): T {
+  return loadWebviewModule(env.context, join(__dirname, "..", "..", relativePath), overrides) as T;
+}
+
+/** Options for booting a compiled entry bundle in the fake DOM. */
+export type EntryRendererOptions = {
+  bundle?: string;
+  prime?: boolean;
+  initialState?: Record<string, unknown>;
+  mediaMatches?: boolean;
+  reduceMotionBodyClass?: boolean;
+  /** Clone posted messages across the VM boundary (strict deepEqual parity). */
+  clonePosts?: boolean;
+  /** Further globals of the page, such as frames the test draws itself. */
+  globals?: Record<string, unknown>;
+};
+
+export type BootedEntryRenderer = {
+  receive: (data: unknown) => void;
+  /** Deliver a frame the wire contract checks at compile time. */
+  receiveFrame: (frame: HostMessage) => void;
+  sent: Record<string, unknown>[];
+  document: DocumentLike;
+  root: Element;
+  /** Webview persisted state (vscode.setState sink — composer height, UI-09). */
+  state: Record<string, unknown>;
+  setMotion: (patch: Partial<{ media: boolean; bodyClass: boolean }>) => void;
+};
+
+/** Boot one compiled webview entry bundle against the shared fake DOM shell. */
+export function bootEntryRenderer(options: EntryRendererOptions = {}): BootedEntryRenderer {
+  const app = new Element("div");
+  app.id = "app";
+  app.isRoot = true;
+  const shell = createDocumentShell(app);
+  const { body, doc } = shell;
+  if (options.reduceMotionBodyClass === true) body.classList.add("vscode-reduce-motion");
+  const sent: Record<string, unknown>[] = [];
+  const state: Record<string, unknown> = { ...options.initialState };
+  const motion = {
+    media: options.mediaMatches === true,
+    bodyClass: options.reduceMotionBodyClass === true,
+  };
+  let receive!: (event: { data: unknown }) => void;
+  const moduleContext: Record<string, unknown> = {
+    ...(options.globals ?? {}),
+    // Real-DOM parity: `x instanceof HTMLElement` must not throw in the VM
+    // (56-13 form focus). Harness elements are the node type.
+    HTMLElement: Element,
+    acquireVsCodeApi: () => ({
+      postMessage: (m: Record<string, unknown>) => {
+        // vm-realm objects fail strict deepEqual against main-realm literals;
+        // when the caller wants plain JSON, clone across the boundary.
+        sent.push(options.clonePosts === true ? JSON.parse(JSON.stringify(m)) as Record<string, unknown> : m);
+      },
+      getState: () => ({ ...state }),
+      setState: (s: Record<string, unknown>) => { Object.assign(state, s); },
+    }),
+    document: shell.document,
+    window: {
+      innerWidth: 1000,
+      innerHeight: 800,
+      addEventListener: (type: string, handler: typeof receive) => { if (type === "message") receive = handler; },
+      matchMedia: (query: string) => ({
+        matches: query.includes("prefers-reduced-motion") && motion.media,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }),
+    },
+  };
+  loadWebviewModule(moduleContext, options.bundle);
+  if (options.prime === true) receive({ data: { t: "view", view: "show-chat", chatId: "c", cwd: "/ws" } });
+  return {
+    receive: (data: unknown) => receive({ data }),
+    receiveFrame: (frame: HostMessage) => receive({ data: frame }),
+    sent,
+    document: doc,
+    root: app,
+    state,
+    setMotion: (patch) => {
+      Object.assign(motion, patch);
+      if (patch.bodyClass !== undefined) {
+        if (patch.bodyClass) body.classList.add("vscode-reduce-motion");
+        else body.classList.remove("vscode-reduce-motion");
+      }
+    },
+  };
+}
+
 /** Loads the compiled webview bundle against the fake DOM and primes the chat view. */
 export function renderer(
   prime = true,
@@ -637,82 +884,29 @@ export function renderer(
   globals: Record<string, unknown> = {},
 ): {
   receive: (data: unknown) => void;
+  /** Deliver a frame the wire contract checks at compile time. */
+  receiveFrame: (frame: HostMessage) => void;
   rows: () => Element[];
   sent: Record<string, unknown>[];
   /** Webview persisted state (vscode.setState sink — composer height, UI-09). */
   state: Record<string, unknown>;
-  document: { activeElement: Element | null; getElementById(id: string): Element | undefined };
+  document: DocumentLike;
   root: Element;
   /** 16-04: mid-lifetime reduced-motion transition control — the renderer
-  * reads the knobs at render time, so a later setMotion() flip reaches the
-  * next render exactly like a live OS setting change would. */
+   * reads the knobs at render time, so a later setMotion() flip reaches the
+   * next render exactly like a live OS setting change would. */
   setMotion: (patch: Partial<{ media: boolean; bodyClass: boolean }>) => void;
 } {
-  const app = new Element("div"); app.id = "app"; app.isRoot = true;
-  const doc = { activeElement: null as Element | null, getElementById: (id: string) => find(app, id) };
-  const find = (el: Element, id: string): Element | undefined =>
-    (el.id === id || el.dataset.role === id) ? el : el.children.map(child => find(child, id)).find(Boolean);
-  const sent: Record<string, unknown>[] = [];
-  const state: Record<string, unknown> = { ...initialState };
-  const motion = { media: mediaMatches, bodyClass: reduceMotionBodyClass };
-  let receive!: (event: { data: unknown }) => void;
-  const moduleContext: Record<string, unknown> = {
-    ...globals,
-    // Real-DOM parity: `x instanceof HTMLElement` must not throw in the VM
-    // (56-13 form focus). Harness elements are the node type.
-    HTMLElement: Element,
-    acquireVsCodeApi: () => ({
-      postMessage: (m: Record<string, unknown>) => { sent.push(m); },
-      getState: () => ({ ...state }),
-      setState: (s: Record<string, unknown>) => { Object.assign(state, s); },
-    }),
-    document: {
-      // Real-DOM parity: the renderer reads document.activeElement for
-      // focus capture/restore (06.2-24) — delegate to the harness tracker.
-      get activeElement(): Element | null { return doc.activeElement; },
-      hasFocus: () => false,
-      body: {
-        classList: { contains: (c: string) => c === "vscode-reduce-motion" && motion.bodyClass },
-      },
-      createElement: (tag: string) => {
-        const el = new Element(tag);
-        el.ownerDocument = doc;
-        return el;
-      },
-      createElementNS: (_ns: string, tag: string) => {
-        const el = new Element(tag);
-        el.ownerDocument = doc;
-        return el;
-      },
-      createTextNode: (text: string) => {
-        const el = new Element("#text");
-        el.textContent = text;
-        el.ownerDocument = doc;
-        return el;
-      },
-      getElementById: (id: string) => find(app, id),
-      querySelectorAll: (selector: string) => app.querySelectorAll(selector),
-      addEventListener: () => {},
-      removeEventListener: () => {},
-    },
-    window: {
-      innerWidth: 1000,
-      innerHeight: 800,
-      addEventListener: (type: string, handler: typeof receive) => { if (type === "message") receive = handler; },
-      matchMedia: (query: string) => ({
-        matches: query.includes("prefers-reduced-motion") && motion.media,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-      }),
-    },
-  };
-  loadWebviewModule(moduleContext, undefined);
-  if (prime) receive({ data: { t: "view", view: "show-chat", chatId: "c", cwd: "/ws" } });
+  const booted = bootEntryRenderer({ prime, initialState, mediaMatches, reduceMotionBodyClass, globals });
   return {
-    receive: (data: unknown) => receive({ data }),
-    rows: () => find(app, "timeline")!.children,
-    sent, state, document: doc, root: app,
-    setMotion: (patch) => { Object.assign(motion, patch); },
+    receive: booted.receive,
+    receiveFrame: booted.receiveFrame,
+    rows: () => findById(booted.root, "timeline")!.children,
+    sent: booted.sent,
+    state: booted.state,
+    document: booted.document,
+    root: booted.root,
+    setMotion: booted.setMotion,
   };
 }
 
@@ -726,41 +920,11 @@ export function overviewRenderer(bundle = join(__dirname, "..", "..", "src", "vs
   receive: (data: unknown) => void;
   /** Intents posted through acquireVsCodeApi. */
   sent: Record<string, unknown>[];
-  document: { activeElement: Element | null; getElementById(id: string): Element | undefined };
+  document: DocumentLike;
   root: Element;
 } {
-  const app = new Element("div"); app.id = "app"; app.isRoot = true;
-  const doc = { activeElement: null as Element | null, getElementById: (id: string) => find(app, id) };
-  const find = (el: Element, id: string): Element | undefined =>
-    (el.id === id || el.dataset.role === id) ? el : el.children.map(child => find(child, id)).find(Boolean);
-  const sent: Record<string, unknown>[] = [];
-  let receive!: (event: { data: unknown }) => void;
-  loadWebviewModule({
-    acquireVsCodeApi: () => ({
-      // vm-realm objects fail strict deepEqual against main-realm literals;
-      // intents are plain JSON, so clone them across the boundary.
-      postMessage: (m: Record<string, unknown>) => { sent.push(JSON.parse(JSON.stringify(m)) as Record<string, unknown>); },
-      getState: () => ({}),
-      setState: () => {},
-    }),
-    document: {
-      get activeElement(): Element | null { return doc.activeElement; },
-      hasFocus: () => false,
-      createElement: (tag: string) => {
-        const el = new Element(tag);
-        el.ownerDocument = doc;
-        return el;
-      },
-      createElementNS: (_ns: string, tag: string) => {
-        const el = new Element(tag);
-        el.ownerDocument = doc;
-        return el;
-      },
-      getElementById: (id: string) => find(app, id),
-    },
-    window: { addEventListener: (type: string, handler: (event: { data: unknown }) => void) => { if (type === "message") receive = handler; } },
-  }, bundle);
-  return { receive: (data: unknown) => receive({ data }), sent, document: doc, root: app };
+  const booted = bootEntryRenderer({ bundle, clonePosts: true });
+  return { receive: booted.receive, sent: booted.sent, document: booted.document, root: booted.root };
 }
 
 /** 13-01/47-01: boots the compiled AGENTS entry bundle (dist-test/src/webview/
@@ -771,37 +935,9 @@ export function agentsRenderer(bundle = join(__dirname, "..", "..", "src", "vsco
   receive: (data: unknown) => void;
   /** Intents posted through acquireVsCodeApi. */
   sent: Record<string, unknown>[];
-  document: { activeElement: Element | null; getElementById(id: string): Element | undefined };
+  document: DocumentLike;
   root: Element;
 } {
-  const app = new Element("div"); app.id = "app"; app.isRoot = true;
-  const doc = { activeElement: null as Element | null, getElementById: (id: string) => find(app, id) };
-  const find = (el: Element, id: string): Element | undefined =>
-    (el.id === id || el.dataset.role === id) ? el : el.children.map(child => find(child, id)).find(Boolean);
-  const sent: Record<string, unknown>[] = [];
-  let receive!: (event: { data: unknown }) => void;
-  loadWebviewModule({
-    acquireVsCodeApi: () => ({
-      postMessage: (m: Record<string, unknown>) => { sent.push(JSON.parse(JSON.stringify(m)) as Record<string, unknown>); },
-      getState: () => ({}),
-      setState: () => {},
-    }),
-    document: {
-      get activeElement(): Element | null { return doc.activeElement; },
-      hasFocus: () => false,
-      createElement: (tag: string) => {
-        const el = new Element(tag);
-        el.ownerDocument = doc;
-        return el;
-      },
-      createElementNS: (_ns: string, tag: string) => {
-        const el = new Element(tag);
-        el.ownerDocument = doc;
-        return el;
-      },
-      getElementById: (id: string) => find(app, id),
-    },
-    window: { addEventListener: (type: string, handler: (event: { data: unknown }) => void) => { if (type === "message") receive = handler; } },
-  }, bundle);
-  return { receive: (data: unknown) => receive({ data }), sent, document: doc, root: app };
+  const booted = bootEntryRenderer({ bundle, clonePosts: true });
+  return { receive: booted.receive, sent: booted.sent, document: booted.document, root: booted.root };
 }

@@ -17,7 +17,7 @@ import { observeInitializeExchange, type V2ClientProfile } from "./initialize.js
 import { createV2Peer } from "./peer.js";
 import type { Log } from "../../util/log.js";
 
-export type V2ConnectOptions = {
+type V2ConnectOptions = {
   child: ChildProcess;
   /** Chat handlers; absent for discovery connections (no prompts). */
   hooks?: AgentRequestPort;
@@ -32,7 +32,7 @@ export type V2ConnectOptions = {
   clientVersion: string;
 };
 
-export type V2ConnectResult = {
+type V2ConnectResult = {
   peer: AcpPeer;
   close(error?: Error): void;
 };

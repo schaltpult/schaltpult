@@ -7,34 +7,41 @@
 // stored". Extraction must read the same displayed scope validation gated.
 
 import assert from "node:assert/strict";
-import {
-  loadHostPanel,
-  startChat,
-  waitFor,
-  flushTwice,
-} from "./support/panelHostHarness.js";
+import { disposeHost, loadHostPanel, startChat, flushTwice, waitForValue } from "./support/panelHostHarness.js";
 
-const opens: string[] = [];
+type ScopeHarness = {
+  h: Awaited<ReturnType<typeof loadHostPanel>>;
+  opens: string[];
+  chatId: string;
+};
 
 describe("tool/open-location child-view scope (debug: open-location-not-stored)", function () {
   this.timeout(20000);
-  let h: Awaited<ReturnType<typeof loadHostPanel>>;
 
-  before(async function () {
-    this.timeout(30000);
-    h = await loadHostPanel(
+  /** A fresh host + chat + open-location recorder per test; disposes on setup failure. */
+  async function startScopeHarness(): Promise<ScopeHarness> {
+    const opens: string[] = [];
+    const h = await loadHostPanel(
       () => ({ prompt: async () => ({ stopReason: "end_turn" }) }),
       undefined,
-      { openLocation: async (path: string) => { opens.push(path); } },
+      { openLocation: async (path: string) => { opens.push(path); }, manualTeardown: true },
     );
-  });
+    try {
+      const chatId = await startChat(h);
+      return { h, opens, chatId };
+    } catch (error) {
+      await disposeHost(h);
+      throw error;
+    }
+  }
 
   it("a child-view tool-row open resolves the location from the displayed child's snapshot", async () => {
-    const chatId = await startChat(h);
+    const { h, opens, chatId } = await startScopeHarness();
+    try {
     await h.receive({ command: "chat/send", chatId, text: "go" });
     const tools = h.toolsFor(chatId);
     tools.mock.announceSubagent("s1", "child-s1", { title: "Researcher" });
-    const childId = await waitFor(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
+    const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
     tools.deliver({
       sessionId: "child-s1",
       update: {
@@ -70,10 +77,17 @@ describe("tool/open-location child-view scope (debug: open-location-not-stored)"
     const failure = h.posts.slice(before).find((p) => p.t === "open-location-result");
     assert.equal(failure, undefined, "child-view open must not fail with 'location is not stored'");
     assert.deepEqual(opens, ["/ws/b.txt"], "the child item's second location opened");
+    } finally {
+      await disposeHost(h);
+    }
   });
 
   it("the root view keeps opening root-snapshot locations, and a child-only toolCallId is not found there", async () => {
-    const chatId = [...new Set(h.posts.map((p) => (p as { chatId?: string }).chatId).filter((id): id is string => typeof id === "string" && id.startsWith("chat-")))].pop()!;
+    const { h, opens, chatId } = await startScopeHarness();
+    try {
+    // Bring the root agent session up so its tool_call updates have a target.
+    await h.receive({ command: "chat/send", chatId, text: "go" });
+    await flushTwice();
     // Navigate back to the root view (childless child/select).
     await h.receive({ command: "child/select", chatId });
     await flushTwice();
@@ -109,5 +123,8 @@ describe("tool/open-location child-view scope (debug: open-location-not-stored)"
     });
     await flushTwice();
     assert.equal(opens.length, opensBefore, "root view never opens a child item");
+    } finally {
+      await disposeHost(h);
+    }
   });
 });

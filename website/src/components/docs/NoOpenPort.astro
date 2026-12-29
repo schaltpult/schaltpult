@@ -1,0 +1,18 @@
+---
+// Shared "never open the port" warning. The full rules are in
+// src/content/docs/security.mdx#remote-access.
+interface Props {
+  as?: 'p' | 'span' | 'li';
+  /** Short sentence for the landing page. */
+  short?: boolean;
+}
+const { as: Tag = 'p', short = false } = Astro.props;
+---
+
+<Tag class="no-open-port">
+  {short ? (
+    <>Reach it from your phone through a VPN such as WireGuard, never an open port.</>
+  ) : (
+    <><strong>Never open or port-forward the Schaltpult port:</strong> it has no per-user accounts and speaks plain HTTP; the optional single-operator password gate does not add TLS. Reach the server from another device through a VPN such as WireGuard or an SSH tunnel.</>
+  )}
+</Tag>

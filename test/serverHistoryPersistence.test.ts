@@ -8,8 +8,9 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startUploadServer, type UploadServer } from "./support/uploadServerHarness.js";
+import { waitFor } from "./support/waitFor.js";
 
-const AGENT_SCRIPT = join(process.cwd(), "test/support/historyAgent.ts");
+import { HISTORY_AGENT as AGENT_SCRIPT } from "./support/smokeAgents.js";
 const AGENT = "smoke";
 const PROMPT = "Remember this exact opening sentence.";
 const TAIL = "z".repeat(300);
@@ -112,11 +113,11 @@ describe("serverHistoryPersistence: a real chat survives a server restart (HIST-
       // Wait only for the host to record the entry in memory, never for the
       // 1 s debounce: the shutdown below must perform that write.
       const docs = server.runtime.server.historyDocuments;
-      for (;;) {
-        if (docs.forProject(project.projectId).history.entriesFor(AGENT, project.canonicalDir).length === 1) break;
-        if (Date.now() - sentAt > 900) throw new Error("history entry was not recorded within 900 ms");
-        await new Promise((resolve) => setTimeout(resolve, 5));
-      }
+      await waitFor(
+        () => docs.forProject(project.projectId).history.entriesFor(AGENT, project.canonicalDir).length === 1,
+        "the history entry to be recorded",
+        900,
+      );
       assert.ok(Date.now() - sentAt < 1000, "shutdown is called before the debounce fires");
 
       await server.runtime.server.shutdown();

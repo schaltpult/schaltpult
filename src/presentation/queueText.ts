@@ -24,7 +24,7 @@ export function queuedBadgeLabel(count: number): string | undefined {
   return count > 0 ? `${count} queued` : undefined;
 }
 
-export type QueueSummary = {
+type QueueSummary = {
   /** `2 queued, paused, 1 scheduled`; empty when all messages are on their way. */
   readonly total: string;
   readonly shown: readonly QueuedPromptView[];

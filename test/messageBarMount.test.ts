@@ -4,9 +4,10 @@
 import assert from "node:assert/strict";
 import * as path from "node:path";
 import { Element, loadWebviewModule, minimalContext, renderer } from "./support/fakeDom.js";
-import { barButton, barEntries, barLine, barMarkers, messageBar } from "./support/messageBarDom.js";
+import { mountChatViewHarness } from "./support/chatMountHarness.js";
+import { barButton, barEntries, barLine, barMarkers, chooseOption, messageBar, pickerOf as pickerIn, showChat } from "./support/messageBarDom.js";
 import type { MessageBarHandle } from "../src/webview/messageView.js";
-import { createMessageCenter } from "../src/messages/messageCenter.js";
+import { publishingCenter } from "./support/messageCenterFixture.js";
 import { optionFailure, raiseFieldFailure } from "../src/messages/optionFailures.js";
 import { createCardObserver, stalledKey, syncAuthMessage, syncRecoveryMessage } from "../src/messages/cardMessages.js";
 import { hostStatusSink } from "../src/messages/deliveryMessages.js";
@@ -25,28 +26,15 @@ const OPTIONS = {
 
 /** The host's center, publishing straight into the renderer. */
 function hostFor(r: R) {
-  return createMessageCenter({
-    now: () => 1000,
-    dismissals: { has: () => false, add: () => undefined },
-    publish: (frame) => { r.receive(frame); },
-  });
+  return publishingCenter(r);
 }
 
 function chat(r: R, chatId = "c"): void {
-  r.receive({ t: "view", view: "show-chat", chatId, cwd: "/ws", bannerTitle: "demo-agent", sessionOptions: OPTIONS, usage: null });
+  showChat(r, { chatId, sessionOptions: OPTIONS, usage: null });
 }
 
 function pickerOf(r: R, configId: string): Element {
-  const control = r.root.find((e) => e.classList.contains("model-picker") && e.dataset.configId === configId);
-  assert.ok(control, `missing picker for ${configId}`);
-  return control!;
-}
-
-function chooseOption(r: R, configId: string, label: string): void {
-  const row = pickerOf(r, configId).querySelectorAll(".model-picker-option")
-    .find((option) => option.querySelector(".model-picker-option-label")?.textContent === label);
-  assert.ok(row, `missing option ${label} for ${configId}`);
-  row!.click();
+  return pickerIn(r.root, configId);
 }
 
 const appendNotice = (r: R, id: string, text: string, tone: "error" | "warning" | "none" = "error"): void =>
@@ -93,7 +81,7 @@ describe("message bar in the chat mount (2C)", () => {
       const r = renderer(false);
       chat(r);
       const host = hostFor(r);
-      chooseOption(r, "mode", "Build");
+      chooseOption(r.root, "mode", "Build");
       raiseFieldFailure(host, optionFailure("c", "mode", "Mode", "rejected by agent"));
       r.receive({ t: "option-error", chatId: "c", optionName: "Mode", reason: "rejected by agent" });
       assert.equal(barLine(r.root)?.text, "Couldn't set Mode: rejected by agent. Reverted.");
@@ -114,7 +102,7 @@ describe("message bar in the chat mount (2C)", () => {
     it("option-error for another chat does not roll back this chat's pending pick", () => {
       const r = renderer(false);
       chat(r);
-      chooseOption(r, "mode", "Build");
+      chooseOption(r.root, "mode", "Build");
       r.receive({ t: "option-error", chatId: "other", optionName: "Mode", reason: "x" });
       assert.equal(barLine(r.root), undefined);
       assert.equal(pickerOf(r, "mode").querySelector(".model-picker-input")!.value, "Build",
@@ -315,32 +303,16 @@ describe("message bar in the chat mount (2C)", () => {
       const view = loadWebviewModule(dom.context, path.resolve(__dirname, "../src/webview/messageView.js")) as {
         createMessageBarHandle(options: { mount: Element }): MessageBarHandle;
       };
-      const { mountChatView } = loadWebviewModule(dom.context, path.resolve(__dirname, "../src/webview/chatMount.js")) as {
-        mountChatView(options: {
-          root: Element;
-          bridge: { post(m: unknown): void; subscribe(l: (m: unknown) => void): () => void; ready(): void };
-          messages?: MessageBarHandle;
-        }): { dispose(): void };
-      };
       const shellMount = dom.mountPoint("shell-bar");
       const bar = view.createMessageBarHandle({ mount: shellMount });
       const root = dom.mountPoint("chat-column");
-      let listener: (m: unknown) => void = () => undefined;
-      const mounted = mountChatView({
-        root,
-        bridge: { post: () => undefined, subscribe: (l) => { listener = l; return () => undefined; }, ready: () => undefined },
-        messages: bar,
-      });
-      listener({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "demo-agent", sessionOptions: OPTIONS, usage: null });
+      const mounted = mountChatViewHarness({ env: dom, root, messages: bar });
+      mounted.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "demo-agent", sessionOptions: OPTIONS, usage: null });
       assert.equal(messageBar(root), undefined, "nothing mounted into the chat root");
       assert.equal(root.children.at(-1)!.dataset.role, "bottom");
       assert.ok(messageBar(shellMount), "the shell's bar is the one bar");
 
-      const host = createMessageCenter({
-        now: () => 1000,
-        dismissals: { has: () => false, add: () => undefined },
-        publish: (frame) => { listener(frame); },
-      });
+      const host = publishingCenter({ receive: (frame) => { mounted.receive(frame); } });
       raiseFieldFailure(host, optionFailure("c", "mode", "Mode", "no"));
       assert.equal(barLine(shellMount)?.text, "Couldn't set Mode: no. Reverted.");
       assert.equal(barMarkers(root).length, 1, "the picker still gets its marker from the shared bar");

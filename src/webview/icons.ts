@@ -67,7 +67,7 @@ export type IconName = (typeof ICON_NAMES)[number];
  * flattening shapes into paths. */
 type IconShapeTag = "path" | "circle" | "line" | "rect" | "polyline" | "polygon";
 
-export type IconShape = readonly [tag: IconShapeTag, attrs: Readonly<Record<string, string>>];
+type IconShape = readonly [tag: IconShapeTag, attrs: Readonly<Record<string, string>>];
 
 /** Drawing elements only: viewBox, stroke and paint are owned by `icon()`. */
 export const ICON_SHAPES: Record<IconName, readonly IconShape[]> = {

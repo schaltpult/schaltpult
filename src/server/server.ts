@@ -1,27 +1,25 @@
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import { runtimeTagOf } from "../application/byteOwnership.js";
 import { RUNTIME_TAG_HEADER } from "../wire/resetPhrase.js";
-import { createRuntimeAuthorization, LINK_TOKEN_MS, type AuthHandoff } from "./auth.js";
-import { SESSION_LINK_PATH, type SessionLinkBody } from "../wire/sessionLink.js";
-import { verifyCredential, type AuthCredential } from "./authFile.js";
-import { createLoginThrottle, throttleClientOf, parsePasswordLoginBody } from "./passwordLogin.js";
+import { createRuntimeAuthorization, type AuthHandoff } from "./auth.js";
+import { type AuthCredential } from "./authFile.js";
+import { createLoginThrottle } from "./passwordLogin.js";
 import { authorize, type Access } from "./authorize.js";
-import { readFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { createViewChannel } from "./channel.js";
 import { createProjectRuntimes, createShutdownCoordinator } from "./projects.js";
 import { openSessionIdsOf } from "../sessionTree/model.js";
 import { createProjectCatalog } from "./projectCatalog.js";
 import { resolveStateDir } from "../util/stateDir.js";
-import { answerLocalSignIn, LOCAL_SIGN_IN_PATH, newLocalKey, type LocalServerRecord } from "../util/localServer.js";
+import { newLocalKey, type LocalServerRecord } from "../util/localServer.js";
 import { announceLocalServer } from "./localServerRecord.js";
 import { lockStateDir } from "./stateDirLock.js";
-import { drainStartedWrites, latchWritesUnder, type StateDirInput } from "./agentDefinitionStoreSupport.js";
+import { drainStartedWrites, latchWritesUnder, type StateDirInput } from "../storage/atomicDocumentFile.js";
 import { createServerReset, resetLatchDirs, resetTargets } from "./resetAll.js";
 import { defaultConfigPath } from "./config.js";
 import { createConfigurationStore } from "./configurationStore.js";
-import { createSettingsStore, settingsPathFor } from "./settingsStore.js";
+import { createSettingsStore, settingsPathFor, type SettingsMutationResult } from "./settingsStore.js";
 import { createSettingsWiring } from "./settingsWiring.js";
 import { createStandaloneReportFor } from "./standaloneReportFor.js";
 import { createModelFavoritesStore } from "./modelFavoritesStore.js";
@@ -33,10 +31,8 @@ import { createHistoryDocuments } from "./historyDocuments.js";
 import { isSettingsKey, resolveEffectiveSettings, type EffectiveSettings } from "./settings.js";
 import { createConsentFile } from "./consentFile.js";
 import { createAgentDefinitionResolver } from "./agentDefinitions.js";
-import { createProjectEvents, toManagementSnapshot } from "./projectEvents.js";
-import { advertisedOptionsField } from "./advertisedOptions.js";
-import { readGitHead } from "./gitBranch.js";
-import { toCatalogEntry } from "../discovery/catalog.js";
+import { createProjectEvents } from "./projectEvents.js";
+import { entryFor } from "../discovery/catalog.js";
 import { createStandalonePorts, type BrowserElicitationSupport } from "./standalonePorts.js";
 import { createDiscoveryOperations } from "./discoveryOperations.js";
 import { reconcileCompleteSweep } from "../discovery/discoveryReconcile.js";
@@ -45,24 +41,20 @@ import { syncAuthMessage } from "../messages/cardMessages.js";
 import { createConfigurationBroadcast } from "./configurationBroadcast.js";
 import { watchConfigFile, type ConfigFileChange } from "./configFileWatch.js";
 import type { SettingsChannelDeps } from "./channelDeps.js";
-import { hostStatusSink } from "../messages/deliveryMessages.js";
+import { resolveMessageSink } from "./messageSinks.js";
 import { createAgentInfoStore } from "../discovery/agentInfoStore.js";
 import { warmShellEnv } from "../connection/spawn.js";
 import { errorMessage } from "../util/errorMessage.js";
 import { isAuthIntent } from "../util/errors.js";
 import { agentProtocolFingerprint } from "../protocol/negotiate.js";
-import { WEBAPP_CSP_IMG_SRC } from "../webview/csp.js";
-import { STANDALONE_STYLESHEET } from "../webview/standaloneStyles.js";
-import { THEMES } from "../presentation/themes.js";
 import { createProjectRoutes, type RouteHandler } from "./projectRoutes.js";
-import { isPlainObject } from "../util/guards.js";
+import { createStaticRoutes } from "./staticRoutes.js";
+import { createAuthRoutes } from "./authRoutes.js";
 import { createLevelledLog } from "../util/log.js";
-import { readBoundedBody } from "./requestBody.js";
-import { readSessionCookie, sessionClearCookie, sessionSetCookie } from "./sessionCookie.js";
-import { networkOrigins } from "./networkOrigins.js";
 import { httpOrigin, isWildcardHost } from "../util/bindAddress.js";
 import { isLoopbackHost } from "../util/loopback.js";
-import { sessionProbeBody, type SessionLoginMethod } from "../wire/sessionProbe.js";
+import type { SessionLoginMethod } from "../wire/sessionProbe.js";
+import { INVALID_REQUEST_BODY } from "./requestBody.js";
 
 export type ConfigSource = { kind: "default" } | { kind: "path"; path: string };
 export interface ServerOptions {
@@ -109,14 +101,39 @@ export interface ServerOptions {
   };
 }
 
-/** The two bundled Latin variable faces. They load before the
- * session exchange, so their routes are public and cached for a year. */
-const FONT_FILES: Readonly<Record<string, string>> = {
-  "/fonts/inter.woff2": "fonts/inter.woff2",
-  "/fonts/mono.woff2": "fonts/mono.woff2",
+function createStandaloneLog() {
+  return createLevelledLog({ write: line => console.error(line), level: "info", now: () => new Date() });
+}
+
+/** The HTTP server handle with its composition seams (not an HTTP surface). */
+export type StandaloneServer = Server & {
+  /** Host log; composition seam (also seeds the one-time env fallback debug line). */
+  log: ReturnType<typeof createStandaloneLog>;
+  bootstrapToken: string;
+  disposeChannels: () => void;
+  /** Notice edits of agents.json and settings.json until the server closes. */
+  watchConfigFiles: () => void;
+  shutdown: () => Promise<Awaited<ReturnType<ReturnType<typeof createShutdownCoordinator>>>>;
+  /** Composition seams for integration tests; not an HTTP surface. */
+  projects: ReturnType<typeof createProjectRuntimes>;
+  agentDefinitions: ReturnType<typeof createAgentDefinitionResolver>;
+  settings: ReturnType<typeof createSettingsStore>;
+  consent: ReturnType<typeof createConsentFile>;
+  modelFavorites: ReturnType<typeof createModelFavoritesStore>;
+  historyDocuments: ReturnType<typeof createHistoryDocuments>;
+  projectEvents: ReturnType<typeof createProjectEvents>;
+  /** Reset-all controller seam (tests); the only entry is the wire intent. */
+  reset: ReturnType<typeof createServerReset>;
+  /** In-memory auth state for the restart handoff; never logged. */
+  authHandoff: () => AuthHandoff;
+  /** Accept clients that prove they can read this record. */
+  admitLocal: (record: LocalServerRecord) => void;
+  messageCenters: ReturnType<typeof createProjectMessageCenters>;
+  messageDismissals: ReturnType<typeof createMessageDismissalsStore>;
+  agentInfo: ReturnType<typeof createAgentInfoStore>;
 };
 
-export function createStandaloneServer(options: Pick<ServerOptions, "host" | "config" | "clientVersion" | "stateDir" | "support" | "webappMainPath" | "cloneTicketTtlMs" | "maxPromptFrameBytes" | "uploadYield" | "authHandoff" | "credential" | "now" | "resetHooks"> = { config: { kind: "default" } }) {
+export function createStandaloneServer(options: Pick<ServerOptions, "host" | "config" | "clientVersion" | "stateDir" | "support" | "webappMainPath" | "cloneTicketTtlMs" | "maxPromptFrameBytes" | "uploadYield" | "authHandoff" | "credential" | "now" | "resetHooks"> = { config: { kind: "default" } }): StandaloneServer {
   const credential = options.credential ?? options.authHandoff?.credential;
   const auth = createRuntimeAuthorization(options.authHandoff, credential);
   const loginThrottle = createLoginThrottle(options.now ?? Date.now);
@@ -128,7 +145,7 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
   // config directory — a different root from the state dir below.
   const settingsPath = settingsPathFor(configPath);
   // One process-wide levelled log over stderr; starts at info before settings load.
-  const log = createLevelledLog({ write: line => console.error(line), level: "info", now: () => new Date() });
+  const log = createStandaloneLog();
   // The state root is resolved once and shared by every store.
   const stateDir = options.stateDir ?? resolveStateDir(process.env);
   const catalog = createProjectCatalog({ stateDir, log });
@@ -152,7 +169,7 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     stateDir,
     log,
     fingerprintFor: (projectId, agentName) => {
-      const entry = agentDefinitions.forSpawn(projectId).find((candidate) => candidate.name === agentName);
+      const entry = entryFor(agentDefinitions.forSpawn(projectId), agentName);
       return entry === undefined ? undefined : agentProtocolFingerprint(entry.agentDefinition);
     },
     savesPrompts: projectId => resolveSettings(projectId).promptHistory.value === "save",
@@ -227,7 +244,7 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
       const flow = createStandaloneAuthFlow({ isAuthIntent, log });
       // The sign-in headline follows the flow of every chat of the project, whichever tab
       // shows it (4D); a retired flow (undefined) withdraws it.
-      const sink = hostStatusSink(messageCenters.forProject(projectId));
+      const sink = resolveMessageSink(messageCenters, projects, projectId)!;
       flow.subscribe((chatId, description) => syncAuthMessage(sink, chatId, description === undefined
         ? undefined
         : { state: description.state, ...(description.failure !== undefined ? { failure: description.failure } : {}) }));
@@ -263,121 +280,29 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
   });
   /** Server facts always; project facts only when named. */
   const reportFor = createStandaloneReportFor({ log, clientVersion, agentDefinitions, historyDocuments, configuration, agentInfo });
-    // Fonts are emitted next to the browser bundle, so they resolve from the
-    // directory of whichever main.js this server serves (shipped or test seam).
-    const webappDir = options.webappMainPath === undefined ? join(__dirname, "../webapp") : dirname(options.webappMainPath);
+  // Fonts are emitted next to the browser bundle, so they resolve from the
+  // directory of whichever main.js this server serves (shipped or test seam).
+  const webappDir = options.webappMainPath === undefined ? join(__dirname, "../webapp") : dirname(options.webappMainPath);
   // Exact routes by `METHOD pathname`; each row carries its required access
-  // and handler together. The regex rules (configuration, catalog) stay
-  // explicit in handleRequest, in their original order.
-  const routes: Record<string, { access: Access; handler: RouteHandler }> = {};
-  for (const [path, file] of Object.entries(FONT_FILES)) {
-    routes[`GET ${path}`] = {
-      access: "public",
-      handler: async ({ res, send }) => {
-        try {
-          const bytes = await readFile(join(webappDir, file));
-          res.writeHead(200, { "Content-Type": "font/woff2", "Cache-Control": "public, max-age=31536000, immutable" });
-          res.end(bytes);
-        } catch { send(404, '{"error":"not found"}'); }
-        return;
-      },
-    };
-  }
-  routes["GET /"] = { access: "public", handler: ({ res, send }) => {
-      const nonce = randomBytes(16).toString("base64");
-      res.setHeader("Content-Security-Policy", `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src ${WEBAPP_CSP_IMG_SRC}; base-uri 'none'; frame-ancestors 'none'`);
-      // UI refresh 7.1 / round 2: the stored theme must reach the root element
-      // before the stylesheet paints, so no reload flashes Mocha. The bootstrap
-      // is inlined and carries the same per-request nonce; the CSP never allows
-      // 'unsafe-inline'. Mocha is the attribute-less default, and System
-      // resolves through matchMedia against the stored dark/light mapping.
-      const themeIds = JSON.stringify(THEMES.map(theme => theme.id));
-      const themeBootstrap = `try{var t=localStorage.getItem("schaltpult.theme"),d=localStorage.getItem("schaltpult.theme.dark"),l=localStorage.getItem("schaltpult.theme.light"),ids=${themeIds};var pick=function(v,f){return ids.indexOf(v)<0?f:v};var dark=!!(window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches);var id=t==="system"?(dark?pick(d,"mocha"):pick(l,"latte")):pick(t,"mocha");if(id!=="mocha")document.documentElement.dataset.theme=id}catch{}`;
-      send(200, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Schaltpult</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><script nonce="${nonce}">${themeBootstrap}</script><link rel="stylesheet" href="/styles.css"></head><body><main id="app"></main><script nonce="${nonce}" src="/main.js"></script></body></html>`, "text/html; charset=utf-8"); return;
-  } };
-  routes["GET /main.js"] = { access: "public", handler: async ({ send }) => {
-      try { send(200, await readFile(options.webappMainPath ?? join(__dirname, "../webapp/main.js"), "utf8"), "text/javascript; charset=utf-8"); } catch { send(404, '{"error":"not found"}'); }
-      return;
-  } };
-  routes["GET /styles.css"] = { access: "public", handler: ({ send }) => {
-      send(200, STANDALONE_STYLESHEET, "text/css; charset=utf-8");
-      return;
-  } };
-  routes["GET /favicon.svg"] = { access: "public", handler: async ({ res, send }) => {
-      try {
-        const bytes = await readFile(join(webappDir, "favicon.svg"));
-        res.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" });
-        res.end(bytes);
-      } catch { send(404, '{"error":"not found"}'); }
-      return;
-  } };
-  routes["GET /api/session"] = { access: "bootstrap", handler: ({ req, send }) => {
-      const cookie = readSessionCookie(req.headers.cookie);
-      const authorized = cookie.kind === "one" && auth.valid(cookie.secret);
-      send(authorized ? 200 : 401, JSON.stringify(sessionProbeBody(authorized, loginMethods())));
-  } };
-  routes["POST /api/session"] = { access: "bootstrap", handler: async ({ req, res, send }) => {
-      const buffer = await readBoundedBody(req, 4096);
-      if (buffer === undefined) { send(400, '{"error":"invalid request"}'); return; }
-      const body = buffer.toString("utf8");
-      if (!/^\s*\{\s*"token"\s*:\s*"[A-Za-z0-9_-]*"\s*\}\s*$/.test(body)) { send(400, '{"error":"invalid request"}'); return; }
-      let data: unknown;
-      try { data = JSON.parse(body); } catch { send(400, '{"error":"invalid request"}'); return; }
-      if (!isPlainObject(data) || Object.keys(data).length !== 1 || typeof data.token !== "string") { send(400, '{"error":"invalid request"}'); return; }
-      const session = auth.redeem(data.token);
-      if (!session) { send(401, '{"error":"unauthorized"}'); return; }
-      res.setHeader("Set-Cookie", sessionSetCookie(session));
-      send(200, '{"ok":true}');
-  } };
-  // Only the process that published its record answers; see localServerRecord.ts.
-  let localRecord: LocalServerRecord | undefined;
-  routes[`POST ${LOCAL_SIGN_IN_PATH}`] = { access: "bootstrap", handler: async ({ req, res, send }) => {
-      const buffer = await readBoundedBody(req, 1024);
-      let body: unknown;
-      try { body = JSON.parse(buffer?.toString("utf8") ?? ""); } catch { send(400, '{"error":"invalid request"}'); return; }
-      const proof = localRecord === undefined ? undefined : answerLocalSignIn(localRecord, body);
-      if (proof === undefined) { send(401, '{"error":"unauthorized"}'); return; }
-      res.setHeader("Set-Cookie", sessionSetCookie(auth.localSession()));
-      send(200, JSON.stringify({ ok: true, proof }));
-  } };
-  routes[`POST ${SESSION_LINK_PATH}`] = { access: "session", handler: ({ req, send }) => {
-      const origins = networkOrigins(bindHost, req.socket.localPort!, credential?.allowedHosts);
-      const body: SessionLinkBody = { token: auth.mintLinkToken(), expiresInMs: LINK_TOKEN_MS, origins };
-      send(200, JSON.stringify(body));
-  } };
-  routes["POST /api/logout"] = { access: "session", handler: ({ res, send }) => {
-      auth.revoke(); channel.revoke(); res.setHeader("Set-Cookie", sessionClearCookie());
-      send(200, '{"ok":true}');
-  } };
-  for (const [route, handler] of Object.entries(createProjectRoutes({ catalog, projects, historyDocuments }))) {
+  // and handler together. The regex project reads stay explicit in
+  // handleRequest, in their original order.
+  const projectRoutes = createProjectRoutes({ catalog, projects, historyDocuments, agentDefinitions });
+  const staticRoutes = createStaticRoutes({
+    webappDir,
+    ...(options.webappMainPath === undefined ? {} : { webappMainPath: options.webappMainPath }),
+  });
+  const authRoutes = createAuthRoutes({
+    auth,
+    ...(credential === undefined ? {} : { credential }),
+    bindHost,
+    loginMethods,
+    loginThrottle,
+    // `channel` is constructed below; the handler only runs after listen.
+    revokeChannels: () => channel.revoke(),
+  });
+  const routes: Record<string, { access: Access; handler: RouteHandler }> = { ...staticRoutes, ...authRoutes.routes };
+  for (const [route, handler] of Object.entries(projectRoutes.routes)) {
     routes[route] = { access: "session", handler };
-  }
-  if (credential !== undefined) {
-    const activeCredential = credential;
-    routes["POST /api/session/password"] = { access: "bootstrap", handler: async ({ req, res, send }) => {
-      const body = await readBoundedBody(req, 4096);
-      if (body === undefined) { send(400, '{"error":"invalid request"}'); return; }
-      const parsed = parsePasswordLoginBody(req.headers["content-type"], body);
-      if (!parsed.ok) { send(400, '{"error":"invalid request"}'); return; }
-      // Per-client throttle keyed by the TCP peer address; X-Forwarded-For is
-      // never trusted.
-      const client = throttleClientOf(req.socket.remoteAddress);
-      const attempt = loginThrottle.begin(client);
-      if (attempt.kind === "limited") {
-        send(429, JSON.stringify({ error: "rate-limited", retryAfterMs: attempt.retryAfterMs }));
-        return;
-      }
-      let ok = false;
-      try {
-        ok = await verifyCredential(activeCredential, parsed.username, parsed.password);
-      } finally {
-        loginThrottle.finish(ok, client);
-      }
-      if (!ok) { send(401, '{"error":"unauthorized"}'); return; }
-      const secret = auth.mintSession();
-      res.setHeader("Set-Cookie", sessionSetCookie(secret));
-      send(200, '{"ok":true}');
-    } };
   }
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     // Names this process so a tab can tell a restarted server from the dying one.
@@ -386,73 +311,23 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     // Routing matches the pathname only; a query string is never a route.
     const pathname = url.split("?")[0];
     const route = `${req.method} ${pathname}`;
-    const catalogMatch = pathname.match(/^\/api\/projects\/([A-Za-z0-9_-]+)\/catalog$/);
-    const branchMatch = pathname.match(/^\/api\/projects\/([A-Za-z0-9_-]+)\/branch$/);
-    // The authorized management projection; env is included
-    // here and nowhere else. Session-only, like every project route.
-    const configurationMatch = pathname.match(/^\/api\/projects\/([A-Za-z0-9_-]+)\/configuration$/);
+    // The three project reads; the regex lookup stays explicit here.
+    const projectRead = projectRoutes.projectReads
+      .map(entry => ({ entry, match: entry.pattern.exec(pathname) }))
+      .find(candidate => candidate.match !== null);
     const entry = routes[route];
     const access = entry?.access;
     const send = (status: number, body: string, type = "application/json") => { res.writeHead(status, { "Content-Type": type, "Cache-Control": "no-store" }); res.end(body); };
-    if (entry === undefined && !catalogMatch && !branchMatch && !configurationMatch) { send(404, '{"error":"not found"}'); return; }
+    if (entry === undefined && projectRead === undefined) { send(404, '{"error":"not found"}'); return; }
     const address = server.address();
     if (!address || typeof address === "string") { send(403, '{"error":"forbidden"}'); return; }
     const verdict = authorize(req, address.port, access ?? "session", auth, networkExposed, credential?.allowedHosts);
     if (verdict !== 200) { send(verdict, verdict === 401 ? '{"error":"unauthorized"}' : '{"error":"forbidden"}'); return; }
     if (entry !== undefined) { await entry.handler({ req, res, send }); return; }
-    // The three project reads below.
+    // The project reads below.
     if (req.method !== "GET") { res.setHeader("Allow", "GET"); send(405, '{"error":"method not allowed"}'); return; }
-    if (configurationMatch) {
-      // Validate the id against the catalog, never create a
-      // runtime. A read is a read: nothing here activates or spawns.
-      const snapshot = await catalog.load();
-      const record = snapshot.state === "ready" ? snapshot.projects.find(project => project.id === configurationMatch[1]) : undefined;
-      if (record === undefined) { send(404, '{"error":"unknown project"}'); return; }
-      const effective = await agentDefinitions.snapshot(record.id);
-      const store = await agentDefinitions.diagnostics();
-      send(200, JSON.stringify({
-        projectId: record.id,
-        canonicalDir: record.canonicalDir,
-        // Management projection: env, defining scope and per-layer revisions.
-        entries: toManagementSnapshot(effective),
-        ...advertisedOptionsField(
-          (agentName) => historyDocuments.forProject(record.id).options.get(agentName),
-          effective.map(entry => entry.name),
-        ),
-        source: store.source,
-        store: { state: store.state },
-        diagnostics: store.diagnostics,
-      }));
-      return;
-    }
-    if (branchMatch) {
-      const snapshot = await catalog.load();
-      const record = snapshot.state === "ready" ? snapshot.projects.find(project => project.id === branchMatch[1]) : undefined;
-      if (record === undefined) { send(404, '{"error":"unknown project"}'); return; }
-      const head = await readGitHead(record.canonicalDir);
-      send(200, JSON.stringify(head === undefined ? { branch: null } : { branch: head.name, detached: head.detached }));
-      return;
-    }
-    if (catalogMatch) {
-      // A saved-but-unopened project still resolves; no runtime needed.
-      const snapshot = await catalog.load();
-      const record = snapshot.state === "ready" ? snapshot.projects.find(project => project.id === catalogMatch[1]) : undefined;
-      if (record === undefined) { send(404, '{"error":"unknown project"}'); return; }
-      const effective = await agentDefinitions.snapshot(record.id);
-      const store = await agentDefinitions.diagnostics();
-      send(200, JSON.stringify({
-        projectId: record.id,
-        canonicalDir: record.canonicalDir,
-        // Display-only projection: env values are the documented credential
-        // slot and never belong in the browser (least privilege).
-        entries: effective.map(toCatalogEntry),
-        source: store.source,
-        store: { state: store.state },
-        diagnostics: store.diagnostics,
-      }));
-      return;
-    }
-    send(200, '{"ok":true}');
+    await projectRead!.entry.handler({ req, res, send }, projectRead!.match![1]!);
+    return;
   };
   // Node ignores the promise an async request listener returns. A client that
   // aborts a body read would otherwise reject that promise unhandled and exit
@@ -466,11 +341,11 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
       res.once("close", () => log.debug(`http: ${req.method} ${path} -> ${res.statusCode} in ${Date.now() - startedAt}ms`));
     }
     handleRequest(req, res).catch(error => {
-      log.error(`server: request failed (${error instanceof Error ? error.message : String(error)})`);
+      log.error(`server: request failed (${errorMessage(error)})`);
       try {
         if (!res.headersSent) {
           res.writeHead(400, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-          res.end('{"error":"invalid request"}');
+          res.end(INVALID_REQUEST_BODY);
         } else {
           res.destroy();
         }
@@ -497,35 +372,40 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     stop: reason => options.resetHooks?.stop(reason),
     log,
   });
+  function routeSettingMutation(
+    scope: "global" | "project",
+    globalRun: () => Promise<SettingsMutationResult>,
+    projectRun: () => Promise<SettingsMutationResult>,
+  ): Promise<SettingsMutationResult> {
+    if (scope === "global") {
+      return globalRun().then((result) => {
+        settingsWiring.completeGlobalMutation();
+        return result;
+      });
+    }
+    return projectRun();
+  }
   const settingsDeps: SettingsChannelDeps = {
     resolve: projectId => resolveSettings(projectId),
-    save: request => {
-      if (request.scope === "global") {
-        return settings.save({ key: request.key, value: request.value, expectedRevision: request.expectedRevision }).then((result) => {
-          settingsWiring.completeGlobalMutation();
-          return result;
-        });
-      }
-      return configuration.saveSetting({
+    save: request => routeSettingMutation(
+      request.scope,
+      () => settings.save({ key: request.key, value: request.value, expectedRevision: request.expectedRevision }),
+      () => configuration.saveSetting({
         projectId: request.projectId,
         key: request.key,
         value: request.value,
         expectedRevision: request.expectedRevision,
-      });
-    },
-    remove: request => {
-      if (request.scope === "global") {
-        return settings.remove({ key: request.key, expectedRevision: request.expectedRevision }).then((result) => {
-          settingsWiring.completeGlobalMutation();
-          return result;
-        });
-      }
-      return configuration.removeSetting({
+      }),
+    ),
+    remove: request => routeSettingMutation(
+      request.scope,
+      () => settings.remove({ key: request.key, expectedRevision: request.expectedRevision }),
+      () => configuration.removeSetting({
         projectId: request.projectId,
         key: request.key,
         expectedRevision: request.expectedRevision,
-      });
-    },
+      }),
+    ),
     refreshInactivity: projectId => {
       ports.refreshInactivity(projectId);
       historyDocuments.applyPromptSetting();
@@ -659,7 +539,7 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     /** In-memory auth state for the restart handoff; never logged. */
     authHandoff: () => auth.handoff(),
     /** Accept clients that prove they can read this record. */
-    admitLocal: (record: LocalServerRecord) => { localRecord = record; },
+    admitLocal: authRoutes.admitLocal,
     /** The per-project host MessageCenters; producers raise through it (3A: tests only). */
     messageCenters,
     /** Saved dismissals seam for restart tests; not an HTTP surface. */
@@ -671,18 +551,26 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
 export async function startStandalone(input: ServerOptions) {
   // `--host [::1]` and `::1` are the same bind address; listen() takes the bare form.
   const options = input.host === undefined ? input : { ...input, host: input.host.replace(/^\[(.*)\]$/, "$1") };
-  const server = createStandaloneServer(options);
-  // Before any store reads: what it reads must stay true until it writes.
-  const unlock = await lockStateDir(options.stateDir ?? resolveStateDir(process.env), server.log);
+  const stateDir: StateDirInput = options.stateDir ?? resolveStateDir(process.env);
+  // Before any store loads or writes: what it reads must stay true until it writes.
+  const unlock = await lockStateDir(stateDir, createStandaloneLog());
+  let released = false;
+  const releaseLock = (): void => { if (released) return; released = true; unlock(); };
   try {
-    return await startLocked(options, server, unlock);
+    const server = createStandaloneServer(options);
+    return await startLocked(options, server, stateDir, releaseLock);
   } catch (error) {
-    unlock();
+    releaseLock();
     throw error;
   }
 }
 
-async function startLocked(options: ServerOptions, server: ReturnType<typeof createStandaloneServer>, unlock: () => void) {
+async function startLocked(
+  options: ServerOptions,
+  server: ReturnType<typeof createStandaloneServer>,
+  stateDir: StateDirInput,
+  releaseLock: () => void,
+) {
   // Warm the login-shell env before listen so the
   // first report never pays the synchronous 5 s PATH probe.
   await Promise.all([server.agentDefinitions.load(), server.settings.load(), server.consent.load(), server.modelFavorites.load(), server.messageDismissals.load(), server.historyDocuments.load(), warmShellEnv(server.log)]);
@@ -699,29 +587,37 @@ async function startLocked(options: ServerOptions, server: ReturnType<typeof cre
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
-  server.watchConfigFiles();
-  const address = server.address();
-  if (!address || typeof address === "string") throw new Error("listener unavailable");
-  const urlHost = options.host === undefined || isWildcardHost(options.host) ? "127.0.0.1" : options.host;
-  const origin = httpOrigin(urlHost, address.port);
   let withdraw = async (): Promise<void> => {};
-  if (options.announceLocal === true) {
-    const record = { origin, key: newLocalKey(), pid: process.pid };
-    server.admitLocal(record);
-    const announcement = await announceLocalServer(options.stateDir ?? resolveStateDir(process.env), record);
-    withdraw = announcement.withdraw;
-    if (announcement.warning !== undefined) server.log.warn(`server: ${announcement.warning}`);
-  }
-  return {
-    server,
-    url: `${origin}/#${server.bootstrapToken}`,
-    dispose: async () => {
-      try {
-        await withdraw();
-        await new Promise<void>((resolve, reject) => { server.disposeChannels(); server.closeAllConnections(); server.close(err => err ? reject(err) : resolve()); });
-      } finally {
-        unlock();
-      }
-    },
+  const dispose = async (): Promise<void> => {
+    try {
+      await withdraw();
+      await new Promise<void>((resolve, reject) => { server.disposeChannels(); server.closeAllConnections(); server.close(err => err ? reject(err) : resolve()); });
+    } finally {
+      releaseLock();
+    }
   };
+  try {
+    server.watchConfigFiles();
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("listener unavailable");
+    const urlHost = options.host === undefined || isWildcardHost(options.host) ? "127.0.0.1" : options.host;
+    const origin = httpOrigin(urlHost, address.port);
+    if (options.announceLocal === true) {
+      const record = { origin, key: newLocalKey(), pid: process.pid };
+      server.admitLocal(record);
+      const announcement = await announceLocalServer(stateDir, record);
+      withdraw = announcement.withdraw;
+      if (announcement.warning !== undefined) server.log.warn(`server: ${announcement.warning}`);
+    }
+    return {
+      server,
+      url: `${origin}/#${server.bootstrapToken}`,
+      dispose,
+    };
+  } catch (error) {
+    await dispose().catch((cleanupError: unknown) => {
+      server.log.error(`server: cleanup after a failed start failed (${errorMessage(cleanupError)})`);
+    });
+    throw error;
+  }
 }

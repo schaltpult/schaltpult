@@ -12,25 +12,23 @@ import { messageText } from "../../messages/catalog.js";
 import { attachmentUnknownKey, raiseAttachmentUnknown } from "../../messages/refusalMessages.js";
 import { deliveryStatusKey, raiseDeliveryAccepted, raiseDeliveryNotAccepted, raiseDeliverySending, raiseDeliveryUncertain } from "../../messages/deliveryMessages.js";
 import { chatMarkdown, hasMessages, markdownFileName } from "../../presentation/chatMarkdown.js";
+import { agentDisplayName } from "../../discovery/catalog.js";
 import { COMPOSER_COMMANDS } from "./families.js";
 import type { FamilyHandlers } from "./types.js";
-import type { PanelDeps } from "../panelTypes.js";
+import type { PanelHost } from "../panelTypes.js";
 import type { ChatDisplayStore } from "../../wire/panelState.js";
-import type { HostMessage } from "../../wire/protocol.js";
 import type { StatusSink } from "../../messages/deliveryMessages.js";
 import type { recoveryKindOf as recoveryKindOfBinding } from "../../host/recoveryProjection.js";
 import { errorMessage } from "../../util/errorMessage.js";
 import { routeChatSubmission } from "../../application/submissionRouting.js";
 import { reportAttachmentNotAdded, type AttachmentNoticeLedger } from "../../messages/attachmentNoticeLedger.js";
 
-export type ComposerHandlerCtx = {
-  readonly deps: PanelDeps;
+export type ComposerHandlerCtx = Pick<PanelHost, "deps" | "post"> & {
   readonly display: ChatDisplayStore;
   readonly statusSink: StatusSink;
   readonly STATUS_ID: string;
   /** Shared per-chat attachment notice ledger (file/image kinds). */
   readonly attachmentLedger: AttachmentNoticeLedger;
-  post(frame: HostMessage): void;
   titleOf(chatId: string, agentName: string): string;
   postAttachments(chatId: string): void;
   postQueuedPrompts(chatId: string): void;
@@ -204,7 +202,7 @@ export function createComposerHandlers(ctx: ComposerHandlerCtx): FamilyHandlers<
         if (entry === undefined) return;
         const items = entry.chat.snapshot().items;
         const title = ctx.titleOf(intent.chatId, entry.agentName);
-        const agent = ctx.deps.catalog().find((known) => known.name === entry.agentName)?.agentDefinition.displayName ?? entry.agentName;
+        const agent = agentDisplayName(ctx.deps.catalog(), entry.agentName);
         if (hasMessages(items)) await ctx.deps.saveFile?.(markdownFileName(title), chatMarkdown(items, { title, agent }));
       },
       "chat/edit-message": async (intent) => {

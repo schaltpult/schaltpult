@@ -9,7 +9,7 @@
 //   removes their DOM and map entries (each site already owns that logic).
 // - Afterwards `entries` is in item order too; keyboard walks read it.
 
-export type ReconcileRemoval = "before-pass" | "after-pass";
+type ReconcileRemoval = "before-pass" | "after-pass";
 
 export interface ReconcileOptions<Els, Item> {
   /** Container of the elements. */
@@ -36,6 +36,50 @@ export interface ReconcileOptions<Els, Item> {
   onRemove(stale: readonly string[]): void;
 }
 
+/** Drops every entry whose key is not in `wanted`, calling `remove` first. */
+export function dropMissing<Els>(
+  entries: Map<string, Els>,
+  wanted: ReadonlySet<string>,
+  remove: (els: Els) => void,
+): void {
+  for (const [key, els] of [...entries]) {
+    if (wanted.has(key)) continue;
+    remove(els);
+    entries.delete(key);
+  }
+}
+
+/** One placement step: puts `el` before `cursor`, never moving the focused node. */
+function placeAt(
+  container: HTMLElement,
+  el: HTMLElement,
+  cursor: Element | null,
+  leaving: ReadonlySet<Element> | undefined,
+  force: boolean,
+): Element | null {
+  while (cursor !== null && leaving?.has(cursor) === true) cursor = cursor.nextElementSibling;
+  if (el === cursor) return el.nextElementSibling;
+  if (force || !el.contains(document.activeElement)) {
+    container.insertBefore(el, cursor);
+    return cursor;
+  }
+  // The others go behind the element with the focus instead.
+  const behind = el.nextElementSibling;
+  let other = cursor;
+  while (other !== null && other !== el) {
+    const next: Element | null = other.nextElementSibling;
+    container.insertBefore(other, behind);
+    other = next;
+  }
+  return el.nextElementSibling;
+}
+
+/** Puts `nodes` into `container` in order; the focused node stays in place. */
+export function placeInOrder(container: HTMLElement, nodes: readonly HTMLElement[]): void {
+  let cursor: Element | null = container.children[0] ?? null;
+  for (const el of nodes) cursor = placeAt(container, el, cursor, undefined, false);
+}
+
 export function reconcileKeyed<Els, Item>(options: ReconcileOptions<Els, Item>): void {
   const { container, items, key, entries, element, build, patch, removeStale, onRemove } = options;
 
@@ -46,27 +90,6 @@ export function reconcileKeyed<Els, Item>(options: ReconcileOptions<Els, Item>):
 
   /** The first element behind those already in place. */
   let cursor: Element | null = container.children[0] ?? null;
-  const place = (el: HTMLElement, isNew: boolean): void => {
-    while (cursor !== null && leaving.has(cursor)) cursor = cursor.nextElementSibling;
-    if (el === cursor) {
-      cursor = el.nextElementSibling;
-      return;
-    }
-    if (isNew || !el.contains(document.activeElement)) {
-      container.insertBefore(el, cursor);
-      return;
-    }
-    // The others go behind the element with the focus instead.
-    const behind = el.nextElementSibling;
-    let other = cursor;
-    while (other !== null && other !== el) {
-      const next: Element | null = other.nextElementSibling;
-      container.insertBefore(other, behind);
-      other = next;
-    }
-    cursor = el.nextElementSibling;
-  };
-
   for (const item of items) {
     const k = key(item);
     let els = entries.get(k);
@@ -75,7 +98,7 @@ export function reconcileKeyed<Els, Item>(options: ReconcileOptions<Els, Item>):
       els = build(item);
       entries.set(k, els);
     }
-    place(element(els), isNew);
+    cursor = placeAt(container, element(els), cursor, leaving, isNew);
     patch(els, item, isNew);
   }
 

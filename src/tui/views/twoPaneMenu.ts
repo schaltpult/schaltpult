@@ -12,7 +12,7 @@ export type TwoPanePane = {
   readonly rows: readonly ListRow[];
 };
 
-export type TwoPaneOptions = {
+type TwoPaneOptions = {
   readonly theme: Theme;
   readonly title: string;
   scrollbars(): boolean;

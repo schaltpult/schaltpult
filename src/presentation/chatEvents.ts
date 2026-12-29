@@ -5,7 +5,7 @@
 import type { AgentGroupsModel } from "../agentOverview/agentGroups.js";
 import type { CardPrimaryState, CardSummary } from "../agentOverview/contract.js";
 
-export type ChatEventKind = "finished" | "failed" | "needs-answer" | "needs-sign-in";
+type ChatEventKind = "finished" | "failed" | "needs-answer" | "needs-sign-in";
 export type ChatEvent = { readonly projectId: string; readonly projectName: string; readonly chatId: string; readonly title: string; readonly kind: ChatEventKind };
 
 export const CHAT_EVENT_TEXT: Readonly<Record<ChatEventKind, string>> = {
@@ -43,7 +43,7 @@ function eventOf({ primary: before, asks }: Before, card: WatchedCard): ChatEven
   return card.primary === "ready" && wasBusy && (card.queued ?? 0) === 0 ? "finished" : undefined;
 }
 
-export type ChatEventWatcher = {
+type ChatEventWatcher = {
   /** The events since the previous call; a chat seen for the first time has none. */
   observe(chats: readonly WatchedChat[]): ChatEvent[];
 };

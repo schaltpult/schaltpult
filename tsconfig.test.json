@@ -7,6 +7,7 @@
     "noUnusedLocals": false,
     "noUnusedParameters": false,
     "types": ["node", "mocha"],
+    "rewriteRelativeImportExtensions": true,
     "noEmit": false,
     "sourceMap": false,
     "incremental": true,

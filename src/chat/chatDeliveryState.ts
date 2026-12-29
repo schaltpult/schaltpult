@@ -12,11 +12,11 @@ import type { QueuedPromptItem } from "./promptQueue.js";
  * AbortController; the state only carries the handle while a handoff exists. */
 export type DeliveryCancelHandle = { readonly id: string; cancel(): void };
 
-export type DeliveryProtocolVersion = 1 | 2;
+type DeliveryProtocolVersion = 1 | 2;
 
 /** Projection variant of the one handoff row. v1 clears it at promptSent;
  * v2 keeps it through insertion, first "delivering" then "sent". */
-export type DeliveryWire = "v1-handoff" | "v2-delivering" | "v2-sent";
+type DeliveryWire = "v1-handoff" | "v2-delivering" | "v2-sent";
 
 /** `restored`: this batch of held v2 prompts already gave one draft back. */
 export type ChatDeliveryState =
@@ -29,7 +29,7 @@ export type ChatDeliveryState =
       readonly restored: boolean;
     };
 
-export type DeliveryRow = {
+type DeliveryRow = {
   readonly item: QueuedPromptItem;
   readonly state: "delivering" | "sent";
 };

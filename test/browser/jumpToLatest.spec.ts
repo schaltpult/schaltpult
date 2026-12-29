@@ -3,9 +3,11 @@
 // detached reader must not move when content lands, one activation must reach
 // the true bottom, the cue must appear and clear, mounting must cost no
 // layout, and precedence must be byte-identical to the pre-phase behavior.
-import { test, expect, type Page } from "@playwright/test";
-import { openRenderer, type Renderer } from "./support/rendererHarness.js";
+import { type Page } from "@playwright/test";
+import { expect, test, testWithOptions, withRenderer } from "./support/fixtures.js";
+import { type Renderer } from "./support/rendererHarness.js";
 import { rowTop, topStraddlingRow } from "./support/timelineRows.js";
+import { expectNoPageErrors } from "./support/rendererAssertions.js";
 
 const CHAT = "c1";
 const ROW_COUNT = 80;
@@ -14,9 +16,6 @@ function items(): Record<string, unknown>[] {
   return Array.from({ length: ROW_COUNT }, (_, i) => ({ type: "notice", id: `n${i}`, text: `row ${i}` }));
 }
 
-function assertNoErrors(r: Renderer): void {
-  expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
-}
 
 async function rowPitch(page: Page): Promise<number> {
   return (await rowTop(page, "n1")) - (await rowTop(page, "n0"));
@@ -67,215 +66,188 @@ async function boot(r: Renderer): Promise<void> {
   await disableNativeAnchoring(r.page);
 }
 
-test("detached reader gets no snap and the pill is visible", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 360, height: 480 } });
-  const r = await openRenderer(ctx);
-  try {
-    await boot(r);
-    const pill = r.page.locator(".jump-to-latest");
-    const before = await metrics(r.page);
-    expect(before.scrollHeight, "fixture must overflow the timeline").toBeGreaterThan(before.clientHeight);
-    const pitch = await rowPitch(r.page);
-    const baseline = await rowTop(r.page, "n0");
-    await scrollToRow(r.page, targetIndex(before.clientHeight, pitch), pitch, baseline);
-    await expect(pill).toBeVisible();
+testWithOptions("detached reader gets no snap and the pill is visible", { viewport: { width: 360, height: 480 } }, async ({ renderer: r }) => {
+  await boot(r);
+  const pill = r.page.locator(".jump-to-latest");
+  const before = await metrics(r.page);
+  expect(before.scrollHeight, "fixture must overflow the timeline").toBeGreaterThan(before.clientHeight);
+  const pitch = await rowPitch(r.page);
+  const baseline = await rowTop(r.page, "n0");
+  await scrollToRow(r.page, targetIndex(before.clientHeight, pitch), pitch, baseline);
+  await expect(pill).toBeVisible();
 
-    const at = await metrics(r.page);
-    const straddling = await topStraddlingRow(r.page);
-    await appendNotice(r, 2);
-    await expect(r.page.locator('[data-id="appended"]')).toHaveCount(1);
-    await expect(pill).toBeVisible();
+  const at = await metrics(r.page);
+  const straddling = await topStraddlingRow(r.page);
+  await appendNotice(r, 2);
+  await expect(r.page.locator('[data-id="appended"]')).toHaveCount(1);
+  await expect(pill).toBeVisible();
 
-    const after = await metrics(r.page);
-    expect(after.scrollTop, "appended content never moves the detached reader").toBe(at.scrollTop);
-    expect(await topStraddlingRow(r.page), "the top row is unchanged").toBe(straddling);
-    assertNoErrors(r);
-  } finally { await ctx.close(); }
+  const after = await metrics(r.page);
+  expect(after.scrollTop, "appended content never moves the detached reader").toBe(at.scrollTop);
+  expect(await topStraddlingRow(r.page), "the top row is unchanged").toBe(straddling);
+  expectNoPageErrors(r);
 });
 
-test("cue appears on below-viewport growth and clears on return or manual scroll", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 360, height: 480 } });
-  const r = await openRenderer(ctx);
-  try {
-    await boot(r);
-    const pill = r.page.locator(".jump-to-latest");
-    const cue = r.page.locator(".jump-to-latest-cue");
-    const before = await metrics(r.page);
-    const pitch = await rowPitch(r.page);
-    const baseline = await rowTop(r.page, "n0");
-    await scrollToRow(r.page, targetIndex(before.clientHeight, pitch), pitch, baseline);
-    await expect(pill).toBeVisible();
-    await expect(cue).toBeHidden();
+testWithOptions("cue appears on below-viewport growth and clears on return or manual scroll", { viewport: { width: 360, height: 480 } }, async ({ renderer: r }) => {
+  await boot(r);
+  const pill = r.page.locator(".jump-to-latest");
+  const cue = r.page.locator(".jump-to-latest-cue");
+  const before = await metrics(r.page);
+  const pitch = await rowPitch(r.page);
+  const baseline = await rowTop(r.page, "n0");
+  await scrollToRow(r.page, targetIndex(before.clientHeight, pitch), pitch, baseline);
+  await expect(pill).toBeVisible();
+  await expect(cue).toBeHidden();
 
-    await appendNotice(r, 2, "cue1");
-    await expect(r.page.locator('[data-id="cue1"]')).toHaveCount(1);
-    await expect(cue).toBeVisible();
-    await expect(cue).toHaveText("New activity below");
-    await expect(pill).toHaveAttribute("aria-label", "New activity below — jump to latest message");
+  await appendNotice(r, 2, "cue1");
+  await expect(r.page.locator('[data-id="cue1"]')).toHaveCount(1);
+  await expect(cue).toBeVisible();
+  await expect(cue).toHaveText("New activity below");
+  await expect(pill).toHaveAttribute("aria-label", "New activity below — jump to latest message");
 
-    // Manual return within the 40 px pin edge clears the cue.
-    await r.page.evaluate(() => {
-      const timeline = document.querySelector("[data-role=\"timeline\"]") as HTMLElement;
-      timeline.scrollTop = timeline.scrollHeight - timeline.clientHeight;
-    });
-    await expect(pill).toBeHidden();
-    await expect(cue).toBeHidden();
+  // Manual return within the 40 px pin edge clears the cue.
+  await r.page.evaluate(() => {
+    const timeline = document.querySelector("[data-role=\"timeline\"]") as HTMLElement;
+    timeline.scrollTop = timeline.scrollHeight - timeline.clientHeight;
+  });
+  await expect(pill).toBeHidden();
+  await expect(cue).toBeHidden();
 
-    // Detach again, land activity, and return with one activation.
-    await scrollToRow(r.page, targetIndex(before.clientHeight, pitch), pitch, baseline);
-    await expect(pill).toBeVisible();
-    await appendNotice(r, 3, "cue2");
-    await expect(r.page.locator('[data-id="cue2"]')).toHaveCount(1);
-    await expect(cue).toBeVisible();
-    await pill.click();
-    await expect(cue).toBeHidden();
-    await expect(pill).toBeHidden();
-    assertNoErrors(r);
-  } finally { await ctx.close(); }
+  // Detach again, land activity, and return with one activation.
+  await scrollToRow(r.page, targetIndex(before.clientHeight, pitch), pitch, baseline);
+  await expect(pill).toBeVisible();
+  await appendNotice(r, 3, "cue2");
+  await expect(r.page.locator('[data-id="cue2"]')).toHaveCount(1);
+  await expect(cue).toBeVisible();
+  await pill.click();
+  await expect(cue).toBeHidden();
+  await expect(pill).toBeHidden();
+  expectNoPageErrors(r);
 });
 
-test("mounting the pill costs no layout and stays inside .middle", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 360, height: 480 } });
-  const r = await openRenderer(ctx);
-  try {
-    await boot(r);
-    const pill = r.page.locator(".jump-to-latest");
-    await expect(pill).toBeHidden();
-    const before = await metrics(r.page);
-    const topBefore = await rowTop(r.page, "n0");
+testWithOptions("mounting the pill costs no layout and stays inside .middle", { viewport: { width: 360, height: 480 } }, async ({ renderer: r }) => {
+  await boot(r);
+  const pill = r.page.locator(".jump-to-latest");
+  await expect(pill).toBeHidden();
+  const before = await metrics(r.page);
+  const topBefore = await rowTop(r.page, "n0");
 
-    const before2 = await metrics(r.page);
-    const pitch = await rowPitch(r.page);
-    const baseline = await rowTop(r.page, "n0");
-    await scrollToRow(r.page, targetIndex(before2.clientHeight, pitch), pitch, baseline);
-    await expect(pill).toBeVisible();
+  const before2 = await metrics(r.page);
+  const pitch = await rowPitch(r.page);
+  const baseline = await rowTop(r.page, "n0");
+  await scrollToRow(r.page, targetIndex(before2.clientHeight, pitch), pitch, baseline);
+  await expect(pill).toBeVisible();
 
-    const after = await metrics(r.page);
-    expect(after.scrollHeight, "the overlay consumes no layout").toBe(before.scrollHeight);
-    expect(await rowTop(r.page, "n0"), "row tops are unchanged").toBe(topBefore);
+  const after = await metrics(r.page);
+  expect(after.scrollHeight, "the overlay consumes no layout").toBe(before.scrollHeight);
+  expect(await rowTop(r.page, "n0"), "row tops are unchanged").toBe(topBefore);
 
-    const boxes = await r.page.evaluate(() => {
-      const pillEl = document.querySelector(".jump-to-latest") as HTMLElement;
-      const middle = pillEl.parentElement as HTMLElement;
-      return { pill: pillEl.getBoundingClientRect().toJSON(), middle: middle.getBoundingClientRect().toJSON() };
-    });
-    expect(boxes.pill.right, "no horizontal overflow").toBeLessThanOrEqual(boxes.middle.right + 1);
-    expect(boxes.pill.left).toBeGreaterThanOrEqual(boxes.middle.left - 1);
-    assertNoErrors(r);
-  } finally { await ctx.close(); }
+  const boxes = await r.page.evaluate(() => {
+    const pillEl = document.querySelector(".jump-to-latest") as HTMLElement;
+    const middle = pillEl.parentElement as HTMLElement;
+    return { pill: pillEl.getBoundingClientRect().toJSON(), middle: middle.getBoundingClientRect().toJSON() };
+  });
+  expect(boxes.pill.right, "no horizontal overflow").toBeLessThanOrEqual(boxes.middle.right + 1);
+  expect(boxes.pill.left).toBeGreaterThanOrEqual(boxes.middle.left - 1);
+  expectNoPageErrors(r);
 });
 
-test("focus follows the activation modality", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 360, height: 480 } });
-  const r = await openRenderer(ctx);
-  try {
-    await boot(r);
-    const pill = r.page.locator(".jump-to-latest");
-    const before = await metrics(r.page);
-    const pitch = await rowPitch(r.page);
-    const baseline = await rowTop(r.page, "n0");
+testWithOptions("focus follows the activation modality", { viewport: { width: 360, height: 480 } }, async ({ renderer: r }) => {
+  await boot(r);
+  const pill = r.page.locator(".jump-to-latest");
+  const before = await metrics(r.page);
+  const pitch = await rowPitch(r.page);
+  const baseline = await rowTop(r.page, "n0");
 
-    // Keyboard: Enter lands focus on the newest row, never the unmounting pill.
-    await scrollToRow(r.page, targetIndex(before.clientHeight, pitch), pitch, baseline);
-    await expect(pill).toBeVisible();
-    await pill.focus();
-    await r.page.keyboard.press("Enter");
-    await expect(pill).toBeHidden();
-    const keyboard = await r.page.evaluate(() => {
-      const el = document.activeElement as HTMLElement | null;
-      const style = el === null ? null : getComputedStyle(el);
-      return {
-        id: el?.dataset.id ?? null,
-        tag: el?.tagName ?? null,
-        tabindex: el?.getAttribute("tabindex") ?? null,
-        focusVisible: el?.matches(":focus-visible") ?? false,
-        outlineStyle: style?.outlineStyle ?? "none",
-        outlineWidth: style?.outlineWidth ?? "0px",
-      };
-    });
-    expect(keyboard.id, "focus lands in the content").toBe(`n${ROW_COUNT - 1}`);
-    expect(keyboard.tag).toBe("DIV");
-    expect(keyboard.tabindex).toBe("-1");
-    expect(keyboard.focusVisible, "keyboard focus is :focus-visible").toBe(true);
-    expect(keyboard.outlineStyle, "the reading target shows an outline").not.toBe("none");
-    expect(keyboard.outlineWidth, "the outline is not zero width").not.toBe("0px");
+  // Keyboard: Enter lands focus on the newest row, never the unmounting pill.
+  await scrollToRow(r.page, targetIndex(before.clientHeight, pitch), pitch, baseline);
+  await expect(pill).toBeVisible();
+  await pill.focus();
+  await r.page.keyboard.press("Enter");
+  await expect(pill).toBeHidden();
+  const keyboard = await r.page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    const style = el === null ? null : getComputedStyle(el);
+    return {
+      id: el?.dataset.id ?? null,
+      tag: el?.tagName ?? null,
+      tabindex: el?.getAttribute("tabindex") ?? null,
+      focusVisible: el?.matches(":focus-visible") ?? false,
+      outlineStyle: style?.outlineStyle ?? "none",
+      outlineWidth: style?.outlineWidth ?? "0px",
+    };
+  });
+  expect(keyboard.id, "focus lands in the content").toBe(`n${ROW_COUNT - 1}`);
+  expect(keyboard.tag).toBe("DIV");
+  expect(keyboard.tabindex).toBe("-1");
+  expect(keyboard.focusVisible, "keyboard focus is :focus-visible").toBe(true);
+  expect(keyboard.outlineStyle, "the reading target shows an outline").not.toBe("none");
+  expect(keyboard.outlineWidth, "the outline is not zero width").not.toBe("0px");
 
-    // Pointer: clicking the pill never moves focus.
-    await r.page.locator("[data-role='composer-input']").focus();
-    await scrollToRow(r.page, targetIndex(before.clientHeight, pitch), pitch, baseline);
-    await expect(pill).toBeVisible();
-    await pill.click();
-    await expect(pill).toBeHidden();
-    const pointer = await r.page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.role ?? null);
-    expect(pointer, "pointer activation leaves the previous focus alone").toBe("composer-input");
+  // Pointer: clicking the pill never moves focus.
+  await r.page.locator("[data-role='composer-input']").focus();
+  await scrollToRow(r.page, targetIndex(before.clientHeight, pitch), pitch, baseline);
+  await expect(pill).toBeVisible();
+  await pill.click();
+  await expect(pill).toBeHidden();
+  const pointer = await r.page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.role ?? null);
+  expect(pointer, "pointer activation leaves the previous focus alone").toBe("composer-input");
 
-    // Mixed modality: the pill was already keyboard-focused, then clicked —
-    // it is hidden by the activation, so focus must land in the content.
-    await scrollToRow(r.page, targetIndex(before.clientHeight, pitch), pitch, baseline);
-    await expect(pill).toBeVisible();
-    await pill.focus();
-    await pill.click();
-    await expect(pill).toBeHidden();
-    const mixed = await r.page.evaluate(() => {
-      const el = document.activeElement as HTMLElement | null;
-      return { id: el?.dataset.id ?? null, hidden: el?.classList.contains("jump-to-latest") ?? false };
-    });
-    expect(mixed.hidden, "focus never stays on the hidden control").toBe(false);
-    expect(mixed.id, "focus lands in the content").toBe(`n${ROW_COUNT - 1}`);
-    assertNoErrors(r);
-  } finally { await ctx.close(); }
+  // Mixed modality: the pill was already keyboard-focused, then clicked —
+  // it is hidden by the activation, so focus must land in the content.
+  await scrollToRow(r.page, targetIndex(before.clientHeight, pitch), pitch, baseline);
+  await expect(pill).toBeVisible();
+  await pill.focus();
+  await pill.click();
+  await expect(pill).toBeHidden();
+  const mixed = await r.page.evaluate(() => {
+    const el = document.activeElement as HTMLElement | null;
+    return { id: el?.dataset.id ?? null, hidden: el?.classList.contains("jump-to-latest") ?? false };
+  });
+  expect(mixed.hidden, "focus never stays on the hidden control").toBe(false);
+  expect(mixed.id, "focus lands in the content").toBe(`n${ROW_COUNT - 1}`);
+  expectNoPageErrors(r);
 });
 
-test("a card appended into the timeline re-derives the control without a scroll", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 360, height: 480 } });
-  const r = await openRenderer(ctx);
-  try {
-    await boot(r); // pinned at the bottom
-    const pill = r.page.locator(".jump-to-latest");
-    await expect(pill).toBeHidden();
-    const before = await metrics(r.page);
+testWithOptions("a card appended into the timeline re-derives the control without a scroll", { viewport: { width: 360, height: 480 } }, async ({ renderer: r }) => {
+  await boot(r); // pinned at the bottom
+  const pill = r.page.locator(".jump-to-latest");
+  await expect(pill).toBeHidden();
+  const before = await metrics(r.page);
 
-    await r.receive({
-      t: "recovery", chatId: CHAT, kind: "open-failed",
-      agentName: "demo-agent", agentDisplayName: "Demo Agent", cwd: "/workspace/repo",
-    });
-    await expect(r.page.locator("[data-role=recovery-card]")).toBeVisible();
-    // The card is a direct \[data-role='timeline'\] write: no scroll event, no burst.
-    await expect(pill).toBeVisible();
-    const after = await metrics(r.page);
-    expect(after.scrollTop, "the reader is never moved by the card").toBe(before.scrollTop);
-    assertNoErrors(r);
-  } finally { await ctx.close(); }
+  await r.receive({
+    t: "recovery", chatId: CHAT, kind: "open-failed",
+    agentName: "demo-agent", agentDisplayName: "Demo Agent", cwd: "/workspace/repo",
+  });
+  await expect(r.page.locator("[data-role=recovery-card]")).toBeVisible();
+  // The card is a direct \[data-role='timeline'\] write: no scroll event, no burst.
+  await expect(pill).toBeVisible();
+  const after = await metrics(r.page);
+  expect(after.scrollTop, "the reader is never moved by the card").toBe(before.scrollTop);
+  expectNoPageErrors(r);
 });
 
-test("growing the composer keeps a reader at the end there", async ({ browser }) => {
-  // 45vh composer cap − the default composer height must exceed the 40px pin
-  // edge; 480 leaves exactly 40px of growth, 600 leaves ~94px.
-  const ctx = await browser.newContext({ viewport: { width: 360, height: 600 } });
-  const r = await openRenderer(ctx);
-  try {
-    await boot(r); // pinned at the bottom
-    const pill = r.page.locator(".jump-to-latest");
-    await expect(pill).toBeHidden();
-    const before = await metrics(r.page);
+testWithOptions("growing the composer keeps a reader at the end there", { viewport: { width: 360, height: 600 } }, async ({ renderer: r }) => {
+  await boot(r); // pinned at the bottom
+  const pill = r.page.locator(".jump-to-latest");
+  await expect(pill).toBeHidden();
+  const before = await metrics(r.page);
 
-    // Keyboard growth on the resize handle is the bundled resize path: only
-    // the timeline box shrinks, the reader did not scroll.
-    await r.page.locator("[data-role='composer-resize']").focus();
-    for (let i = 0; i < 40; i++) await r.page.keyboard.press("ArrowUp");
+  // Keyboard growth on the resize handle is the bundled resize path: only
+  // the timeline box shrinks, the reader did not scroll.
+  await r.page.locator("[data-role='composer-resize']").focus();
+  for (let i = 0; i < 40; i++) await r.page.keyboard.press("ArrowUp");
 
-    await expect.poll(async () => (await metrics(r.page)).clientHeight, "the transcript viewport lost height").toBeLessThan(before.clientHeight - 40);
-    await expect.poll(async () => { const m = await metrics(r.page); return m.scrollHeight - m.scrollTop - m.clientHeight; }).toBeLessThanOrEqual(1);
-    await expect(pill).toBeHidden();
-    assertNoErrors(r);
-  } finally { await ctx.close(); }
+  await expect.poll(async () => (await metrics(r.page)).clientHeight, "the transcript viewport lost height").toBeLessThan(before.clientHeight - 40);
+  await expect.poll(async () => { const m = await metrics(r.page); return m.scrollHeight - m.scrollTop - m.clientHeight; }).toBeLessThanOrEqual(1);
+  await expect(pill).toBeHidden();
+  expectNoPageErrors(r);
 });
 
 test("the round icon button is centred over the column on the composer edge at any width", async ({ browser }) => {
+
   for (const width of [1920, 390]) {
-    const ctx = await browser.newContext({ viewport: { width, height: 800 } });
-    const r = await openRenderer(ctx);
-    try {
+    await withRenderer(browser, { viewport: { width, height: 800 } }, async (r) => {
       await boot(r);
       const pill = r.page.locator(".jump-to-latest");
       await r.page.evaluate(() => {
@@ -309,9 +281,8 @@ test("the round icon button is centred over the column on the composer edge at a
       });
       expect(hit, `the pill's lower half paints over the composer block at ${width}`).toBe(true);
       await expect(pill).toHaveAttribute("title", "Jump to latest");
-      assertNoErrors(r);
-    } finally {
-      await ctx.close();
-    }
+      expectNoPageErrors(r);
+
+    });
   }
 });

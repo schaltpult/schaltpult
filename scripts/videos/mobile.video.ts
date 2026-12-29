@@ -3,25 +3,14 @@
 // 1080x1920 with mobile and touch emulation like a phone. Real server, real
 // Chromium, scripted demo agent.
 // Run: npm run videos:mobile (needs `npm run build:webapp`).
-import { expect, type Page } from "@playwright/test";
+import { expect } from "@playwright/test";
 import { test } from "../../test/browser/webapp/support/serverHarness";
-import { FIRST_PROMPT, MOBILE_VIEWPORT, SECOND_PROMPT } from "../screenshots/shared";
+import { FIRST_PROMPT, MOBILE_VIEWPORT, SECOND_PROMPT, scrollRowToTop } from "../screenshots/shared";
 import { openWebappGallery } from "../screenshots/webappSession";
 import { installScrubber } from "./scrubber";
-import { startVideo } from "./video";
+import { withVideo } from "./video";
 
 const DEMO_PACE_MS = "460";
-
-/** Smoothly bring a transcript row to the top of the timeline scroller. */
-async function scrollRowToTop(page: Page, rowSelector: string): Promise<void> {
-  await page.locator(rowSelector).first().evaluate(async row => {
-    const scroller = row.closest("[data-role='timeline']") as HTMLElement | null;
-    if (scroller === null) return;
-    const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    scroller.scrollTo({ top: Math.max(0, top - 8), behavior: "smooth" });
-    await new Promise(resolve => setTimeout(resolve, 450));
-  });
-}
 
 for (const scheme of ["dark", "light"] as const) test(`mobile video (${scheme})`, async ({ browser }) => {
   test.setTimeout(240_000);
@@ -39,9 +28,7 @@ for (const scheme of ["dark", "light"] as const) test(`mobile video (${scheme})`
   const { page, root } = session;
   try {
     await installScrubber(page, root);
-    const video = await startVideo(page, "mobile", scheme);
-    let stopped = false;
-    try {
+    const { clip: result } = await withVideo(page, "mobile", scheme, async video => {
       // 1 — Open a project from the Projects drawer.
       await video.caption("Open a project in the standalone web app.");
       await video.pause(650);
@@ -92,7 +79,7 @@ for (const scheme of ["dark", "light"] as const) test(`mobile video (${scheme})`
       await expect(edit.locator(".tool-toggle")).toBeVisible();
       await video.click(edit.locator(".tool-toggle"));
       await expect(edit.locator(".diff-unified")).toBeVisible();
-      await scrollRowToTop(page, ".row.tool[data-tool-call-id='demo-edit']");
+      await scrollRowToTop(page, ".row.tool[data-tool-call-id='demo-edit']", { smooth: true });
       await video.pause(1500);
       await video.click(edit.locator(".tool-toggle"));
       await expect(edit.locator(".diff-unified")).toBeHidden();
@@ -143,12 +130,8 @@ for (const scheme of ["dark", "light"] as const) test(`mobile video (${scheme})`
         title: "Schaltpult",
         tagline: "AI coding agents as chat, in VS Code or your browser.",
       }, 3200);
-      const result = await video.stop();
-      stopped = true;
-      console.log(`[videos] mobile/${scheme}: ${result.path} (${Math.round(result.bytes / 1024)} KiB)`);
-    } finally {
-      if (!stopped) await video.stop().catch(() => {});
-    }
+    });
+    console.log(`[videos] mobile/${scheme}: ${result.path} (${Math.round(result.bytes / 1024)} KiB)`);
   } finally {
     await session.dispose();
   }

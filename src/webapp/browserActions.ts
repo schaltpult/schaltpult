@@ -4,7 +4,7 @@
 // into a success claim. Dependency-free: no imports, browser built-ins only.
 
 export type CopyOutcome = "copied" | "copy-failed";
-export type OpenOutcome = "opened" | "blocked";
+type OpenOutcome = "opened" | "blocked";
 
 /** The only handle surface the helper touches, so the seam stays DOM-free. */
 interface OpenedWindow {
@@ -15,7 +15,7 @@ interface OpenedWindow {
  * Injectable seam for deterministic tests: the tab-local browser APIs are
  * resolved lazily, so tests can stub them without a fake global.
  */
-export interface BrowserActionEnv {
+interface BrowserActionEnv {
   writeText?: (text: string) => Promise<unknown>;
   /** Insecure-context fallback; returns whether the browser reported the copy. */
   legacyCopyText?: (text: string) => boolean;

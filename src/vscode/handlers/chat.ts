@@ -1,15 +1,13 @@
 // The chat family: turn, queue, close, anchor, auth, interaction answers, options and reconnect, mirroring `server/handlers/chatInteractions.ts` and its neighbours.
 // The moved bodies are the pre-extraction text; only closure access became `ctx.*`.
 
-import type { ActivationOrigin } from "../../agentOverview/coordinator.js";
 import type { CatalogEntry } from "../../discovery/catalog.js";
 import type { ChatAggregate } from "../../chat/chatTypes.js";
 import type { ChatDisplayStore } from "../../wire/panelState.js";
 import type { ChatOpRouter } from "../../chat/chatRegistry.js";
 import type { FamilyHandlers } from "./types.js";
-import type { HostMessage } from "../../wire/protocol.js";
 import type { MessageCenter } from "../../messages/messageCenter.js";
-import type { PanelDeps } from "../panelTypes.js";
+import type { PanelHost } from "../panelTypes.js";
 import { CHAT_COMMANDS } from "./families.js";
 import { reconnectWithConsent } from "../../application/chatService.js";
 import { answerUsageLimit, setChatAutoContinue, answerElicitation, answerPermission, saveAnsweredRule, cancelCapturedTurn, clearQueuedPrompts, earlierPromptsFrame, dismissTurnHealth, forkChat, readQueuedPromptText, reconnectFailedNotice, removeQueuedPrompt, resolveUrlCard, resumeQueuedPrompts, sendWaitingPrompt, updateScheduledPrompt, rewindChat, selectSessionOption, signOutChat, setChatAutoApprove } from "../../application/chatCommands.js";
@@ -17,26 +15,25 @@ import { clearFavoriteFailure, clearFieldFailures, clearOptionFailure, favoriteF
 import { savedPromptsAnswer, type SavedPromptsRequest } from "../../chat/savedPrompts.js";
 import { chatFilesFrame } from "../../files/chatFiles.js";
 import { queuedPromptTextFrame } from "../../presentation/queueText.js";
+import type { PartialFormValues } from "../../application/partialForms.js";
+import { panelLogLine } from "../panelLog.js";
 
-export type ChatHandlerCtx = {
+export type ChatHandlerCtx = Pick<PanelHost, "deps" | "post" | "focusedChatId" | "focusChat"> & {
   answerOwner(): { childId: string | undefined };
   /** Settle a finished open on its overview card and the view, unless the user moved on. */
   completeActivation(chatId: string): void;
   closeChat(chatId: string): Promise<void>;
   confirmStopAndClose(chatId: string): Promise<void>;
   cancelCloseDecision(chatId: string): void;
-  readonly deps: PanelDeps;
   readonly display: ChatDisplayStore;
-  focusChat(chatId: string, origin?: ActivationOrigin): void;
-  focusedChatId(): string;
   liveChat(): ChatAggregate | undefined;
   readonly messageCenter: MessageCenter;
   readonly opRouter: ChatOpRouter;
-  post(frame: HostMessage): void;
   postTurnHealth(chatId: string): void;
   repostFocusedInteractions(chatId: string): void;
   requestReconnectConsent(entry: CatalogEntry): Promise<boolean>;
   setPopupKey(on: boolean): void;
+  setPartialForm(owner: { chatId: string; childId?: string; interactionId: string; values: PartialFormValues }): void;
   titleOf(chatId: string, agentName: string): string;
 };
 
@@ -111,7 +108,7 @@ export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof C
         const entry = ctx.deps.registry.get(intent.chatId);
         if (!entry) return;
         // notify → queued-prompts push
-        if (!removeQueuedPrompt(entry.chat, intent.id).acted) ctx.deps.log.warn("panel: chat/queue-remove for an unknown queued id");
+        if (!removeQueuedPrompt(entry.chat, intent.id).acted) ctx.deps.log.warn(panelLogLine.queueRemoveUnknown());
         return;
       },
       "chat/queue-clear": (intent) => {
@@ -219,7 +216,7 @@ export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof C
         const live = ctx.deps.registry.get(intent.chatId)?.chat;
         if (!live) return;
         const answered = answerPermission(live, intent, ctx.answerOwner());
-        if (!answered.settled) ctx.deps.log.warn(`panel: permission answer ignored — interaction ${intent.interactionId} (${answered.reason})`);
+        if (!answered.settled) ctx.deps.log.warn(panelLogLine.permissionAnswerIgnored(intent.interactionId, answered.reason));
         else if (answered.rule !== undefined) {
           const notice = await saveAnsweredRule(ctx.deps.savePermissionRule, answered.rule, intent.chatId);
           if (notice !== undefined) ctx.post(notice);
@@ -234,7 +231,7 @@ export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof C
         // reach the tracker. Values are rebuilt from primitives.
         const answered = answerElicitation(live, intent, ctx.answerOwner(), {
           onRejected: ({ errorFields, unsupportedRequired }) => ctx.deps.log.warn(
-            `panel: elicitation answer rejected by re-validation (${[...errorFields, ...(unsupportedRequired ? ["unsupported required fields"] : [])].join(", ")})`,
+            panelLogLine.elicitationRejected([...errorFields, ...(unsupportedRequired ? ["unsupported required fields"] : [])]),
           ),
         });
         if (answered.kind === "cancelled-unconstructable" || answered.kind === "cancelled-invalid") {
@@ -250,6 +247,15 @@ export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof C
           // The URL path is chat/url-open; an accept here is inert.
           ctx.deps.log.warn(`panel: elicitation accept ignored — interaction ${intent.interactionId} is not a form`);
         }
+        return;
+      },
+      "chat/partial-form": (intent) => {
+        ctx.setPartialForm({
+          chatId: intent.chatId,
+          ...(intent.childId !== undefined ? { childId: intent.childId } : {}),
+          interactionId: intent.interactionId,
+          values: intent.values,
+        });
         return;
       },
       "chat/auto-approve-toggle": (intent) => {

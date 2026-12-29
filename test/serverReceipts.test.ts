@@ -5,16 +5,19 @@
 // rejected work into the origin composer only.
 
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import {writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startIsolatedStandalone } from "./support/isolatedServer.js";
-import { waitForChatReady as waitForChatReadyIn, createMarkerReader } from "./support/serverWaits.js";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
-import { launchViaConsent } from "./support/standaloneApi.js";
-import { selectProjectId } from "./support/standaloneApi.js";
-import { delay } from "./support/ticks.js";
-import { SMOKE_AGENT } from "./support/smokeAgents.js";
-
+import {
+  bindFresh as bindFreshTab,
+  launchAndAwaitReady,
+  promptOnce as promptOnceShared,
+  resumeWith as resumeTab,
+} from "./support/standaloneApi.js";
+import { observationWindow } from "./support/ticks.js";
+import { waitFor } from "./support/waitFor.js";
+import { SMOKE_AGENT, smokeAgentDefinition } from "./support/smokeAgents.js";
 
 type ResumeReply = { t: "tab/resume"; status: "resumed" | "fresh"; token: string; reason?: string };
 type Receipt = {
@@ -32,104 +35,77 @@ type Receipts = {
   rejected: { chatId: string; actionId: string; sequence: number; count: number }[];
 };
 
-
 async function receiptServer() {
-  let projectDir = "";
   let otherDir = "";
-  let markerPath = "";
-  let agentDefinition: { command: string; args: string[]; displayName: string; env: Record<string, string> } | undefined;
-  const runtime = await startIsolatedStandalone({
+  let agentDefinition: ReturnType<typeof smokeAgentDefinition> | undefined;
+  const server = await startStandaloneFixture({
     port: 0,
-    config: ({ root }) => ({ kind: "path", path: join(root, "agents.json") }),
-    prepare: async ({ root, projectDir: makeProjectDir }) => {
-      projectDir = await makeProjectDir("project-");
-      otherDir = await makeProjectDir("other-");
-      markerPath = join(root, "smoke-marker.log");
-      agentDefinition = { command: process.execPath, args: [SMOKE_AGENT], displayName: "Agent One", env: { SMOKE_MARKER: markerPath } };
+    markerTimeoutMs: 10_000,
+    prepare: async paths => { otherDir = await paths.projectDir("other-"); },
+    agents: (_paths, markerPath) => {
+      agentDefinition = smokeAgentDefinition({ script: SMOKE_AGENT, displayName: "Agent One", env: { SMOKE_MARKER: markerPath } });
       // 49-11: a definite agent answer (the prompt RPC is answered with an error).
-      const refuseAgentDefinition = { command: process.execPath, args: [SMOKE_AGENT], displayName: "Refusing Agent", env: { SMOKE_MARKER: markerPath, SMOKE_REFUSE_PROMPT: "1" } };
+      const refuseAgentDefinition = smokeAgentDefinition({ script: SMOKE_AGENT, displayName: "Refusing Agent", env: { SMOKE_MARKER: markerPath, SMOKE_REFUSE_PROMPT: "1" } });
       // 49-11: a transport close right after the prompt request arrived.
-      const closeAgentDefinition = { command: process.execPath, args: [SMOKE_AGENT], displayName: "Closing Agent", env: { SMOKE_MARKER: markerPath, SMOKE_EXIT_ON_PROMPT: "1" } };
-      await writeFile(join(root, "agents.json"), JSON.stringify({ one: agentDefinition, refuse: refuseAgentDefinition, close: closeAgentDefinition }));
+      const closeAgentDefinition = smokeAgentDefinition({ script: SMOKE_AGENT, displayName: "Closing Agent", env: { SMOKE_MARKER: markerPath, SMOKE_EXIT_ON_PROMPT: "1" } });
+      return { one: agentDefinition, refuse: refuseAgentDefinition, close: closeAgentDefinition };
     },
   });
-  try {
-    const url = new URL(runtime.url);
-    const origin = url.origin;
-    const session = await fetch(`${origin}/api/session`, {
+  const { origin, cookie, projectId } = server;
+  const otherProjectId = (await server.selectProject(otherDir)).projectId;
+  const beacon = async (body: unknown): Promise<number> => {
+    const response = await fetch(`${origin}/api/tab/pagehide`, {
       method: "POST",
-      headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
+      headers: { origin, cookie, "content-type": "application/json" },
+      body: typeof body === "string" ? body : JSON.stringify(body),
     });
-    assert.equal(session.status, 200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
-    const select = (directory: string): Promise<string> => selectProjectId(origin, cookie, directory);
-    const projectId = await select(projectDir);
-    const otherProjectId = await select(otherDir);
-    const markerLines = createMarkerReader(markerPath);
-    const waitForMarker = async (predicate: (lines: string[]) => boolean, label: string, timeoutMs = 10_000): Promise<void> => {
-      const started = Date.now();
-      while (Date.now() - started < timeoutMs) {
-        if (predicate(await markerLines())) return;
-        await delay(25);
-      }
-      throw new Error(`timed out waiting for ${label}`);
-    };
-    const chats = () => runtime.server.projects.get(projectId)?.application()?.registry.all() ?? [];
-    const waitForChatReady = (chatId: string): Promise<void> => waitForChatReadyIn(chats, chatId);
-    const beacon = async (body: unknown): Promise<number> => {
-      const response = await fetch(`${origin}/api/tab/pagehide`, {
-        method: "POST",
-        headers: { origin, cookie, "content-type": "application/json" },
-        body: typeof body === "string" ? body : JSON.stringify(body),
-      });
-      return response.status;
-    };
-    return { runtime, origin, cookie, projectId, otherProjectId, markerLines, waitForMarker, waitForChatReady, beacon, dispose: runtime.dispose, agentDefinition: agentDefinition! };
-  } catch (error) {
-    await runtime.dispose().catch(() => {});
-    throw error;
-  }
+    return response.status;
+  };
+  return {
+    runtime: server.runtime,
+    origin,
+    cookie,
+    projectId,
+    otherProjectId,
+    markerLines: server.markerLines,
+    waitForMarker: server.waitForMarker,
+    waitForChatReady: server.waitForChatReady,
+    beacon,
+    dispose: server.dispose,
+    agentDefinition: agentDefinition!,
+  };
 }
 
 type Server = Awaited<ReturnType<typeof receiptServer>>;
+
+const tabContextsOf = (server: Server) =>
+  server.runtime.server.projects.get(server.projectId)!.tabContexts();
+
+const waitForTabRelease = (server: Server, token: string): Promise<void> =>
+  waitFor(() => tabContextsOf(server).get(token)?.owner === undefined, "the tab to disconnect", 5_000);
 
 const isResume = (frame: Frame): frame is Frame & ResumeReply => frame.t === "tab/resume";
 const isReceipt = (frame: Frame): frame is Frame & Receipt => frame.t === "receipt";
 const isReceipts = (frame: Frame): frame is Frame & Receipts => frame.t === "receipts";
 
-async function launch(client: WsClient, server: Server, agentName = "one"): Promise<{ chatId: string }> {
-  const launched = await launchViaConsent(client, server.projectId, agentName, { labelPrefix: "" });
-  await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
-  await server.waitForChatReady(launched.chatId);
-  return launched;
-}
+const launch = (client: WsClient, server: Server, agentName = "one"): Promise<{ chatId: string }> =>
+  launchAndAwaitReady(client, server, agentName, { labelPrefix: "" });
 
 /** A token-less first bind mints a fresh context and answers its token. */
-async function bindFresh(client: WsClient, server: Server): Promise<string> {
-  const from = client.frames.length;
-  client.send({ command: "webview/ready", projectId: server.projectId });
-  const reply = await client.waitFor(isResume, "fresh tab/resume", from) as Frame & ResumeReply;
-  assert.equal(reply.status, "fresh");
-  return reply.token;
-}
+const bindFresh = (client: WsClient, server: Server): Promise<string> => bindFreshTab(client, server.projectId);
 
-async function resumeWith(client: WsClient, server: Server, token: string): Promise<void> {
-  const from = client.frames.length;
-  client.send({ command: "webview/ready", projectId: server.projectId, resumeToken: token });
-  const reply = await client.waitFor(isResume, "resumed tab/resume", from) as Frame & ResumeReply;
-  assert.equal(reply.status, "resumed", "the presented token resumes its context");
-  assert.equal(reply.token, token);
-}
+const resumeWith = async (client: WsClient, server: Server, token: string): Promise<void> => {
+  await resumeTab(client, server.projectId, token);
+};
 
 /** Send one prompt and wait for the agent fixture to start AND finish it. */
-async function promptOnce(client: WsClient, server: Server, chatId: string, text: string, actionId?: string): Promise<void> {
-  const started = (await server.markerLines()).filter(line => line.startsWith("prompt-start:")).length;
-  const done = (await server.markerLines()).filter(line => line === "prompt-done").length;
-  client.send({ command: "chat/send", projectId: server.projectId, chatId, text, ...(actionId === undefined ? {} : { actionId }) });
-  await server.waitForMarker(lines => lines.filter(line => line.startsWith("prompt-start:")).length > started, `prompt ${text}`, 20_000);
-  await server.waitForMarker(lines => lines.filter(line => line === "prompt-done").length > done, `prompt done ${text}`, 20_000);
-}
+const promptOnce = (
+  client: WsClient,
+  server: Server,
+  chatId: string,
+  text: string,
+  actionId?: string,
+): Promise<void> => promptOnceShared(client, server, chatId, text, { actionId });
 
 const promptStarts = async (server: Server): Promise<number> =>
   (await server.markerLines()).filter(line => line.startsWith("prompt-start:")).length;
@@ -181,9 +157,9 @@ async function present(client: WsClient, server: Server, chatId: string): Promis
   await client.waitFor(frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === chatId, "show-chat", from);
 }
 
-describe("server submission receipts (49-11, D-12/D-13)", () => {
+describe("server submission receipts (49-11, D-12/D-13)", function () {
+  this.timeout(120_000);
   it("posts an accepted receipt then exactly one settled receipt without the text", async function () {
-    this.timeout(90_000);
     const server = await receiptServer();
     let client: WsClient | undefined;
     try {
@@ -218,7 +194,6 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
   });
 
   it("keeps Sending… through an agent stderr row during session/new and clears it once the turn runs", async function () {
-    this.timeout(120_000);
     const server = await receiptServer();
     let client: WsClient | undefined;
     try {
@@ -261,7 +236,6 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
   });
 
   it("does not say Sending… again to a client that comes back while the agent works", async function () {
-    this.timeout(120_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -277,12 +251,12 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
 
       a.ws.terminate();
       a = undefined;
-      await delay(250);
+      await waitForTabRelease(server, token);
       b = await connectClient(server.origin, server.cookie);
       await resumeWith(b, server, token);
       const push = await b.waitFor(isReceipts, "receipts push") as Frame & Receipts;
       assert.deepEqual(push.receipts, [{ actionId: "act-away", chatId, outcome: "accepted" }], "the turn still runs");
-      await delay(200);
+      await b.sync();
       assert.deepEqual(b.frames.filter(isSending), []);
     } finally {
       a?.ws.terminate();
@@ -292,7 +266,6 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
   });
 
   it("clears the sent draft at acceptance so a reload before the receipt cannot restore it", async function () {
-    this.timeout(90_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -310,7 +283,7 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
 
       a.ws.terminate();
       a = undefined;
-      await delay(250);
+      await waitForTabRelease(server, token);
       b = await connectClient(server.origin, server.cookie);
       await resumeWith(b, server, token);
       await b.waitFor(isReceipts, "receipts push");
@@ -323,7 +296,6 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
   });
 
   it("pushes every unacknowledged receipt once after the resume tail", async function () {
-    this.timeout(90_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -336,7 +308,7 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
 
       a.ws.terminate();
       a = undefined;
-      await delay(250);
+      await waitForTabRelease(server, token);
 
       b = await connectClient(server.origin, server.cookie);
       await resumeWith(b, server, token);
@@ -360,7 +332,6 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
   });
 
   it("delivers a receipt that settles after replacement to the current owner only", async function () {
-    this.timeout(120_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -393,8 +364,12 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
       const cFrom = c.frames.length;
       const application = server.runtime.server.projects.get(server.projectId)!.application()!;
       const chat = application.registry.get(chatId)!.chat;
-      // The smoke agent arms its cancel-release 300ms after prompt-start.
-      await delay(600);
+      // The smoke agent holds the turn once its warmup has streamed.
+      await b.waitFor(
+        frame => JSON.stringify(frame).includes("Smoke stream 2."),
+        "the held turn armed",
+        bFrom,
+      );
       const identity = chat.turnIdentity();
       assert.equal(identity.status, "active", "the held turn is the live identity");
       assert.equal(await chat.cancelTurn({ generation: identity.generation, turnToken: identity.turnToken }), true);
@@ -412,8 +387,10 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
       );
 
       // The replaced connection stays silent (49-08), and no other tab context
-      // ever receives this tab context's projection.
-      await delay(200);
+      // ever receives this tab context's projection. A superseded socket answers
+      // no barrier, so give the sibling connections a named quiet window.
+      await c.sync();
+      await observationWindow(200, "the replaced connection emits no receipt");
       assert.deepEqual(
         a.frames.slice(aFrom).filter(frame => isReceipt(frame) || isReceipts(frame)),
         [],
@@ -445,7 +422,6 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
   });
 
   it("acknowledging removes the action from the next push and a re-send never prompts again", async function () {
-    this.timeout(90_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -458,10 +434,10 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
       await promptOnce(a, server, chatId, text, "act-ack-1");
 
       a.send({ command: "receipt/ack", projectId: server.projectId, chatId, actionId: "act-ack-1" });
-      await delay(250);
+      await a.sync();
       a.ws.terminate();
       a = undefined;
-      await delay(250);
+      await waitForTabRelease(server, token);
 
       b = await connectClient(server.origin, server.cookie);
       await resumeWith(b, server, token);
@@ -473,7 +449,9 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
       const starts = await promptStarts(server);
       const sessions = (await server.markerLines()).filter(line => line === "session-new").length;
       b.send({ command: "chat/send", projectId: server.projectId, chatId, text, actionId: "act-ack-1" });
-      await delay(900);
+      await b.sync();
+      // The negative prompt check reads an external process marker: allow it a beat.
+      await observationWindow(300, "an acknowledged replay issues no prompt");
       assert.equal(await promptStarts(server), starts, "an acknowledged replay issues no prompt request");
       assert.equal(
         (await server.markerLines()).filter(line => line === "session-new").length,
@@ -484,7 +462,7 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
 
       b.ws.terminate();
       b = undefined;
-      await delay(250);
+      await waitForTabRelease(server, token);
 
       c = await connectClient(server.origin, server.cookie);
       await resumeWith(c, server, token);
@@ -499,9 +477,9 @@ describe("server submission receipts (49-11, D-12/D-13)", () => {
   });
 });
 
-describe("server submission receipts: failed, busy and uncertain outcomes (51-04, D-02)", () => {
+describe("server submission receipts: failed, busy and uncertain outcomes (51-04, D-02)", function () {
+  this.timeout(90_000);
   it("reports a refused submission as one direct failed-work row and never restores the draft", async function () {
-    this.timeout(90_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -531,7 +509,7 @@ describe("server submission receipts: failed, busy and uncertain outcomes (51-04
 
       a.ws.terminate();
       a = undefined;
-      await delay(250);
+      await waitForTabRelease(server, token);
       b = await connectClient(server.origin, server.cookie);
       await resumeWith(b, server, token);
       const push = await b.waitFor(isReceipts, "receipts push") as Frame & Receipts;
@@ -545,7 +523,6 @@ describe("server submission receipts: failed, busy and uncertain outcomes (51-04
   });
 
   it("never overwrites a newer draft on a direct failure", async function () {
-    this.timeout(90_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -554,7 +531,7 @@ describe("server submission receipts: failed, busy and uncertain outcomes (51-04
       const token = await bindFresh(a, server);
       const { chatId } = await launch(a, server, "refuse");
       a.send({ command: "chat/draft", projectId: server.projectId, chatId, text: "newer" });
-      await delay(120);
+      await a.sync();
 
       const text = "refused with draft alpha 51-04";
       const from = a.frames.length;
@@ -567,7 +544,7 @@ describe("server submission receipts: failed, busy and uncertain outcomes (51-04
 
       a.ws.terminate();
       a = undefined;
-      await delay(250);
+      await waitForTabRelease(server, token);
       b = await connectClient(server.origin, server.cookie);
       await resumeWith(b, server, token);
       const push = await b.waitFor(isReceipts, "receipts push") as Frame & Receipts;
@@ -581,7 +558,6 @@ describe("server submission receipts: failed, busy and uncertain outcomes (51-04
   });
 
   it("keeps an uncertain delivery as a failed-work row, not a receipt notice", async function () {
-    this.timeout(90_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -607,7 +583,7 @@ describe("server submission receipts: failed, busy and uncertain outcomes (51-04
 
       a.ws.terminate();
       a = undefined;
-      await delay(250);
+      await waitForTabRelease(server, token);
       b = await connectClient(server.origin, server.cookie);
       await resumeWith(b, server, token);
       const push = await b.waitFor(isReceipts, "receipts push") as Frame & Receipts;
@@ -621,7 +597,6 @@ describe("server submission receipts: failed, busy and uncertain outcomes (51-04
   });
 
   it("keeps two identical-text submissions distinct: only the failed one leaves a failed row", async function () {
-    this.timeout(90_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -646,7 +621,7 @@ describe("server submission receipts: failed, busy and uncertain outcomes (51-04
 
       a.ws.terminate();
       a = undefined;
-      await delay(250);
+      await waitForTabRelease(server, token);
       b = await connectClient(server.origin, server.cookie);
       await resumeWith(b, server, token);
       const push = await b.waitFor(isReceipts, "receipts push") as Frame & Receipts;
@@ -664,7 +639,6 @@ describe("server submission receipts: failed, busy and uncertain outcomes (51-04
   });
 
   it("refuses a restore for a direct failure: no rejected row exists to restore", async function () {
-    this.timeout(90_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     let z: WsClient | undefined;
@@ -699,9 +673,9 @@ describe("server submission receipts: failed, busy and uncertain outcomes (51-04
   });
 });
 
-describe("server submission receipts: tab-scoped lookup (49-11, D-13)", () => {
+describe("server submission receipts: tab-scoped lookup (49-11, D-13)", function () {
+  this.timeout(180_000);
   it("answers for this tab's own id and absent for a copied or unknown id", async function () {
-    this.timeout(120_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -745,7 +719,6 @@ describe("server submission receipts: tab-scoped lookup (49-11, D-13)", () => {
   });
 
   it("answers absent for an id owned by an evicted context", async function () {
-    this.timeout(180_000);
     const server = await receiptServer();
     const clients: WsClient[] = [];
     try {
@@ -756,7 +729,7 @@ describe("server submission receipts: tab-scoped lookup (49-11, D-13)", () => {
       await promptOnce(a, server, chatId, "evicted receipt alpha 49-11", "act-evicted");
       a.ws.terminate();
       clients.splice(clients.indexOf(a), 1);
-      await delay(250);
+      await waitForTabRelease(server, token);
 
       // 32 detached contexts plus A's: the store evicts the least recently
       // detached one (A), releasing its acceptance payloads.
@@ -764,11 +737,11 @@ describe("server submission receipts: tab-scoped lookup (49-11, D-13)", () => {
         const filler = await connectClient(server.origin, server.cookie);
         const from = filler.frames.length;
         filler.send({ command: "webview/ready", projectId: server.projectId });
-        await filler.waitFor(isResume, "filler token", from);
+        const fillerReply = await filler.waitFor(isResume, "filler token", from) as Frame & ResumeReply;
         filler.ws.terminate();
-        await delay(10);
+        await waitForTabRelease(server, fillerReply.token);
       }
-      await delay(300);
+      await waitFor(() => tabContextsOf(server).get(token) === undefined, "the source context to be evicted", 5_000);
 
       const c = await connectClient(server.origin, server.cookie);
       clients.push(c);
@@ -789,7 +762,6 @@ describe("server submission receipts: tab-scoped lookup (49-11, D-13)", () => {
   });
 
   it("refuses a malformed action id without logging the value", async function () {
-    this.timeout(90_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     try {
@@ -808,7 +780,7 @@ describe("server submission receipts: tab-scoped lookup (49-11, D-13)", () => {
         a.send({ command: "receipt/read", projectId: server.projectId, chatId, actionId: "bad id!" });
         a.send({ command: "receipt/ack", projectId: server.projectId, chatId, actionId: "bad id!" });
         a.send({ command: "receipt/restore", projectId: server.projectId, chatId, actionId: "bad id!" });
-        await delay(300);
+        await a.sync();
       } finally {
         process.stderr.write = write;
       }
@@ -825,7 +797,6 @@ describe("server submission receipts: tab-scoped lookup (49-11, D-13)", () => {
   });
 
   it("refuses a receipt command from a superseded connection and refuses an extra key", async function () {
-    this.timeout(120_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -843,7 +814,7 @@ describe("server submission receipts: tab-scoped lookup (49-11, D-13)", () => {
       const fencedFrom = a.frames.length;
       a.send({ command: "receipt/read", projectId: server.projectId, chatId, actionId: "act-fence" });
       a.send({ command: "receipt/restore", projectId: server.projectId, chatId, actionId: "act-fence" });
-      await delay(300);
+      await observationWindow(300, "a superseded connection is fenced");
       assert.deepEqual(a.frames.slice(fencedFrom), [], "a superseded connection is fenced");
 
       // The owner still answers, and an extra key is refused.
@@ -855,8 +826,8 @@ describe("server submission receipts: tab-scoped lookup (49-11, D-13)", () => {
       const forgedFrom = b.frames.length;
       b.send({ command: "receipt/read", projectId: server.projectId, chatId, actionId: "act-fence", forgedExtraField: true });
       b.send({ command: "receipt/ack", projectId: server.projectId, chatId, actionId: "act-fence", reason: "sent" });
-      await delay(300);
-      assert.deepEqual(b.frames.slice(forgedFrom).filter(frame => frame.t !== "op"), [], "an extra key never answers");
+      await b.sync();
+      assert.deepEqual(b.frames.slice(forgedFrom).filter(frame => frame.t !== "op" && frame.t !== "diagnostics"), [], "an extra key never answers");
     } finally {
       a?.ws.terminate();
       b?.ws.terminate();
@@ -865,7 +836,6 @@ describe("server submission receipts: tab-scoped lookup (49-11, D-13)", () => {
   });
 
   it("never both lists and loses a record when an ack races a resume", async function () {
-    this.timeout(120_000);
     const server = await receiptServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -889,10 +859,10 @@ describe("server submission receipts: tab-scoped lookup (49-11, D-13)", () => {
         // The ack arrived after the push snapshot: the row is still live and
         // can be acknowledged again — it is never lost.
         b.send({ command: "receipt/ack", projectId: server.projectId, chatId, actionId: "act-race" });
-        await delay(250);
+        await b.sync();
         b.ws.terminate();
         b = undefined;
-        await delay(250);
+        await waitForTabRelease(server, token);
         c = await connectClient(server.origin, server.cookie);
         await resumeWith(c, server, token);
         const after = await c.waitFor(isReceipts, "second push") as Frame & Receipts;
@@ -910,6 +880,65 @@ describe("server submission receipts: tab-scoped lookup (49-11, D-13)", () => {
       a?.ws.terminate();
       b?.ws.terminate();
       c?.ws.terminate();
+      await server.dispose();
+    }
+  });
+
+  it("refuses a malformed chat/send action id before acceptance", async function () {
+    const server = await receiptServer();
+    let a: WsClient | undefined;
+    try {
+      a = await connectClient(server.origin, server.cookie);
+      await bindFresh(a, server);
+      const { chatId } = await launch(a, server);
+      const starts = await promptStarts(server);
+      const from = a.frames.length;
+      a.send({ command: "chat/send", projectId: server.projectId, chatId, text: "bad id send", actionId: "bad id!" });
+      const refused = await a.waitFor(frame => frame.t === "submission-refused", "malformed send refused", from);
+      assert.equal(refused.reason, "chat/send without a bounded action id");
+      assert.equal(String(refused.reason).includes("bad id!"), false, "the malformed value never enters the reason");
+      await a.sync();
+      assert.deepEqual(
+        a.frames.slice(from).filter(frame => frame.t === "receipt"),
+        [],
+        "nothing was accepted for a malformed action id",
+      );
+      assert.equal(await promptStarts(server), starts, "the agent received nothing");
+    } finally {
+      a?.ws.terminate();
+      await server.dispose();
+    }
+  });
+
+  it("accepts a client action id equal to the exhaustion sentinel", async function () {
+    const server = await receiptServer();
+    let a: WsClient | undefined;
+    try {
+      a = await connectClient(server.origin, server.cookie);
+      await bindFresh(a, server);
+      const { chatId } = await launch(a, server);
+      const from = a.frames.length;
+      a.send({ command: "chat/send", projectId: server.projectId, chatId, text: "sentinel id", actionId: "counter-exhausted" });
+      const accepted = await a.waitFor(
+        frame => frame.t === "receipt" && frame.actionId === "counter-exhausted",
+        "sentinel accepted receipt",
+        from,
+      );
+      assert.equal(accepted.outcome, "accepted");
+      const sent = await a.waitFor(
+        frame => frame.t === "receipt" && frame.actionId === "counter-exhausted" && frame.outcome === "sent",
+        "sentinel sent receipt",
+        from,
+        20_000,
+      );
+      assert.equal(sent.outcome, "sent");
+      assert.deepEqual(
+        a.frames.slice(from).filter(frame => frame.t === "submission-refused"),
+        [],
+        "the client id is not mistaken for the exhaustion sentinel",
+      );
+    } finally {
+      a?.ws.terminate();
       await server.dispose();
     }
   });

@@ -2,8 +2,8 @@
 // nothing else. Mounts the compiled Chat view on the shared fake DOM (never a
 // private stub) and pushes the same local messages the shell delivers.
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { loadWebviewModule, minimalContext, textOf, type Element } from "./support/fakeDom.js";
+import { disposeChatMounts, mountChatViewHarness } from "./support/chatMountHarness.js";
+import { textOf, type Element } from "./support/fakeDom.js";
 import {
   RESTART_UNAVAILABLE_SENTENCE,
   SNAPSHOT_UNAVAILABLE_SENTENCE,
@@ -11,24 +11,11 @@ import {
 
 type Chip = { id: string; name: string; size?: number; state?: string; reason?: string };
 
-function mountChat(): {
-  env: ReturnType<typeof minimalContext>;
-  receive(message: unknown): void;
-  dispose(): void;
-} {
-  const env = minimalContext();
-  const module = loadWebviewModule(env.context, join(__dirname, "..", "src", "webview", "chatMount.js"));
-  const mount = module.mountChatView as (options: {
-    root: HTMLElement;
-    bridge: { post(message: Record<string, unknown>): void; subscribe(listener: (message: unknown) => void): () => void; ready(): void };
-  }) => { update(message: unknown): void; dispose(): void };
-  const view = mount({
-    root: env.root as unknown as HTMLElement,
-    bridge: { post: () => undefined, subscribe: () => () => undefined, ready: () => undefined },
-  });
-  view.update({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws" });
-  return { env, receive: message => view.update(message), dispose: () => view.dispose() };
+function mountChat() {
+  return mountChatViewHarness({ prime: { t: "view", view: "show-chat", chatId: "c", cwd: "/ws" } });
 }
+
+afterEach(disposeChatMounts);
 
 function chips(root: Element): Element[] {
   const found: Element[] = [];

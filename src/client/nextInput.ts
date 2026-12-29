@@ -2,7 +2,8 @@
 // is another one and comes first in the list, so the round remembers what it
 // visited; otherwise it would jump between two projects forever.
 
-import { isWaitingState, type AgentGroupsModel } from "../agentOverview/agentGroups.js";
+import type { AgentGroupsModel } from "../agentOverview/agentGroups.js";
+import { isWaitingState } from "../agentOverview/projection.js";
 import type { KeyValueStore } from "./ports.js";
 
 export type WaitingEntry = { readonly projectId: string; readonly chatId: string; readonly childId?: string };
@@ -30,7 +31,7 @@ export function waitingEntries(model: AgentGroupsModel): WaitingEntry[] {
   return [...own, ...others];
 }
 
-export type InputRound = {
+type InputRound = {
   /** The entry to open now; undefined: nothing waits but what is displayed. */
   next(entries: readonly WaitingEntry[], displayed: WaitingEntry | undefined): WaitingEntry | undefined;
 };

@@ -8,52 +8,31 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pidsOf } from "./support/serverWaits.js";
-import { startUploadServer, type UploadClient, type UploadFrame, type UploadServer } from "./support/uploadServerHarness.js";
+import { createMarkerReader, pidsOf } from "./support/serverWaits.js";
+import {
+  attachmentsOf,
+  killLeftovers,
+  latestAgents,
+  rowsOf,
+  sessionIds,
+  startUploadServer,
+  type UploadClient,
+  type UploadFrame,
+  type UploadServer,
+} from "./support/uploadServerHarness.js";
 import { delay } from "./support/ticks.js";
 import { alive, waitGone } from "./support/pids.js";
 
-const HISTORY_AGENT = join(process.cwd(), "test/support/historyAgent.ts");
+import { HISTORY_AGENT } from "./support/smokeAgents.js";
 const AGENT = "smoke";
 const A_PROMPT = "A opening prompt kept as durable metadata";
 const A_DRAFT = "draft-A-only never restored";
 const ATTACH_NAME = "a-only-notes.txt";
 const ATTACH_BODY = Buffer.from("restart bytes").toString("base64");
+/** Bound between prompt attempts while the launched agent becomes ready. */
+const PROMPT_RETRY_MS = 100;
 
-
-function killLeftovers(pids: number[]): void {
-  for (const pid of pids) {
-    try {
-      if (alive(pid)) process.kill(pid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }
-}
-
-function rowsOf(frame: UploadFrame): Array<Record<string, unknown>> {
-  const snapshot = frame.snapshot as { rows?: unknown } | undefined;
-  return Array.isArray(snapshot?.rows) ? snapshot!.rows as Array<Record<string, unknown>> : [];
-}
-
-function sessionIds(rows: Array<Record<string, unknown>>): string[] {
-  return rows.filter(row => row.type === "session").map(row => String(row.sessionId));
-}
-
-function latestAgents(client: UploadClient): Array<Record<string, unknown>> | undefined {
-  for (let index = client.frames.length - 1; index >= 0; index--) {
-    const frame = client.frames[index]!;
-    if (frame.t === "agents") return rowsOf(frame);
-  }
-  return undefined;
-}
-
-function attachmentsOf(frame: UploadFrame): Array<Record<string, unknown>> {
-  return Array.isArray(frame.attachments) ? frame.attachments as Array<Record<string, unknown>> : [];
-}
-
-/** Everything server A minted, captured before it dies. */
-export type StartA = {
+/** Everything server A minted, captured before it dies. */type StartA = {
   chatId: string;
   projectId: string;
   canonicalDir: string;
@@ -65,8 +44,7 @@ export type StartA = {
   tabId: string;
   pids: number[];
 };
-
-export type RestartFixture = {
+type RestartFixture = {
   root: string;
   a: StartA;
   b: UploadServer;
@@ -78,7 +56,7 @@ export type RestartFixture = {
 
 /** Boot a real chat on A, mint every transient identity this plan replays,
  * dispose A (a real shutdown), then boot B over the same state root. */
-export async function restartFixture(): Promise<RestartFixture> {
+async function restartFixture(): Promise<RestartFixture> {
   const root = await mkdtemp(join(tmpdir(), "acp-restart-authority-"));
   let first: UploadServer | undefined;
   let second: UploadServer | undefined;
@@ -117,7 +95,7 @@ export async function restartFixture(): Promise<RestartFixture> {
         break;
       } catch (error) {
         if (attempt === 5) throw error;
-        await delay(100);
+        await delay(PROMPT_RETRY_MS);
       }
     }
 
@@ -210,7 +188,7 @@ export async function restartFixture(): Promise<RestartFixture> {
 }
 
 /** Dispose B, kill anything it leaked and remove the caller-owned root. */
-export async function closeRestartFixture(fixture: RestartFixture | undefined): Promise<void> {
+async function closeRestartFixture(fixture: RestartFixture | undefined): Promise<void> {
   if (fixture === undefined) return;
   const bPids = pidsOf(await fixture.b.markerLines().catch(() => []));
   await fixture.b.dispose().catch(() => {});
@@ -218,8 +196,8 @@ export async function closeRestartFixture(fixture: RestartFixture | undefined): 
   await rm(fixture.root, { recursive: true, force: true });
 }
 
-async function firstMarkerLines(root: string): Promise<string[]> {
-  try { return (await readFile(join(root, "upload-marker.log"), "utf8")).split("\n").filter(line => line.length > 0); } catch { return []; }
+function firstMarkerLines(root: string): Promise<string[]> {
+  return createMarkerReader(join(root, "upload-marker.log"))();
 }
 
 describe("serverRestartAuthority: a restart restores metadata only (57-09)", function () {
@@ -376,7 +354,7 @@ describe("serverRestartAuthority: obsolete authority (57-09 Task 2)", function (
       client.send({ command: "overview/activate", projectId: a.projectId, chatId: a.chatId });
       const staleSelection = await client.waitFor(frame => frame.t === "notice", "unknown chat activation answer", from, 10_000);
       assert.match(String(staleSelection.text), /no longer live/, "the stale selection is answered");
-      await delay(300);
+      await client.sync();
       assert.equal((await firstMarkerLines(root)).length, markerBefore, "no prompt reached the agent");
       assert.equal(runtime.application()?.registry.all().length ?? 0, 0, "no chat registered");
       const after = client.frames.slice(from);
@@ -414,7 +392,7 @@ describe("serverRestartAuthority: obsolete authority (57-09 Task 2)", function (
 
       const ackFrom = client.frames.length;
       client.send({ command: "receipt/ack", projectId: a.projectId, chatId: a.chatId, actionId: a.actionId });
-      await delay(200);
+      await client.sync();
       assert.equal(client.frames.slice(ackFrom).some(frame => frame.t === "receipt"), false, "an ack answers nothing");
 
       // A live chat is needed to reach the attachment authority at all.
@@ -471,7 +449,7 @@ describe("serverRestartAuthority: obsolete authority (57-09 Task 2)", function (
       client.send({ command: "failed/discard", projectId: a.projectId, chatId: a.chatId, itemId, recoveryId: "b-recovery-2" });
       client.send({ command: "stop/recover", projectId: a.projectId, recordId });
       client.send({ command: "stop/discard", projectId: a.projectId, recordId: "a-stopped-record-2" });
-      await delay(300);
+      await client.sync();
       const failedAnswers = client.frames
         .slice(from)
         .filter(frame => frame.t === "failed-work-outcome" && frame.chatId === a.chatId) as Array<Record<string, unknown>>;
@@ -510,7 +488,7 @@ describe("serverRestartAuthority: obsolete authority (57-09 Task 2)", function (
         from,
         10_000,
       );
-      await delay(200);
+      await client.sync();
       assert.equal((await firstMarkerLines(root)).length, markerBefore, "no load or session start");
       assert.equal(JSON.stringify(history.snapshot()), historyBefore, "no history change");
 

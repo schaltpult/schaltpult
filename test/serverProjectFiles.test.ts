@@ -1,43 +1,31 @@
 import assert from "node:assert/strict";
+import { panelHostState } from "./support/panelHostState.js";
 import * as fsp from "node:fs/promises";
-import { mkdir, mkdtemp, realpath, stat, writeFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { tmpdir } from "node:os";
+import { mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { client, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
-import WebSocket from "ws";
 
 import { registerAgentRequestHandlers } from "../src/connection/connection.js";
 import { isAuthIntent, isAuthRequired } from "../src/util/errors.js";
-import { createRuntimeAuthorization } from "../src/server/auth.js";
-import { createViewChannel } from "../src/server/channel.js";
 import { resolveStoredLocation } from "../src/server/handlers/filesCaptured.js";
 import type { ProjectFilesIo } from "../src/files/projectFiles.js";
-import { createProjectCatalog } from "../src/server/projectCatalog.js";
-import { createProjectEvents } from "../src/server/projectEvents.js";
-import { createProjectRuntimes } from "../src/server/projects.js";
-import type { ActivationPorts } from "../src/server/projectTypes.js";
-import { createStandalonePorts } from "../src/server/standalonePorts.js";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
 import type { PanelHostState } from "../src/wire/intentValidator.js";
 import type { HostAggregateDeps } from "../src/application/chatService.js";
-import type { CatalogEntry } from "../src/discovery/catalog.js";
 import { registerSessionUpdateListener } from "../src/protocol/sessionUpdateListener.js";
-import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
+import { testV1Connection } from "./support/testInitialize.js";
 import { createMockAgent, type MockAgent } from "./mocks/agent.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
-import { mockSpawnedAgent } from "./support/agentFixtures.js";
+import { mockSpawnedAgent, catalogEntry } from "./support/agentFixtures.js";
 import { noopLog } from "../src/util/log.js";
+import { settleTicks } from "./support/ticks.js";
+import { connectClient } from "./support/wsClient.js";
+import { waitForValue } from "./support/waitFor.js";
+import { startInProcessChannel } from "./support/inProcessChannel.js";
 
-const STORED_ENTRY = { name: "files-stored", agentDefinition: { command: "mock" } } as unknown as CatalogEntry;
-
-function settle(ticks = 10): Promise<void> {
-  let p = Promise.resolve();
-  for (let i = 0; i < ticks; i++) p = p.then(() => new Promise<void>((resolve) => setImmediate(resolve)));
-  return p;
-}
+const STORED_ENTRY = catalogEntry("files-stored");
 
 /** 53-WR-13: a seam that counts file opens, so "zero reads" is provable. */
 function countingFilesIo(): { io: ProjectFilesIo; opens: () => number } {
@@ -59,6 +47,7 @@ type FilesFixture = {
   projectDir: string;
   frames: Frame[];
   waitFor(predicate: (frame: Frame) => boolean): Promise<Frame>;
+  sync(): Promise<void>;
   send(envelope: Record<string, unknown>): void;
   manifest(): Promise<unknown>;
   /** 53-WR-13: number of file opens the contained reader performed. */
@@ -66,88 +55,60 @@ type FilesFixture = {
   close(): Promise<void>;
 };
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 async function startFilesServer(): Promise<FilesFixture> {
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-files-state-"));
-  const projectDir = await realpath(await mkdtemp(join(tmpdir(), "acp-files-project-")));
-  await writeFile(join(projectDir, "hello.txt"), "hello\nworld");
-  await writeFile(join(projectDir, "Alpha.txt"), "alpha");
-  await writeFile(join(projectDir, "beta.txt"), "beta");
-  await mkdir(join(projectDir, "sub"));
-  await writeFile(join(projectDir, "sub", "inner.txt"), "inner");
-  const projects = createProjectRuntimes(createProjectCatalog({ stateDir, log: noopLog }), {
-    catalogFor: () => [],
-  });
-  const auth = createRuntimeAuthorization();
-  const cookie = `schaltpult_session=${auth.redeem(auth.bootstrapToken)!}`;
-  const server = createServer();
   const filesIo = countingFilesIo();
-  createViewChannel(server, auth, {
-    projects,
-    ports: createStandalonePorts({ log: noopLog, clientVersion: "0.0.0-test" }),
+  const channel = await startInProcessChannel({
     runtimeId: "files-runtime",
-    catalogFor: () => [],
-    saveAgentDefinition: async () => { throw new Error("unused"); },
-    removeAgentDefinition: async () => { throw new Error("unused"); },
-    snapshotFor: async () => [],
-    projectEvents: createProjectEvents(),
+    entries: [],
+    projectCatalogFor: () => [],
+    channelCatalogFor: () => [],
     filesIo: filesIo.io,
-    log: noopLog,
+    createHostDeps: () => { throw new Error("unused"); },
   });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const selected = await projects.select(projectDir);
-  assert.equal(selected.ok, true);
-  if (!selected.ok) throw new Error("select failed");
+  let connected: Awaited<ReturnType<typeof connectClient>> | undefined;
+  try {
+    const projectDir = await channel.projectDir("project-");
+    await writeFile(join(projectDir, "hello.txt"), "hello\nworld");
+    await writeFile(join(projectDir, "Alpha.txt"), "alpha");
+    await writeFile(join(projectDir, "beta.txt"), "beta");
+    await mkdir(join(projectDir, "sub"));
+    await writeFile(join(projectDir, "sub", "inner.txt"), "inner");
+    const projects = channel.projects;
+    const selected = await projects.select(projectDir);
+    assert.equal(selected.ok, true);
+    if (!selected.ok) throw new Error("select failed");
 
-  const ws = new WebSocket(`${origin.replace("http:", "ws:")}/api/stream`, {
-    headers: { origin, cookie },
-  });
-  const frames: Frame[] = [];
-  ws.on("message", (data) => { frames.push(JSON.parse(data.toString()) as Frame); });
+    connected = await connectClient(channel.origin, channel.cookie);
+    const source = connected;
+    const waitFor = (predicate: (frame: Frame) => boolean): Promise<Frame> =>
+      source.waitFor(predicate, "frame");
 
-  const waitFor = (predicate: (frame: Frame) => boolean): Promise<Frame> =>
-    new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`timed out; saw ${JSON.stringify(frames)}`)), 5000);
-      const check = (frame: Frame): void => {
-        if (!predicate(frame)) return;
-        clearTimeout(timer);
-        ws.off("message", onMessage);
-        resolve(frame);
-      };
-      const onMessage = (data: WebSocket.RawData): void => {
-        check(JSON.parse(data.toString()) as Frame);
-      };
-      for (const frame of frames) check(frame);
-      ws.on("message", onMessage);
-    });
-
-  await waitFor((frame) => frame.type === "session/status");
-
-  return {
-    projectId: selected.projectId,
-    projectDir,
-    frames,
-    waitFor,
-    send: (envelope) => ws.send(JSON.stringify(envelope)),
-    manifest: async () => {
-      const file = await stat(join(projectDir, "hello.txt"));
-      const dir = await stat(projectDir);
-      return {
-        file: { mtimeMs: file.mtimeMs, size: file.size },
-        dir: { mtimeMs: dir.mtimeMs },
-      };
-    },
-    fileOpens: () => filesIo.opens(),
-    close: async () => {
-      ws.terminate();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
+    return {
+      projectId: selected.projectId,
+      projectDir,
+      frames: source.frames,
+      waitFor,
+      sync: async () => { await source.sync(); },
+      send: (envelope) => source.send(envelope),
+      manifest: async () => {
+        const file = await stat(join(projectDir, "hello.txt"));
+        const dir = await stat(projectDir);
+        return {
+          file: { mtimeMs: file.mtimeMs, size: file.size },
+          dir: { mtimeMs: dir.mtimeMs },
+        };
+      },
+      fileOpens: () => filesIo.opens(),
+      close: async () => {
+        source.terminate();
+        await channel.dispose();
+      },
+    };
+  } catch (error) {
+    connected?.terminate();
+    await channel.dispose();
+    throw error;
+  }
 }
 
 describe("server files/read", () => {
@@ -176,7 +137,7 @@ describe("server files/read", () => {
       fixture.send({ command: "files/read", projectId: fixture.projectId, path: "hello.txt", evil: true });
       fixture.send({ command: "files/read", projectId: fixture.projectId, path: "hello.txt", tabId: "foreign" });
       fixture.send({ command: "files/read", projectId: "missing-project", path: "hello.txt" });
-      await delay(250);
+      await fixture.sync();
       const filesFrames = fixture.frames.filter((frame) => String(frame.t).startsWith("files/"));
       assert.equal(filesFrames.some((frame) => frame.t === "files/content" || frame.t === "files/listing"), false);
       assert.equal(filesFrames.filter((frame) => frame.t === "files/refused").length, 3, "each refused files command is answered");
@@ -362,6 +323,7 @@ type StoredFixture = {
   projectDir: string;
   frames: Frame[];
   waitFor(predicate: (frame: Frame) => boolean): Promise<Frame>;
+  sync(): Promise<void>;
   send(envelope: Record<string, unknown>): void;
   manifest(): Promise<unknown>;
   fileOpens(): number;
@@ -375,160 +337,132 @@ type StoredFixture = {
  * an absolute path outside it, and a Windows-family path on this host.
  */
 async function startStoredLocationServer(): Promise<StoredFixture> {
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-stored-state-"));
-  const projectDir = await realpath(await mkdtemp(join(tmpdir(), "acp-stored-project-")));
-  await writeFile(join(projectDir, "hello.txt"), "one\ntwo\nthree");
-  const outsideDir = await realpath(await mkdtemp(join(tmpdir(), "acp-stored-outside-")));
-  await writeFile(join(outsideDir, "secret.txt"), "secret");
-
-  const projects = createProjectRuntimes(createProjectCatalog({ stateDir, log: noopLog }));
-  let current: MockAgent | undefined;
-  const createHostDeps = (): HostAggregateDeps => ({
-    spawnAgent: () => mockSpawnedAgent(),
-    createConnection: (_child: unknown, hooks: Parameters<typeof registerAgentRequestHandlers>[1]) => {
-      const agent = createMockAgent({
-        prompt: async (params) => {
-          agent.emitSessionUpdate(params.sessionId, {
-            sessionUpdate: "tool_call",
-            toolCallId: "stored-tool",
-            title: "Read hello",
-            kind: "read",
-            status: "completed",
-            content: [],
-            locations: [
-              { path: join(projectDir, "hello.txt"), line: 2 },
-              { path: join(outsideDir, "secret.txt"), line: 1 },
-              { path: "C:\\Windows\\system32\\secret.txt", line: 1 },
-              // Receipt-time context: a relative agent path resolves against
-              // the chat's captured cwd, never a client value.
-              { path: "hello.txt", line: 3 },
-            ],
-          } as never);
-          // Leave one permission card pending so the request-location branch
-          // (interactionId + index) has a live card to resolve. The request is
-          // not awaited: the turn must settle for submission to be accepted,
-          // while the card stays registered until it is answered or dismissed.
-          void agent.requestPermission({
-            sessionId: params.sessionId,
-            toolCall: {
-              toolCallId: "permission-tool",
+  const filesIo = countingFilesIo();
+  const channel = await startInProcessChannel({
+    runtimeId: "files-stored-runtime",
+    entries: [STORED_ENTRY],
+    projectCatalogFor: () => [],
+    channelCatalogFor: () => [STORED_ENTRY],
+    filesIo: filesIo.io,
+    createHostDeps: ({ browserClientProfile }): HostAggregateDeps => ({
+      spawnAgent: () => mockSpawnedAgent(),
+      createConnection: (_child: unknown, hooks: Parameters<typeof registerAgentRequestHandlers>[1]) => {
+        const agent = createMockAgent({
+          prompt: async (params) => {
+            agent.emitSessionUpdate(params.sessionId, {
+              sessionUpdate: "tool_call",
+              toolCallId: "stored-tool",
               title: "Read hello",
               kind: "read",
-              status: "pending",
-              locations: [{ path: join(projectDir, "hello.txt"), line: 2 }],
-            },
-            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-          }).catch(() => undefined);
-          return { stopReason: "end_turn" as const };
-        },
-      });
-      current = agent;
-      const app = registerAgentRequestHandlers(registerSessionUpdateListener(client({ name: "files-stored-test" }), hooks), hooks);
-      const conn: ClientConnection = app.connect(agent.app);
-      return testV1Connection(conn, { clientInfo: { name: "files-stored-test", version: "0.0.0-test" }, clientCapabilities: {} });
-    },
-    initialize: (peer: AcpPeer) => peer.initialize(),
-    isAuthIntent,
-    isAuthRequired,
-    log: noopLog,
+              status: "completed",
+              content: [],
+              locations: [
+                { path: join(projectDir, "hello.txt"), line: 2 },
+                { path: join(outsideDir, "secret.txt"), line: 1 },
+                { path: "C:\\Windows\\system32\\secret.txt", line: 1 },
+                // Receipt-time context: a relative agent path resolves against
+                // the chat's captured cwd, never a client value.
+                { path: "hello.txt", line: 3 },
+              ],
+            });
+            // Leave one permission card pending so the request-location branch
+            // (interactionId + index) has a live card to resolve. The request is
+            // not awaited: the turn must settle for submission to be accepted,
+            // while the card stays registered until it is answered or dismissed.
+            void agent.requestPermission({
+              sessionId: params.sessionId,
+              toolCall: {
+                toolCallId: "permission-tool",
+                title: "Read hello",
+                kind: "read",
+                status: "pending",
+                locations: [{ path: join(projectDir, "hello.txt"), line: 2 }],
+              },
+              options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+            }).catch(() => undefined);
+            return { stopReason: "end_turn" as const };
+          },
+        });
+        const app = registerAgentRequestHandlers(registerSessionUpdateListener(client({ name: "files-stored-test" }), hooks), hooks);
+        const conn: ClientConnection = app.connect(agent.app);
+        return testV1Connection(conn, { ...browserClientProfile, clientInfo: { name: "files-stored-test", version: "0.0.0-test" }, clientCapabilities: {} });
+      },
+      initialize: (peer: AcpPeer) => peer.initialize(),
+      isAuthIntent,
+      isAuthRequired,
+      log: noopLog,
+    }),
   });
+  let projectDir = "";
+  let outsideDir = "";
+  let connected: Awaited<ReturnType<typeof connectClient>> | undefined;
+  try {
+    projectDir = await channel.projectDir("project-");
+    outsideDir = await channel.projectDir("outside-");
+    await writeFile(join(projectDir, "hello.txt"), "one\ntwo\nthree");
+    await writeFile(join(outsideDir, "secret.txt"), "secret");
 
-  const basePorts = createStandalonePorts({ log: noopLog, clientVersion: "0.0.0-test" });
-  const ports: ActivationPorts = { catalog: () => [STORED_ENTRY], createHostDeps: () => createHostDeps(), log: noopLog };
-  const auth = createRuntimeAuthorization();
-  const cookie = `schaltpult_session=${auth.redeem(auth.bootstrapToken)!}`;
-  const server = createServer();
-  const filesIo = countingFilesIo();
-  createViewChannel(server, auth, {
-    projects,
-    ports: { ...basePorts, createHostDeps: () => createHostDeps() },
-    runtimeId: "files-stored-runtime",
-    catalogFor: () => [STORED_ENTRY],
-    saveAgentDefinition: async () => { throw new Error("unused"); },
-    removeAgentDefinition: async () => { throw new Error("unused"); },
-    snapshotFor: async () => [],
-    projectEvents: createProjectEvents(),
-    filesIo: filesIo.io,
-    log: noopLog,
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-
-  const selected = await projects.select(projectDir);
-  assert.equal(selected.ok, true);
-  if (!selected.ok) throw new Error("select failed");
-  const runtime = projects.get(selected.projectId)!;
-  runtime.consent.grant(STORED_ENTRY.name, STORED_ENTRY.agentDefinition);
-  runtime.activate(ports);
-  const started = await runtime.application()!.service.startConversation(STORED_ENTRY, { cwdDir: runtime.canonicalDir });
-  if (started.status !== "started") throw new Error(`conversation failed: ${started.status}`);
-  const accepted = await runtime.application()!.service.acceptSubmission({
-    chatId: started.chatId,
-    text: "read it",
-    actionId: "stored-1",
-    draftRevision: 1,
-    identity: { runtimeId: selected.projectId, projectId: selected.projectId, tabId: "t-stored" },
-  });
-  if (accepted.status === "refused") throw new Error(`submission refused: ${accepted.reason}`);
-  await settle(25);
-
-  const ws = new WebSocket(`${origin.replace("http:", "ws:")}/api/stream`, {
-    headers: { origin, cookie },
-  });
-  const frames: Frame[] = [];
-  ws.on("message", (data) => { frames.push(JSON.parse(data.toString()) as Frame); });
-  const waitFor = (predicate: (frame: Frame) => boolean): Promise<Frame> =>
-    new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error(`timed out; saw ${JSON.stringify(frames)}`)), 5000);
-      const check = (frame: Frame): void => {
-        if (!predicate(frame)) return;
-        clearTimeout(timer);
-        ws.off("message", onMessage);
-        resolve(frame);
-      };
-      const onMessage = (data: WebSocket.RawData): void => { check(JSON.parse(data.toString()) as Frame); };
-      for (const frame of frames) check(frame);
-      ws.on("message", onMessage);
+    const projects = channel.projects;
+    const selected = await projects.select(projectDir);
+    assert.equal(selected.ok, true);
+    if (!selected.ok) throw new Error("select failed");
+    const runtime = projects.get(selected.projectId)!;
+    runtime.consent.grant(STORED_ENTRY.name, STORED_ENTRY.agentDefinition);
+    runtime.activate(channel.ports);
+    const started = await runtime.application()!.service.startConversation(STORED_ENTRY, { cwdDir: runtime.canonicalDir });
+    if (started.status !== "started") throw new Error(`conversation failed: ${started.status}`);
+    const accepted = await runtime.application()!.service.acceptSubmission({
+      chatId: started.chatId,
+      text: "read it",
+      actionId: "stored-1",
+      draftRevision: 1,
+      identity: { runtimeId: selected.projectId, projectId: selected.projectId, tabId: "t-stored" },
     });
-  await waitFor((frame) => frame.type === "session/status");
-  ws.send(JSON.stringify({ command: "webview/ready", projectId: selected.projectId }));
-  await settle(15);
+    if (accepted.status === "refused") throw new Error(`submission refused: ${accepted.reason}`);
+    await settleTicks(25);
 
-  return {
-    projectId: selected.projectId,
-    chatId: started.chatId,
-    projectDir,
-    frames,
-    waitFor,
-    send: (envelope) => ws.send(JSON.stringify(envelope)),
-    manifest: async () => {
-      const file = await stat(join(projectDir, "hello.txt"));
-      const dir = await stat(projectDir);
-      return {
-        file: { mtimeMs: file.mtimeMs, size: file.size },
-        dir: { mtimeMs: dir.mtimeMs },
-      };
-    },
-    fileOpens: () => filesIo.opens(),
-    pendingPermission: async () => {
-      const deadline = Date.now() + 2_000;
-      while (Date.now() < deadline) {
+    const source = await connectClient(channel.origin, channel.cookie);
+    connected = source;
+    const waitFor = (predicate: (frame: Frame) => boolean): Promise<Frame> =>
+      source.waitFor(predicate, "frame");
+    source.send({ command: "webview/ready", projectId: selected.projectId });
+    await settleTicks(15);
+
+    return {
+      projectId: selected.projectId,
+      chatId: started.chatId,
+      projectDir,
+      frames: source.frames,
+      waitFor,
+      sync: async () => { await source.sync(); },
+      send: (envelope) => source.send(envelope),
+      manifest: async () => {
+        const file = await stat(join(projectDir, "hello.txt"));
+        const dir = await stat(projectDir);
+        return {
+          file: { mtimeMs: file.mtimeMs, size: file.size },
+          dir: { mtimeMs: dir.mtimeMs },
+        };
+      },
+      fileOpens: () => filesIo.opens(),
+      pendingPermission: () => waitForValue(() => {
         const card = runtime.application()?.registry.get(started.chatId)?.chat
           .pendingInteractions()
           .find((candidate) => candidate.kind === "permission");
-        if (card !== undefined && card.kind === "permission") {
-          return { interactionId: card.interactionId, locationCount: card.locations.length };
-        }
-        await delay(20);
-      }
-      throw new Error("no pending permission card appeared");
-    },
-    close: async () => {
-      ws.terminate();
-      server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
+        return card !== undefined && card.kind === "permission"
+          ? { interactionId: card.interactionId, locationCount: card.locations.length }
+          : undefined;
+      }, "the pending permission card", { timeoutMs: 2_000, intervalMs: 20 }),
+      close: async () => {
+        source.terminate();
+        await channel.dispose();
+      },
+    };
+  } catch (error) {
+    connected?.terminate();
+    await channel.dispose();
+    throw error;
+  }
 }
 
 /** Authority facts for the gate-level rows (no filesystem seam exists here). */
@@ -549,23 +483,14 @@ function storedFacts(): AuthorityFacts {
 }
 
 function storedState(): PanelHostState {
-  return {
-    view: "show-chat",
-    chatId: "c1",
-    live: true,
-    crashed: false,
-    openChatIds: ["c1"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
+  return panelHostState({
     toolItems: [
       { toolCallId: "tool-1", locations: [{ path: "a.ts", line: 1 }], diffs: [], hasRawInput: false, hasRawOutput: false },
     ],
     pendingInteractions: [
       { kind: "permission", interactionId: "card-1", options: [], locationCount: 2 },
     ],
-  };
+  });
 }
 
 function storedEnvelope(extra: Record<string, unknown>): Record<string, unknown> {
@@ -622,7 +547,7 @@ describe("server tool/open-location gate", () => {
       fixture.send({ command: "tool/open-location", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "stored-tool", locationIndex: 0.5 });
       fixture.send({ command: "tool/open-location", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "stored-tool", locationIndex: 9 });
       fixture.send({ command: "tool/open-location", projectId: fixture.projectId, chatId: fixture.chatId, toolCallId: "child-tool", locationIndex: 0 });
-      await delay(250);
+      await fixture.sync();
       assert.equal(fixture.frames.some((frame) => frame.t === "files/open" || frame.t === "files/refused" || frame.t === "open-location-result"), false);
       assert.equal(fixture.fileOpens(), 0, "a refused stored location opens no file");
       assert.deepEqual(await fixture.manifest(), before);

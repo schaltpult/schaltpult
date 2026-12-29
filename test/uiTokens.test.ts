@@ -28,6 +28,7 @@ describe("shared ui tokens", () => {
     const block = uiTokenBlock(BROWSER_UI_TOKENS);
     assert.equal(STANDALONE_STYLESHEET.split(block).length - 1, 1);
     assert.ok(!STANDALONE_STYLESHEET.includes(uiTokenBlock(VSCODE_UI_TOKENS)));
-    for (const name of used(STANDALONE_STYLESHEET)) assert.ok(UI_TOKEN_NAMES.includes(name as never), `--ui-${name} is in the set`);
+    const names = new Set<string>(UI_TOKEN_NAMES);
+    for (const name of used(STANDALONE_STYLESHEET)) assert.ok(names.has(name), `--ui-${name} is in the set`);
   });
 });

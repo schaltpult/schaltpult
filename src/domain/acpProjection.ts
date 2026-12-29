@@ -17,7 +17,7 @@ export const LEGACY_MODE_OPTION_ID = "mode";
 export type SlashCommandView = { name: string; description: string; inputHint?: string };
 /** One advertised session option's identity for settings/configuration surfaces. */
 export type AdvertisedSessionOption = { id: string; name: string };
-export type ConfigOptionValueView = { value: string; label: string; description?: string; group?: string };
+type ConfigOptionValueView = { value: string; label: string; description?: string; group?: string };
 /** A config option; grouped value lists flatten. An on/off option carries
  * `type: "boolean"` and the two `ON_OFF_VALUES`, so everything that checks or
  * remembers a value treats it as a list; only the wire needs a real boolean. */
@@ -33,7 +33,7 @@ export type ConfigOptionView = {
 const ON_OFF_VALUES: readonly ConfigOptionValueView[] = [{ value: "true", label: "On" }, { value: "false", label: "Off" }];
 
 /** What an on/off option adds to the fields every option has. */
-export function onOffFields(currentValue: boolean): Pick<ConfigOptionView, "type" | "currentValue" | "values"> {
+function onOffFields(currentValue: boolean): Pick<ConfigOptionView, "type" | "currentValue" | "values"> {
   return { type: "boolean", currentValue: String(currentValue), values: ON_OFF_VALUES.map(value => ({ ...value })) };
 }
 
@@ -188,7 +188,7 @@ type ConfigOptionValueViewV2 = {
   group?: string;
 };
 
-export type ConfigOptionViewV2 =
+type ConfigOptionViewV2 =
   | {
       type: "select";
       configId: string;

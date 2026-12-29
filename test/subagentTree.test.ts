@@ -13,6 +13,8 @@ import { createTreeState } from "../src/subagents/associations.js";
 import { createSubagentTree, type SubagentTreeCtx } from "../src/subagents/subagentTree.js";
 import type { PendingInteraction } from "../src/wire/interactionTypes.js";
 import { createRecordingLog, type RecordedLogLine } from "./support/recordingLog.js";
+import { CHILD_CHANGE_DEBOUNCE_MS } from "../src/subagents/childChangeNotifier.js";
+import { createManualClock, manualWakeAfter } from "./support/manualClock.js";
 
 type Change = { rootChatId: string; childId: string; bulk?: true };
 
@@ -45,6 +47,8 @@ type Harness = {
   setDisposed(next: boolean): void;
   setProtocol(next: ProtocolVersion | undefined): void;
   setRestoreInFlight(next: boolean): void;
+  /** Fire the trailing debounce timer deterministically. */
+  advanceDebounce(): void;
 };
 
 function makeHarness(withChange = true): Harness {
@@ -57,9 +61,11 @@ function makeHarness(withChange = true): Harness {
   let restoreInFlight = false;
   const cancelledCards: string[] = [];
   let clearedReplayWindows = 0;
+  const clock = createManualClock();
   const deps = {
     log: recorded.log,
     onChildOp: () => {},
+    wakeAfter: manualWakeAfter(clock),
     ...(withChange ? { onSubagentsChange: (change: Change) => { changes.push(change); } } : {}),
   };
   const ctx: SubagentTreeCtx = {
@@ -87,6 +93,7 @@ function makeHarness(withChange = true): Harness {
   };
   return {
     tree: createSubagentTree(ctx),
+    advanceDebounce: () => clock.advance(CHILD_CHANGE_DEBOUNCE_MS),
     ctx,
     owner,
     changes,
@@ -105,8 +112,6 @@ function announce(h: Harness, childSessionId: string, fields: Record<string, unk
   h.tree.handleSubagentAnnouncement(h.owner, "root-s", subagentOps(wire));
 }
 
-const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 25));
-
 describe("subagentTree (8D1)", () => {
   it("coalesces a burst into one change per child and keeps the bulk flag", async () => {
     const h = makeHarness();
@@ -115,7 +120,7 @@ describe("subagentTree (8D1)", () => {
     h.tree.scheduleChildChange("c1");
     h.tree.scheduleChildChange("c2", { bulk: true });
     assert.equal(h.changes.length, 0, "nothing before the trailing debounce");
-    await flush();
+    h.advanceDebounce();
     assert.deepEqual(h.changes, [
       { rootChatId: "chat-1", childId: "c1" },
       { rootChatId: "chat-1", childId: "c2", bulk: true },
@@ -126,7 +131,7 @@ describe("subagentTree (8D1)", () => {
     const h = makeHarness();
     h.tree.scheduleChildChange("c1", { bulk: true });
     h.tree.scheduleChildChange("c1");
-    await flush();
+    h.advanceDebounce();
     assert.deepEqual(h.changes, [{ rootChatId: "chat-1", childId: "c1", bulk: true }]);
   });
 
@@ -134,14 +139,14 @@ describe("subagentTree (8D1)", () => {
     const h = makeHarness();
     h.tree.scheduleChildChange("c1");
     h.setDisposed(true);
-    await flush();
+    h.advanceDebounce();
     assert.deepEqual(h.changes, []);
   });
 
   it("nothing fires when onSubagentsChange is absent", async () => {
     const h = makeHarness(false);
     h.tree.scheduleChildChange("c1", { bulk: true });
-    await flush();
+    h.advanceDebounce();
     assert.deepEqual(h.changes, []);
   });
 
@@ -165,7 +170,7 @@ describe("subagentTree (8D1)", () => {
     assert.equal(rows[0]!.title, "Fetcher");
     assert.equal(rows[0]!.cancelPermitted, true);
 
-    await flush();
+    h.advanceDebounce();
     assert.deepEqual(h.changes, [{ rootChatId: "chat-1", childId: "c1" }]);
   });
 
@@ -272,7 +277,7 @@ describe("subagentTree (8D1)", () => {
     h.tree.rollbackStaging(false);
     assert.equal(node.snapshot().historical, true);
     assert.equal(h.tree.tree().children.get("child-1")?.restored, "pending");
-    await flush();
+    h.advanceDebounce();
     assert.ok(h.changes.some((change) => change.childId === "c1" && change.bulk === true));
   });
 
@@ -288,7 +293,7 @@ describe("subagentTree (8D1)", () => {
     assert.equal(node.cancelPending(), false);
     assert.equal(h.owner.router.isAnnounced("child-1"), false);
     assert.equal(h.clearedReplayWindows, 1);
-    await flush();
+    h.advanceDebounce();
     assert.ok(h.changes.some((change) => change.childId === "c1"));
   });
 

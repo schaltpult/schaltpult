@@ -9,75 +9,31 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pidsOf } from "./support/serverWaits.js";
 import { startUploadServer, type UploadFrame, type UploadServer } from "./support/uploadServerHarness.js";
-import { delay } from "./support/ticks.js";
+import {
+  AGENTS_AGENT_NAME as AGENT,
+  agentsRows as rowsOf,
+  hintLabels,
+  launchedAgentsTab,
+  lastPid,
+  sessionIds,
+  startAgentsServer,
+  statusOf,
+} from "./support/agentsChannelFixture.js";
+import { waitGone } from "./support/pids.js";
 
-const HISTORY_AGENT = join(process.cwd(), "test/support/historyAgent.ts");
-const AGENT = "smoke";
-
-
-async function waitForPidExit(pid: number, timeoutMs = 10_000): Promise<void> {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    try {
-      process.kill(pid, 0);
-    } catch {
-      return;
-    }
-    await delay(25);
-  }
-  throw new Error(`pid ${pid} is still alive`);
-}
-
-function rowsOf(frame: UploadFrame): Array<Record<string, unknown>> {
-  const snapshot = frame.snapshot as { rows?: unknown } | undefined;
-  return Array.isArray(snapshot?.rows) ? snapshot!.rows as Array<Record<string, unknown>> : [];
-}
-
-function sessionIds(rows: Array<Record<string, unknown>>): string[] {
-  return rows.filter(row => row.type === "session").map(row => String(row.sessionId));
-}
+import { HISTORY_AGENT, smokeAgentDefinition } from "./support/smokeAgents.js";
 
 function loadMoreRow(rows: Array<Record<string, unknown>>): Record<string, unknown> | undefined {
   return rows.find(row => row.type === "load-more");
 }
 
-function lastPid(lines: string[]): number {
-  const pids = pidsOf(lines);
-  assert.ok(pids.length > 0, "the fixture marked at least one pid");
-  return pids[pids.length - 1]!;
-}
-
 const STALE_STATUS = "That listing is no longer available.";
 
-function statusOf(rows: Array<Record<string, unknown>>): string | undefined {
-  for (const row of rows) {
-    const status = row.status as { text?: unknown } | undefined;
-    if (status !== undefined && typeof status.text === "string") return status.text;
-  }
-  return undefined;
-}
-
-function hintLabels(rows: Array<Record<string, unknown>>): string[] {
-  return rows.filter(row => row.type === "hint").map(row => String(row.label));
-}
-
-async function launched(root: string, env: Record<string, string> = {}): Promise<{ server: UploadServer; client: Awaited<ReturnType<UploadServer["connect"]>>; chatPid: number }> {
-  const server = await startUploadServer({
-    agentScript: HISTORY_AGENT,
+async function launched(root: string, env: Record<string, string> = {}) {
+  return launchedAgentsTab({
     root,
-    env: {
-      HISTORY_MARKER: join(root, "upload-marker.log"),
-      HISTORY_CAPS: "list,load,resume",
-      ...env,
-    },
+    env: { HISTORY_CAPS: "list,load,resume", ...env },
   });
-  const chatClient = await server.connect();
-  const { chatId } = await server.launch(chatClient);
-  await server.waitForMarker(lines => lines.includes("initialize"), "initialize");
-  await server.waitForChatReady(chatId);
-  const client = await server.connect();
-  await server.bindFresh(client);
-  return { server, client, chatPid: lastPid(await server.markerLines()) };
 }
 
 describe("serverAgentsDiscovery: browser discovery over the real channel (57-05)", function () {
@@ -87,11 +43,9 @@ describe("serverAgentsDiscovery: browser discovery over the real channel (57-05)
     const root = await mkdtemp(join(tmpdir(), "acp-agents-discovery-"));
     let server: UploadServer | undefined;
     try {
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
+      server = await startAgentsServer({
         root,
         env: {
-          HISTORY_MARKER: join(root, "upload-marker.log"),
           HISTORY_CAPS: "list,load,resume",
           HISTORY_SESSIONS: "3",
           HISTORY_PAGE: "2",
@@ -181,7 +135,7 @@ describe("serverAgentsDiscovery: browser discovery over the real channel (57-05)
         30_000,
       );
       assert.equal(collapsed.t, "agents");
-      await waitForPidExit(discoveryPid);
+      await waitGone(discoveryPid);
       assert.doesNotThrow(() => process.kill(chatPid, 0), "the launched chat is still running");
       assert.equal(chatId.length > 0, true);
     } finally {
@@ -247,7 +201,7 @@ describe("serverAgentsDiscovery: refusal matrix (57-05 Task 2)", function () {
 
       client.send({ command: "agents/toggle-expand", projectId, agentName: AGENT });
       await client.waitFor(frame => frame.t === "agents" && sessionIds(rowsOf(frame)).length === 0, "collapse", client.frames.length, 30_000);
-      await waitForPidExit(firstDiscoveryPid);
+      await waitGone(firstDiscoveryPid);
 
       const listsAfterCollapse = (await server.markerLines()).filter(line => line.startsWith("session-list")).length;
       const staleFrom = client.frames.length;
@@ -284,11 +238,7 @@ describe("serverAgentsDiscovery: refusal matrix (57-05 Task 2)", function () {
     const root = await mkdtemp(join(tmpdir(), "acp-agents-cold-"));
     let server: UploadServer | undefined;
     try {
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
-        root,
-        env: { HISTORY_MARKER: join(root, "upload-marker.log"), HISTORY_CAPS: "list,load,resume" },
-      });
+      server = await startAgentsServer({ root, env: { HISTORY_CAPS: "list,load,resume" } });
       const client = await server.connect();
       await server.bindFresh(client);
       const runtime = server.runtime.server.projects.get(server.project.projectId)!;
@@ -314,11 +264,7 @@ describe("serverAgentsDiscovery: refusal matrix (57-05 Task 2)", function () {
     const root = await mkdtemp(join(tmpdir(), "acp-agents-cold-grant-"));
     let server: UploadServer | undefined;
     try {
-      server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
-        root,
-        env: { HISTORY_MARKER: join(root, "upload-marker.log"), HISTORY_CAPS: "list,load,resume", HISTORY_SESSIONS: "2" },
-      });
+      server = await startAgentsServer({ root, env: { HISTORY_CAPS: "list,load,resume", HISTORY_SESSIONS: "2" } });
       const client = await server.connect();
       await server.bindFresh(client);
       const projectId = server.project.projectId;
@@ -463,12 +409,10 @@ describe("serverAgentsDiscovery: refresh on a collapsed row (quick-261128-esv)",
     let server: UploadServer | undefined;
     try {
       server = await startUploadServer({
-        agentScript: HISTORY_AGENT,
         root,
         agentDefinitions: {
-          [AGENT]: {
-            command: process.execPath,
-            args: [HISTORY_AGENT],
+          [AGENT]: smokeAgentDefinition({
+            script: HISTORY_AGENT,
             displayName: "Upload Agent",
             env: {
               HISTORY_MARKER: join(root, "upload-marker.log"),
@@ -476,13 +420,12 @@ describe("serverAgentsDiscovery: refresh on a collapsed row (quick-261128-esv)",
               HISTORY_SESSIONS: "3",
               HISTORY_PAGE: "2",
             },
-          },
-          cold: {
-            command: process.execPath,
-            args: [HISTORY_AGENT],
+          }),
+          cold: smokeAgentDefinition({
+            script: HISTORY_AGENT,
             displayName: "Cold Agent",
             env: { HISTORY_MARKER: join(root, "cold-marker.log") },
-          },
+          }),
         },
       });
       const chatClient = await server.connect();

@@ -14,7 +14,7 @@ import type { ActivationPorts, ProjectRuntime } from "../src/server/projectTypes
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { isAuthIntent, isAuthRequired } from "../src/util/errors.js";
 import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
-import { connectMockAgent } from "./support/agentFixtures.js";
+import { connectMockAgent, catalogEntry } from "./support/agentFixtures.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { settle, until } from "./support/ticks.js";
 import { noopLog } from "../src/util/log.js";
@@ -29,7 +29,7 @@ async function makeRuntime() {
     const selected = await projects.select(projectDir);
     if (!selected.ok) throw new Error(`project selection: ${selected.reason}`);
     runtime = projects.get(selected.projectId)!;
-    const entry: CatalogEntry = { name: "mock", agentDefinition: { command: "mock" } } as unknown as CatalogEntry;
+    const entry: CatalogEntry = catalogEntry("mock");
     runtime.consent.grant(entry.name, entry.agentDefinition);
     let initializes = 0;
     const ok = { ...DEFAULT_INITIALIZE_RESPONSE, agentCapabilities: { loadSession: true } };

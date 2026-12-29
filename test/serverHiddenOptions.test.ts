@@ -6,14 +6,11 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startIsolatedStandalone } from "./support/isolatedServer.js";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
-import { selectProjectId } from "./support/standaloneApi.js";
+import { launchAndAwaitReady, launchViaConsent, markerCount as countMarkers } from "./support/standaloneApi.js";
 import type { SessionOptionsView } from "../src/domain/acpProjection.js";
-import { delay } from "./support/ticks.js";
-import { createMarkerReader } from "./support/serverWaits.js";
-import { SMOKE_AGENT } from "./support/smokeAgents.js";
-
+import { SMOKE_AGENT, smokeAgentDefinition } from "./support/smokeAgents.js";
 
 type SessionOptions = Extract<SessionOptionsView, { source: "configOptions" }>;
 
@@ -24,102 +21,53 @@ const optionIds = (view: SessionOptionsView | undefined): string[] =>
   view?.source === "configOptions" ? view.options.map(option => option.id) : [];
 
 async function hiddenServer() {
-  const smokeDefinition = (markerPath: string, extra: Record<string, unknown>, env: Record<string, string>) => ({
-    command: process.execPath,
-    args: [SMOKE_AGENT],
-    env: { SMOKE_MARKER: markerPath, ...env },
-    ...extra,
-  });
-  let projectDir = "";
-  let markerPath = "";
+  const smokeDefinition = (markerPath: string, extra: Record<string, unknown>, env: Record<string, string>) =>
+    smokeAgentDefinition({ script: SMOKE_AGENT, env: { SMOKE_MARKER: markerPath, ...env }, extra });
   let oneDefinition: ReturnType<typeof smokeDefinition> | undefined;
-  const runtime = await startIsolatedStandalone({
+  const server = await startStandaloneFixture({
     port: 0,
-    config: ({ root }) => ({ kind: "path", path: join(root, "agents.json") }),
-    prepare: async ({ root, projectDir: makeProjectDir }) => {
-      projectDir = await makeProjectDir();
-      markerPath = join(root, "smoke-marker.log");
+    markerTimeoutMs: 20_000,
+    agents: (_paths, markerPath) => {
       oneDefinition = smokeDefinition(markerPath, { hiddenOptions: ["thought"] }, { SMOKE_OPTIONS: "1" });
-      await writeFile(join(root, "agents.json"), JSON.stringify({
+      return {
         one: oneDefinition,
         legacy: smokeDefinition(markerPath, { hiddenOptions: ["mode"] }, { SMOKE_MODES: "1" }),
-      }), "utf8");
+      };
     },
   });
-  try {
-    const url = new URL(runtime.url);
-    const origin = url.origin;
-    const session = await fetch(`${origin}/api/session`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
-    });
-    assert.equal(session.status, 200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
-    const projectId = await selectProjectId(origin, cookie, projectDir);
-    const markerLines = createMarkerReader(markerPath);
-    const markerCount = async (prefix: string): Promise<number> =>
-      (await markerLines()).filter(line => line.startsWith(prefix)).length;
-    const markerExact = async (line: string): Promise<number> =>
-      (await markerLines()).filter(candidate => candidate === line).length;
-    const waitForMarker = async (predicate: (lines: string[]) => boolean, label: string, timeoutMs = 20_000): Promise<void> => {
-      const started = Date.now();
-      while (Date.now() - started < timeoutMs) {
-        if (predicate(await markerLines())) return;
-        await delay(25);
-      }
-      throw new Error(`timed out waiting for ${label}`);
-    };
-    return {
-      runtime,
-      origin,
-      cookie,
-      projectId,
-      stateDir: runtime.stateDir,
-      oneDefinition: oneDefinition!,
-      markerLines,
-      markerCount,
-      markerExact,
-      waitForMarker,
-      dispose: runtime.dispose,
-    };
-  } catch (error) {
-    await runtime.dispose().catch(() => {});
-    throw error;
-  }
+  const markerCount = (prefix: string): Promise<number> => countMarkers(server, prefix);
+  const markerExact = async (line: string): Promise<number> =>
+    (await server.markerLines()).filter(candidate => candidate === line).length;
+  return {
+    runtime: server.runtime,
+    origin: server.origin,
+    cookie: server.cookie,
+    projectId: server.projectId,
+    stateDir: server.runtime.stateDir,
+    oneDefinition: oneDefinition!,
+    markerLines: server.markerLines,
+    markerCount,
+    markerExact,
+    waitForMarker: server.waitForMarker,
+    dispose: server.dispose,
+  };
 }
 
 type Server = Awaited<ReturnType<typeof hiddenServer>>;
 
 async function launchWithConsent(client: WsClient, server: Server, name: string): Promise<string> {
-  const initialized = await server.markerExact("initialize");
-  const from = client.frames.length;
-  client.send({ command: "welcome/click", projectId: server.projectId, name });
-  const consent = await client.waitFor(frame => frame.t === "view" && frame.view === "consent", `${name} consent`, from);
-  const acceptedFrom = client.frames.length;
-  client.send({ command: "consent/accept", projectId: server.projectId, chatId: consent.chatId });
-  const shown = await client.waitFor(isShowChat, `${name} show-chat`, acceptedFrom);
-  await server.waitForMarker(
-    lines => lines.filter(line => line === "initialize").length > initialized,
-    `${name} agent initialized`,
-  );
-  return String(shown.chatId);
+  return (await launchAndAwaitReady(client, server, name, { waitForChatReady: false })).chatId;
 }
 
 async function launchAgain(client: WsClient, server: Server, name: string, previousChatId: string): Promise<string> {
   const initialized = await server.markerExact("initialize");
-  const from = client.frames.length;
-  client.send({ command: "welcome/click", projectId: server.projectId, name, chatId: previousChatId });
-  const shown = await client.waitFor(
-    frame => isShowChat(frame) && frame.chatId !== previousChatId,
-    `${name} second show-chat`,
-    from,
-  );
+  const shown = await launchViaConsent(client, server.projectId, name, { acceptGranted: true, fromPresentedChat: true });
+  assert.notEqual(shown.chatId, previousChatId, "the second launch presents a new chat");
   await server.waitForMarker(
     lines => lines.filter(line => line === "initialize").length > initialized,
     `${name} second agent initialized`,
   );
-  return String(shown.chatId);
+  return shown.chatId;
 }
 
 async function establish(client: WsClient, server: Server, chatId: string): Promise<Frame> {
@@ -208,7 +156,7 @@ describe("server hiddenOptions", () => {
       const setBefore = await server.markerCount("set-config-option:");
       const refuseFrom = a.frames.length;
       a.send({ command: "chat/option-select", projectId: server.projectId, chatId, configId: "model", value: "m2" });
-      await delay(400);
+      await a.sync();
       assert.equal(await server.markerCount("set-config-option:"), setBefore, "hidden id never reaches the agent");
       assert.deepEqual(
         a.frames.slice(refuseFrom).filter(frame =>
@@ -251,7 +199,7 @@ describe("server hiddenOptions", () => {
       assert.equal(optionsOf(meta)?.source, "none");
       const setModeBefore = await server.markerCount("set-mode:");
       a.send({ command: "chat/option-select", projectId: server.projectId, chatId, configId: "mode", value: "code" });
-      await delay(400);
+      await a.sync();
       assert.equal(await server.markerCount("set-mode:"), setModeBefore, "hidden mode id never reaches the agent");
     } finally {
       a?.ws.terminate();

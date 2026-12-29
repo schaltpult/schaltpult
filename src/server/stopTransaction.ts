@@ -9,14 +9,14 @@ import type { ProjectRuntime } from "./projectTypes.js";
 import type { StopOutcome } from "./projectTypes.js";
 import { beginStop, cancelStopConfirmation, confirmStop } from "./stopFlowState.js";
 
-export type StopTransactionCtx = {
+type StopTransactionCtx = {
   readonly state: Pick<ConnectionState, "stopFlow" | "rootsPresentation" | "context">;
   draftOfChat(chatId: string): RetainedDraft;
   applyStopOutcome(chatId: string, outcome: StopOutcome): void;
   publishRoots(): void;
 } & Pick<ConnectionAccess, "runSafely">;
 
-export type StopTransactionKind = "request" | "confirm" | "cancel";
+type StopTransactionKind = "request" | "confirm" | "cancel";
 
 export function runStopTransaction(
   ctx: StopTransactionCtx,

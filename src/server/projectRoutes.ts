@@ -1,10 +1,16 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { canonicalDirectoryState } from "../files/directoryState.js";
 import type { ProjectRuntimes } from "./projects.js";
-import type { CatalogSnapshot, ProjectCatalog } from "./projectCatalog.js";
+import { projectRecordOf, type CatalogSnapshot, type ProjectCatalog } from "./projectCatalog.js";
 import type { HistoryDocuments } from "./historyDocuments.js";
+import type { AgentDefinitionResolver } from "./agentDefinitions.js";
+import { advertisedOptionsField } from "./advertisedOptions.js";
+import { toManagementSnapshot } from "./projectEvents.js";
+import { toCatalogEntry } from "../discovery/catalog.js";
+import { readGitHead } from "./gitBranch.js";
 import { isPlainObject } from "../util/guards.js";
-import { readBoundedBody } from "./requestBody.js";
+import { readJsonBody, sendInvalid } from "./requestBody.js";
+import { PROJECT_ID_SHAPE, TAB_ID_SHAPE, TAB_TOKEN_SHAPE } from "../wire/ids.js";
 
 /** What one exact-route handler receives: the request, the response and the
  * shared JSON `send` (no-store headers). */
@@ -15,18 +21,20 @@ export interface RouteContext {
 }
 export type RouteHandler = (context: RouteContext) => void | Promise<void>;
 
+/** One `/api/projects/:id/...` read, matched by its pathname regex. */
+export type ProjectReadRoute = {
+  pattern: RegExp;
+  handler(context: RouteContext, projectId: string): Promise<void>;
+};
+
 
 /** The open/forget body contract — exactly one non-empty `projectId`. */
 async function readProjectId(req: IncomingMessage): Promise<string | undefined> {
-  let body: Buffer | undefined;
   // An aborted body is an invalid request, never a rejected request handler.
-  try { body = await readBoundedBody(req, 4096); } catch { return undefined; }
-  if (body === undefined) return undefined;
-  let data: unknown;
-  try { data = JSON.parse(body.toString("utf8")); } catch { return undefined; }
-  if (!isPlainObject(data) || Object.keys(data).length !== 1) return undefined;
-  const projectId = data.projectId;
-  return typeof projectId === "string" && projectId.length > 0 ? projectId : undefined;
+  const data = await readJsonBody(req, 4096, value =>
+    isPlainObject(value) && Object.keys(value).length === 1
+    && typeof value.projectId === "string" && value.projectId.length > 0);
+  return data === undefined ? undefined : (data as { projectId: string }).projectId;
 }
 
 /** The pagehide beacon body — the tab context's project and
@@ -34,27 +42,25 @@ async function readProjectId(req: IncomingMessage): Promise<string | undefined> 
  * a credential and never echoed or logged. The body is capped before parsing
  * so an oversized request is refused cheaply. */
 const PAGEHIDE_BODY_LIMIT = 256;
-const TAB_TOKEN_SHAPE = /^[A-Za-z0-9_-]{22}$/;
-const PROJECT_ID_SHAPE = /^[A-Za-z0-9_-]+$/;
-/** The beacon's optional per-connection identity. */
-const TAB_ID_SHAPE = /^[A-Za-z0-9_-]{1,64}$/;
 
-async function readPagehide(req: IncomingMessage): Promise<{ projectId: string; token: string; tabId?: string } | undefined> {
-  let body: Buffer | undefined;
-  try { body = await readBoundedBody(req, PAGEHIDE_BODY_LIMIT); } catch { return undefined; }
-  if (body === undefined) return undefined;
-  let data: unknown;
-  try { data = JSON.parse(body.toString("utf8")); } catch { return undefined; }
-  if (!isPlainObject(data)) return undefined;
+function isPagehideBody(data: unknown): boolean {
+  if (!isPlainObject(data)) return false;
   const keys = Object.keys(data);
   const allowed = keys.length === 2
     ? keys.every(key => key === "projectId" || key === "token")
     : keys.length === 3 && keys.every(key => key === "projectId" || key === "token" || key === "tabId");
-  if (!allowed) return undefined;
+  if (!allowed) return false;
   const { projectId, token, tabId } = data;
-  if (typeof projectId !== "string" || !PROJECT_ID_SHAPE.test(projectId)) return undefined;
-  if (typeof token !== "string" || !TAB_TOKEN_SHAPE.test(token)) return undefined;
-  if (tabId !== undefined && (typeof tabId !== "string" || !TAB_ID_SHAPE.test(tabId))) return undefined;
+  if (typeof projectId !== "string" || !PROJECT_ID_SHAPE.test(projectId)) return false;
+  if (typeof token !== "string" || !TAB_TOKEN_SHAPE.test(token)) return false;
+  if (tabId !== undefined && (typeof tabId !== "string" || !TAB_ID_SHAPE.test(tabId))) return false;
+  return true;
+}
+
+async function readPagehide(req: IncomingMessage): Promise<{ projectId: string; token: string; tabId?: string } | undefined> {
+  const data = await readJsonBody(req, PAGEHIDE_BODY_LIMIT, isPagehideBody);
+  if (data === undefined) return undefined;
+  const { projectId, token, tabId } = data as { projectId: string; token: string; tabId?: string };
   return tabId === undefined ? { projectId, token } : { projectId, token, tabId };
 }
 
@@ -65,10 +71,17 @@ function catalogJson(snapshot: CatalogSnapshot): Record<string, unknown> {
   return { state: "ready", version: snapshot.version, diagnostics: snapshot.diagnostics };
 }
 
-/** The `/api/projects` and pagehide routes, keyed by `METHOD pathname`. */
-export function createProjectRoutes(deps: { catalog: ProjectCatalog; projects: ProjectRuntimes; historyDocuments: HistoryDocuments }): Record<string, RouteHandler> {
-  const { catalog, projects, historyDocuments } = deps;
-  return {
+/** The `/api/projects` routes (exact and regex) and the pagehide route. */
+export function createProjectRoutes(deps: {
+  catalog: ProjectCatalog;
+  projects: ProjectRuntimes;
+  historyDocuments: HistoryDocuments;
+  agentDefinitions: Pick<AgentDefinitionResolver, "snapshot" | "diagnostics">;
+  readGitHead?: typeof readGitHead;
+}): { routes: Record<string, RouteHandler>; projectReads: ProjectReadRoute[] } {
+  const { catalog, projects, historyDocuments, agentDefinitions } = deps;
+  const readHead = deps.readGitHead ?? readGitHead;
+  const routes: Record<string, RouteHandler> = {
     "GET /api/projects": async ({ send }) => {
       const snapshot = await catalog.load();
       const records = snapshot.state === "ready" ? snapshot.projects : [];
@@ -86,12 +99,10 @@ export function createProjectRoutes(deps: { catalog: ProjectCatalog; projects: P
       return;
     },
     "POST /api/projects/select": async ({ req, send }) => {
-      const body = await readBoundedBody(req, 4096);
-      if (body === undefined) { send(400, '{"error":"invalid request"}'); return; }
-      let data: unknown;
-      try { data = JSON.parse(body.toString("utf8")); } catch { send(400, '{"error":"invalid request"}'); return; }
-      if (!isPlainObject(data) || typeof data.directory !== "string" || Object.keys(data).length !== 1) { send(400, '{"error":"invalid request"}'); return; }
-      const directory = data.directory;
+      const data = await readJsonBody(req, 4096, value =>
+        isPlainObject(value) && typeof value.directory === "string" && Object.keys(value).length === 1);
+      if (data === undefined) { sendInvalid(send); return; }
+      const directory = (data as { directory: string }).directory;
       const selection = await projects.select(directory);
       if (!selection.ok) {
         if (selection.reason === "catalog-error" || selection.reason === "catalog-write-failed") {
@@ -106,7 +117,7 @@ export function createProjectRoutes(deps: { catalog: ProjectCatalog; projects: P
     },
     "POST /api/projects/open": async ({ req, send }) => {
       const projectId = await readProjectId(req);
-      if (projectId === undefined) { send(400, '{"error":"invalid request"}'); return; }
+      if (projectId === undefined) { sendInvalid(send); return; }
       const opened = await projects.open(projectId);
       if (!opened.ok) {
         const status = opened.reason === "unknown-project" ? 404 : opened.reason === "project-missing" ? 409 : 500;
@@ -128,7 +139,7 @@ export function createProjectRoutes(deps: { catalog: ProjectCatalog; projects: P
     },
     "POST /api/projects/forget": async ({ req, send }) => {
       const projectId = await readProjectId(req);
-      if (projectId === undefined) { send(400, '{"error":"invalid request"}'); return; }
+      if (projectId === undefined) { sendInvalid(send); return; }
       const outcome = await projects.forget(projectId);
       if (!outcome.ok) {
         const status = outcome.reason === "unknown-project" ? 404 : outcome.reason === "project-in-use" ? 409 : 500;
@@ -147,11 +158,67 @@ export function createProjectRoutes(deps: { catalog: ProjectCatalog; projects: P
       // Mark the named context resumable. Known and unknown
       // tokens answer identically — the beacon is never an existence oracle.
       const beacon = await readPagehide(req);
-      if (beacon === undefined) { send(400, '{"error":"invalid request"}'); return; }
+      if (beacon === undefined) { sendInvalid(send); return; }
       projects.get(beacon.projectId)?.tabContexts().markPagehide(beacon.token, beacon.tabId);
       res.writeHead(204, { "Cache-Control": "no-store" });
       res.end();
       return;
     },
   };
+  const projectReads: ProjectReadRoute[] = [
+    {
+      pattern: /^\/api\/projects\/([A-Za-z0-9_-]+)\/configuration$/,
+      async handler({ send }, projectId) {
+        // Validate the id against the catalog, never create a
+        // runtime. A read is a read: nothing here activates or spawns.
+        const record = await projectRecordOf(catalog, projectId);
+        if (record === undefined) { send(404, '{"error":"unknown project"}'); return; }
+        const effective = await agentDefinitions.snapshot(record.id);
+        const store = await agentDefinitions.diagnostics();
+        send(200, JSON.stringify({
+          projectId: record.id,
+          canonicalDir: record.canonicalDir,
+          // Management projection: env, defining scope and per-layer revisions.
+          entries: toManagementSnapshot(effective),
+          ...advertisedOptionsField(
+            (agentName) => historyDocuments.forProject(record.id).options.get(agentName),
+            effective.map(entry => entry.name),
+          ),
+          source: store.source,
+          store: { state: store.state },
+          diagnostics: store.diagnostics,
+        }));
+      },
+    },
+    {
+      pattern: /^\/api\/projects\/([A-Za-z0-9_-]+)\/branch$/,
+      async handler({ send }, projectId) {
+        const record = await projectRecordOf(catalog, projectId);
+        if (record === undefined) { send(404, '{"error":"unknown project"}'); return; }
+        const head = await readHead(record.canonicalDir);
+        send(200, JSON.stringify(head === undefined ? { branch: null } : { branch: head.name, detached: head.detached }));
+      },
+    },
+    {
+      pattern: /^\/api\/projects\/([A-Za-z0-9_-]+)\/catalog$/,
+      async handler({ send }, projectId) {
+        // A saved-but-unopened project still resolves; no runtime needed.
+        const record = await projectRecordOf(catalog, projectId);
+        if (record === undefined) { send(404, '{"error":"unknown project"}'); return; }
+        const effective = await agentDefinitions.snapshot(record.id);
+        const store = await agentDefinitions.diagnostics();
+        send(200, JSON.stringify({
+          projectId: record.id,
+          canonicalDir: record.canonicalDir,
+          // Display-only projection: env values are the documented credential
+          // slot and never belong in the browser (least privilege).
+          entries: effective.map(toCatalogEntry),
+          source: store.source,
+          store: { state: store.state },
+          diagnostics: store.diagnostics,
+        }));
+      },
+    },
+  ];
+  return { routes, projectReads };
 }

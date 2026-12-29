@@ -17,7 +17,7 @@ import type { SubmissionRoute } from "./submissionRouting.js";
 /** The single handoff payload for failed/uncertain work. The
  * owner port receives the full text and descriptors; the acceptance record
  * is tombstoned immediately afterwards, so exactly one holder remains. */
-export type SubmissionSettlement = {
+type SubmissionSettlement = {
   chatId: string;
   agentName: string;
   actionId: string;
@@ -55,6 +55,8 @@ export type AcceptSubmitRequest = {
   identity: { runtimeId: string; projectId: string; tabId: string };
   /** Descriptors only — bytes stay with the attachment path. */
   attachments?: readonly AttachmentDescriptor[];
+  /** Attachment ids for a tombstoned replay whose descriptors are gone. */
+  attachmentIds?: readonly string[];
   /** The host-held drafts the descriptors name. Never
    * serialized and never placed on a frame — the aggregate builds the blocks
    * from these buffers after ownership was verified. */
@@ -87,6 +89,24 @@ export type AcceptSubmitOutcome =
   // execution is uncertain and the action is never replayed.
   | { status: "uncertain"; chatId: string; acceptance: SubmissionAcceptanceRecord; error: unknown }
   | { status: "failed"; chatId: string; acceptance: SubmissionAcceptanceRecord; error: unknown };
+
+/** The acceptance record carried by an outcome that settles an action, if any. */
+export function settledAcceptanceOf(outcome: AcceptSubmitOutcome): SubmissionAcceptanceRecord | undefined {
+  switch (outcome.status) {
+    case "accepted-and-sent":
+    case "replayed":
+    case "uncertain":
+    case "failed":
+      return outcome.acceptance;
+    case "refused":
+    case "replayed-acked":
+    case "queued":
+    case "next":
+    case "scheduled":
+    case "unknown-chat":
+      return undefined;
+  }
+}
 
 /** ChatService's submitPrompt method. */
 export type SubmitPrompt = (

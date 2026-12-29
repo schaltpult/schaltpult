@@ -7,12 +7,9 @@
 
 import assert from "node:assert/strict";
 import { buildBlocks } from "../src/attachments/blockBuilder.js";
+import { PNG_1X1 as PNG } from "./support/png.js";
 
 const MIB = 1024 * 1024;
-const PNG = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-  "base64",
-);
 
 const caps = {
   embeddedContext: true,
@@ -50,13 +47,8 @@ describe("send-time combined total spans pasted imageBytes AND client-file bytes
     }
   });
 
-  // ESCALATED (Nyquist audit 2026-10-06): BLOCKER — blockBuilder.ts's
-  // imageBytes branch (the 09.1 pasted-image seam) increments base64Total
-  // but never checks it against MAX_CLIENT_FILE_TOTAL_BYTES; only the bytes
-  // branch (line ~210) gates the 20 MiB total. A 20 MiB+1 mix whose
-  // overshoot lands on a pasted image ships ~26.7 MiB of base64 in one
-  // frame. Violates 09-07 Task 1 (single combined send-time total) and
-  // T-9-16's dual-gate requirement. Unskip when fixed in src.
+  // regression: the total gate must run before the image branch so the
+  // overshoot is caught regardless of attachment order.
   it("mixed 20 MiB + 1 byte fails when the overshoot lands on a PASTED image (imageBytes last)", async () => {
     const built = await buildBlocks({
       text: "x",

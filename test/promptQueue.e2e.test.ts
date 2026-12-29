@@ -6,38 +6,22 @@
 // `await chat.dispose()` on every path (mocha-hang rule).
 
 import { cancelCapturedTurn } from "./support/capturedCancel.js";
-import { deliverV1 } from "./support/v1Updates.js";
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
-import { client, methods, type PromptResponse } from "@agentclientprotocol/sdk/unstable";
-import { createChatAggregate } from "../src/chat/chatAggregate.js";
-import type { ChatHooks, OutEnvelope } from "../src/chat/chatTypes.js";
+import type { PromptResponse } from "@agentclientprotocol/sdk/unstable";
+import type { OutEnvelope } from "../src/chat/chatTypes.js";
 import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
 import { createMockAgent, SOAK_IMAGE_PNG_BASE64 } from "./mocks/agent.js";
-import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
-import type { AcpPeer } from "../src/protocol/peer.js";
-import { tick } from "./support/ticks.js";
+import { settleTicks } from "./support/ticks.js";
+import { waitFor } from "./support/waitFor.js";
 import { deferred } from "./support/deferred.js";
-import { noopLog } from "../src/util/log.js";
+import { aggregateFixture } from "./support/aggregateFixture.js";
 
-
-async function ticks(n: number): Promise<void> {
-  for (let i = 0; i < n; i++) await tick();
-}
-async function waitFor(probe: () => boolean, what = "condition", rounds = 400): Promise<void> {
-  for (let i = 0; i < rounds; i++) {
-    if (probe()) return;
-    await new Promise<void>(resolve => setTimeout(resolve, 5));
-  }
-  throw new Error(`waitFor timed out: ${what}`);
-}
 
 /** One deferred gate per session/prompt — every turn settles explicitly. */
 function fixture() {
   const responses: { promise: Promise<PromptResponse>; resolve: (r: PromptResponse) => void }[] = [];
   const ops: OutEnvelope[] = [];
   const queuedChanges: { count: number }[] = [];
-  let hooks!: ChatHooks;
   // 17-03 backstop: the image attachment needs promptCapabilities.image.
   const mock = createMockAgent({
     initialize: {
@@ -53,26 +37,19 @@ function fixture() {
       return g.promise;
     },
   });
-  const chat = createChatAggregate({ chatId: "c", agentDefinition: { command: "mock" }, cwd: "/ws", deps: {
-    spawnAgent: () => ({ child: {} as ChildProcess, mechanism: "posix" as const, exited: new Promise(() => {}), onStderrLine() {}, onCrash() {}, async kill() {}, forceKill() {} }),
-    createConnection: (_child, h) => {
-      hooks = h;
-      const conn = client({ name: "queue-e2e" })
-        .onNotification(methods.client.session.update, ctx => deliverV1(h, ctx.params))
-        .connect(mock.app);
-      return testV1Connection(conn);
-    },
-    initialize: (peer: AcpPeer) => peer.initialize(), isAuthIntent: () => false,
-      isAuthRequired: () => false,
-    log: noopLog, emit: op => ops.push(structuredClone(op)),
-    onStateChange() {},
+  const f = aggregateFixture({
+    mock,
+    chatId: "c",
+    agentDefinition: { command: "mock" },
+    connectionLabel: "queue-e2e",
+    onEnvelope: (op) => ops.push(structuredClone(op)),
     onQueuedChange: (projection) => { queuedChanges.push({ count: projection.count }); },
-  } });
+  });
   const userRows = (): Record<string, unknown>[] => ops
     .filter((e) => e.op.kind === "append" && e.op.item.type === "user")
     .map((e) => (e.op.kind === "append" ? e.op.item : undefined))
     .filter((i): i is NonNullable<typeof i> => i !== undefined) as unknown as Record<string, unknown>[];
-  return { chat, mock, responses, ops, queuedChanges, userRows, hooks: () => hooks };
+  return { chat: f.chat, mock, responses, ops, queuedChanges, userRows, hooks: () => f.hooks() };
 }
 
 describe("promptQueue e2e (17-03 QUEUE-04/08 + backstop)", () => {
@@ -89,11 +66,11 @@ describe("promptQueue e2e (17-03 QUEUE-04/08 + backstop)", () => {
 
       // Stop: session/cancel, then the prompt response settles cancelled.
       await cancelCapturedTurn(f.chat);
-      await ticks(4);
+      await settleTicks(4);
       assert.equal(f.mock.received.cancel.length, 1, "session/cancel sent");
       f.responses[0]!.resolve({ stopReason: "cancelled" });
       await turn1;
-      await ticks(8);
+      await settleTicks(8);
       assert.equal(f.mock.received.prompt.length, 1, "a paused queue sends nothing after settlement");
       assert.equal(f.chat.queuedProjection().count, 2);
       assert.equal(f.chat.queuedProjection().paused, true);
@@ -101,7 +78,7 @@ describe("promptQueue e2e (17-03 QUEUE-04/08 + backstop)", () => {
       // Send queued clears the pause; idle drains the head.
       assert.equal(f.chat.resumeQueue(), true);
       await waitFor(() => f.mock.received.prompt.length === 2);
-      await ticks(4);
+      await settleTicks(4);
       assert.equal(f.chat.queuedProjection().count, 1);
       assert.equal(f.chat.queuedProjection().paused, undefined);
       assert.equal(f.userRows().length, 2, "head's user row appears at DELIVERY time");
@@ -109,11 +86,11 @@ describe("promptQueue e2e (17-03 QUEUE-04/08 + backstop)", () => {
       assert.equal(delivered.text, "q1", "FIFO order preserved");
 
       // Item 2 waits for THIS turn's settle — never a second in-flight prompt.
-      await ticks(6);
+      await settleTicks(6);
       assert.equal(f.mock.received.prompt.length, 2, "no second prompt before the next settle");
       f.responses[1]!.resolve({ stopReason: "end_turn" });
       await waitFor(() => f.mock.received.prompt.length === 3);
-      await ticks(4);
+      await settleTicks(4);
       assert.equal(f.chat.queuedProjection().count, 0);
     } finally {
       await f.chat.dispose();
@@ -128,7 +105,7 @@ describe("promptQueue e2e (17-03 QUEUE-04/08 + backstop)", () => {
       await waitFor(() => f.mock.received.prompt.length === 1);
       const before = f.userRows().length;
       f.chat.enqueuePrompt({ text: "held back" });
-      await ticks(6);
+      await settleTicks(6);
       assert.equal(f.userRows().length, before, "delivery-time echo only — nothing on accept");
       const allItems = f.ops.flatMap((e) => (e.op.kind === "append" ? [e.op.item as { type?: string; text?: string }] : []));
       assert.equal(allItems.some((i) => i.type === "queued"), false, "no 'queued' row kind ever");
@@ -159,7 +136,7 @@ describe("promptQueue e2e (17-03 QUEUE-04/08 + backstop)", () => {
       await waitFor(() => f.responses.length === 1, "session/prompt arrived for the live attach-send");
       f.responses[0]!.resolve({ stopReason: "end_turn" });
       await live;
-      await ticks(4);
+      await settleTicks(4);
       // 25-01 (FIX-04): each send stamps its own accept-time clock value;
       // the row shape is what must match.
       const strip = (row: Record<string, unknown>): Record<string, unknown> => {

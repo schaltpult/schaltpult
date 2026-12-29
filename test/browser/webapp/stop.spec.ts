@@ -4,48 +4,33 @@
 // scoped, shows consequences (never draft contents), and the surviving tab
 // never receives another tab's retained text. Recovery/discard never sends,
 // restarts or transfers work.
+import { READY } from "../support/copy.js";
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect } from "@playwright/test";
-import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
-import { openChat as openChatShared, openProject, launchSmokeRoot } from "./support/openChat";
+import { joinRunningRoot, openChat, launchSmokeRoot } from "./support/openChat";
 import { sentFrames } from "./support/frames";
 import { test } from "./support/serverHarness";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
-
+import { composer } from "./support/composer";
+import { STANDARD } from "./support/timeouts";
+import { nextFrames } from "../support/waits.js";
 
 const smokeServer = () => agentServer({
   configPrefix: "acp-stop-",
   projectPrefix: "acp-project-",
   cleanup: false,
   marker: { fileName: "smoke-marker.log", envName: "SMOKE_MARKER" },
-  agents: [{ key: "smoke", displayName: "Smoke Agent", args: [SMOKE_AGENT] }],
+  agents: [{ key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT] }],
 });
 
-const composer = (page: import("@playwright/test").Page) => page.locator("textarea[data-role='composer-input']");
-
-async function openChat(page: import("@playwright/test").Page, ctx: { server: { url: string }; project: string }): Promise<void> {
-  await openChatShared(page, ctx.server.url, ctx.project);
-}
-
-async function joinExisting(page: import("@playwright/test").Page, ctx: { server: { url: string }; project: string }): Promise<void> {
-  await page.goto(new URL(ctx.server.url).origin);
-  await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-  await openProject(page, page.url(), ctx.project);
-  // Selecting an existing project re-presents the live chat — the shared
-  // renderer replaces the welcome surface.
-  await expect(page.locator("#app [data-role='timeline']")).toHaveCount(1);
-  await expect(page.locator("#stop-chat")).toBeVisible();
-}
 
 test("stop preserves each tab's own unsent text behind an explicit stopped-work surface", async ({ page, context }) => {
   const ctx = await smokeServer();
-  const errors: string[] = [];
-  context.on("page", tab => tab.on("pageerror", error => errors.push(error.message)));
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     const other = await context.newPage();
-    await joinExisting(other, ctx);
+    await joinRunningRoot(other, ctx);
 
     await composer(page).fill("private draft A ✓");
     await composer(other).fill("draft B only");
@@ -86,7 +71,6 @@ test("stop preserves each tab's own unsent text behind an explicit stopped-work 
     expect(lines.filter(l => l.startsWith("prompt-start:"))).toHaveLength(0);
     expect(lines.filter(l => l === "session-new")).toHaveLength(0);
     expect(lines.filter(l => l === "agent-started")).toHaveLength(1);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -94,10 +78,8 @@ test("retained work stays recoverable after starting a new conversation", async 
   // 40-CR-01: the post-stop path offers a fresh launcher; starting from it
   // must not strand the retained text that only this tab can recover.
   const ctx = await smokeServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await composer(page).fill("retained across new chat ✓");
     await page.locator("#stop-chat").click();
     await page.locator("#stop-decision [data-role='stop-confirm']").click();
@@ -126,48 +108,45 @@ test("retained work stays recoverable after starting a new conversation", async 
     // The retired chat is gone: no viewport report for it may reach the
     // authority gate as an "unknown chat".
     expect(ctx.server.stderr().filter(line => line.includes("refused command"))).toEqual([]);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("switching chats withdraws the stop card with one keep for its chat", async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(STANDARD);
   const ctx = await smokeServer();
   const frames = sentFrames<{ command?: string; chatId?: string }>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
-    const cards = page.locator("#running-region .card");
-    await expect(cards.first().locator(".card-state")).toHaveText("Ready", { timeout: 20_000 });
+    await openChat(page, ctx.server.url, ctx.project);
+    const cards = page.locator("#running-region [data-role='running-card']");
+    const cardById = (chatId: string) => page.locator(`#running-region [data-role='running-card'][data-chat-id="${chatId}"]`);
+    await expect(cards.first().locator("[data-role='card-state']")).toHaveText(READY, { timeout: 20_000 });
     await launchSmokeRoot(page, 2);
     await expect(cards).toHaveCount(2);
     const chatIds = await cards.evaluateAll(nodes => nodes.map(node => (node as HTMLElement).dataset.chatId ?? ""));
     const firstChat = chatIds[0]!;
     const secondChat = chatIds[1]!;
-    await cards.nth(1).locator(".card-main").click();
-    await expect(page.locator("#app .selected[data-chat-id]")).toHaveAttribute("data-chat-id", secondChat);
+    await cardById(secondChat).locator("[data-role='card-main']").click();
+    await expect(page.locator("#app [data-role='running-card'][data-selected='true'][data-chat-id]")).toHaveAttribute("data-chat-id", secondChat);
 
     await composer(page).fill("draft in chat two");
     await page.locator("#stop-chat").click();
     await expect(page.locator("#stop-decision")).toBeVisible();
 
     // Presenting the same chat again keeps the card and sends no keep.
-    await cards.nth(1).locator(".card-main").click();
-    await page.waitForTimeout(300);
+    await cardById(secondChat).locator("[data-role='card-main']").click();
     await expect(page.locator("#stop-decision")).toBeVisible();
+    await nextFrames(page, 2);
     expect(frames.filter(frame => frame.command === "chat/close-keep")).toHaveLength(0);
 
     // Presenting another chat withdraws the card with one keep for chat two.
-    await cards.nth(0).locator(".card-main").click();
-    await expect(page.locator("#app .selected[data-chat-id]")).toHaveAttribute("data-chat-id", firstChat);
+    await cardById(firstChat).locator("[data-role='card-main']").click();
+    await expect(page.locator("#app [data-role='running-card'][data-selected='true'][data-chat-id]")).toHaveAttribute("data-chat-id", firstChat);
     await expect(page.locator("#stop-decision")).toBeHidden();
     await expect.poll(() => frames.filter(frame => frame.command === "chat/close-keep").length).toBe(1);
     expect(frames.filter(frame => frame.command === "chat/close-keep")[0]!.chatId).toBe(secondChat);
-    await cards.nth(0).locator(".card-main").click();
-    await page.waitForTimeout(300);
+    await cardById(firstChat).locator("[data-role='card-main']").click();
+    await nextFrames(page, 2);
     expect(frames.filter(frame => frame.command === "chat/close-keep")).toHaveLength(1);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -175,10 +154,8 @@ test("a refreshed tab can still stop its conversation", async ({ page }) => {
   // 40-CR-01: chat/stop is refused unless the restored tab carries the
   // project authority.
   const ctx = await smokeServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await page.reload();
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     // The reload lands on either restore path: the launcher (D-02: the reload
@@ -189,9 +166,9 @@ test("a refreshed tab can still stop its conversation", async ({ page }) => {
     await expect.poll(() => launcher.isVisible().then((shown) => shown || stop.isVisible()), { timeout: 20_000 }).toBe(true);
     if (await launcher.isVisible()) {
       // Re-present the completed root from the Running rail before stopping.
-      const card = page.locator("#running-region .card").first();
-      await expect(card.locator(".card-state")).toHaveText("Ready", { timeout: 20_000 });
-      await card.locator(".card-main").click();
+      const card = page.locator("#running-region [data-role='running-card']").first();
+      await expect(card.locator("[data-role='card-state']")).toHaveText(READY, { timeout: 20_000 });
+      await card.locator("[data-role='card-main']").click();
     }
     await expect(page.locator("#app [data-role='timeline']")).toHaveCount(1);
     await expect(page.locator("#stop-chat")).toBeVisible();
@@ -203,16 +180,13 @@ test("a refreshed tab can still stop its conversation", async ({ page }) => {
     await page.locator("#stop-decision [data-role='stop-confirm']").click();
     await expect(page.locator("#stopped-work")).toBeVisible();
     await expect(page.locator("#app .welcome-content")).toBeVisible();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("discard wins explicitly and leaves no retained text anywhere", async ({ page }) => {
   const ctx = await smokeServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await composer(page).fill("discard me\nsecond line 𝄞");
     await page.locator("#stop-chat").click();
     await page.locator("#stop-decision [data-role='stop-confirm']").click();
@@ -223,6 +197,5 @@ test("discard wins explicitly and leaves no retained text anywhere", async ({ pa
     expect(await page.locator("body").textContent()).not.toContain("discard me");
     const lines = await ctx.markerLines();
     expect(lines.filter(l => l.startsWith("prompt-start:"))).toHaveLength(0);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

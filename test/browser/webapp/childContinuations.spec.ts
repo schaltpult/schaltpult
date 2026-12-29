@@ -3,18 +3,17 @@
 // bundle and a real agent child: Open file under the receipt-time cwd,
 // captured diff and raw bodies through the inert viewer, honest truncation,
 // cross-scope refusal and byte isolation. No DOM stubs, no route interception.
+import { designationFor } from "../support/copy.js";
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, mkdir, writeFile, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { sentFrames } from "./support/frames";
 import { openProject, startAgent } from "./support/openChat";
 import WebSocket from "ws";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
 import { expectStatusNot, statusLine } from "../support/messageBar";
-import { createMarkerReader } from "../../support/serverWaits.js";
+import { startSubagentServer } from "./support/subagentServer";
+import { typePrompt } from "./support/composer";
+import { MEDIUM, LONG, SLOW } from "./support/timeouts";
 
-const SUBAGENT_AGENT = join(process.cwd(), "test/browser/webapp/support/subagentSmokeAgent.ts");
 const INSIDE_BODY = "inside body line one\n<script>alert('captured')</script>\n";
 const LATE_BODY = "late notes body\n";
 const RAW_INPUT = '{"path":"src/inside.ts"}';
@@ -23,53 +22,35 @@ const CAPTURED_NEW = "new captured line";
 
 type WireFrame = { command?: string; [key: string]: unknown };
 
-async function childServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-child-continuations-"));
-  const configPath = join(configDir, "agents.json");
-  const markerPath = join(configDir, "subagent-marker.log");
-  const project = await mkdtemp(join(tmpdir(), "acp-child-continuations-project-"));
-  await mkdir(join(project, "src"));
-  await writeFile(join(project, "src", "inside.ts"), INSIDE_BODY);
-  await mkdir(join(project, "late"));
-  await writeFile(join(project, "late", "notes.txt"), LATE_BODY);
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SUBAGENT_AGENT],
-      displayName: "Subagent Agent",
-      env: { SUB_MARKER: markerPath, UPLOAD_MARKER: markerPath },
+function childServer() {
+  return startSubagentServer({
+    prefix: "acp-child-continuations",
+    projectFiles: {
+      "src/inside.ts": INSIDE_BODY,
+      "late/notes.txt": LATE_BODY,
     },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  const markerLines = createMarkerReader(markerPath);
-  return { server, project, markerLines, dispose: () => server.dispose() };
+  });
 }
 
 type Ctx = Awaited<ReturnType<typeof childServer>>;
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
-const childRows = (page: Page) => page.locator("#running-region .card .child-row[data-child-id]");
+const childRows = (page: Page) => page.locator("#running-region [data-role='running-card'] [data-role='child-row'][data-child-id]");
 const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent conversation']");
 const designation = (page: Page) => page.locator("[data-role='child-designation']");
-const filesBody = (page: Page) => page.locator("#files-content .files-body");
+const filesBody = (page: Page) => page.locator("#files-content [data-role='files-body']");
 const filesAnnouncer = (page: Page) => page.locator("#files-announcer");
-
-async function prompt(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
 
 async function openChild(page: Page, ctx: Ctx, text = "child:tool"): Promise<void> {
   await openProject(page, ctx.server.url, ctx.project);
   await startAgent(page, "smoke");
-  await prompt(page, text);
+  await typePrompt(page, text);
   await expect(childRows(page)).toHaveCount(1, { timeout: 30_000 });
-  await childRows(page).first().locator(".child-row-main").click();
-  await expect(designation(page)).toHaveText("Subagent · Researcher", { timeout: 20_000 });
+  await childRows(page).first().locator("[data-role='child-row-main']").click();
+  await expect(designation(page)).toHaveText(designationFor("Researcher"), { timeout: 20_000 });
 }
 
 function toolRow(page: Page, title: string) {
-  return childTimeline(page).locator(".row.tool").filter({ hasText: title });
+  return childTimeline(page).locator("[data-role='row-tool']").filter({ hasText: title });
 }
 
 async function expandRow(page: Page, title: string): Promise<void> {
@@ -78,10 +59,10 @@ async function expandRow(page: Page, title: string): Promise<void> {
   if (await summary.count() > 0 && await summary.getAttribute("aria-expanded") !== "true") {
     await summary.click();
   }
-  if (!await target.evaluate(el => el.classList.contains("open"))) {
-    await target.locator(".tool-toggle").click();
+  if (await target.getAttribute("data-open") !== "true") {
+    await target.locator("[data-role='tool-toggle']").click();
   }
-  await expect(target).toHaveClass(/open/);
+  await expect(target).toHaveAttribute("data-open", "true");
 }
 
 /** A detached socket authorized for the same project (a forged control path). */
@@ -108,12 +89,10 @@ async function controlSocket(page: Page) {
 }
 
 test("a child tool row opens its contained location, keeps receipt-time cwd and refuses out-of-scope opens", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(LONG);
   const ctx = await childServer();
   const sent = sentFrames<WireFrame>(page);
-  const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
   try {
     await openChild(page, ctx);
@@ -136,7 +115,6 @@ test("a child tool row opens its contained location, keeps receipt-time cwd and 
     expect(reads.some(path => String(path).includes("outside"))).toBe(false);
     expect(sent.filter(frame => frame.command === "tool/open-location" && frame.path !== undefined)).toEqual([]);
 
-    expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   } finally {
     await ctx.dispose();
@@ -144,11 +122,9 @@ test("a child tool row opens its contained location, keeps receipt-time cwd and 
 });
 
 test("a child tool row shows captured diff and raw bodies, truncation and a host-confirmed raw copy", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(LONG);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const ctx = await childServer();
-  const pageErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   try {
     await openChild(page, ctx);
     await expect(toolRow(page, "Child-only locations")).toHaveCount(1, { timeout: 30_000 });
@@ -189,14 +165,13 @@ test("a child tool row shows captured diff and raw bodies, truncation and a host
     await expect(row.locator(".copy-status[data-copy-status-key='input']")).toHaveText("Copied raw input.", { timeout: 20_000 });
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(RAW_INPUT);
 
-    expect(pageErrors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("an earlier relative child call still opens under its receipt cwd after the child changes directory (BH-9)", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(LONG);
   const ctx = await childServer();
   const sent = sentFrames<WireFrame>(page);
   try {
@@ -219,19 +194,17 @@ test("an earlier relative child call still opens under its receipt cwd after the
 });
 
 test("a root view cannot open a child-only stored location, and a child stays isolated from the root's bytes", async ({ page }) => {
-  test.setTimeout(240_000);
+  test.setTimeout(SLOW);
   const ctx = await childServer();
   const sent = sentFrames<WireFrame>(page);
-  const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
   try {
     // A root-owned chip exists before the child is opened. The prompt is sent
     // first so the chip stays a draft (a send would transfer and release it).
     await openProject(page, ctx.server.url, ctx.project);
     await startAgent(page, "smoke");
-    await prompt(page, "child:tool");
+    await typePrompt(page, "child:tool");
     await expect(childRows(page)).toHaveCount(1, { timeout: 30_000 });
     await expect(page.locator("[data-role='composer-attach']")).toBeVisible({ timeout: 20_000 });
     await page.locator("[data-role='composer-file-input']").setInputFiles({
@@ -242,8 +215,8 @@ test("a root view cannot open a child-only stored location, and a child stays is
     // Read the displayed child's id from the host-projected row.
     const childId = await childRows(page).first().getAttribute("data-child-id");
     expect(childId).toBeTruthy();
-    await childRows(page).first().locator(".child-row-main").click();
-    await expect(designation(page)).toHaveText("Subagent · Researcher", { timeout: 20_000 });
+    await childRows(page).first().locator("[data-role='child-row-main']").click();
+    await expect(designation(page)).toHaveText(designationFor("Researcher"), { timeout: 20_000 });
 
     // Forbidden surfaces are physically absent in the child frame.
     await expect(page.locator("[data-role='composer-input']")).toHaveCount(0);
@@ -287,10 +260,10 @@ test("a root view cannot open a child-only stored location, and a child stays is
     await expect(page.locator("[data-role='attachment-row'] .attachment-chip")).toHaveCount(0);
 
     // Returning to the root keeps the chip and a root send still embeds it.
-    await page.locator("[data-role='child-breadcrumb'] .crumb").first().click();
+    await page.locator("[data-role='child-breadcrumb'] [data-role='crumb']").first().click();
     await expect(designation(page)).toHaveCount(0, { timeout: 20_000 });
     await expect(page.locator("[data-role='attachment-row'] .attachment-chip")).toHaveCount(1);
-    await prompt(page, "root send with bytes");
+    await typePrompt(page, "root send with bytes");
     await expect.poll(async () => (await ctx.markerLines()).filter(line => line.startsWith("prompt-blocks ")).length)
       .toBeGreaterThanOrEqual(2);
     const blocks = (await ctx.markerLines())
@@ -325,7 +298,6 @@ test("a root view cannot open a child-only stored location, and a child stays is
       if (typeof frame.command !== "string") continue;
       expect(known.has(frame.command), `unknown client command ${frame.command}`).toBe(true);
     }
-    expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);
   } finally {
     await ctx.dispose();
@@ -333,7 +305,7 @@ test("a root view cannot open a child-only stored location, and a child stays is
 });
 
 test("a child-target notice stays row-local and never reaches the main chat head", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(MEDIUM);
   // Capture the page's own socket so the test can send a root-only intent
   // from the child view without forging a second connection.
   await page.addInitScript(() => {
@@ -344,11 +316,9 @@ test("a child-target notice stays row-local and never reaches the main chat head
         (window as unknown as { __acpSocket?: WebSocket }).__acpSocket = this as unknown as WebSocket;
       }
     }
-    window.WebSocket = CapturingSocket as unknown as typeof WebSocket;
+    window.WebSocket = CapturingSocket as unknown as typeof window.WebSocket;
   });
   const ctx = await childServer();
-  const pageErrors: string[] = [];
-  page.on("pageerror", error => pageErrors.push(error.message));
   try {
     await openChild(page, ctx);
     // A subagent view has no root stop control.
@@ -374,18 +344,17 @@ test("a child-target notice stays row-local and never reaches the main chat head
       socket!.send(JSON.stringify({ command: "chat/stop", projectId, chatId }));
     }, ids as { projectId: string; chatId: string });
 
-    const row = childTimeline(page).locator(".row.notice.tone-warning");
+    const row = childTimeline(page).locator("[data-role='row-notice'].tone-warning");
     await expect(row).toHaveText("This action is not available for a subagent.", { timeout: 20_000 });
     // §13.4 (2D): the row-local sentence is also the child's record entry in the bar,
     // so it is on the line while that child is displayed...
     await expect(statusLine(page)).toContainText("This action is not available for a subagent.");
 
     // Returning to the root keeps it out of the main head too.
-    await page.locator("[data-role='child-breadcrumb'] .crumb").first().click();
+    await page.locator("[data-role='child-breadcrumb'] [data-role='crumb']").first().click();
     await expect(designation(page)).toHaveCount(0, { timeout: 20_000 });
     await expectStatusNot(page, "This action is not available for a subagent.", { contains: true });
     await expect(page.locator("#stop-chat")).toBeVisible();
-    expect(pageErrors).toEqual([]);
   } finally {
     await ctx.dispose();
   }

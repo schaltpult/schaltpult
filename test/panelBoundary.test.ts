@@ -3,8 +3,10 @@
 // The host is the real compiled panel on panelHostHarness.
 import assert from "node:assert/strict";
 import type { UserMessage } from "../src/messages/model.js";
-import type { NativeMessageContext, NativeMessagePort } from "../src/vscode/nativeMessages.js";
-import { loadHostPanel, startChat, waitFor } from "./support/panelHostHarness.js";
+import { createNativeMessagePort, type NativeMessageContext, type NativeMessagePort } from "../src/vscode/nativeMessages.js";
+import { PANEL_LOG_PREFIX, panelLogLine } from "../src/vscode/panelLog.js";
+import { messageActionMissingLog } from "../src/messages/messageActions.js";
+import { loadHostPanel, startChat, waitUntil } from "./support/panelHostHarness.js";
 
 const setFrames = (posts: Record<string, unknown>[]): UserMessage[] =>
   posts.filter((m) => m.t === "message/set").map((m) => m.message as UserMessage);
@@ -26,11 +28,12 @@ describe("VS Code intent boundary (3B)", () => {
       assert.equal(message.owner, "host");
       assert.equal(message.diagnosticRef, 1);
       assert.equal(message.detail, undefined, "the error text is never shown");
-      const line = h.log.find((l) => l.includes("error #1"));
+      const expectedLine = panelLogLine.error(1, "chat/edit-message", "unexpected", "editor exploded");
+      const line = h.log.find((l) => l === expectedLine);
       assert.ok(line, "the client log carries the ref");
-      assert.match(line, /^panel: error #1 \(chat\/edit-message\) unexpected: editor exploded$/);
+      assert.equal(line, expectedLine);
       assert.deepEqual(
-        h.logEntries.filter((entry) => entry.line.includes("error #1")),
+        h.logEntries.filter((entry) => entry.line === expectedLine),
         [{ level: "error", line }],
         "the numbered error line is raised at error level",
       );
@@ -50,8 +53,8 @@ describe("VS Code intent boundary (3B)", () => {
       assert.deepEqual(messages.map((m) => m.scope), [{ kind: "app" }, { kind: "app" }]);
       assert.deepEqual(messages.map((m) => m.diagnosticRef), [1, 2]);
       assert.equal(messages[1]!.count, 2, "the repeat merges into one message");
-      assert.ok(h.log.some((l) => l.includes("error #1 (welcome/click)")));
-      assert.ok(h.log.some((l) => l.includes("error #2 (welcome/click)")));
+      assert.ok(h.log.some((l) => l.startsWith(panelLogLine.errorRef(1, "welcome/click"))));
+      assert.ok(h.log.some((l) => l.startsWith(panelLogLine.errorRef(2, "welcome/click"))));
     } finally {
       h.dispose();
     }
@@ -63,7 +66,7 @@ describe("VS Code intent boundary (3B)", () => {
       const chatId = await startChat(h);
       await h.receive({ command: "chat/draft", chatId, text: "hello" });
       assert.deepEqual(setFrames(h.posts), []);
-      assert.equal(h.log.some((l) => l.includes("error #")), false);
+      assert.equal(h.log.some((l) => l.startsWith(PANEL_LOG_PREFIX.error)), false);
     } finally {
       h.dispose();
     }
@@ -74,9 +77,9 @@ describe("VS Code intent boundary (3B)", () => {
     try {
       await h.receive({ command: "chat/draft", chatId: "no-such-chat", text: "x" });
       assert.deepEqual(setFrames(h.posts), []);
-      assert.ok(h.log.some((l) => l.startsWith("panel: rejected webview intent")));
+      assert.ok(h.log.some((l) => l.startsWith(PANEL_LOG_PREFIX.rejectedIntent)));
       assert.ok(
-        h.logEntries.some((entry) => entry.level === "warn" && entry.line.startsWith("panel: rejected webview intent")),
+        h.logEntries.some((entry) => entry.level === "warn" && entry.line.startsWith(PANEL_LOG_PREFIX.rejectedIntent)),
         "rejected intents are logged at warn level",
       );
     } finally {
@@ -123,6 +126,29 @@ describe("VS Code native notifications on the panel center (3B)", () => {
     }
   });
 
+  it("with no attached surface a global needsAction message is not shown in the panel and goes native", async () => {
+    const shown: string[] = [];
+    const port = createNativeMessagePort({
+      window: {
+        showInformationMessage: async (text: string) => { shown.push(text); return undefined; },
+        showWarningMessage: async (text: string) => { shown.push(text); return undefined; },
+        showErrorMessage: async (text: string) => { shown.push(text); return undefined; },
+      } as never,
+      openChat: () => {},
+    });
+    const h = loadHostPanel(undefined, undefined, { nativeMessages: port });
+    try {
+      await startChat(h);
+      h.panel.messages.raise("agent.auth-required", { kind: "app" }, { agent: "Claude Code" } as never, { needsAction: true });
+      assert.equal(shown.length, 0, "a visible surface shows the message in the panel");
+      h.disposeView();
+      h.panel.messages.raise("agent.auth-required", { kind: "app" }, { agent: "Claude Code" } as never, { needsAction: true, key: "global-after-close" });
+      assert.equal(shown.length, 1, "no attached surface means nothing shows it, so the native toast fires");
+    } finally {
+      h.dispose();
+    }
+  });
+
   it("a clear does not reach the port; the bar still gets every frame", async () => {
     const r = recordingPort([]);
     const h = loadHostPanel(undefined, undefined, { nativeMessages: r.port });
@@ -149,7 +175,7 @@ describe("Details on the VS Code host (3B)", () => {
       h.panel.messages.raise("connection.disconnected", { kind: "app" });
       await h.receive({ command: "message/action", key: "connection.disconnected:app", actionId: "details" });
       assert.equal(shown, 1, "no diagnosticRef, no Details");
-      assert.ok(h.log.some((l) => l.includes("message/action without a live message or handler")));
+      assert.ok(h.log.some((l) => l === messageActionMissingLog("panel")));
     } finally {
       h.dispose();
     }
@@ -169,8 +195,8 @@ describe("VS Code Sending… status (4C)", () => {
       const chatId = await startChat(h);
       stderr = (line) => h.toolsFor(chatId).stderr(line);
       await h.receive({ command: "chat/send", chatId, text: "hello" });
-      await waitFor(() => (h.posts.some((p) => p.t === "message/clear") ? true : undefined));
-      await waitFor(() => (rowTypes(h.posts).includes("agent") ? true : undefined));
+      await waitUntil(() => h.posts.some((p) => p.t === "message/clear") ? true : undefined);
+      await waitUntil(() => rowTypes(h.posts).includes("agent") ? true : undefined);
       const sending = h.posts.find((p) => p.t === "message/set"
         && (p.message as UserMessage).code === "delivery.sending") as { message: UserMessage } | undefined;
       assert.ok(sending, "Sending… was raised");

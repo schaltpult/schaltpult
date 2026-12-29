@@ -4,13 +4,19 @@
 // one quiet "Stopped in another tab" notice that is never announced (the
 // successor status speaks) and never sees A's draft. A repeated stop after
 // retirement renders no new state at all.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";
-import { openChat, openProject } from "./support/openChat";
-import { join } from "node:path";
+import { joinRunningRoot, openChat } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { announcer, recentEntries, statusLine, statusText, tabNotices } from "../support/messageBar";
 import { agentServer } from "./support/agentServer";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { composer } from "./support/composer";
+import { STANDARD } from "./support/timeouts";
+import { settleWindow } from "../support/waits.js";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: STANDARD });
 
 const DRAFT_A = "tab-a-private-5b21 stop me";
 const DRAFT_B = "tab-b-private-9f3a stays here";
@@ -19,22 +25,10 @@ const stopServer = () => agentServer({
   configPrefix: "acp-stop-cross-",
   projectPrefix: "acp-stop-cross-project-",
   cleanup: false,
-  agents: [{ key: "smoke", displayName: "Smoke Agent", args: [SMOKE_AGENT], env: { SMOKE_DELAY_CANCEL_MS: "600" } }],
+  agents: [{ key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT], env: { SMOKE_DELAY_CANCEL_MS: "600" } }],
 });
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
-const cards = (page: Page) => page.locator("#running-region .card");
-
-/** Join the project's existing root in a second tab. */
-async function joinExisting(page: Page, ctx: { server: { url: string }; project: string }): Promise<void> {
-  await page.goto(new URL(ctx.server.url).origin);
-  await openProject(page, page.url(), ctx.project);
-  // openProject leaves its drawer open; the scrim would swallow the stop
-  // surface's controls.
-  if (await page.locator("#shell-drawer").isVisible()) await page.locator("#shell-drawer-close").click();
-  await expect(page.locator("#app [data-role='timeline']")).toHaveCount(1);
-  await expect(page.locator("#stop-chat")).toBeVisible();
-}
+const cards = (page: Page) => page.locator("#running-region [data-role='running-card']");
 
 /** Record every roots-card state this tab renders, so a brief `Stopping`
  * presentation is provable without racing Playwright's poll interval. */
@@ -45,9 +39,9 @@ async function observeCardStates(page: Page): Promise<void> {
     const region = document.getElementById("running-region");
     if (region === null) return;
     const sample = (): void => {
-      const card = region.querySelector(".card");
-      const state = (region.querySelector(".card .card-state")?.textContent ?? "").trim();
-      const count = region.querySelectorAll(".card").length;
+      const card = region.querySelector("[data-role='running-card']");
+      const state = (region.querySelector("[data-role='running-card'] [data-role='card-state']")?.textContent ?? "").trim();
+      const count = region.querySelectorAll("[data-role='running-card']").length;
       const next = { state: card === null ? "" : state, count };
       const last = seen[seen.length - 1];
       if (last === undefined || last.state !== next.state || last.count !== next.count) seen.push(next);
@@ -61,10 +55,7 @@ const seenCardStates = (page: Page): Promise<Array<{ state: string; count: numbe
   page.evaluate(() => (window as unknown as { __stopStates?: Array<{ state: string; count: number }> }).__stopStates ?? []);
 
 test("another tab's stop is attributed once, quiet, private and stale-proof", async ({ page, context }) => {
-  test.setTimeout(90_000);
   const ctx = await stopServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
 
   // This tab's own socket is also the stale-command injector: every outbound
   // command is recorded and forwarded, and a server-side route lets the test
@@ -84,8 +75,7 @@ test("another tab's stop is attributed once, quiet, private and stale-proof", as
   try {
     await openChat(page, ctx.server.url, ctx.project);
     const other = await context.newPage();
-    other.on("pageerror", error => errors.push(error.message));
-    await joinExisting(other, ctx);
+    await joinRunningRoot(other, ctx, { closeDrawer: true });
 
     // A live turn makes the in-flight `Stopping` state observable.
     await composer(page).fill("hold");
@@ -148,7 +138,7 @@ test("another tab's stop is attributed once, quiet, private and stale-proof", as
     expect(upstream).toBeDefined();
     const statusBefore = await statusText(page);
     upstream!.send(JSON.stringify({ command: "chat/stop", projectId, chatId }));
-    await page.waitForTimeout(400);
+    await settleWindow(page, 400, "a repeated stop after retirement renders no new state");
     await expect(page.locator("#stop-decision")).toBeHidden();
     await expect(page.locator("#stopped-work")).toBeVisible();
     await expect(cards(page)).toHaveCount(0);
@@ -156,7 +146,6 @@ test("another tab's stop is attributed once, quiet, private and stale-proof", as
     expect(await statusText(page)).toBe(statusBefore);
     await expect(await stoppedNotice()).toHaveCount(1);
 
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }

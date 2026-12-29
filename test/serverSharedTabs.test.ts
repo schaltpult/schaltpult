@@ -1,96 +1,41 @@
-// 48-09 (TAB-01/TAB-02): two connections on ONE project share the runtime,
-// the process, the transcript, the interactions audit, the lifecycle and the
-// queued count — while drafts and partial form values stay per connection.
-//
-// Every spawned server/agent is disposed in finally; a failed setup disposes
-// before rethrowing (never leak a child).
-
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import {writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startIsolatedStandalone } from "./support/isolatedServer.js";
-import { createWaitForMarker, waitForChatReady as waitForChatReadyIn, createMarkerReader } from "./support/serverWaits.js";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
 import { tabNoticesIn } from "./support/tabNotices.js";
 import { launchViaConsent } from "./support/standaloneApi.js";
 import { delay } from "./support/ticks.js";
-import { SMOKE_AGENT } from "./support/smokeAgents.js";
-
-
-
-type Project = { projectId: string; canonicalDir: string };
+import { SMOKE_AGENT, smokeAgentDefinition } from "./support/smokeAgents.js";
+import { tabHarness } from "./support/tabHarness.js";
 
 async function sharedServer(options: { delayNewMs?: number } = {}) {
-  let markerPath = "";
-  let projectDir = "";
-  const runtime = await startIsolatedStandalone({
+  const server = await startStandaloneFixture({
     port: 0,
-    config: ({ root }) => ({ kind: "path", path: join(root, "agents.json") }),
-    prepare: async ({ root, projectDir: makeProjectDir }) => {
-      markerPath = join(root, "smoke-marker.log");
-      projectDir = await makeProjectDir();
+    agents: (_paths, markerPath) => {
       const env: Record<string, string> = { SMOKE_MARKER: markerPath };
       if (options.delayNewMs !== undefined) env.SMOKE_DELAY_NEW_MS = String(options.delayNewMs);
-      const agentDefinition = (displayName: string) => ({ command: process.execPath, args: [SMOKE_AGENT], displayName, env });
-      await writeFile(join(root, "agents.json"), JSON.stringify({ one: agentDefinition("Agent One"), two: agentDefinition("Agent Two") }));
+      const agentDefinition = (displayName: string) => smokeAgentDefinition({ script: SMOKE_AGENT, displayName, env });
+      return { one: agentDefinition("Agent One"), two: agentDefinition("Agent Two") };
     },
   });
-  try {
-    const url = new URL(runtime.url);
-    const origin = url.origin;
-    const session = await fetch(`${origin}/api/session`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
-    });
-    assert.equal(session.status, 200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
-    const response = await fetch(`${origin}/api/projects/select`, {
-      method: "POST",
-      headers: { origin, cookie, "content-type": "application/json" },
-      body: JSON.stringify({ directory: projectDir }),
-    });
-    assert.equal(response.status, 200);
-    const project = (await response.json()) as Project;
-    const markerLines = createMarkerReader(markerPath);
-    const waitForMarker = createWaitForMarker(markerLines);
-    const chats = () => runtime!.server.projects.get(project.projectId)?.application()?.registry.all() ?? [];
-    const waitForChatReady = (chatId: string): Promise<void> => waitForChatReadyIn(chats, chatId);
-    return { runtime, origin, cookie, project, markerLines, waitForMarker, chats, waitForChatReady, dispose: runtime.dispose };
-  } catch (error) {
-    await runtime.dispose().catch(() => {});
-    throw error;
-  }
+  return {
+    runtime: server.runtime,
+    origin: server.origin,
+    cookie: server.cookie,
+    project: server.project,
+    markerLines: server.markerLines,
+    waitForMarker: server.waitForMarker,
+    chats: server.chats,
+    waitForChatReady: server.waitForChatReady,
+    dispose: server.dispose,
+  };
 }
 
 type Server = Awaited<ReturnType<typeof sharedServer>>;
 
 const launch = (client: WsClient, server: Server, name: string): Promise<{ chatId: string }> =>
   launchViaConsent(client, server.project.projectId, name, { fromPresentedChat: true });
-
-/** Bind this connection to the project's launcher without presenting a root. */
-async function launcherTab(client: WsClient, server: Server): Promise<void> {
-  const from = client.frames.length;
-  client.send({ command: "webview/ready", projectId: server.project.projectId });
-  await client.waitFor(frame => frame.t === "overview", "roots snapshot", from);
-}
-
-const activate = (client: WsClient, server: Server, chatId: string): void =>
-  client.send({ command: "overview/activate", projectId: server.project.projectId, chatId });
-
-const rename = (client: WsClient, server: Server, chatId: string, title: string): void =>
-  client.send({ command: "overview/rename", projectId: server.project.projectId, chatId, title });
-
-type OverviewFrame = Frame & { snapshot: { cards: Array<Record<string, unknown>>; selection: unknown } };
-
-const overviewCards = (frame: Frame): Array<Record<string, unknown>> =>
-  (frame as OverviewFrame).snapshot?.cards ?? [];
-
-const latestOverview = (client: WsClient, from = 0): OverviewFrame | undefined =>
-  client.frames.slice(from).filter(frame => frame.t === "overview").at(-1) as OverviewFrame | undefined;
-
-const cardOf = (client: WsClient, chatId: string, from = 0): Record<string, unknown> | undefined =>
-  overviewCards(latestOverview(client, from) ?? {}).find(card => card.chatId === chatId);
 
 const interactionsFrame = (client: WsClient, chatId: string, from: number, predicate?: (frame: Frame) => boolean): Promise<Frame> =>
   client.waitFor(frame => frame.t === "interactions" && frame.chatId === chatId && (predicate?.(frame) ?? true), "interactions frame", from);
@@ -121,19 +66,16 @@ describe("shared facts and per-tab ownership (48-09, TAB-01/TAB-02)", () => {
     try {
       clientA = await connectClient(server.origin, server.cookie);
       clientB = await connectClient(server.origin, server.cookie);
-      await launcherTab(clientB, server);
+      const tabA = tabHarness({ client: clientA, projectId: server.project.projectId });
+      const tabB = tabHarness({ client: clientB, projectId: server.project.projectId });
+      await tabB.launcherTab();
       const root = await launch(clientA, server, "one");
       await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
       await server.waitForChatReady(root.chatId);
 
       // B presents the same root through the one presentation primitive.
       const presentFrom = clientB.frames.length;
-      activate(clientB, server, root.chatId);
-      await clientB.waitFor(
-        frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === root.chatId,
-        "B presentation",
-        presentFrom,
-      );
+      await tabB.present(root.chatId, { label: "B presentation" });
       await interactionsFrame(clientB, root.chatId, presentFrom);
 
       await server.waitForMarker(lines => lines.includes("agent-started"), "agent started");
@@ -192,8 +134,8 @@ describe("shared facts and per-tab ownership (48-09, TAB-01/TAB-02)", () => {
       assert.deepEqual(turnB, turnA);
 
       // The shared queued count agrees in both snapshots.
-      const cardA = cardOf(clientA, root.chatId, fromA);
-      const cardB = cardOf(clientB, root.chatId, fromB);
+      const cardA = tabA.cardOf(root.chatId, fromA);
+      const cardB = tabB.cardOf(root.chatId, fromB);
       assert.ok(cardA !== undefined && cardB !== undefined);
       assert.equal(typeof cardA.queued, "number");
       assert.equal(cardB.queued, cardA.queued);
@@ -213,12 +155,13 @@ describe("shared facts and per-tab ownership (48-09, TAB-01/TAB-02)", () => {
     try {
       clientA = await connectClient(server.origin, server.cookie);
       clientB = await connectClient(server.origin, server.cookie);
-      await launcherTab(clientB, server);
+      const tabB = tabHarness({ client: clientB, projectId: server.project.projectId });
+      await tabB.launcherTab();
       const root = await launch(clientA, server, "one");
       await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
       await server.waitForChatReady(root.chatId);
       await clientB.waitFor(
-        frame => frame.t === "overview" && overviewCards(frame).some(card => card.chatId === root.chatId),
+        frame => frame.t === "overview" && tabB.overviewCards(frame).some(card => card.chatId === root.chatId),
         "B sees the created root",
       );
 
@@ -227,13 +170,13 @@ describe("shared facts and per-tab ownership (48-09, TAB-01/TAB-02)", () => {
       clientA.send({ command: "chat/send", projectId: server.project.projectId, chatId: root.chatId, text: "first send" });
 
       const creating = (frame: Frame): boolean =>
-        frame.t === "overview" && overviewCards(frame).some(card => card.chatId === root.chatId && card.primary === "creating-session");
+        frame.t === "overview" && tabB.overviewCards(frame).some(card => card.chatId === root.chatId && card.primary === "creating-session");
       const [creatingA, creatingB] = await Promise.all([
         clientA.waitFor(creating, "A creating-session", fromA),
         clientB.waitFor(creating, "B creating-session", fromB),
       ]);
       for (const frame of [creatingA, creatingB]) {
-        const card = overviewCards(frame).find(candidate => candidate.chatId === root.chatId)!;
+        const card = tabB.overviewCards(frame).find(candidate => candidate.chatId === root.chatId)!;
         assert.equal(card.primary, "creating-session", "the shared first-send fact reaches every tab");
         assert.equal(card.detail, "Preparing the first message");
       }
@@ -242,7 +185,7 @@ describe("shared facts and per-tab ownership (48-09, TAB-01/TAB-02)", () => {
       const afterB = clientB.frames.slice(fromB);
       assert.deepEqual(afterB.filter(frame => frame.t === "view"), [], "no presentation change in this tab");
       assert.deepEqual(tabNoticesIn(afterB), [], "a first send is not other-tab news");
-      assert.deepEqual(latestOverview(clientB, fromB)!.snapshot.selection, { t: "none" }, "selection unchanged");
+      assert.deepEqual(tabB.latestOverview(fromB)!.snapshot.selection, { t: "none" }, "selection unchanged");
 
       await server.waitForMarker(lines => lines.includes("session-new"), "session-new");
       await server.waitForMarker(lines => lines.includes("prompt-done"), "prompt done");
@@ -262,17 +205,14 @@ describe("shared facts and per-tab ownership (48-09, TAB-01/TAB-02)", () => {
     try {
       clientA = await connectClient(server.origin, server.cookie);
       clientB = await connectClient(server.origin, server.cookie);
-      await launcherTab(clientB, server);
+      const tabA = tabHarness({ client: clientA, projectId: server.project.projectId });
+      const tabB = tabHarness({ client: clientB, projectId: server.project.projectId });
+      await tabB.launcherTab();
       const root = await launch(clientA, server, "one");
       await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
       await server.waitForChatReady(root.chatId);
       const presentFrom = clientB.frames.length;
-      activate(clientB, server, root.chatId);
-      await clientB.waitFor(
-        frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === root.chatId,
-        "B presentation",
-        presentFrom,
-      );
+      await tabB.present(root.chatId, { label: "B presentation" });
 
       // TAB-02 encoding edge: combining mark, ZWJ emoji, astral-plane letter —
       // the exact JS string, never normalized.
@@ -282,7 +222,7 @@ describe("shared facts and per-tab ownership (48-09, TAB-01/TAB-02)", () => {
       await delay(100);
 
       // A's rename and first send are shared news; B's private input is not.
-      rename(clientA, server, root.chatId, "Shared plan");
+      tabA.rename(root.chatId, "Shared plan");
       clientA.send({ command: "chat/send", projectId: server.project.projectId, chatId: root.chatId, text: "elicitation:" });
       const formFrame = await interactionsFrame(
         clientB, root.chatId, presentFrom,
@@ -302,12 +242,12 @@ describe("shared facts and per-tab ownership (48-09, TAB-01/TAB-02)", () => {
       const other = await launch(clientA, server, "two");
       await server.waitForMarker(lines => lines.filter(line => line === "initialize").length >= 2, "second agent initialized");
       await clientB.waitFor(
-        frame => frame.t === "overview" && overviewCards(frame).some(candidate => candidate.chatId === other.chatId),
+        frame => frame.t === "overview" && tabB.overviewCards(frame).some(candidate => candidate.chatId === other.chatId),
         "B sees the second root",
       );
 
       const awayFrom = clientB.frames.length;
-      activate(clientB, server, other.chatId);
+      tabB.activate(other.chatId);
       await clientB.waitFor(
         frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === other.chatId,
         "B switch away",
@@ -315,7 +255,7 @@ describe("shared facts and per-tab ownership (48-09, TAB-01/TAB-02)", () => {
       );
 
       const backFrom = clientB.frames.length;
-      activate(clientB, server, root.chatId);
+      tabB.activate(root.chatId);
       const returned = await clientB.waitFor(
         frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === root.chatId,
         "B switch back",

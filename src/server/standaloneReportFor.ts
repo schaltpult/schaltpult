@@ -7,12 +7,14 @@ import type { AgentInfoStore } from "../discovery/agentInfoStore.js";
 import { agentProtocolFingerprint } from "../protocol/negotiate.js";
 import { delimiter } from "node:path";
 import type { Log } from "../util/log.js";
+import { negotiationView } from "../util/reportProjection.js";
 import type { AgentDefinitionResolver } from "./agentDefinitions.js";
 import type { ConfigurationStore } from "./configurationStore.js";
 import type { HistoryDocuments } from "./historyDocuments.js";
 import { buildStandaloneReport, type StandaloneReport } from "./standaloneReport.js";
+import { errorMessage } from "../util/errorMessage.js";
 
-export type StandaloneReportForDeps = {
+type StandaloneReportForDeps = {
   readonly log: Log;
   readonly clientVersion: string;
   readonly agentDefinitions: Pick<AgentDefinitionResolver, "snapshot" | "agentDefinitionFile">;
@@ -31,7 +33,7 @@ export function createStandaloneReportFor(deps: StandaloneReportForDeps): (proje
     try {
       pathDirs = (captureShellEnv(log).PATH ?? "").split(delimiter);
     } catch (error) {
-      log.warn(`reportFor: PATH probe failed (${error instanceof Error ? error.message : String(error)})`);
+      log.warn(`reportFor: PATH probe failed (${errorMessage(error)})`);
     }
     const server = { platform: process.platform, arch: process.arch, pathDirs, clientVersion };
     if (projectId === undefined) return buildStandaloneReport({ server });
@@ -70,18 +72,14 @@ export function createStandaloneReportFor(deps: StandaloneReportForDeps): (proje
                 const negotiated = protocolInfo[name];
                 return [name, negotiated === undefined
                   ? info
-                  : {
-                      ...info,
-                      protocolVersion: negotiated.version,
-                      ...(negotiated.fellBackFromV2 ? { fellBackFromV2: true } : {}),
-                    }];
+                  : { ...info, ...negotiationView(negotiated) }];
               }),
           ),
         },
       });
     } catch (error) {
       // The failure tier still carries the already-computed server facts.
-      log.error(`reportFor: project report failed (${error instanceof Error ? error.message : String(error)})`);
+      log.error(`reportFor: project report failed (${errorMessage(error)})`);
       return { ...buildStandaloneReport({ server }), failed: true };
     }
   };

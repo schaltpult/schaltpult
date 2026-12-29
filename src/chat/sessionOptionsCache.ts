@@ -6,7 +6,8 @@
 // the pre-extraction text; only closure access became `ctx.*`. No
 // module-scope mutable state anywhere in this family.
 
-import type { GenerationOwner } from "./chatTypes.js";
+import type { ChatRuntime, GenerationOwner } from "./chatTypes.js";
+import { createSerializedQueue } from "../storage/serializedDocument.js";
 import { chatDebug, chatNow } from "./chatDebug.js";
 import { ignoredModeUpdateLevel } from "../subagents/diagnostic.js";
 import {
@@ -21,14 +22,16 @@ import {
   wireOptionValue,
 } from "../domain/acpProjection.js";
 import { orderPicksByAdvertised } from "../presentation/sessionOptions.js";
-import type { ProtocolVersion } from "../domain/agentProtocol.js";
 import type { InitialConfigOption } from "../protocol/peer.js";
 import type { SessionMetaOp } from "../timeline/types.js";
 import { fieldsOf, isPlainObject } from "../util/guards.js";
 import type { Log } from "../util/log.js";
 import type { LifecycleState } from "../connection/lifecycle.js";
+import { errorMessage } from "../util/errorMessage.js";
+import { pickOutcome } from "./optionPick.js";
+import { connectedOwner } from "./ownerFacts.js";
 
-export type OptionRpcResult = { ok: true } | { ok: false; reason: string };
+type OptionRpcResult = { ok: true } | { ok: false; reason: string };
 
 /** Every non-cache aggregate fact the moved bodies read. Reassigned closure
  * variables are functions, so the call site reads the live value. */
@@ -38,9 +41,7 @@ export type InitialOptionsGate = {
   waiting(): number;
 };
 
-export type SessionOptionsCacheCtx = {
-  readonly chatId: string;
-  readonly cwd: string;
+type SessionOptionsCacheCtx = Pick<ChatRuntime, "chatId" | "cwd" | "owns" | "protocolVersionOf" | "current"> & {
   readonly deps: {
     log: Log;
     onCommands?(commands: SlashCommandView[]): void;
@@ -48,9 +49,8 @@ export type SessionOptionsCacheCtx = {
     onSessionInfo?(info: { meta?: boolean }): void;
     onOptionError?(configId: string, reason: string): void;
   };
-  readonly owns: (owner: GenerationOwner) => boolean;
-  readonly protocolVersionOf: (owner: GenerationOwner) => ProtocolVersion | undefined;
-  current(): GenerationOwner | undefined;
+  /** Absent = the runtime has no separate disposed fact. */
+  readonly isDisposed?: () => boolean;
   /** Fingerprint of the agent definition the live process was spawned with. */
   spawnedFingerprint(): string;
 };
@@ -94,7 +94,7 @@ export type SessionOptionsCache = {
   adoptNewSession(owner: GenerationOwner, response: unknown, options: NewSessionAdoption): Promise<void> | undefined;
 };
 
-export type NewSessionAdoption = {
+type NewSessionAdoption = {
   takesInitialOptions: boolean;
   signal: AbortSignal;
   /** Called after each option RPC settles; throws when the attempt was abandoned. */
@@ -109,37 +109,47 @@ function configOptionsView(options: ConfigOptionView[] | undefined): SessionOpti
 
 /** A pick the start of a session still has to send. `settle` answers a choice
  * the user made after session/new; an earlier pick was answered when it was made. */
-type WaitingPick = { readonly value: string; readonly settle?: (result: OptionRpcResult) => void };
+type StartingPick = { readonly value: string; readonly settle?: (result: OptionRpcResult) => void };
 
-type StartingPicks = {
+/** One session start's pending picks and the last view the agent confirmed. */
+type StartingOptions = {
   readonly owner: GenerationOwner;
   /** Sent first to last; one per option, so a newer choice replaces the older one. */
-  waiting: Map<string, WaitingPick>;
+  picks: Map<string, StartingPick>;
   /** What the agent reported, without the picks that are only shown. */
   confirmed: SessionOptionsView;
 };
 
-/** A pick needs no follow-up request when the session setup response already
- * reports that exact value. */
-function pickInEffect(view: SessionOptionsView, configId: string, value: string): boolean {
-  if (view.source === "configOptions") {
-    return view.options.find((option) => option.id === configId)?.currentValue === value;
-  }
-  if (view.source === "modes") return configId === LEGACY_MODE_OPTION_ID && view.currentId === value;
-  return false;
+/** A later choice keeps the replaced pick's place; a new one takes the agent's order. */
+function replaceStartingPick(start: StartingOptions, configId: string, pick: StartingPick): void {
+  const older = start.picks.get(configId);
+  start.picks.set(configId, pick);
+  if (older === undefined) start.picks = new Map(orderPicksByAdvertised(start.confirmed, [...start.picks]));
+  older?.settle?.({ ok: true }); // never sent, so there is no failure to show
+}
+
+/** The next pick in start order, removed before it is sent; re-read each round. */
+function nextStartingPick(start: StartingOptions): [string, StartingPick] | undefined {
+  const next = start.picks.entries().next();
+  if (next.done) return undefined;
+  const [configId, pick] = next.value;
+  start.picks.delete(configId);
+  return [configId, pick];
 }
 
 export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionOptionsCache {
   let availableCommands: SlashCommandView[] | undefined;
   let sessionOptions: SessionOptionsView | undefined;
   // One FIFO chain per chat — rapid picks serialize, none dropped.
-  const enqueueOptionRpc = createRpcQueue();
+  const enqueueOptionRpc = createSerializedQueue();
   // Pre-session picks (configId → value, last-write-wins),
-  // applied between session/new and session/prompt on the first send.
+  // applied between session/new and session/prompt on the first send. The
+  // map is exposed live through pendingOptionPicks(), so it stays a real Map.
   const pendingOptionPicks = new Map<string, string>();
-  const pendingPickKinds = new Map<string, "config" | "legacy-mode">();
+  // Only the legacy mode picker is excluded from session/new initialConfigOptions.
+  let pendingLegacyModePick = false;
   // Set while a new session gets its picks, before the first prompt.
-  let starting: StartingPicks | undefined;
+  let starting: StartingOptions | undefined;
 
   /** A change the agent reported or accepted: a later refusal keeps it. */
   function applyReported(change: (view: SessionOptionsView | undefined) => SessionOptionsView | undefined): void {
@@ -179,31 +189,18 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
     }
   }
 
-  /** Overlay one pending pick only while its option and value still exist. */
-  function applyValidPick(view: SessionOptionsView, configId: string, value: string): SessionOptionsView {
-    if (view.source === "modes") {
-      if (configId !== LEGACY_MODE_OPTION_ID || !view.available.some((mode) => mode.id === value)) return view;
-      return { ...view, currentId: value };
-    }
-    if (view.source !== "configOptions") return view;
-    const option = view.options.find((candidate) => candidate.id === configId);
-    if (option === undefined || !option.values.some((candidate) => candidate.value === value)) return view;
-    return {
-      source: "configOptions",
-      options: view.options.map((candidate) =>
-        candidate.id === configId ? { ...candidate, currentValue: value } : candidate),
-    };
-  }
-
   function applySessionOptionsResponse(owner: GenerationOwner, response: unknown): void {
     if (!ctx.owns(owner) || owner.sessionId !== undefined) return;
     captureSessionLists(owner, response);
     if (sessionOptions?.source === "modes" && pendingOptionPicks.has(LEGACY_MODE_OPTION_ID)) {
-      pendingPickKinds.set(LEGACY_MODE_OPTION_ID, "legacy-mode");
+      pendingLegacyModePick = true;
     }
     if (pendingOptionPicks.size > 0) {
       let merged = sessionOptions ?? { source: "none" as const };
-      for (const [configId, value] of pendingOptionPicks) merged = applyValidPick(merged, configId, value);
+      for (const [configId, value] of pendingOptionPicks) {
+        const outcome = pickOutcome(merged, configId, value);
+        if (outcome.applicable) merged = outcome.next;
+      }
       sessionOptions = merged;
     }
     commitOptions({ persist: pendingOptionPicks.size === 0 });
@@ -212,23 +209,14 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
   function initialConfigOptions(): InitialConfigOption[] {
     const view = sessionOptions;
     const entries = [...pendingOptionPicks.entries()].filter(([configId]) =>
-      pendingPickKinds.get(configId) !== "legacy-mode"
+      !(pendingLegacyModePick && configId === LEGACY_MODE_OPTION_ID)
       && !(view?.source === "modes" && configId === LEGACY_MODE_OPTION_ID));
     return orderPicksByAdvertised(view, entries).map(([configId, value]) => ({ configId, value: wireOptionValue(view, configId, value) }));
   }
 
-  /** Fold one pick into a view locally (fallback
-   * shape) — a modes view moves currentId for the "mode" pick, a
-   * configOptions view maps currentValue for the picked id. */
+  /** Fold one pick into a view locally without checking availability. */
   function applyPickToView(view: SessionOptionsView, configId: string, value: string): SessionOptionsView {
-    if (view.source === "modes") {
-      return configId === LEGACY_MODE_OPTION_ID ? { ...view, currentId: value } : view;
-    }
-    if (view.source !== "configOptions") return view;
-    return {
-      source: "configOptions",
-      options: view.options.map((o) => (o.id === configId ? { ...o, currentValue: value } : o)),
-    };
+    return pickOutcome(view, configId, value).next;
   }
 
   /** Shared RPC core: set_config_option (or legacy set_mode). Mutates and
@@ -291,7 +279,7 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
       commitOptions();
       return { ok: true as const };
     } catch (error) {
-      return { ok: false as const, reason: error instanceof Error ? error.message : String(error) };
+      return { ok: false as const, reason: errorMessage(error) };
     }
   }
 
@@ -336,7 +324,7 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
     // were validated against the host option view by the intent validator.
     if (owner.sessionId === undefined) {
       pendingOptionPicks.set(configId, value);
-      pendingPickKinds.set(configId, legacy ? "legacy-mode" : "config");
+      if (configId === LEGACY_MODE_OPTION_ID) pendingLegacyModePick = legacy;
       if (sessionOptions !== undefined) sessionOptions = applyPickToView(sessionOptions, configId, value);
       // Optimistic until the first send applies it: meta only, never the cache.
       commitOptions({ persist: false });
@@ -355,14 +343,9 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
 
   /** A choice while the session gets its picks joins them, so it is sent after
    * an older one for the same option and before the first prompt. */
-  function chooseDuringStart(start: StartingPicks, configId: string, value: string): Promise<OptionRpcResult> {
+  function chooseDuringStart(start: StartingOptions, configId: string, value: string): Promise<OptionRpcResult> {
     return new Promise((settle) => {
-      const older = start.waiting.get(configId);
-      start.waiting.set(configId, { value, settle });
-      // A replaced pick keeps its place. A new one takes the agent's order: a
-      // model change can reset an option that comes after it.
-      if (older === undefined) start.waiting = new Map(orderPicksByAdvertised(start.confirmed, [...start.waiting]));
-      older?.settle?.({ ok: true }); // never sent, so there is no failure to show
+      replaceStartingPick(start, configId, { value, settle });
       if (sessionOptions !== undefined) sessionOptions = applyPickToView(sessionOptions, configId, value);
       commitOptions({ persist: false });
     });
@@ -379,7 +362,7 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
   /** One background `session/options` per ready-without-session episode; never
    * blocks or delays a prompt, and a progress-creating queue suppresses it. */
   function requestSessionOptions(owner: GenerationOwner, gate: InitialOptionsGate): void {
-    if (!ctx.owns(owner) || owner.sessionId !== undefined || owner.connection === undefined) return;
+    if (!connectedOwner(ctx, owner) || owner.sessionId !== undefined) return;
     if (owner.capabilities?.sessionOptions !== true) return;
     if (gate.phase() !== "ready" || owner.operation !== undefined) return;
     if (!gate.mayCreate() || gate.waiting() > 0) return;
@@ -433,10 +416,11 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
       for (const [pickId, pickValue] of pendingPicks) merged = applyPickToView(merged, pickId, pickValue);
       sessionOptions = merged;
     }
-    // One commit: the first meta frame carries the merged view. A pick the
-    // agent was given and did not take never becomes the per-agent cache prefill.
-    const optimistic = takesInitialOptions
-      && pendingPicks.some(([pickId, pickValue]) => !pickInEffect(capturedOptions, pickId, pickValue));
+    // One commit: the first meta frame carries the merged view. An unconfirmed
+    // pick never becomes the per-agent cache prefill.
+    const optimistic = pendingPicks.some(
+      ([pickId, pickValue]) => !pickOutcome(capturedOptions, pickId, pickValue).inEffect,
+    );
     commitOptions({ persist: !optimistic });
     if (pendingPicks.length > 0) {
       const picks = takesInitialOptions ? orderPicksByAdvertised(capturedOptions, pendingPicks) : pendingPicks;
@@ -446,7 +430,7 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
       // adoption with nothing to send does not introduce an await hop.
       while (index < picks.length
         && takesInitialOptions
-        && pickInEffect(capturedOptions, picks[index]![0], picks[index]![1])) index += 1;
+        && pickOutcome(capturedOptions, picks[index]![0], picks[index]![1]).inEffect) index += 1;
       if (index < picks.length) {
         return applyPendingPicks(owner, picks.slice(index), capturedOptions, {
           takesInitialOptions,
@@ -466,23 +450,22 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
     capturedOptions: SessionOptionsView,
     { takesInitialOptions, signal, abandonIfSuperseded, drainPending }: NewSessionAdoption,
   ): Promise<void> {
-    const start: StartingPicks = {
+    const start: StartingOptions = {
       owner,
-      waiting: new Map(picks.map(([pickId, value]) => [pickId, { value }])),
+      picks: new Map(picks.map(([pickId, value]) => [pickId, { value }])),
       confirmed: capturedOptions,
     };
     starting = start;
     let finished = false;
     try {
       // Read anew each round: the user can change a choice meanwhile.
-      for (let next = start.waiting.entries().next(); !next.done; next = start.waiting.entries().next()) {
-        const [pickId, { value, settle }] = next.value;
-        start.waiting.delete(pickId);
+      for (let entry = nextStartingPick(start); entry !== undefined; entry = nextStartingPick(start)) {
+        const [pickId, { value, settle }] = entry;
         // Both views: an earlier pick of this loop can reset a later option
         // that session/new had already set (a model change resets the effort).
         if (takesInitialOptions
-          && pickInEffect(capturedOptions, pickId, value)
-          && pickInEffect(start.confirmed, pickId, value)) {
+          && pickOutcome(capturedOptions, pickId, value).inEffect
+          && pickOutcome(start.confirmed, pickId, value).inEffect) {
           settle?.({ ok: true });
           continue;
         }
@@ -490,7 +473,7 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
         const result = await enqueueOptionRpc(() =>
           runOptionRpc(owner, pickId, value, settle === undefined ? signal : owner.cancellation.signal));
         // The refusal of a choice the user has already replaced is no news.
-        const replaced = start.waiting.has(pickId);
+        const replaced = start.picks.has(pickId);
         settle?.(replaced ? { ok: true } : result);
         abandonIfSuperseded();
         if (!result.ok) {
@@ -513,12 +496,12 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
 
   /** The first send was given up: its own picks end with it, a change the user
    * made meanwhile goes to the session like any other. */
-  function leaveStart(start: StartingPicks): void {
+  function leaveStart(start: StartingOptions): void {
     if (ctx.owns(start.owner)) {
       sessionOptions = start.confirmed;
       commitOptions({ persist: false });
     }
-    for (const [configId, { value, settle }] of start.waiting) {
+    for (const [configId, { value, settle }] of start.picks) {
       if (settle !== undefined) void setOption(configId, value).then(settle);
     }
   }
@@ -543,16 +526,5 @@ export function createSessionOptionsState(ctx: SessionOptionsCacheCtx): SessionO
     rearmInitial,
     adoptOpened,
     adoptNewSession,
-  };
-}
-
-/** Option RPCs serialize per chat — a FIFO promise chain that
- * never drops a queued change and never lets a rejection stall the queue. */
-function createRpcQueue(): <T>(run: () => Promise<T>) => Promise<T> {
-  let tail: Promise<unknown> = Promise.resolve();
-  return (run) => {
-    const next = tail.then(run, run);
-    tail = next.catch(() => undefined);
-    return next;
   };
 }

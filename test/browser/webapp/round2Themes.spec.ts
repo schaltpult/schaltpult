@@ -4,6 +4,7 @@
 import { expect, type Page } from "@playwright/test";
 import { startServerWith, test } from "./support/serverHarness";
 import { clickHeaderMenu } from "./support/headerMenu";
+import { openAuthorized } from "./support/openChat";
 
 const CASES = [
   ["mocha", "none", "rgb(30, 30, 46)"],
@@ -26,11 +27,6 @@ const readyProbe = (): void => {
   });
 };
 
-async function authorized(page: Page, url: string): Promise<void> {
-  await page.goto(url);
-  await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-}
-
 async function openSettings(page: Page): Promise<void> {
   if (await page.locator("#settings-panel").isHidden()) await clickHeaderMenu(page, "Settings");
   await expect(page.locator("#appearance-panel")).toBeVisible();
@@ -39,7 +35,7 @@ async function openSettings(page: Page): Promise<void> {
 test("every built-in theme is on the root before first paint after a reload", async ({ page }) => {
   const server = await startServerWith();
   try {
-    await authorized(page, server.url);
+    await openAuthorized(page, server.url);
     await page.addInitScript(readyProbe);
     for (const [choice, attribute, surface] of CASES) {
       await page.evaluate(value => localStorage.setItem("schaltpult.theme", value), choice);
@@ -57,7 +53,7 @@ test("System follows the OS scheme live and persists its dark/light mapping", as
   const server = await startServerWith();
   try {
     await page.emulateMedia({ colorScheme: "dark" });
-    await authorized(page, server.url);
+    await openAuthorized(page, server.url);
     await openSettings(page);
     await page.getByRole("radio", { name: "System" }).click();
     await expect(page.getByRole("radio", { name: "System" })).toHaveAttribute("aria-checked", "true");
@@ -87,7 +83,7 @@ test("System follows the OS scheme live and persists its dark/light mapping", as
 test("the swatch grid is keyboard operable and previews each palette", async ({ page }) => {
   const server = await startServerWith();
   try {
-    await authorized(page, server.url);
+    await openAuthorized(page, server.url);
     await openSettings(page);
     const choices = page.locator("#appearance-theme .appearance-choice");
     await expect(choices).toHaveCount(7);

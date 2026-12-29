@@ -8,14 +8,14 @@ import { createFrameRouter, type FrameRouterCtx } from "./frameRouter.js";
 import { LOCAL_KEYS } from "./localMessages.js";
 import { SOCKET_OPEN, type ClientHttp, type ClientSocket, type ClientTimers, type OpenClientSocket, type SurfaceState } from "./ports.js";
 import type { ReceiptsFeature } from "./receipts.js";
-import type { Reconnect } from "./reconnect.js";
+import { AUTH_CLOSE_CODE, type Reconnect } from "./reconnect.js";
 import type { LocalDraft } from "./resumeInstall.js";
 import type { TabLifecycleFeature } from "./tabLifecycle.js";
 
 /** The client's one connection record: socket, reconnect authority, surface
  * state, probe counters and the snapshot/strip handoff. Every reader and
  * writer goes through this object so moved code never captures a stale value. */
-export type ConnectionRecord = {
+type ConnectionRecord = {
   state: SurfaceState;
   socket: ClientSocket | undefined;
   reconnect: Reconnect | undefined;
@@ -58,7 +58,7 @@ export type ConnectionCtx = Omit<FrameRouterCtx, "noteConnectionInstalled"> & {
   readonly connection: ConnectionRecord;
   readonly receipts: Pick<ReceiptsFeature,
     "resetForConnection" | "noteInstall" | "beginEpisode" | "drainQueued" | "pendingRestore"
-    | "continueRestore" | "renderRejected" | "onSocketClosed">;
+    | "continueRestore" | "cancelRestore" | "renderRejected" | "onSocketClosed">;
   /** The presented chat has a composer to restore text into. */
   composerPresented(): boolean;
   readonly tabLifecycle: Pick<TabLifecycleFeature, "handleSessionStatus" | "refreshLoginMethods">;
@@ -66,7 +66,7 @@ export type ConnectionCtx = Omit<FrameRouterCtx, "noteConnectionInstalled"> & {
    * before the receipts settle and before the reconnect machine decides. */
   onSocketClosed(): void;
   /** Runs after the receipts settled, still before the machine decides. */
-  onDisconnected(): void;
+  onDisconnected?(): void;
   readonly localStatus: StatusSink;
 };
 
@@ -82,6 +82,9 @@ export type Connection = {
   /** Leave the project: the server frees this client's place there, after
    * everything sent before. Resolves when it did, or could not be asked. */
   release(projectId: string): Promise<void>;
+  /** The shared base-install step for a host-owned base that is not a frame
+   * (the TUI's no-chat overview). */
+  noteBaseInstalled(): void;
 };
 
 export function createConnection(ctx: ConnectionCtx): Connection {
@@ -140,7 +143,7 @@ export function createConnection(ctx: ConnectionCtx): Connection {
         machine.releaseRetries();
         return;
       }
-      machine.closed(1008);
+      machine.closed(AUTH_CLOSE_CODE);
       show("unauthorized");
     }).catch(() => {
       if (seq !== connection.probeSeq) return;
@@ -160,16 +163,9 @@ export function createConnection(ctx: ConnectionCtx): Connection {
     connection.probeFailures = 0;
   }
 
-  /** The first installed base of a (re)connect ends the episode.
-   * A dropped or superseded frame never counts as an install. */
-  function noteConnectionInstalled(message: Record<string, unknown>): void {
-    const type = message.t;
-    const view = message.view;
-    const installed =
-      view === "show-chat" || view === "show-child" || view === "welcome" || view === "consent"
-      || type === "stop/stopped" || type === "stop/ended"
-      || (type === "snapshot" && message.childId === undefined && message.chatId === session.currentChatId);
-    if (!installed) return;
+  /** The one base-install step: every frame or host-owned base that installs
+   * runs this, once per installation. */
+  function installBase(settleDraft: boolean, presentsRoot: boolean): void {
     const wasLive = connectionIsLive();
     receipts.noteInstall();
     connection.reconnect?.installed();
@@ -182,14 +178,35 @@ export function createConnection(ctx: ConnectionCtx): Connection {
     // An install that is not an in-place resume sends no tab/restore, so
     // the gap episode ends here. An in-place resume (a snapshot with no view
     // frame) settles in its tab/restore instead.
-    if (!(type === "snapshot" && message.childId === undefined)) localDraft.settleEpisode();
+    if (settleDraft) localDraft.settleEpisode();
     // The present-first Restore continues only once the
     // host-confirmed root has rendered its composer — the frame is forwarded to
     // the renderer just before this hook, so the draft is already in place.
     const restore = receipts.pendingRestore();
-    if (restore !== undefined && restore.chatId === session.currentChatId && ctx.composerPresented()) {
-      receipts.continueRestore(restore.chatId, restore.actionId);
+    if (restore === undefined) return;
+    if (restore.chatId === session.currentChatId) {
+      if (ctx.composerPresented()) receipts.continueRestore(restore.chatId, restore.actionId);
+      return;
     }
+    // Another root was presented: the restore is given up. A welcome leaving
+    // no chat presented is not another root.
+    if (presentsRoot && session.currentChatId !== undefined) receipts.cancelRestore();
+  }
+
+  /** The first installed base of a (re)connect ends the episode.
+   * A dropped or superseded frame never counts as an install. */
+  function noteConnectionInstalled(message: Record<string, unknown>): void {
+    const type = message.t;
+    const view = message.view;
+    const presentsRoot =
+      view === "show-chat" || view === "show-child" || view === "welcome" || view === "consent";
+    const installed =
+      presentsRoot
+      // The stop of a chat that is not displayed installs nothing here.
+      || ((type === "stop/stopped" || type === "stop/ended") && session.currentChatId === undefined)
+      || (type === "snapshot" && message.childId === undefined && message.chatId === session.currentChatId);
+    if (!installed) return;
+    installBase(!(type === "snapshot" && message.childId === undefined), presentsRoot);
   }
 
   /** The ordered inbound frame pipeline; the socket hands it every message. */
@@ -233,12 +250,12 @@ export function createConnection(ctx: ConnectionCtx): Connection {
     // A round trip lost with the connection is
     // reported once; the resumed receipt lookup settles it without replay.
     receipts.onSocketClosed();
-    ctx.onDisconnected();
+    ctx.onDisconnected?.();
     // A close only feeds the machine. A live view is never
     // replaced by the empty Disconnected surface; auth closes stay terminal.
     const machine = connection.reconnect;
     if (machine === undefined) {
-      show(code === 1008 ? "unauthorized" : "disconnected");
+      show(code === AUTH_CLOSE_CODE ? "unauthorized" : "disconnected");
       return;
     }
     // A stale socket's close never repaints a terminal surface — the
@@ -247,7 +264,7 @@ export function createConnection(ctx: ConnectionCtx): Connection {
     const before = machine.state();
     if (before === "offline" || before === "superseded" || before === "stale") return;
     machine.closed(code);
-    if (code === 1008) {
+    if (code === AUTH_CLOSE_CODE) {
       show("unauthorized");
       return;
     }
@@ -265,5 +282,6 @@ export function createConnection(ctx: ConnectionCtx): Connection {
     socketOpen,
     clearProbeFailures,
     release,
+    noteBaseInstalled: () => installBase(true, false),
   };
 }

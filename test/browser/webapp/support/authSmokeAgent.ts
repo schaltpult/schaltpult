@@ -9,15 +9,13 @@
 //              unrelated-chat continuity case.
 // Every observable event is appended to SMOKE_MARKER, prefixed with SMOKE_TAG.
 import { Readable, Writable } from 'node:stream';
-import { appendFileSync } from 'node:fs';
 import { agent, methods, ndJsonStream, RequestError, type AgentConnection } from '@agentclientprotocol/sdk/unstable';
+import { installTransportLifetime } from "../../../support/fixtureLifetime.ts";
+import { markerMark } from "../../../support/smokeAgentKit.ts";
 
 const tag = process.env.SMOKE_TAG ?? 'agent';
-const mark = (line: string) => {
-  if (process.env.SMOKE_MARKER) {
-    try { appendFileSync(process.env.SMOKE_MARKER, `${tag}:${line}\n`); } catch { /* best-effort evidence */ }
-  }
-};
+const mark = markerMark("SMOKE_MARKER", () => `${tag}:`);
+installTransportLifetime(mark);
 
 const mode = process.env.SMOKE_AUTH_MODE ?? 'agent';
 

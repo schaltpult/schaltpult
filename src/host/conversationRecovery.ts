@@ -20,7 +20,7 @@ import type { Log } from "../util/log.js";
 import type { ChatAggregate } from "../chat/chatTypes.js";
 import type { ChatRegistryEntry } from "../chat/chatRegistry.js";
 
-export type RecoveryObservation = {
+type RecoveryObservation = {
   agentName: string;
   cwd: string;
   /** Immutable connection-generation of the owning aggregate right now. */

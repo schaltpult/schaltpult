@@ -4,9 +4,7 @@
 import { FORK_COPY, REWIND_COPY } from "../../presentation/rowActionCopy.js";
 import { h } from "../dom.js";
 import { icon, type IconName } from "../icons.js";
-import type { Item, TimelineEnv } from "../timelineView.js";
-
-type RowActionEnv = Pick<TimelineEnv, "chatId" | "emit">;
+import type { Item, RowActionEnv } from "../timelineTypes.js";
 
 function actionButton(role: string, name: IconName, copy: { label: string; title: string }, onClick: () => void): HTMLButtonElement {
   const button = h("button", "row-action acp-btn") as HTMLButtonElement;

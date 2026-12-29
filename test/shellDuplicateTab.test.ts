@@ -16,7 +16,6 @@ type ShellLike = {
 
 const create = (): { ctx: ReturnType<typeof minimalContext>; shell: ShellLike } => createShellFixture<ShellLike>();
 
-const byId = (root: Element, id: string): Element | undefined => root.find(node => node.id === id);
 
 describe("duplicate tab action", () => {
 

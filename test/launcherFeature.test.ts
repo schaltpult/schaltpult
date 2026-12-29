@@ -4,8 +4,14 @@
 // fact and the focus restore are real behaviour, not UI text.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { Element, loadWebviewModule, minimalContext, type MinimalContext } from "./support/fakeDom.js";
+import { Element, minimalContext, type MinimalContext } from "./support/fakeDom.js";
+import {
+  createEscapeStack,
+  createShellStub,
+  loadFeature,
+  recordedCalls,
+  type EscapeStack,
+} from "./support/featureHarness.js";
 
 type Selection = { kind: "absent" } | { kind: "present"; projectId: string; canonicalDir: string };
 
@@ -35,7 +41,7 @@ type Setup = {
   region: Element;
   calls: string[];
   posts: Array<Record<string, unknown>>;
-  stack: Set<string>;
+  stack: EscapeStack;
   session: { selection: Selection; currentChatId: string | undefined };
   setSelection(next: Selection): void;
   setConnectionLive(next: boolean): void;
@@ -49,31 +55,19 @@ function setup(
   const region = new Element("section");
   region.dataset.role = "launcher";
   env.root.append(region);
-  const calls: string[] = [];
+  const { calls, note } = recordedCalls();
   const posts: Array<Record<string, unknown>> = [];
-  const stack = new Set<string>();
+  const stack = createEscapeStack();
   let connectionLive = true;
-  const shell = {
-    regions: { launcher: region },
-    showSurface: (surface: string) => { calls.push(`surface:${surface}`); },
-  };
-  const escapeStack = {
-    open: (surface: string) => { stack.add(surface); },
-    close: (surface: string) => { stack.delete(surface); },
-    isOpen: (surface: string) => stack.has(surface),
-  };
+  const shell = createShellStub({ launcher: region }, (surface) => { note(`surface:${surface}`); });
   const session: { selection: Selection; currentChatId: string | undefined } = {
     selection: { kind: "absent" },
     currentChatId: options.currentChatId,
   };
-  const module = loadWebviewModule(
-    env.context,
-    join(__dirname, "..", "src", "webapp", "features", "launcherFeature.js"),
-  ) as { createLauncherFeature(ctx: Record<string, unknown>): Launcher };
-  const launcher = module.createLauncherFeature({
+  const launcher = loadFeature<Launcher>("launcher", env, {
     shell,
-    escapeStack,
-    navigation: { release: () => { calls.push("navigate-release"); } },
+    escapeStack: stack,
+    navigation: { release: () => { note("navigate-release"); } },
     session,
     lastOverviewSnapshot: () => undefined,
     recentRecords: () => recentRecords,
@@ -84,15 +78,15 @@ function setup(
       title: entry.name,
       ...(entry.description !== undefined ? { description: entry.description } : {}),
     })),
-    loadLauncherAgents: async (projectId: string) => { calls.push(`load:${projectId}`); },
+    loadLauncherAgents: async (projectId: string) => { note(`load:${projectId}`); },
     scopeForAgent: () => undefined,
     chatView: () => undefined,
-    setDisplay: (state: string) => { calls.push(`display:${state}`); },
-    clearLoadingConversation: () => { calls.push("clear-loading"); },
-    postToHost: (message: Record<string, unknown>) => { calls.push(`post:${String(message.command)}`); posts.push(message); },
-    connectionIsLive: () => connectionLive,
-    openDrawer: (key: string) => { calls.push(`drawer:${key}`); },
-    openAgentManagement: () => { calls.push("agent-management"); },
+    setDisplay: (state: string) => { note(`display:${state}`); },
+    clearLoadingConversation: () => { note("clear-loading"); },
+    postToHost: (message: Record<string, unknown>) => { note(`post:${String(message.command)}`); posts.push(message); },
+    connectionIsUsable: () => connectionLive,
+    openDrawer: (key: string) => { note(`drawer:${key}`); },
+    openAgentManagement: () => { note("agent-management"); },
   });
   return {
     env, launcher, region, calls, posts, stack, session,
@@ -108,7 +102,7 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     launcher.mount();
     launcher.open();
     assert.deepEqual(calls, ["drawer:projects"]);
-    assert.equal(stack.has("launcher"), false);
+    assert.equal(stack.isOpen("launcher"), false);
   });
 
   it("opens over the empty surface, loads the catalog and restores the invoker on close", () => {
@@ -120,11 +114,11 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     invoker.focus();
     launcher.mount();
     launcher.open();
-    assert.equal(stack.has("launcher"), true);
+    assert.equal(stack.isOpen("launcher"), true);
     assert.deepEqual(calls, ["surface:launcher", "display:launcher", "clear-loading", "load:p1"]);
     assert.ok(env.document.activeElement !== null && env.document.activeElement !== invoker, "focus enters the launcher");
     launcher.close(true);
-    assert.equal(stack.has("launcher"), false);
+    assert.equal(stack.isOpen("launcher"), false);
     assert.deepEqual(calls.slice(4), ["surface:empty", "display:empty", "clear-loading"]);
     assert.equal(env.document.activeElement, invoker, "Cancel restores the invoking control");
   });
@@ -310,7 +304,7 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     assert.equal(launcher.isStarting(), false);
     assert.equal(launcher.hasPendingStart(), false);
     assert.equal(launcher.isOpen(), true, "the launcher stays open");
-    assert.equal(stack.has("launcher"), true);
+    assert.equal(stack.isOpen("launcher"), true);
     assert.equal(textarea.value, "keep this for later", "the typed first message stays");
     const status = region.find(el => el.id === "launcher-status")!;
     assert.equal(status.textContent, "Connection lost — start again.");
@@ -337,7 +331,7 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     launcher.mount();
     setConnectionLive(false);
     launcher.open();
-    assert.equal(stack.has("launcher"), false);
+    assert.equal(stack.isOpen("launcher"), false);
     assert.equal(launcher.isOpen(), false);
   });
 
@@ -462,6 +456,25 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
       assert.equal(h.launcher.isOpen(), false, "it does not cover what the user went to");
       h.open();
       assert.equal(h.field.value, "do the work");
+    });
+
+    it("a reopened failure form keeps its text once, not in a later fresh form", () => {
+      const h = started("do the work");
+      assert.equal(h.launcher.reopenAfterFailure("spawn failed"), true);
+      assert.equal(h.field.value, "do the work", "the reopened form shows the text");
+      h.launcher.close(true);
+      h.open();
+      assert.equal(h.field.value, "", "the failed text is not offered again in a fresh form");
+      assert.equal(h.launcher.hasPendingStart(), false);
+    });
+
+    it("a connection-loss reopened form keeps its text once, not in a later fresh form", () => {
+      const h = started("do the work");
+      h.launcher.connectionLost();
+      assert.equal(h.field.value, "do the work");
+      h.launcher.close(true);
+      h.open();
+      assert.equal(h.field.value, "");
     });
 
     it("two starts keep their own messages", () => {

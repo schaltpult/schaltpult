@@ -8,7 +8,7 @@
 // input are synchronous and side-effect free.
 
 import type { ChatAggregate } from "../chat/chatTypes.js";
-import type { ChildNode, ChildSnapshot } from "../subagents/childNode.js";
+import { childNodeOf, type ChildNode, type ChildSnapshot } from "../subagents/childNode.js";
 import type { SessionBinding } from "../connection/sessionBinding.js";
 import type { SessionOptionsView } from "../domain/acpProjection.js";
 import { flattenSubagentRows } from "../agentOverview/treeProjection.js";
@@ -17,7 +17,7 @@ import { projectChatOptions } from "../presentation/chatSemantics.js";
 import type { TimelineItem, ToolItem } from "../timeline/types.js";
 import { projectInteractionGates, projectSettledPermissionGates, projectToolItemGates } from "../wire/interactionPresenter.js";
 import type { PanelHostState, PanelViewName } from "../wire/intentValidator.js";
-import type { AnsweredPermission, PendingInteraction } from "../wire/interactionTypes.js";
+import { ownerInScope, type AnsweredPermission, type PendingInteraction } from "../wire/interactionTypes.js";
 
 /** The parts of a child node the projection reads. */
 export type HostStateChildNode = Pick<ChildNode, "childId" | "requestOnly" | "historical"> & {
@@ -34,13 +34,13 @@ export type HostStateChat = {
 };
 
 /** The lifecycle facts of one chat the projection reads. */
-export type HostStateChatState = {
+type HostStateChatState = {
   lifecycle: { phase: string };
   binding: SessionBinding | undefined;
 };
 
 /** The auth flow the host describes for one chat. */
-export type HostStateAuthFlow = {
+type HostStateAuthFlow = {
   state: NonNullable<PanelHostState["authFlow"]>["state"];
   methodIds: readonly string[];
 };
@@ -87,7 +87,7 @@ export type HostStateInput = {
 export function actionableChildPending(chat: Pick<HostStateChat, "pendingInteractions" | "childNodes">, childId: string): PendingInteraction[] {
   const nodes = new Map(chat.childNodes().map(node => [node.childId, node] as const));
   return chat.pendingInteractions().filter(card => {
-    if (card.child?.childId !== childId) return false;
+    if (!ownerInScope(card, childId)) return false;
     const node = nodes.get(childId);
     if (node === undefined) return false;
     return !node.historical() || node.requestOnly() !== undefined;
@@ -129,12 +129,12 @@ export function projectPanelHostState(input: HostStateInput): PanelHostState {
     const childId = input.displayedChildId;
     if (childId !== undefined) {
       cards = actionableChildPending(owner, childId);
-      settled = (owner.answeredPermissions?.() ?? []).filter(card => card.child?.childId === childId);
-      items = toolItemsOf(owner.childNodes().find(node => node.childId === childId)?.snapshot().items ?? []);
+      settled = (owner.answeredPermissions?.() ?? []).filter(card => ownerInScope(card, childId));
+      items = toolItemsOf(childNodeOf(owner, childId)?.snapshot().items ?? []);
     }
   } else if (owner !== undefined) {
-    cards = owner.pendingInteractions().filter(card => card.child === undefined);
-    settled = (owner.answeredPermissions?.() ?? []).filter(card => card.child === undefined);
+    cards = owner.pendingInteractions().filter(card => ownerInScope(card, undefined));
+    settled = (owner.answeredPermissions?.() ?? []).filter(card => ownerInScope(card, undefined));
     items = toolItemsOf(owner.snapshot().items);
   }
 

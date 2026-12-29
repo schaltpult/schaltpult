@@ -6,23 +6,19 @@
 
 
 import assert from "node:assert";
-import { RequestError, type ClientConnection, type PromptResponse } from "@agentclientprotocol/sdk/unstable";
-import { createChatAggregate } from "../src/chat/chatAggregate.js";
+import { RequestError, type LoadSessionResponse, type NewSessionResponse, type PromptResponse } from "@agentclientprotocol/sdk/unstable";
 import type { ChatAggregate, OutEnvelope } from "../src/chat/chatTypes.js";
-import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import { isAuthRequired } from "../src/util/errors.js";
 import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
 import { createPromptQueue, nextPromptIds, queuedPromptIds, type QueuedPromptProjection } from "../src/chat/promptQueue.js";
-import { TEST_CLIENT_VERSION } from "./support/testInitialize.js";
-import type { AcpPeer } from "../src/protocol/peer.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
-import { connectMockAgent } from "./support/agentFixtures.js";
-import type { Log } from "../src/util/log.js";
+import { deferred } from "./support/deferred.js";
 import { silentOwner } from "./support/submissionOwner.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
+import { aggregateFixture } from "./support/aggregateFixture.js";
+import { settle, settleTicks } from "./support/ticks.js";
+import { descriptor } from "./support/attachmentDraft.js";
 
-
-const agentDefinition: AgentDefinition = { command: "mock", args: [] };
 
 type Fixture = {
   chat: ChatAggregate;
@@ -38,38 +34,28 @@ function makeFixture(
   mock = createMockAgent(),
   hooks: { onQueuedChange?: (projection: QueuedPromptProjection) => void } = {},
 ): Fixture {
-  const envelopes: OutEnvelope[] = [];
-  const queuedChanges: QueuedPromptProjection[] = [];
-  const deliveries: Fixture["deliveries"] = [];
   const logs: string[] = [];
-  const spawned = fakeSpawned();
-
-  const deps = {
-    spawnAgent: () => spawned,
-    // Analog of chatAggregate.test.ts: the waiting case needs a live pending
-    // agent request driving the turn to "waiting".
-    createConnection: connectMockAgent(mock, "test"),
-    initialize: (peer: AcpPeer) => peer.initialize(),
-    isAuthIntent: isAuthRequired,
+  const f = aggregateFixture({
+    mock,
+    chatId: "chat-1",
+    connectionLabel: "test",
     isAuthRequired,
-    log: collectLog((line: string) => logs.push(line)),
-    emit: (e: OutEnvelope) => envelopes.push(e),
-    onStateChange: () => {},
-    onQueuedChange: (p: QueuedPromptProjection) => { queuedChanges.push(p); hooks.onQueuedChange?.(p); },
-    onQueuedDelivery: (d: { text: string; firstPrompt: boolean; sessionId: string }) => deliveries.push(d),
+    log: sinkLog((line: string) => logs.push(line)),
+    ...(hooks.onQueuedChange === undefined ? {} : { onQueuedChange: hooks.onQueuedChange }),
+  });
+  return {
+    chat: f.chat,
+    spawned: f.spawned,
+    mock,
+    envelopes: f.envelopes,
+    queuedChanges: f.queuedChanges,
+    deliveries: f.deliveries,
+    logs,
   };
-
-  const chat = createChatAggregate({ agentDefinition, cwd: "/ws", chatId: "chat-1", deps });
-  return { chat, spawned, mock, envelopes, queuedChanges, deliveries, logs };
 }
 
-function settle() {
-  return new Promise((r) => setImmediate(r));
-}
 /** The deferred drain rides microtasks; a few macrotask rounds flush them all. */
-async function flush(times = 6) {
-  for (let i = 0; i < times; i++) await settle();
-}
+const FLUSH_TICKS = 6;
 
 const userTexts = (f: Fixture) =>
   f.chat.snapshot().items.filter((i) => i.type === "user").map((i) => (i as { text: string }).text);
@@ -81,9 +67,9 @@ describe("promptQueue (aggregate)", () => {
     const f = makeFixture();
     await f.chat.start();
     const p1 = f.chat.enqueuePrompt({ text: `${"x".repeat(300)}tail`, attachments: [
-      { id: "a1", name: "one.txt", uri: "file:///ws/one.txt", fsPath: "/ws/one.txt" },
-      { id: "a2", name: "two.txt", uri: "file:///ws/two.txt", fsPath: "/ws/two.txt" },
-    ] as never });
+      descriptor("a1", "one.txt"),
+      descriptor("a2", "two.txt"),
+    ] });
     assert.equal(p1.count, 1);
     assert.equal(p1.items[0].preview.length, 280, "preview capped at 280 chars");
     assert.equal(p1.items[0].truncated, true);
@@ -142,11 +128,11 @@ describe("promptQueue (aggregate)", () => {
     assert.equal(f.chat.queuedProjection().count, 50, "unbounded FIFO keeps every item");
     responses[0]({ stopReason: "end_turn" }); // settle turn-0
     await first;
-    await flush();
+    await settleTicks(FLUSH_TICKS);
     assert.deepEqual(userTexts(f), ["turn-0", "q1"], "ONE head item per settle — q2 waits for q1's own settle");
     assert.equal(f.chat.queuedProjection().count, 49);
     responses[1]({ stopReason: "end_turn" }); // q1's turn settles
-    await flush();
+    await settleTicks(FLUSH_TICKS);
     assert.deepEqual(userTexts(f), ["turn-0", "q1", "q2"]);
     assert.equal(f.chat.queuedProjection().count, 48);
     await f.chat.close();
@@ -165,17 +151,17 @@ describe("promptQueue (aggregate)", () => {
       sessionId: "s1",
       toolCall: { toolCallId: "t1", title: "run tests", kind: "other" },
       options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-    } as never);
+    });
     await settle();
     assert.equal(f.chat.state().turn.phase, "waiting");
     f.chat.enqueuePrompt({ text: "held-behind-permission" });
-    await flush();
+    await settleTicks(FLUSH_TICKS);
     assert.equal(mock.received.prompt.length, 1, "waiting never sends a second session/prompt");
     assert.equal(f.chat.queuedProjection().count, 1);
     void permission; // settles cancelled at teardown
     responses[0]({ stopReason: "end_turn" });
     await first;
-    await flush();
+    await settleTicks(FLUSH_TICKS);
     assert.deepEqual(userTexts(f), ["needs-permission", "held-behind-permission"], "delivery resumes on the settle, not on waiting");
     await f.chat.close();
   });
@@ -185,7 +171,7 @@ describe("promptQueue (aggregate)", () => {
     const mock = createMockAgent({
       initialize: {
         ...DEFAULT_INITIALIZE_RESPONSE,
-        agentCapabilities: { sessionCapabilities: { resume: {} } } as never,
+        agentCapabilities: { sessionCapabilities: { resume: {} } },
       },
       prompt: () => new Promise<PromptResponse>((res) => { responses.push(res); }),
       resumeSession: () => ({}),
@@ -199,15 +185,15 @@ describe("promptQueue (aggregate)", () => {
     f.spawned.emitCrash({ code: 1, signal: null, stderr: "boom" });
     await settle();
     assert.equal(f.chat.state().lifecycle.phase, "crashed");
-    await flush();
+    await settleTicks(FLUSH_TICKS);
     assert.equal(noticeTexts(f).filter((t) => t.includes("prompt failed")).length, 0,
       "a not-ready chat never fail-drops queued items");
     assert.equal(f.chat.queuedProjection().count, 2, "queue intact while crashed (reconnect survival precondition)");
 
     await f.chat.reconnect(); // owner swap — the queue must survive it
-    await flush();
+    await settleTicks(FLUSH_TICKS);
     assert.equal(f.chat.state().lifecycle.phase, "ready");
-    await flush(10);
+    await settleTicks(10);
     assert.equal(f.chat.queuedProjection().count, 1, "head delivered once the connection is ready again");
     assert.deepEqual(userTexts(f).slice(0, 2), ["turn", "survives-crash-1"]);
     assert.equal(noticeTexts(f).filter((t) => t.includes("prompt failed")).length, 0, "still no fail-drop after a held delivery");
@@ -235,7 +221,7 @@ describe("promptQueue (aggregate)", () => {
     f.chat.enqueuePrompt({ text: "will-go" });
     responses[0]({ stopReason: "end_turn" });
     await first;
-    await flush();
+    await settleTicks(FLUSH_TICKS);
     // 4A: an agent's answer is a catalog headline with the agent's own text as the row's detail.
     const failures = f.chat.snapshot().items
       .filter((i) => i.type === "notice" && i.text === "The agent rejected the request.") as Array<{ subLine?: string }>;
@@ -256,7 +242,7 @@ describe("promptQueue (aggregate)", () => {
     f.spawned.emitCrash({ code: 1, signal: null, stderr: "boom" });
     await settle();
     await f.chat.reconnect(); // failed-open "unsupported", prevSessionId retained
-    await flush(10);
+    await settleTicks(10);
     assert.equal(noticeTexts(f).filter((t) => t.includes("prompt failed")).length, 0,
       "an unrestorable session never fail-drops queued items (Pitfall 1)");
     assert.equal(f.chat.queuedProjection().count, 2, "queue held — a fresh session must be an explicit user act");
@@ -267,7 +253,7 @@ describe("promptQueue (aggregate)", () => {
     const mock = createMockAgent({
       initialize: {
         ...DEFAULT_INITIALIZE_RESPONSE,
-        agentCapabilities: { sessionCapabilities: { resume: {} } } as never,
+        agentCapabilities: { sessionCapabilities: { resume: {} } },
       },
       prompt: () => ({ stopReason: "end_turn" }),
       resumeSession: () => { throw new RequestError(-32000, "authentication required"); },
@@ -279,12 +265,12 @@ describe("promptQueue (aggregate)", () => {
     f.spawned.emitCrash({ code: 1, signal: null, stderr: "boom" });
     await settle();
     await f.chat.reconnect(); // restore fails auth-required — sessionId retained
-    await flush(10);
+    await settleTicks(10);
     // the auth flow then fails: failed-open, sessionId STILL bound — the old
     // drain gate passed here and fail-dropped into an unrestored session.
     f.chat.applyAuthEvent({ type: "authFailed" });
     f.chat.enqueuePrompt({ text: "queued-2" }); // arms the drain
-    await flush(10);
+    await settleTicks(10);
     assert.equal(noticeTexts(f).filter((t) => t.includes("prompt failed")).length, 0,
       "a retained sessionId never authorizes a drain through a failed binding");
     assert.equal(f.chat.queuedProjection().count, 2, "queue held");
@@ -296,7 +282,7 @@ describe("promptQueue (aggregate)", () => {
     const f = makeFixture(createMockAgent({ prompt: () => ({ stopReason: "end_turn" }) }));
     f.chat.enqueuePrompt({ text: "queued-pre-start" });
     await f.chat.start();
-    await flush();
+    await settleTicks(FLUSH_TICKS);
     assert.deepEqual(userTexts(f), ["queued-pre-start"],
       "establish() arms the drain — a pre-start queue does not wait for an unrelated settle");
     assert.equal(f.chat.queuedProjection().count, 0);
@@ -317,7 +303,7 @@ describe("promptQueue (aggregate)", () => {
     f.chat.enqueuePrompt({ text: "r3" });
     for (let i = 0; i < 3; i++) {
       responses[i]({ stopReason: "end_turn" });
-      await flush();
+      await settleTicks(FLUSH_TICKS);
     }
     await first;
     const allText = [...noticeTexts(f), ...f.logs].join("\n");
@@ -328,9 +314,9 @@ describe("promptQueue (aggregate)", () => {
   });
 
   it("creatingSession enqueue: a prompt queued during the first-send window delivers after the first settle and fires the history seam", async () => {
-    let resolveNew!: (r: { sessionId: string }) => void;
+    let resolveNew!: (r: NewSessionResponse) => void;
     const mock = createMockAgent({
-      newSession: () => new Promise((res) => { resolveNew = res as never; }),
+      newSession: () => new Promise<NewSessionResponse>((res) => { resolveNew = res; }),
       prompt: () => ({ stopReason: "end_turn" }),
     });
     const f = makeFixture(mock);
@@ -342,11 +328,92 @@ describe("promptQueue (aggregate)", () => {
     assert.equal(f.chat.queuedProjection().count, 1);
     resolveNew({ sessionId: "s1" });
     await first;
-    await flush();
+    await settleTicks(FLUSH_TICKS);
     assert.deepEqual(userTexts(f), ["first", "queued-before-session"],
       "a queue formed before the first session existed still delivers");
     assert.deepEqual(f.deliveries, [{ text: "queued-before-session", firstPrompt: false, sessionId: "s1" }],
       "history seam (onQueuedDelivery) fired for the queued delivery");
+    await f.chat.close();
+  });
+
+  it("a queued prompt drains after sign-in on the same connection, and nothing is sent twice", async () => {
+    const mock = createMockAgent({
+      auth: { methods: [{ id: "login", name: "Login" }], gated: ["session/new"], gateClearsOn: "authenticate" },
+    });
+    const f = makeFixture(mock);
+    await f.chat.start();
+    const first = f.chat.prompt("first");
+    f.chat.enqueuePrompt({ text: "q1" });
+    f.chat.enqueuePrompt({ text: "q2" });
+    await assert.rejects(first, (error: unknown) => isAuthRequired(error));
+    await settleTicks(FLUSH_TICKS);
+    assert.equal(mock.received.prompt.length, 0);
+    assert.equal(f.chat.queuedProjection().count, 2, "the queue is held at the auth gate");
+    await f.chat.authenticate("login");
+    f.chat.applyAuthEvent({ type: "authInitiated" });
+    f.chat.applyAuthEvent({ type: "authSucceeded", freshConnection: false });
+    f.chat.applyAuthEvent({ type: "authInitiated" });
+    f.chat.applyAuthEvent({ type: "authSucceeded", freshConnection: false });
+    await settleTicks(12);
+    const sent = mock.received.prompt.map((call) =>
+      call.prompt.filter((block) => block.type === "text").map((block) => (block as { text?: string }).text ?? "").join(""));
+    assert.deepEqual(sent, ["q1", "q2"], "the held queue drains in order, each prompt once");
+    assert.equal(f.chat.queuedProjection().count, 0);
+    await f.chat.close();
+  });
+
+  it("a paused queue stays paused when the chat becomes ready after sign-in", async () => {
+    const pending = deferred<PromptResponse>();
+    const mock = createMockAgent({ prompt: () => pending.promise });
+    const f = makeFixture(mock);
+    await f.chat.start();
+    const first = f.chat.prompt("running");
+    await settle();
+    f.chat.enqueuePrompt({ text: "held" });
+    const identity = f.chat.turnIdentity();
+    assert.equal(identity.status, "active");
+    if (identity.status !== "active") return;
+    assert.equal(await f.chat.cancelTurn({ generation: identity.generation, turnToken: identity.turnToken }), true);
+    pending.reject(new RequestError(-32000, "Authentication required"));
+    await assert.rejects(first, (error: unknown) => isAuthRequired(error));
+    await settleTicks(FLUSH_TICKS);
+    f.chat.applyAuthEvent({ type: "authInitiated" });
+    f.chat.applyAuthEvent({ type: "authSucceeded", freshConnection: false });
+    await settleTicks(10);
+    assert.equal(mock.received.prompt.length, 1, "sign-in never resumes a paused queue");
+    assert.equal(f.chat.queuedProjection().count, 1);
+    await f.chat.close();
+  });
+
+  it("an automatic re-establishment after sign-in finishes before the queued prompt drains", async () => {
+    const retried = deferred<LoadSessionResponse>();
+    const mock = createMockAgent({
+      initialize: {
+        ...DEFAULT_INITIALIZE_RESPONSE,
+        agentCapabilities: { loadSession: true },
+      },
+      auth: { methods: [{ id: "login", name: "Login" }], gated: ["session/load"], gateClearsOn: "authenticate" },
+      loadSession: () => retried.promise,
+    });
+    const f = makeFixture(mock);
+    await assert.rejects(f.chat.loadExisting("s1"), (error: unknown) => isAuthRequired(error));
+    await settleTicks(FLUSH_TICKS);
+    f.chat.enqueuePrompt({ text: "queued" });
+    await settleTicks(FLUSH_TICKS);
+    assert.equal(f.chat.queuedProjection().count, 1);
+    await f.chat.authenticate("login");
+    f.chat.applyAuthEvent({ type: "authInitiated" });
+    f.chat.applyAuthEvent({ type: "authSucceeded", freshConnection: false });
+    const retry = f.chat.retryEstablishment();
+    await settleTicks(10);
+    assert.equal(mock.received.prompt.length, 0, "the queue waits for the re-establishment");
+    assert.equal(f.chat.queuedProjection().count, 1);
+    retried.resolve({});
+    await retry;
+    await settleTicks(12);
+    assert.equal(mock.received.load.length, 2, "one retained load, retried once");
+    assert.deepEqual(userTexts(f), ["queued"], "the held prompt drains after the restore");
+    assert.equal(f.chat.queuedProjection().count, 0);
     await f.chat.close();
   });
 });

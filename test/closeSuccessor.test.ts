@@ -8,8 +8,7 @@ import assert from "node:assert/strict";
 import {
   createFakeProject,
   createFakeProjects,
-  startFakeChannel,
-  type FakeChannel,
+  withFakeChannel,
   type FakeClient,
   type Frame,
 } from "./support/fakeRootChannel.js";
@@ -41,9 +40,8 @@ describe("overview activate and next-input (47, NAV-04/NAV-07)", () => {
       { chatId: "b", pending: true },
       { chatId: "c", pending: true },
     ]);
-    const channel = await startFakeChannel(createFakeProjects(project));
-    const client = await channel.connect();
-    try {
+    await withFakeChannel(createFakeProjects(project), async ({ connect }) => {
+      const client = await connect();
       await activate(client, "p1", "a");
 
       let from = client.frames.length;
@@ -59,17 +57,13 @@ describe("overview activate and next-input (47, NAV-04/NAV-07)", () => {
       await client.waitFor(showChat("b"), "round-robin wraps to the first owner", from);
 
       noAgentFrames(client.frames);
-    } finally {
-      client.close();
-      await channel.close();
-    }
+    });
   });
 
   it("next-input with no pending root posts the truthful notice and changes no view", async () => {
     const project = createFakeProject("p1", [{ chatId: "a" }, { chatId: "b" }]);
-    const channel = await startFakeChannel(createFakeProjects(project));
-    const client = await channel.connect();
-    try {
+    await withFakeChannel(createFakeProjects(project), async ({ connect }) => {
+      const client = await connect();
       await activate(client, "p1", "a");
       const from = client.frames.length;
       client.send({ command: "overview/next-input", projectId: "p1" });
@@ -81,10 +75,7 @@ describe("overview activate and next-input (47, NAV-04/NAV-07)", () => {
         false,
         "a no-target click must not move the selection",
       );
-    } finally {
-      client.close();
-      await channel.close();
-    }
+    });
   });
 
   it("next-input reveals a sign-in-required root that has no pending request (NAV-07)", async () => {
@@ -92,9 +83,8 @@ describe("overview activate and next-input (47, NAV-04/NAV-07)", () => {
       { chatId: "a" },
       { chatId: "signin", lifecyclePhase: "auth-required" },
     ]);
-    const channel = await startFakeChannel(createFakeProjects(project));
-    const client = await channel.connect();
-    try {
+    await withFakeChannel(createFakeProjects(project), async ({ connect }) => {
+      const client = await connect();
       await activate(client, "p1", "a");
       const from = client.frames.length;
       client.send({ command: "overview/next-input", projectId: "p1" });
@@ -105,19 +95,15 @@ describe("overview activate and next-input (47, NAV-04/NAV-07)", () => {
         "a reachable owner must not produce the no-target notice",
       );
       noAgentFrames(client.frames);
-    } finally {
-      client.close();
-      await channel.close();
-    }
+    });
   });
 });
 
 describe("stop successor (47, NAV-09)", () => {
   it("closing a middle root presents the next root", async () => {
     const project = createFakeProject("p1", [{ chatId: "a" }, { chatId: "b" }, { chatId: "c" }]);
-    const channel = await startFakeChannel(createFakeProjects(project));
-    const client = await channel.connect();
-    try {
+    await withFakeChannel(createFakeProjects(project), async ({ connect }) => {
+      const client = await connect();
       await activate(client, "p1", "b");
       const from = client.frames.length;
       client.send({ command: "overview/close-request", projectId: "p1", chatId: "b" });
@@ -125,49 +111,37 @@ describe("stop successor (47, NAV-09)", () => {
       assert.deepEqual(project.roots(), ["a", "c"]);
       assert.equal(project.effects.stops.at(-1)?.kind, "request");
       noAgentFrames(client.frames);
-    } finally {
-      client.close();
-      await channel.close();
-    }
+    });
   });
 
   it("closing the last root presents the previous root", async () => {
     const project = createFakeProject("p1", [{ chatId: "a" }, { chatId: "b" }]);
-    const channel = await startFakeChannel(createFakeProjects(project));
-    const client = await channel.connect();
-    try {
+    await withFakeChannel(createFakeProjects(project), async ({ connect }) => {
+      const client = await connect();
       await activate(client, "p1", "b");
       const from = client.frames.length;
       client.send({ command: "overview/close-request", projectId: "p1", chatId: "b" });
       await client.waitFor(showChat("a"), "previous root after the last one closes", from);
-    } finally {
-      client.close();
-      await channel.close();
-    }
+    });
   });
 
   it("closing the only root falls back to the launcher", async () => {
     const project = createFakeProject("p1", [{ chatId: "only" }]);
-    const channel = await startFakeChannel(createFakeProjects(project));
-    const client = await channel.connect();
-    try {
+    await withFakeChannel(createFakeProjects(project), async ({ connect }) => {
+      const client = await connect();
       await activate(client, "p1", "only");
       const from = client.frames.length;
       client.send({ command: "overview/close-request", projectId: "p1", chatId: "only" });
       await client.waitFor(welcome, "launcher after the last root closes", from);
       assert.deepEqual(project.roots(), []);
-    } finally {
-      client.close();
-      await channel.close();
-    }
+    });
   });
 
   it("an unaffected connection's selection never moves", async () => {
     const project = createFakeProject("p1", [{ chatId: "a" }, { chatId: "b" }]);
-    const channel = await startFakeChannel(createFakeProjects(project));
-    const closer = await channel.connect();
-    const other = await channel.connect();
-    try {
+    await withFakeChannel(createFakeProjects(project), async ({ connect }) => {
+      const closer = await connect();
+      const other = await connect();
       await activate(closer, "p1", "a");
       await activate(other, "p1", "b");
       const from = other.frames.length;
@@ -179,18 +153,13 @@ describe("stop successor (47, NAV-09)", () => {
         false,
         "a stop in another connection must not move this selection",
       );
-    } finally {
-      closer.close();
-      other.close();
-      await channel.close();
-    }
+    });
   });
 
   it("a newer selection before the stopped outcome wins", async () => {
     const project = createFakeProject("p1", [{ chatId: "a" }, { chatId: "b" }]);
-    const channel = await startFakeChannel(createFakeProjects(project));
-    const client = await channel.connect();
-    try {
+    await withFakeChannel(createFakeProjects(project), async ({ connect }) => {
+      const client = await connect();
       await activate(client, "p1", "a");
       await activate(client, "p1", "b");
       const from = client.frames.length;
@@ -202,34 +171,26 @@ describe("stop successor (47, NAV-09)", () => {
         "the newer selection stays; the stopped root was no longer focused",
       );
       assert.deepEqual(project.roots(), ["b"]);
-    } finally {
-      client.close();
-      await channel.close();
-    }
+    });
   });
 
   it("the scoped chat/stop control follows the next surviving root (NAV-09)", async () => {
     const project = createFakeProject("p1", [{ chatId: "a" }, { chatId: "b" }, { chatId: "c" }]);
-    const channel = await startFakeChannel(createFakeProjects(project));
-    const client = await channel.connect();
-    try {
+    await withFakeChannel(createFakeProjects(project), async ({ connect }) => {
+      const client = await connect();
       await activate(client, "p1", "b");
       const from = client.frames.length;
       client.send({ command: "chat/stop", projectId: "p1", chatId: "b" });
       await client.waitFor(showChat("c"), "successor after the scoped stop control", from);
       assert.deepEqual(project.roots(), ["a", "c"]);
       noAgentFrames(client.frames);
-    } finally {
-      client.close();
-      await channel.close();
-    }
+    });
   });
 
   it("switching roots restores this tab's unsent draft verbatim (NAV-04)", async () => {
     const project = createFakeProject("p1", [{ chatId: "a" }, { chatId: "b" }]);
-    const channel = await startFakeChannel(createFakeProjects(project));
-    const client = await channel.connect();
-    try {
+    await withFakeChannel(createFakeProjects(project), async ({ connect }) => {
+      const client = await connect();
       await activate(client, "p1", "a");
       client.send({ command: "chat/draft", projectId: "p1", chatId: "a", text: "unfinished thought" });
       await client.settle();
@@ -239,9 +200,6 @@ describe("stop successor (47, NAV-09)", () => {
       const frame = await client.waitFor(showChat("a"), "the first root again", from);
       assert.equal(frame.draft, "unfinished thought", "the retained draft rides the presentation");
       noAgentFrames(client.frames);
-    } finally {
-      client.close();
-      await channel.close();
-    }
+    });
   });
 });

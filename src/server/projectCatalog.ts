@@ -7,14 +7,9 @@
 import { randomBytes } from "node:crypto";
 import { basename, isAbsolute } from "node:path";
 import { omitKeys, readVersionedRecordsState, serializeKnownFirst, type VersionedRecordValidation } from "../storage/jsonDocumentCodec.js";
-import {
-  createMutationQueue,
-  writeAtomicFile,
-  type StateDirInput,
-} from "./agentDefinitionStoreSupport.js";
-import { errorMessage } from "../util/errorMessage.js";
+import { normalizeStateDirWithDiagnostics, writeAtomicFile, type StateDirInput } from "../storage/atomicDocumentFile.js";
+import { createDurableDocument } from "../storage/durableDocument.js";
 import type { Log } from "../util/log.js";
-import type { StateDirResult } from "../util/stateDir.js";
 import { isPlainObject } from "../util/guards.js";
 import { getOwnValue, setOwnValue } from "../storage/dictionary.js";
 
@@ -27,16 +22,14 @@ export type ProjectRecord = {
   lastOpenedAt: string;
 };
 
-export type CatalogFile = { version: 1; projects: ProjectRecord[] };
-
-export type CatalogErrorKind = "malformed" | "unreadable" | "unsupported-version" | "state-dir";
-export type CatalogError = { kind: CatalogErrorKind; detail: string };
+type CatalogErrorKind = "malformed" | "unreadable" | "unsupported-version" | "state-dir";
+type CatalogError = { kind: CatalogErrorKind; detail: string };
 
 export type CatalogSnapshot =
   | { state: "ready"; version: 1; projects: ProjectRecord[]; diagnostics: string[] }
   | { state: "error"; error: CatalogError; diagnostics: string[] };
 
-export type EnsureResult =
+type EnsureResult =
   | { ok: true; record: ProjectRecord; created: boolean }
   | { ok: false; reason: "catalog-error" | "catalog-write-failed"; diagnostic: string };
 
@@ -60,7 +53,7 @@ export type ProjectCatalog = {
   forget(id: string): Promise<ForgetResult>;
 };
 
-export type ProjectCatalogOptions = {
+type ProjectCatalogOptions = {
   stateDir: StateDirInput;
   log: Log;
 };
@@ -81,12 +74,6 @@ type LoadedState =
 
 function isTimestamp(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && !Number.isNaN(Date.parse(value));
-}
-
-function normalizeStateDir(input: StateDirInput): StateDirResult {
-  if (typeof input !== "string") return input;
-  if (!isAbsolute(input)) return { kind: "error", detail: "state root must be an absolute path", diagnostics: [] };
-  return { kind: "ready", stateDir: input, diagnostics: [] };
 }
 
 function validateRecord(value: unknown): { ok: true; record: ProjectRecord } | { ok: false; reason: string } {
@@ -116,15 +103,19 @@ function serialize(extras: Record<string, unknown>, entries: readonly Entry[]): 
   return serializeKnownFirst([["version", 1], ["projects", projects]], extras);
 }
 
+/** The ready catalog record for one id, or undefined when unknown or unreadable. */
+export async function projectRecordOf(catalog: ProjectCatalog, projectId: string): Promise<ProjectRecord | undefined> {
+  const snapshot = await catalog.load();
+  return snapshot.state === "ready" ? snapshot.projects.find(project => project.id === projectId) : undefined;
+}
+
 export function createProjectCatalog(options: ProjectCatalogOptions): ProjectCatalog {
-  const resolved = normalizeStateDir(options.stateDir);
-  let loading: Promise<LoadedState> | undefined;
-  const enqueue = createMutationQueue();
+  const resolved = normalizeStateDirWithDiagnostics(options.stateDir);
 
   async function readState(): Promise<LoadedState> {
     const resolvedDiagnostics = resolved.diagnostics;
     return readVersionedRecordsState<Entry>({
-      stateDir: resolved.kind === "ready"
+      stateDir: resolved.ok
         ? { ok: true, stateDir: resolved.stateDir }
         : { ok: false, detail: resolved.detail },
       stateDirErrorDiagnostics: () => [...resolvedDiagnostics],
@@ -148,10 +139,11 @@ export function createProjectCatalog(options: ProjectCatalogOptions): ProjectCat
     });
   }
 
-  function loaded(): Promise<LoadedState> {
-    if (loading === undefined) loading = readState();
-    return loading;
-  }
+  const document = createDurableDocument<LoadedState>({
+    log: options.log,
+    read: readState,
+    adopt() { /* the catalog's snapshot is the last adopted good state */ },
+  });
 
   function publicSnapshot(state: LoadedState): CatalogSnapshot {
     if (state.state === "error") return { state: "error", error: state.error, diagnostics: [...state.diagnostics] };
@@ -182,18 +174,18 @@ export function createProjectCatalog(options: ProjectCatalogOptions): ProjectCat
   > {
     const state = await readState();
     if (state.state === "error") return { ok: false, reason: "catalog-error", diagnostic: state.error.detail };
-    if (resolved.kind === "error") return { ok: false, reason: "catalog-error", diagnostic: resolved.detail };
-    loading = Promise.resolve(state);
+    if (!resolved.ok) return { ok: false, reason: "catalog-error", diagnostic: resolved.detail };
+    document.adopt(state);
     return { ok: true, state, stateDir: resolved.stateDir };
   }
 
   return {
     async load() {
-      return publicSnapshot(await loaded());
+      return publicSnapshot(document.resolved() ?? await document.trackedLoad());
     },
 
     ensureProject(input) {
-      return enqueue(async () => {
+      return document.enqueue(async () => {
         const current = await mutable();
         if (!current.ok) return current;
         const { state, stateDir } = current;
@@ -209,19 +201,18 @@ export function createProjectCatalog(options: ProjectCatalogOptions): ProjectCat
           lastOpenedAt: now,
         };
         const next: Entry[] = [...state.entries, { kind: "record", record, extras: {} }];
-        try {
-          await writeAtomicFile(stateDir, "projects.json", serialize(state.extras, next));
-        } catch (error) {
-          options.log.error(`project catalog: write failed: ${errorMessage(error)}`);
-          return { ok: false, reason: "catalog-write-failed", diagnostic: errorMessage(error) };
-        }
+        const written = await document.commitAtomic(
+          () => writeAtomicFile(stateDir, "projects.json", serialize(state.extras, next)),
+          { stateDir, fileName: "projects.json", failureLabel: "project catalog: write failed" },
+        );
+        if (!written.ok) return { ok: false, reason: "catalog-write-failed", diagnostic: written.diagnostic };
         state.entries = next;
         return { ok: true, record, created: true };
       });
     },
 
     touchOpenedAt(id) {
-      return enqueue(async () => {
+      return document.enqueue(async () => {
         const ready = await mutable();
         if (!ready.ok) return ready;
         const { state, stateDir } = ready;
@@ -232,30 +223,28 @@ export function createProjectCatalog(options: ProjectCatalogOptions): ProjectCat
         const record: ProjectRecord = { ...current.record, lastOpenedAt: new Date().toISOString() };
         const next = [...state.entries];
         next[index] = { kind: "record", record, extras: current.extras };
-        try {
-          await writeAtomicFile(stateDir, "projects.json", serialize(state.extras, next));
-        } catch (error) {
-          options.log.error(`project catalog: lastOpenedAt write failed: ${errorMessage(error)}`);
-          return { ok: false, reason: "catalog-write-failed", diagnostic: errorMessage(error) };
-        }
+        const written = await document.commitAtomic(
+          () => writeAtomicFile(stateDir, "projects.json", serialize(state.extras, next)),
+          { stateDir, fileName: "projects.json", failureLabel: "project catalog: lastOpenedAt write failed" },
+        );
+        if (!written.ok) return { ok: false, reason: "catalog-write-failed", diagnostic: written.diagnostic };
         state.entries = next;
         return { ok: true, record };
       });
     },
 
     forget(id) {
-      return enqueue(async () => {
+      return document.enqueue(async () => {
         const current = await mutable();
         if (!current.ok) return current;
         const { state, stateDir } = current;
         const next = state.entries.filter((entry) => !(entry.kind === "record" && entry.record.id === id));
         if (next.length === state.entries.length) return { ok: false, reason: "not-found" };
-        try {
-          await writeAtomicFile(stateDir, "projects.json", serialize(state.extras, next));
-        } catch (error) {
-          options.log.error(`project catalog: forget write failed: ${errorMessage(error)}`);
-          return { ok: false, reason: "catalog-write-failed", diagnostic: errorMessage(error) };
-        }
+        const written = await document.commitAtomic(
+          () => writeAtomicFile(stateDir, "projects.json", serialize(state.extras, next)),
+          { stateDir, fileName: "projects.json", failureLabel: "project catalog: forget write failed" },
+        );
+        if (!written.ok) return { ok: false, reason: "catalog-write-failed", diagnostic: written.diagnostic };
         state.entries = next;
         return { ok: true };
       });

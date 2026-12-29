@@ -55,6 +55,16 @@ describe("banner + composer resize (UI-09)", () => {
       r.receive({ t: "session-meta", chatId: "c", bannerTitle: "Renamed by agent", usage: null });
       assert.equal(r.root.find((el) => el.dataset.role === "banner-title-text")!.textContent, "Renamed by agent");
     });
+
+    it("live session-meta renames the composer placeholder without re-seeding", () => {
+      const r = renderer();
+      const commands = [{ name: "help", description: "Help" }];
+      r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "Old", availableCommands: commands });
+      const input = (): FakeElement => r.root.find((el) => el.dataset.role === "composer-input")!;
+      assert.equal(input().placeholder, "Old — / for commands");
+      r.receive({ t: "session-meta", chatId: "c", bannerTitle: "New", usage: null, availableCommands: commands });
+      assert.equal(input().placeholder, "New — / for commands");
+    });
   });
 
   describe("renderer: composer resize", () => {

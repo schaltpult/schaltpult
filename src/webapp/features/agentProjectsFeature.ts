@@ -13,7 +13,7 @@ import { createEmitter } from "../../util/emitter.js";
 import { createAgentsBridge } from "../agentsBridge.js";
 import type { BrowserActions } from "../browserActions.js";
 
-export type AgentProjectsFeatureCtx = {
+type AgentProjectsFeatureCtx = {
   readonly root: HTMLElement;
   readonly projects: Pick<AgentProjects, "list" | "own" | "foldOwn" | "setExpanded" | "send">;
   readonly actions: Pick<BrowserActions, "copyText">;
@@ -22,7 +22,7 @@ export type AgentProjectsFeatureCtx = {
   openProject(): { readonly projectId: string; readonly name: string } | undefined;
 };
 
-export type AgentProjectsFeature = {
+type AgentProjectsFeature = {
   /** Where the open project's own pane goes. */
   readonly own: HTMLElement;
   /** What scrolls once there are groups; the own pane measures against it. */
@@ -50,6 +50,7 @@ type Group = {
 
 export function createAgentProjectsFeature(ctx: AgentProjectsFeatureCtx): AgentProjectsFeature {
   const container = h("div", "agents-projects");
+  container.dataset.role = "agents-projects";
   let ownView: AgentsComponent | undefined;
   /** The panes from top to bottom. */
   const inOrder = (): { group: Group; view: AgentsComponent | undefined }[] =>
@@ -99,12 +100,18 @@ export function createAgentProjectsFeature(ctx: AgentProjectsFeatureCtx): AgentP
 
   function buildGroup(toggled: () => void): Group {
     const section = h("section", "agents-project");
+    section.dataset.role = "agents-project";
     const head = h("div", "agent-group-head");
+    head.dataset.role = "agent-group-head";
     const toggle = h("button", "agent-group-toggle");
+    toggle.dataset.role = "agent-group-toggle";
     toggle.type = "button";
     const name = h("span", "agent-group-name");
+    name.dataset.role = "agent-group-name";
     const hint = h("span", "agent-group-hint");
+    hint.dataset.role = "agent-group-hint";
     const mark = h("span", "agent-group-mark");
+    mark.dataset.role = "agent-group-mark";
     mark.textContent = "Open";
     toggle.append(icon("chevron-right", 16), name, hint, mark);
     toggle.addEventListener("click", toggled);
@@ -116,7 +123,9 @@ export function createAgentProjectsFeature(ctx: AgentProjectsFeatureCtx): AgentP
     });
     head.append(toggle);
     const body = h("div", "agents-project-body");
+    body.dataset.role = "agents-project-body";
     const note = h("p", "agents-project-note");
+    note.dataset.role = "agents-project-note";
     note.setAttribute("role", "status");
     body.append(note);
     section.append(head, body);

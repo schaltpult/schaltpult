@@ -3,6 +3,9 @@
 // server process uses the wrapped functions; a caller proves it is live with a
 // positive control. Only first-string-argument calls carrying a sentinel token
 // are recorded (a hit means a client-supplied string reached the filesystem).
+import assert from "node:assert/strict";
+import { statSync } from "node:fs";
+
 export const READ_FUNCTIONS = [
   "stat", "lstat", "open", "opendir", "readdir", "readFile", "realpath", "access", "readlink", "createReadStream",
   "statSync", "lstatSync", "openSync", "opendirSync", "readdirSync", "readFileSync", "realpathSync", "accessSync", "readlinkSync", "createReadStreamSync",
@@ -41,4 +44,11 @@ export function installFsSpy(token: string): FsSpy {
       for (const entry of saved) entry.object[entry.key] = entry.method;
     },
   };
+}
+
+/** Positive control: one `statSync` on `path` must be recorded by the live spy. */
+export function expectFsSpyLive(spy: FsSpy, path: string): void {
+  const before = spy.calls.length;
+  try { statSync(path); } catch { /* a nonexistent path is fine */ }
+  assert.equal(spy.calls.length, before + 1, "fs spies observed the positive control");
 }

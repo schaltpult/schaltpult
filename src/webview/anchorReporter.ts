@@ -11,9 +11,9 @@
 const ANCHOR_IDLE_MS = 200;
 
 export type AnchorValue = { anchorItemId?: string; pinned: boolean };
-type AnchorReport = { chatId: string; anchorItemId?: string; pinned: boolean };
+export type AnchorReport = { chatId: string; anchorItemId?: string; pinned: boolean };
 
-export interface AnchorReporterEnv {
+interface AnchorReporterEnv {
   /** The current viewport, or undefined when there is no transcript to read. */
   read(): AnchorValue | undefined;
   post(value: AnchorReport): void;

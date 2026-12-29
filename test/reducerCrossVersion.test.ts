@@ -10,12 +10,10 @@
 // the rest.
 
 import assert from "node:assert/strict";
-import { createV1TimelineReducer } from "./support/v1Updates.js";
+import { makeReducer, plansOf as planItemsOf, text, toolsOf as toolItemsOf } from "./support/reducerFixtures.js";
 import type { AgentItem, PlanItem, ThoughtItem, TimelineItem, ToolItem } from "../src/timeline/types.js";
 import { normalizeV2Update } from "../src/protocol/v2/normalize.js";
 
-const FIXED_NOW = 1_760_000_000_000;
-const text = (value: string) => ({ type: "text", text: value });
 const entry = (content: string, status: string, priority: string) => ({ content, status, priority });
 
 /** Raw v1 `session/update` payloads, applied through `reducer.apply`. */
@@ -58,7 +56,7 @@ const V2_WIRE_STREAM: unknown[] = [
   },
 ];
 
-const make = () => createV1TimelineReducer("cross-version", { now: () => FIXED_NOW });
+const make = () => makeReducer({ chatId: "cross-version" });
 
 function reduceV1(): TimelineItem[] {
   const reducer = make();
@@ -82,14 +80,10 @@ const messagesOf = (items: TimelineItem[]) =>
     .map((item) => ({ type: item.type, text: item.text, html: item.html }));
 
 const toolsOf = (items: TimelineItem[]) =>
-  items
-    .filter((item): item is ToolItem => item.type === "tool")
-    .map((item) => ({ title: item.title, kind: item.kind, status: item.status, content: item.content }));
+  toolItemsOf(items).map((item) => ({ title: item.title, kind: item.kind, status: item.status, content: item.content }));
 
 const plansOf = (items: TimelineItem[]) =>
-  items
-    .filter((item): item is PlanItem => item.type === "plan")
-    .map((item) => item.entries.map((planEntry) => ({
+  planItemsOf(items).map((item) => item.entries.map((planEntry) => ({
       content: planEntry.content,
       glyph: planEntry.glyph,
       statusLabel: planEntry.statusLabel,

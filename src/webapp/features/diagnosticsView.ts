@@ -18,30 +18,31 @@ export type DiagnosticsViewState = {
   trafficEnabled: boolean;
 };
 
-export type DiagnosticsViewDeps = {
+type DiagnosticsViewDeps = {
   readonly ctx: {
     readonly session: Pick<ViewSessionState, "selection">;
     recentRecords(): readonly ProjectNameRecord[];
     lastOverviewSnapshot(): OverviewSnapshot | undefined;
   };
   readonly state: DiagnosticsViewState;
-  readonly diagnosticsFilterBar: HTMLElement;
-  readonly diagnosticsStatus: HTMLElement;
-  readonly diagnosticsEntries: HTMLElement;
-  readonly trafficToggle: HTMLButtonElement;
-  readonly trafficStatus: HTMLElement;
-  readonly trafficDropped: HTMLElement;
-  readonly trafficClear: HTMLButtonElement;
-  readonly trafficEmpty: HTMLElement;
-  readonly trafficList: HTMLUListElement;
-  readonly reportBody: HTMLElement;
-  setDiagnosticFilter(next: DiagnosticFilter): void;
-  applyDiagnosticFilter(): void;
-  applyPendingFocus(): void;
+  /** The section's own nodes; the filter bar and entries list are built here. */
+  readonly dom: {
+    readonly diagnosticsStatus: HTMLElement;
+    readonly diagnosticsEntries: HTMLElement;
+    readonly trafficToggle: HTMLButtonElement;
+    readonly trafficStatus: HTMLElement;
+    readonly trafficDropped: HTMLElement;
+    readonly trafficClear: HTMLButtonElement;
+    readonly trafficEmpty: HTMLElement;
+    readonly trafficList: HTMLUListElement;
+    readonly reportBody: HTMLElement;
+  };
   hideTrafficConfirmation(): void;
 };
 
-export type DiagnosticsView = {
+type DiagnosticsView = {
+  /** The sticky filter bar the feature places above the entries. */
+  readonly diagnosticsFilterBar: HTMLElement;
   renderDiagnostics(message: DiagnosticsFrame): void;
   renderTraffic(message: TrafficFrame): void;
   reportEmptyState(): void;
@@ -49,11 +50,72 @@ export type DiagnosticsView = {
 };
 
 export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsView {
+  const { ctx, state, hideTrafficConfirmation } = deps;
   const {
-    ctx, state, diagnosticsFilterBar, diagnosticsStatus, diagnosticsEntries, trafficToggle, trafficStatus,
-    trafficDropped, trafficClear, trafficEmpty, trafficList, reportBody, setDiagnosticFilter,
-    applyDiagnosticFilter, applyPendingFocus, hideTrafficConfirmation,
-  } = deps;
+    diagnosticsStatus, diagnosticsEntries, trafficToggle, trafficStatus, trafficDropped,
+    trafficClear, trafficEmpty, trafficList, reportBody,
+  } = deps.dom;
+
+  // 6.5: a sticky, client-side filter over rows already rendered. The host path
+  // never changes; "All" is the only state that shows every kind.
+  const diagnosticsFilterBar = document.createElement("div");
+  diagnosticsFilterBar.className = "diagnostics-filter";
+  diagnosticsFilterBar.dataset.role = "diagnostics-filter-bar";
+  diagnosticsFilterBar.setAttribute("role", "group");
+  diagnosticsFilterBar.setAttribute("aria-label", "Filter diagnostic entries");
+  diagnosticsFilterBar.hidden = true;
+  let diagnosticFilter: DiagnosticFilter = "all";
+  const diagnosticFilterButtons: Array<{ filter: DiagnosticFilter; button: HTMLButtonElement }> = [];
+  function setDiagnosticFilter(next: DiagnosticFilter): void {
+    diagnosticFilter = next;
+    for (const item of diagnosticFilterButtons) {
+      item.button.setAttribute("aria-pressed", item.filter === next ? "true" : "false");
+    }
+    applyDiagnosticFilter();
+  }
+  function applyDiagnosticFilter(): void {
+    for (const group of Array.from(diagnosticsEntries.querySelectorAll<HTMLElement>("[data-role='diagnostic-group']"))) {
+      let visible = 0;
+      for (const entry of Array.from(group.querySelectorAll<HTMLElement>("[data-role='diagnostic-entry']"))) {
+        const shown = diagnosticFilter === "all" || entry.dataset.filter === diagnosticFilter;
+        entry.hidden = !shown;
+        if (shown) visible += 1;
+      }
+      group.hidden = visible === 0;
+    }
+  }
+  for (const filter of ["all", "errors", "stderr", "lifecycle"] as const) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "acp-btn";
+    button.dataset.variant = "ghost";
+    button.dataset.role = "diagnostics-filter";
+    button.dataset.filter = filter;
+    button.textContent = `${filter[0]!.toUpperCase()}${filter.slice(1)}`;
+    button.setAttribute("aria-pressed", filter === "all" ? "true" : "false");
+    button.addEventListener("click", () => setDiagnosticFilter(filter));
+    diagnosticFilterButtons.push({ filter, button });
+    diagnosticsFilterBar.append(button);
+  }
+
+  function applyPendingFocus(): void {
+    const seq = state.pendingFocusSeq;
+    if (seq === undefined) return;
+    state.pendingFocusSeq = undefined;
+    let found: HTMLElement | undefined;
+    for (const item of Array.from(diagnosticsEntries.querySelectorAll<HTMLElement>("[data-role='diagnostic-entry']"))) {
+      if (item.dataset.seq === String(seq)) found = item;
+      else delete item.dataset.focused;
+    }
+    if (found === undefined) {
+      diagnosticsStatus.textContent = `${diagnosticsStatus.textContent ?? ""} Entry #${seq} is no longer in the ring.`.trim();
+      return;
+    }
+    // A filter never hides the entry the user asked for.
+    setDiagnosticFilter("all");
+    found.dataset.focused = "true";
+    found.scrollIntoView?.({ block: "center" });
+  }
 
   const withDetail = (text: string, detail: string): string => detail === "" ? text : `${text} — ${detail}`;
 
@@ -439,5 +501,5 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
     return [platformLine, versionLine, pathHeading, pathList];
   }
 
-  return { renderDiagnostics, renderTraffic, reportEmptyState, renderReport };
+  return { diagnosticsFilterBar, renderDiagnostics, renderTraffic, reportEmptyState, renderReport };
 }

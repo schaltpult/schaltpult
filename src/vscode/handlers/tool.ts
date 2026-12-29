@@ -3,18 +3,13 @@
 
 import type { ChatAggregate } from "../../chat/chatTypes.js";
 import type { FamilyHandlers } from "./types.js";
-import type { PanelDeps } from "../panelTypes.js";
+import type { PanelHost } from "../panelTypes.js";
 import type { ToolItem } from "../../timeline/types.js";
 import type { createToolActions } from "../../host/toolActions.js";
 import { TOOL_COMMANDS } from "./families.js";
 import { cancelToolItem, locateToolLocation } from "../../application/chatCommands.js";
 
-export type ToolHandlerCtx = {
-  readonly deps: PanelDeps;
-  displayedTarget():
-    | { chatId: string; childId: string; kind: "child" }
-    | { chatId: string; kind: "root" }
-    | undefined;
+export type ToolHandlerCtx = Pick<PanelHost, "deps" | "displayedTarget"> & {
   openResolvedLocation(
     chatId: string,
     target: {

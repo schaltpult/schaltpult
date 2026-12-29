@@ -13,8 +13,9 @@ import { spawnAgent } from "../src/connection/spawn.js";
 import { connectTransport, type TrafficDirection } from "../src/connection/transport.js";
 import { initializeConnection } from "../src/connection/connection.js";
 import { TEST_CLIENT_VERSION } from "./support/testInitialize.js";
+import { CHILD_MOCK } from "./support/childMock.js";
+import { waitFor } from "./support/waitFor.js";
 
-const CHILD_MOCK = "dist-test/test/child-mock.js";
 
 function spawnAcpChild() {
   return spawnAgent(
@@ -58,10 +59,8 @@ describe("tracer e2e (real child process)", () => {
       })) as PromptResponse;
       assert.strictEqual(prompt.stopReason, "end_turn");
 
-      // The update is sent before the prompt response; allow a tick for routing.
-      for (let i = 0; i < 50 && updates.length === 0; i++) {
-        await new Promise((r) => setTimeout(r, 10));
-      }
+      // The update is sent before the prompt response; wait for it to route.
+      await waitFor(() => updates.length === 1, "the session update", 1_000);
       assert.strictEqual(updates.length, 1);
       assert.strictEqual(updates[0].sessionUpdate, "agent_message_chunk");
       assert.ok(frames.some((f) => f.includes("session/update")), "traffic tap saw the update frame");

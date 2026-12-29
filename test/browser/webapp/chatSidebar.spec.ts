@@ -5,6 +5,10 @@ import { agentServer } from "./support/agentServer";
 import { send } from "./support/composer";
 import { openChat } from "./support/openChat";
 import { test } from "./support/serverHarness";
+import { SHORT } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SHORT });
 
 const scripted = () => agentServer({
   configPrefix: "acp-side-config-", projectPrefix: "acp-side-project-", cleanup: true,
@@ -14,16 +18,15 @@ const scripted = () => agentServer({
   }],
 });
 
-test("the right column shows the plan and running work, and stays open in this browser", async ({ page }) => {
-  test.setTimeout(60_000);
+test("the right column opens by default on a wide window and shows the plan and running work", async ({ page }) => {
   const ctx = await scripted();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await page.goto(ctx.server.url);
+    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
+    await expect(page.locator("#chat-sidebar")).toBeHidden(); // no conversation yet
     await openChat(page, ctx.server.url, ctx.project, "v2");
     const sidebar = page.locator("#chat-sidebar");
-    await expect(sidebar).toBeHidden();
-    await page.keyboard.press("Alt+i");
     await expect(sidebar).toBeVisible();
     await expect(page.locator("#chat-sidebar-toggle")).toHaveAttribute("aria-expanded", "true");
     await expect(sidebar).toContainText("The agent has reported no context use");
@@ -36,7 +39,7 @@ test("the right column shows the plan and running work, and stays open in this b
 
     // A click leads to the row, unfolded.
     await running.getByRole("button", { name: /^npm run dev/ }).click();
-    const terminal = page.locator("#app .row.tool .tool-terminal", { hasText: "npm run dev" });
+    const terminal = page.locator("#app [data-role='row-tool'] .tool-terminal", { hasText: "npm run dev" });
     await expect(terminal).toBeInViewport();
     await running.getByRole("button", { name: "Stop npm run dev" }).click();
     await expect(running.locator("li")).toHaveCount(1);
@@ -54,25 +57,28 @@ test("the right column shows the plan and running work, and stays open in this b
 
     await page.reload();
     await expect(running.locator("li")).toHaveCount(1);
+    await expect(sidebar).toBeVisible(); // the stored open returns
     await page.keyboard.press("Alt+i");
     await expect(sidebar).toBeHidden();
     await page.reload();
+    await expect(sidebar).toBeVisible(); // a wide window opens it again without a stored choice
     await expect(page.locator("#app [data-role='composer-input']")).toBeVisible();
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.reload();
     await expect(sidebar).toBeHidden();
-    expect(errors).toEqual([]);
+    await expect(page.locator("#app [data-role='composer-input']")).toBeVisible();
   } finally {
     await ctx.dispose();
   }
 });
 
 test("in a narrow window it is a drawer, and a subagent opens from it", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await scripted();
   try {
+    await page.setViewportSize({ width: 420, height: 800 });
     await openChat(page, ctx.server.url, ctx.project, "v2");
     await send(page, "subagents-hold");
-    await expect(page.locator("#running-region .child-row")).toHaveCount(1);
-    await page.setViewportSize({ width: 420, height: 800 });
+    await expect(page.locator("#running-region [data-role='child-row']")).toHaveCount(1);
     const sidebar = page.locator("#chat-sidebar");
     await expect(sidebar).toBeHidden();
     await page.locator("#chat-head-more").click();
@@ -91,9 +97,9 @@ test("in a narrow window it is a drawer, and a subagent opens from it", async ({
 });
 
 test("what waits to be sent stands in the sidebar instead of above the message box", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await scripted();
   try {
+    await page.setViewportSize({ width: 1280, height: 720 });
     await openChat(page, ctx.server.url, ctx.project, "v2");
     await send(page, "cancel-inserted");
     await expect(page.locator("#app")).toContainText("Working until stopped");
@@ -102,14 +108,13 @@ test("what waits to be sent stands in the sidebar instead of above the message b
     await queue("and this");
     const strip = page.locator("#app [data-role='queue-preview']");
     const queued = page.locator("#chat-sidebar [data-section='queue']");
-    await expect(strip).toContainText("later");
-    await page.keyboard.press("Alt+i");
     await expect(queued).toContainText("later");
     await expect(queued).toContainText("2 queued");
     await expect(strip).toBeHidden();
     await page.keyboard.press("Alt+i");
-    await expect(strip).toBeVisible();
+    await expect(strip).toContainText("later");
     await page.keyboard.press("Alt+i");
+    await expect(strip).toBeHidden();
     await queued.getByRole("button", { name: "Remove: later" }).click();
     await expect(queued.locator("li")).toHaveCount(1);
     await expect(queued).toContainText("and this");

@@ -7,7 +7,7 @@ import type { SubmissionMode } from "../wire/protocol.js";
 /** `later`: the message has a time of its own. */
 export type SubmissionRoute = "queue" | "send" | "next" | "later";
 
-export type SubmissionRouteInput = {
+type SubmissionRouteInput = {
   /** Host truth: an active turn, in-flight request, or waiting/next rows. */
   busyForSend: boolean;
   /** Host owns the queue/failed-work path; without it busy was refused already. */
@@ -51,7 +51,7 @@ export function recordedSubmissionMode(
   return route === "queue" ? "queue" : requested;
 }
 
-export type ChatSubmissionTarget = Pick<
+type ChatSubmissionTarget = Pick<
   ChatAggregate,
   "busyForSend" | "protocolVersion" | "requestInFlight"
 >;

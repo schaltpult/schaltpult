@@ -19,10 +19,18 @@ export interface VisibilityState {
   toolMode: VisibilityMode;
 }
 
+/** The read side of the visibility store, shared by the timeline and tool rows. */
+export interface VisibilityReader {
+  reasoningMode(k: VisibilityKey): VisibilityMode;
+  /** The tool-call display mode — the same seam, the same scope. */
+  toolMode(k: VisibilityKey): VisibilityMode;
+  subscribe?(k: VisibilityKey, listener: (state: VisibilityState) => void): () => void;
+}
+
 const DEFAULT_STATE: VisibilityState = { reasoningMode: "auto", toolMode: "auto" };
 
 /** Untrusted host input; an absent or malformed field resolves to `auto`. */
-export interface VisibilityDefaults { reasoningMode?: unknown; toolMode?: unknown; }
+interface VisibilityDefaults { reasoningMode?: unknown; toolMode?: unknown; }
 
 function validatedMode(value: unknown): VisibilityMode {
   return isVisibilityMode(value) ? value : "auto";
@@ -139,6 +147,3 @@ export class ChatVisibility {
     for (const listener of [...this.listeners.get(key) ?? []]) listener(state);
   }
 }
-
-/** The single shared instance both banner mounts and the timelines use. */
-export const chatVisibility = new ChatVisibility();

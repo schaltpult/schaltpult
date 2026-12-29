@@ -7,20 +7,18 @@ import { join } from "node:path";
 import { test } from "@playwright/test";
 import { FIRST_PROMPT, OTHER_PROJECT_NAME, PROJECT_NAME, SECOND_PROMPT } from "../screenshots/shared";
 import { KEYS, openOtherProject, openTuiGallery } from "../screenshots/tuiSession";
-import { startVideo } from "./video";
+import { withVideo } from "./video";
 
 for (const scheme of ["dark", "light"] as const) test(`tui video (${scheme})`, async ({ browser }) => {
   test.setTimeout(120_000);
   const session = await openTuiGallery(browser, { scheme, demoEnv: { DEMO_PACE_MS: "460", DEMO_HISTORY: "1" } });
   const { press, type, waitFor } = session;
   try {
-    const video = await startVideo(session.page, "tui", scheme);
-    let stopped = false;
-    const click = async (text: string): Promise<void> => {
-      await session.drawn();
-      await video.click(await session.at(text));
-    };
-    try {
+    const { clip: result } = await withVideo(session.page, "tui", scheme, async video => {
+      const click = async (text: string): Promise<void> => {
+        await session.drawn();
+        await video.click(await session.at(text));
+      };
       // 1: open a project.
       await video.caption("The same agent chats, in your terminal.");
       await video.pause(1400);
@@ -96,12 +94,8 @@ for (const scheme of ["dark", "light"] as const) test(`tui video (${scheme})`, a
       await video.pause(1500);
 
       await video.endCard({ title: "Schaltpult", tagline: "AI coding agents as chat, in your terminal." }, 3200);
-      const result = await video.stop();
-      stopped = true;
-      console.log(`[videos] tui/${scheme}: ${result.path} (${Math.round(result.bytes / 1024)} KiB)`);
-    } finally {
-      if (!stopped) await video.stop().catch(() => {});
-    }
+    });
+    console.log(`[videos] tui/${scheme}: ${result.path} (${Math.round(result.bytes / 1024)} KiB)`);
   } finally {
     await session.dispose();
   }

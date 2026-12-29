@@ -1,0 +1,33 @@
+// Part of the message catalog: Connection (src/webapp/main.ts).
+
+import type { Catalog } from "../catalogShape.js";
+
+export const CONNECTION_CATALOG: Pick<Catalog,
+  | "connection.connecting"
+  | "connection.not-authorized"
+  | "connection.disconnected"
+  | "connection.reconnecting"
+  | "connection.unreachable"
+> = {
+  // --- connection (src/webapp/main.ts) ---
+  "connection.connecting": {
+    severity: "info", lifetime: "sticky", dismissible: false,
+    text: () => "Connecting to the server…",
+  },
+  "connection.not-authorized": {
+    severity: "error", lifetime: "sticky", dismissible: false, needsAction: true,
+    text: () => "Not authorized",
+  },
+  "connection.disconnected": {
+    severity: "warning", lifetime: "sticky", dismissible: false,
+    text: () => "Disconnected",
+  },
+  "connection.reconnecting": {
+    severity: "info", lifetime: "sticky", dismissible: false,
+    text: () => "Reconnecting…",
+  },
+  "connection.unreachable": {
+    severity: "warning", lifetime: "sticky", dismissible: false,
+    text: () => "Server unreachable — retrying…",
+  },
+};

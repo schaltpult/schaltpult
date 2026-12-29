@@ -13,6 +13,7 @@ import type { TimelineItem, UserItem } from "../src/timeline/types.js";
 import { fakePeer } from "./support/fakePeer.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { settle, until } from "./support/ticks.js";
+import { promptTextOf } from "./support/v1Updates.js";
 import { noopLog } from "../src/util/log.js";
 
 type Plan = "ok" | "spawn-throw" | "init-reject" | "exit-during-init";
@@ -75,10 +76,7 @@ function makeFixture(): Fixture {
       return { modes: MODES } as never;
     },
     prompt: async (params) => {
-      const text = params.prompt
-        .filter((block) => block.type === "text")
-        .map((block) => (block as { text?: string }).text ?? "")
-        .join("");
+      const text = promptTextOf(params.prompt);
       prompts.push({ sessionId: params.sessionId, text });
       return { accepted: {}, completion: "response", stopReason: "end_turn" };
     },

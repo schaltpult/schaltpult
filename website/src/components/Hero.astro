@@ -1,113 +1,100 @@
 ---
-// Splash hero: title, tagline and actions. The landing page adds the web app and
-// phone screenshots; the 404 page shows the text alone.
+// Splash hero on the brand colour: title, tagline and actions. The landing page adds
+// the simulated chat; the 404 page shows the text alone.
 // Overrides @astrojs/starlight/components/Hero.astro via astro.config.mjs.
 import { LinkButton } from '@astrojs/starlight/components';
-import ThemedShot from './ThemedShot.astro';
+import LiveDemo from './LiveDemo.astro';
+import { menu } from '../lib/links';
 
 const { data } = Astro.locals.starlightRoute.entry;
 const { title = data.title, tagline, actions = [] } = data.hero || {};
 const landing = Astro.url.pathname === '/';
 ---
 
-<section class="hero">
+<section class="hero not-content">
   <div class="inner">
-    <h1 id="_top" data-page-title set:html={title} />
-    <div class="lead">
-      {tagline && <div class="tagline" set:html={tagline} />}
-      {actions.length > 0 && (
-        <div class="actions">
-          {actions.map(({ attrs: { class: className, ...attrs } = {}, icon, link: href, text, variant }) => (
-            <LinkButton href={href} variant={variant} icon={icon?.name} class:list={[className]} {...attrs}>
-              {text}
-              {icon?.html && <Fragment set:html={icon.html} />}
-            </LinkButton>
-          ))}
-        </div>
-      )}
-    </div>
-    {landing && (
-      <div class="stage">
-        <div class="desktop">
-          <ThemedShot surface="webapp" id="07-permission" alt="Web app with an agent waiting for permission" sizes="(min-width: 76rem) 64rem, 87vw" eager />
-        </div>
-        <div class="phone">
-          <ThemedShot surface="mobile" id="07-permission" alt="The same permission request on a phone" sizes="(min-width: 76rem) 19rem, 25vw" eager />
-        </div>
+    {/* Splash pages have no mobile menu, so phones get the links here. */}
+    <nav class="phone-menu" aria-label="Site">
+      {menu.map(({ label, href }) => <a href={href}>{label}</a>)}
+    </nav>
+    <div class="pitch">
+      <h1 id="_top" data-page-title set:html={title} />
+      <div class="lead">
+        {tagline && <div class="tagline" set:html={tagline} />}
+        {actions.length > 0 && (
+          <div class="actions">
+            {actions.map(({ attrs: { class: className, ...attrs } = {}, icon, link: href, text, variant }) => (
+              <LinkButton href={href} variant={variant} icon={icon?.name} class:list={['ink', className]} {...attrs}>
+                {text}
+                {icon?.html && <Fragment set:html={icon.html} />}
+              </LinkButton>
+            ))}
+          </div>
+        )}
       </div>
-    )}
+    </div>
+    {landing && <LiveDemo />}
   </div>
 </section>
 
 <style>
   .hero {
-    overflow-x: clip;
-    background: var(--site-landing);
+    background: var(--sp-accent);
+    color: var(--site-ink);
   }
   .inner {
-    max-width: 76rem;
+    max-width: var(--site-frame);
     margin-inline: auto;
-    padding: clamp(40px, 6vw, 72px) 24px 96px;
+    padding: clamp(12px, 3vw, 44px) var(--sl-nav-pad-x) clamp(40px, 5vw, 72px);
+  }
+  .pitch {
+    display: grid;
+    grid-template-columns: 1.6fr 1fr;
+    align-items: end;
+    gap: 20px 56px;
+    padding-bottom: 32px;
   }
   h1 {
-    max-width: 900px;
     margin: 0;
-    color: var(--site-heading);
-    font-size: clamp(2.625rem, 6.2vw, 4.75rem);
-    font-weight: 700;
-    letter-spacing: -0.04em;
-    line-height: 1;
+    color: inherit;
+    font: 700 clamp(3rem, 7.6vw, 6.6rem) / 0.9 var(--site-display);
+    letter-spacing: -0.045em;
     text-wrap: balance;
   }
-  .lead {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: end;
-    gap: 24px 48px;
-    margin-top: 26px;
-  }
   .tagline {
-    flex: 1 1 440px;
-    min-width: 0;
-    max-width: 600px;
-    color: var(--site-soft);
-    font-size: 1.25rem;
-    line-height: 1.5;
-  }
-  @media (max-width: 40rem) {
-    .tagline {
-      flex-basis: 100%;
-    }
+    font-size: 1.1875rem;
+    font-weight: 500;
+    line-height: 1.55;
   }
   .actions {
     display: flex;
     flex-wrap: wrap;
     gap: 12px;
+    margin-top: 18px;
   }
-  .stage {
-    position: relative;
-    margin-top: 56px;
-    padding: 0 13% 9% 0;
+  .phone-menu {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 22px;
+    margin-bottom: 20px;
   }
-  .stage :global(img) {
-    width: 100%;
-    height: auto;
+  .phone-menu a {
+    padding-block: 10px;
+    color: inherit;
+    font-weight: 600;
+    text-decoration: none;
   }
-  .desktop {
-    position: relative;
-    overflow: hidden;
-    border-radius: 12px;
-    box-shadow: var(--site-shot-shadow);
-    line-height: 0;
+  .phone-menu a:hover {
+    text-decoration: underline;
   }
-  .phone {
-    position: absolute;
-    right: 0;
-    bottom: 0;
-    width: 25%;
-    overflow: hidden;
-    border-radius: clamp(10px, 1.8vw, 22px);
-    box-shadow: 0 0 0 clamp(3px, 0.55vw, 7px) #000, 0 0 0 clamp(4px, 0.63vw, 8px) var(--sp-border-strong), var(--site-shot-shadow);
-    line-height: 0;
+  @media (min-width: 50rem) {
+    .phone-menu {
+      display: none;
+    }
+  }
+  @media (max-width: 47.5rem) {
+    .pitch {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
 </style>

@@ -4,7 +4,6 @@
 // recovery confirmations and the per-connection restart lease are read and
 // written through `ctx.state`. No module-scope mutable state.
 
-import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import {
   armRestartGuarded,
   cancelCapturedTurn,
@@ -22,27 +21,19 @@ import {
   startReplacementSession,
 } from "../../application/chatCommands.js";
 import { reconnectWithConsent } from "../../application/chatService.js";
-import type { ChatApplication } from "../../application/chatApplication.js";
-import type { CatalogEntry } from "../../discovery/catalog.js";
-import type { ConversationRecovery } from "../../host/conversationRecovery.js";
+import { entryFor } from "../../discovery/catalog.js";
 import { errorMessage } from "../../util/errorMessage.js";
 import { noticeFrame } from "../../messages/noticeFrames.js";
-import type { HostMessage } from "../../wire/protocol.js";
 import {
   armNewSession,
   clearNewSession,
   newSessionChatIdOf,
 } from "../confirmationState.js";
-import type { ProjectRuntimes } from "../projects.js";
-import type { ActivationPorts, ProjectRuntime } from "../projectTypes.js";
 import { liveChat } from "../liveChat.js";
-import type { ConsentPurpose, TabLaunch } from "../tabContext.js";
 import type { TargetedOf } from "../authority/types.js";
-import type { ConnectionState } from "../connectionState.js";
-import type { ConnectionAccess } from "../connectionAccess.js";
+import type { ViewChannelDeps, ViewPort } from "../channelDeps.js";
+import type { TabLaunch } from "../tabContext.js";
 
-
-import type { Log } from "../../util/log.js";
 export const CHAT_TURN_RECOVERY_COMMANDS = [
   "chat/cancel-turn",
   "chat/cancel-load",
@@ -59,37 +50,27 @@ export const CHAT_TURN_RECOVERY_COMMANDS = [
   "overview/cancel-turn",
 ] as const;
 
-export type ChatTurnRecoveryCommand = (typeof CHAT_TURN_RECOVERY_COMMANDS)[number];
+type ChatTurnRecoveryCommand = (typeof CHAT_TURN_RECOVERY_COMMANDS)[number];
 
 type ChatTurnRecoveryAuthorized = TargetedOf<ChatTurnRecoveryCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
 export type ChatTurnRecoveryHandlersCtx = {
-  readonly deps: {
-    readonly projects: ProjectRuntimes;
-    readonly catalogFor: (projectId: string | undefined) => CatalogEntry[];
-  };
-  readonly send: (message: ServerFrame) => void;
-  readonly post: (message: HostMessage) => void;
-  readonly log: Log;
-  readonly recoveryCtl: ConversationRecovery;
-  readonly loadOverlays: ReadonlyMap<string, string>;
-  postAgents(force?: boolean): void;
-  postTurnHealthNow(chatId: string): void;
-  postRecovery(chatId: string): void;
-  postRestart(chatId: string): void;
-  showConsentCard(runtime: ProjectRuntime, entry: CatalogEntry, purpose: ConsentPurpose): void;
-  setLoadOverlayState(chatId: string, up: boolean, label?: string): void;
-  presentLiveChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void;
-  requestReconnectConsent(runtime: ProjectRuntime, entry: CatalogEntry, chatId: string): Promise<boolean>;
-  /** True when the tab is away: it learns the outcome when it returns. */
-  recordLaunchOutcome(launch: TabLaunch, outcome: NonNullable<TabLaunch["outcome"]>): boolean;
-  activationPorts(runtime: ProjectRuntime): ActivationPorts;
-  ensureFactsSubscribed(runtime: ProjectRuntime, application: ChatApplication): void;
-  ensureAuthSubscribed(runtime: ProjectRuntime): void;
-  readonly state: Pick<ConnectionState, "recoveryConfirmations" | "restartRefusalPosted" | "view" | "focusedChatId" | "context" | "viewContext" | "lease" | "launchingChatId">;
-} & Pick<ConnectionAccess, "runSafely" | "authorizedRuntime" | "pendingRuntime" | "entryOf" | "viewportExtras">;
+  readonly deps: Pick<ViewChannelDeps, "projects" | "catalogFor">;
+  readonly state: Pick<
+    ViewPort["state"],
+    | "recoveryConfirmations" | "restartRefusalPosted" | "view" | "focusedChatId"
+    | "context" | "viewContext" | "lease" | "launchingChatId"
+  >;
+} & Pick<
+  ViewPort,
+  | "send" | "post" | "log" | "recoveryCtl" | "loadOverlays" | "postAgents"
+  | "postTurnHealthNow" | "postRecovery" | "postRestart" | "showConsentCard"
+  | "setLoadOverlayState" | "presentLiveChat" | "requestReconnectConsent" | "recordLaunchOutcome"
+  | "activationPorts" | "ensureFactsSubscribed" | "ensureAuthSubscribed"
+  | "runSafely" | "authorizedRuntime" | "pendingRuntime" | "entryOf" | "viewportExtras"
+>;
 
 export type ChatTurnRecoveryHandlers = {
   /** `envelope` is read only by chat/cancel-turn (its captured generation). */
@@ -130,7 +111,7 @@ export function createChatTurnRecoveryHandlers(ctx: ChatTurnRecoveryHandlersCtx)
       if (application !== undefined && entry !== undefined) ctx.postRecovery(chatId);
       return;
     }
-    const agentDefinition = ctx.deps.catalogFor(runtime.projectId).find(candidate => candidate.name === entry.agentName);
+    const agentDefinition = entryFor(ctx.deps.catalogFor(runtime.projectId), entry.agentName);
     if (agentDefinition === undefined) {
       const notice = replacementOutcomeNotice({ kind: "unknown-agent" }, entry.agentName);
       if (notice !== undefined) ctx.send({ ...notice, chatId });

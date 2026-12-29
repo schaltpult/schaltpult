@@ -4,6 +4,7 @@
 // transport via the shared tree harness (no hand-injected parsed objects).
 
 import assert from "node:assert/strict";
+import { panelHostState } from "../support/panelHostState.js";
 import { makeTreeFixture, waitFor } from "../support/sessionTreeHarness.js";
 import {
   childRequestKey,
@@ -13,17 +14,12 @@ import {
 } from "../../src/subagents/interactions.js";
 import { projectPendingInteractions } from "../../src/wire/interactionPresenter.js";
 import { validatePanelIntent, type PanelHostState } from "../../src/wire/intentValidator.js";
-import type { RequestPermissionRequest } from "@agentclientprotocol/sdk/unstable";
 import type { PendingInteraction } from "../../src/wire/interactionTypes.js";
+import { permissionRequest } from "../support/sessionUpdates.js";
+import { settleTicks } from "../support/ticks.js";
 
-const permissionParams = (sessionId: string): RequestPermissionRequest => ({
-  sessionId,
-  toolCall: { toolCallId: "t", title: "Sandbox" },
-  options: [
-    { optionId: "allow", name: "Allow", kind: "allow_once" as const },
-    { optionId: "deny", name: "Deny", kind: "reject_once" as const },
-  ],
-});
+const permissionParams = (sessionId: string) =>
+  permissionRequest(sessionId, { toolCall: { toolCallId: "t", title: "Sandbox" } });
 
 describe("subagents/interactions key algebra (ATTN-03, T-20-01)", () => {
   it("numeric 1 and string \"1\" never share a key — in one child, across children, and vs the root", () => {
@@ -90,7 +86,7 @@ describe("subagents/interactions aggregate behavior (ATTN-01/02/03)", () => {
       assert.equal(f.chat.state().turn.phase, "idle", "child request never transitions the root turn (SUB-08)");
       // Flip the policy AFTER receipt — the pending card stays decided by its snapshot.
       setting = { mode: "allowAll", layer: "global" };
-      await new Promise((r) => setTimeout(r, 50));
+      await settleTicks(8);
       assert.equal(f.chat.pendingInteractions().length, 1, "post-receipt flip never auto-answers the pending card");
       // The agent receives exactly the user's answer.
       const answered = f.chat.resolveInteraction(card.interactionId, { outcome: { outcome: "selected", optionId: "deny" } });
@@ -165,7 +161,7 @@ describe("subagents/interactions aggregate behavior (ATTN-01/02/03)", () => {
       assert.equal(card.kind, "elicitation");
       assert.ok(card.child, "elicitation card carries child identity");
       assert.equal("policy" in card, false, "an elicitation carries no approval policy");
-      await new Promise((r) => setTimeout(r, 50));
+      await settleTicks(8);
       assert.equal(f.chat.pendingInteractions().length, 1, "no auto-submit, no auto-accept under allow-all");
       assert.equal(f.chat.resolveInteraction(card.interactionId, { action: "cancel" }), true);
       assert.deepEqual(await pending, { action: "cancel" });
@@ -284,22 +280,15 @@ async function waitForCard(
 
 // --- 21-04 (INSP-02, T-21-06): child-owned cards in the child view ---------
 
-const panelState = (over: Partial<PanelHostState> = {}): PanelHostState => {
-  const base: PanelHostState = {
+const panelState = (over: Partial<PanelHostState> = {}): PanelHostState =>
+  panelHostState({
     view: "show-child",
     chatId: "root-1",
     live: true,
-    crashed: false,
     openChatIds: ["root-1"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
-    pendingInteractions: [],
     childIdsByChat: { "root-1": ["c1", "c2"] },
-  };
-  return { ...base, ...over };
-};
+    ...over,
+  });
 
 const permissionGate = (interactionId: string, childId?: string) => ({
   kind: "permission" as const,
@@ -311,6 +300,7 @@ const permissionGate = (interactionId: string, childId?: string) => ({
 describe("subagents/interactions child-view card routing (21-04, INSP-02, T-21-06)", () => {
   /** Cards over the production transport: one root card, two child cards. */
   async function mixedCards(): Promise<{
+    f: ReturnType<typeof makeTreeFixture>;
     cards: PendingInteraction[];
     childACard: PendingInteraction;
     childBCard: PendingInteraction;
@@ -330,8 +320,9 @@ describe("subagents/interactions child-view card routing (21-04, INSP-02, T-21-0
       const cards = f.chat.pendingInteractions();
       const byOwner = (childId?: string) =>
         cards.find((c) => c.kind === "permission" && c.child?.childId === childId)!;
-      void rootPending; // stays pending — the fixture disposes below
+      void rootPending; // stays pending — the caller disposes the fixture in finally
       return {
+        f,
         cards,
         childACard: byOwner("c1"),
         childBCard: byOwner("c2"),
@@ -344,38 +335,46 @@ describe("subagents/interactions child-view card routing (21-04, INSP-02, T-21-0
   }
 
   it("a child target projects exactly the displayed child's set — root and sibling cards excluded (D selection)", async () => {
-    const { cards, childACard } = await mixedCards();
-    const childView = projectPendingInteractions(cards, { childId: "c1" });
-    assert.equal(childView.length, 1, "only the displayed child's card reaches the child view");
-    assert.equal(childView[0]!.kind, "permission");
-    assert.equal((childView[0] as { childId?: string }).childId, "c1");
-    // The root view never shows child cards.
-    const rootView = projectPendingInteractions(cards, {});
-    assert.equal(rootView.length, 1, "only the root's own card reaches the root view");
-    assert.equal("childId" in rootView[0]!, false);
-    // The displayed child's set is exactly the frozen owner's.
-    assert.equal((childView[0] as { interactionId: string }).interactionId, childACard.interactionId);
+    const { f, cards, childACard } = await mixedCards();
+    try {
+      const childView = projectPendingInteractions(cards, { childId: "c1" });
+      assert.equal(childView.length, 1, "only the displayed child's card reaches the child view");
+      assert.equal(childView[0]!.kind, "permission");
+      assert.equal((childView[0] as { childId?: string }).childId, "c1");
+      // The root view never shows child cards.
+      const rootView = projectPendingInteractions(cards, {});
+      assert.equal(rootView.length, 1, "only the root's own card reaches the root view");
+      assert.equal("childId" in rootView[0]!, false);
+      // The displayed child's set is exactly the frozen owner's.
+      assert.equal((childView[0] as { interactionId: string }).interactionId, childACard.interactionId);
+    } finally {
+      await f.dispose();
+    }
   });
 
   it("a forged answer naming another child or no child never resolves the child's card (regression, T-21-06)", async () => {
-    const { childACard } = await mixedCards();
-    const gates = permissionGate(childACard.interactionId, "c1");
-    const state = panelState({ pendingInteractions: [gates] });
-    // Sibling owner: rejected by the frozen-owner match.
-    const sibling = validatePanelIntent(
-      { command: "chat/permission-answer", chatId: "root-1", childId: "c2", interactionId: childACard.interactionId, optionId: "allow" },
-      state,
-    );
-    assert.equal(sibling.accepted, false);
-    assert.match(sibling.reason, /does not own/);
-    // A childless (root-shaped) answer on a child card fails closed.
-    const childless = validatePanelIntent(
-      { command: "chat/permission-answer", chatId: "root-1", interactionId: childACard.interactionId, optionId: "allow" },
-      state,
-    );
-    assert.equal(childless.accepted, false);
-    // 21-04: the child view requires child-targeted answers BEFORE the
-    // frozen-owner match — either rejection is a fail-closed refusal.
-    assert.match(childless.reason, /does not own|requires a childId/);
+    const { f, childACard } = await mixedCards();
+    try {
+      const gates = permissionGate(childACard.interactionId, "c1");
+      const state = panelState({ pendingInteractions: [gates] });
+      // Sibling owner: rejected by the frozen-owner match.
+      const sibling = validatePanelIntent(
+        { command: "chat/permission-answer", chatId: "root-1", childId: "c2", interactionId: childACard.interactionId, optionId: "allow" },
+        state,
+      );
+      assert.equal(sibling.accepted, false);
+      assert.match(sibling.reason, /does not own/);
+      // A childless (root-shaped) answer on a child card fails closed.
+      const childless = validatePanelIntent(
+        { command: "chat/permission-answer", chatId: "root-1", interactionId: childACard.interactionId, optionId: "allow" },
+        state,
+      );
+      assert.equal(childless.accepted, false);
+      // 21-04: the child view requires child-targeted answers BEFORE the
+      // frozen-owner match — either rejection is a fail-closed refusal.
+      assert.match(childless.reason, /does not own|requires a childId/);
+    } finally {
+      await f.dispose();
+    }
   });
 });

@@ -4,62 +4,39 @@
 // needs an explicit acknowledged click, disable stops capture while the wire
 // keeps producing, retained lines clear only through inline confirmation, and
 // forged claims are answered with the explicit refusal copy.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect } from "@playwright/test";
-import { openChat as openChatShared, openProject } from "./support/openChat";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { openChat, openProject } from "./support/openChat";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
-import { startServerWith, test } from "./support/serverHarness";
+import { test, tempDir } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
 import { probeAction } from "./support/discoveryProbe";
 import { forgeProjectClaim } from "./support/frames";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
-import { clickHeaderMenu } from "./support/headerMenu";
+import { closeShellDrawer, openHeaderDrawer } from "./support/headerMenu";
+import { typePrompt } from "./support/composer";
 
 const DISCOVERY_AGENT = join(process.cwd(), "test/support/discoveryFailureAgent.ts");
 const DISCOVERY_PROBE = join(process.cwd(), "test/browser/webapp/support/discoveryProbeServer.ts");
 
-async function trafficServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-traffic-web-"));
-  const configPath = join(configDir, "agents.json");
-  const markerPath = join(configDir, "smoke-marker.log");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-traffic-web-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SMOKE_AGENT],
-      displayName: "Smoke Agent",
-      env: { SMOKE_MARKER: markerPath },
-    },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  return { server, project, dispose: () => server.dispose() };
-}
-
-async function openChat(page: import("@playwright/test").Page, ctx: { server: { url: string }; project: string }): Promise<void> {
-  await openChatShared(page, ctx.server.url, ctx.project);
-}
+const trafficServer = () => agentServer({
+  configPrefix: "acp-traffic-web-",
+  projectPrefix: "acp-traffic-web-project-",
+  marker: { fileName: "smoke-marker.log", envName: "SMOKE_MARKER" },
+  agents: [{ key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT] }],
+});
 
 async function openDrawer(page: import("@playwright/test").Page): Promise<void> {
-  if (await page.locator("#diagnostics").isVisible()) {
-    await page.locator("#shell-drawer-close").click();
-    await expect(page.locator("#diagnostics")).toBeHidden();
-  }
-  await clickHeaderMenu(page, "Diagnostics");
+  await openHeaderDrawer(page, "Diagnostics");
   await expect(page.locator("#diagnostics")).toBeVisible();
 }
 
 /** Capture is read from host facts on drawer open; re-open to refresh. */
 async function reread(page: import("@playwright/test").Page): Promise<void> {
-  await page.locator("#shell-drawer-close").click();
-  await expect(page.locator("#diagnostics")).toBeHidden();
+  await closeShellDrawer(page);
   await openDrawer(page);
 }
-
-const send = async (page: import("@playwright/test").Page, text: string) => {
-  const composer = page.locator("textarea[data-role='composer-input']");
-  await composer.fill(text);
-  await composer.press("Enter");
-};
 
 const status = (page: import("@playwright/test").Page) => page.locator("[data-role='traffic-status']");
 const toggle = (page: import("@playwright/test").Page) => page.locator("[data-role='traffic-toggle']");
@@ -68,10 +45,8 @@ const diagnostics = (page: import("@playwright/test").Page) => page.locator("#di
 
 test("drawer warns while off, reads traffic on open, and never wipes diagnostics", async ({ page }) => {
   const ctx = await trafficServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await openDrawer(page);
     await expect(page.locator("[data-role='traffic-warning']")).toBeVisible();
     await expect(page.locator("[data-role='traffic-warning']")).toContainText("Capture is never saved and turns off when the server restarts.");
@@ -88,7 +63,6 @@ test("drawer warns while off, reads traffic on open, and never wipes diagnostics
     await expect(status(page)).toHaveText("On — capturing chat and discovery traffic. Frames may contain sensitive content.");
     // The traffic refresh replaces only its own section.
     expect(await diagnostics(page).allTextContents()).toEqual(before);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -96,8 +70,6 @@ test("drawer warns while off, reads traffic on open, and never wipes diagnostics
 // the default never lingers as a claim about a connection the host refused.
 test("an unbound host answer replaces the constructed off state", async ({ page }) => {
   const ctx = await trafficServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -108,7 +80,6 @@ test("an unbound host answer replaces the constructed off state", async ({ page 
     await expect(status(page)).toHaveText("Traffic capture is unavailable on this connection.");
     await expect(status(page)).toHaveAttribute("data-result", "unavailable");
     await expect(toggle(page)).toBeDisabled();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -117,12 +88,9 @@ test("an unbound host answer replaces the constructed off state", async ({ page 
 // then takes the host's facts when its own drawer read returns.
 test("a second renderer keeps its own unclaimed state until its host read", async ({ page, context }) => {
   const ctx = await trafficServer();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   const second = await context.newPage();
-  second.on("pageerror", (error) => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await openDrawer(page);
     await toggle(page).click();
     await expect(status(page)).toHaveText("On — capturing chat and discovery traffic. Frames may contain sensitive content.");
@@ -146,7 +114,6 @@ test("a second renderer keeps its own unclaimed state until its host read", asyn
     await expect(status(second)).toHaveText("On — capturing chat and discovery traffic. Frames may contain sensitive content.");
     await expect(status(second)).toHaveAttribute("data-result", "on");
     await expect(toggle(second)).toHaveAttribute("aria-pressed", "true");
-    expect(errors).toEqual([]);
   } finally {
     await second.close();
     await ctx.dispose();
@@ -155,10 +122,8 @@ test("a second renderer keeps its own unclaimed state until its host read", asyn
 
 test("warned off → on → off retains attributed chat lines and clearing needs confirmation", async ({ page }) => {
   const ctx = await trafficServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await openDrawer(page);
     await expect(status(page)).toHaveText("Off — no traffic is captured.");
 
@@ -169,8 +134,8 @@ test("warned off → on → off retains attributed chat lines and clearing needs
     // The warning stays visible while capture is on.
     await expect(page.locator("[data-role='traffic-warning']")).toBeVisible();
 
-    await send(page, "traffic on");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 2." })).toHaveCount(1);
+    await typePrompt(page, "traffic on");
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 2." })).toHaveCount(1);
     await reread(page);
     await expect(entries(page).first()).toBeVisible();
     const first = entries(page).first();
@@ -188,9 +153,9 @@ test("warned off → on → off retains attributed chat lines and clearing needs
     await expect(entries(page)).toHaveCount(retained);
 
     // The chat wire keeps producing, but a disabled capture appends nothing.
-    await send(page, "traffic after disable");
-    await expect(page.locator("#app .row.user", { hasText: "traffic after disable" })).toHaveCount(1);
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 2." })).toHaveCount(2);
+    await typePrompt(page, "traffic after disable");
+    await expect(page.locator("#app [data-role='row-user']", { hasText: "traffic after disable" })).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 2." })).toHaveCount(2);
     // Re-read on open: the retained lines are unchanged and still attributed.
     await reread(page);
     await expect(status(page)).toHaveText("Off — capture stopped. Lines below were captured before it was disabled.");
@@ -212,21 +177,18 @@ test("warned off → on → off retains attributed chat lines and clearing needs
     await expect(entries(page)).toHaveCount(0);
     await expect(toggle(page)).toHaveAttribute("aria-pressed", "false");
     await expect(status(page)).toHaveText("Off — no traffic is captured.");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("a malformed frame renders the RAW fallback on one inert line", async ({ page }) => {
   const ctx = await trafficServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await openDrawer(page);
     await toggle(page).click();
     await expect(status(page)).toHaveText("On — capturing chat and discovery traffic. Frames may contain sensitive content.");
-    await send(page, "rawframe: probe");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 2." })).toHaveCount(1);
+    await typePrompt(page, "rawframe: probe");
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 2." })).toHaveCount(1);
     await reread(page);
     const raw = page.locator("#diagnostics [data-role='traffic-entry'][data-class='raw']").first();
     await expect(raw).toBeVisible();
@@ -234,24 +196,20 @@ test("a malformed frame renders the RAW fallback on one inert line", async ({ pa
     await expect(raw).toHaveAttribute("data-direction", "agent->client");
     await expect(raw).toContainText(" RAW ");
     expect(await raw.textContent()).not.toContain("\n");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("a forged project claim renders the explicit refusal with no lines", async ({ page }) => {
   const ctx = await trafficServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   // A real server, but the browser's own traffic/read claim is rewritten to a
   // forged project id: the refusal must reach the renderer unchanged.
   await forgeProjectClaim(page, "traffic/read", "forged-project-id");
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await openDrawer(page);
     await expect(status(page)).toHaveText("Refused: traffic capture is unavailable for this project.");
     await expect(entries(page)).toHaveCount(0);
     await expect(toggle(page)).toBeDisabled();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -259,48 +217,43 @@ test("a forged project claim renders the explicit refusal with no lines", async 
 // rides the same traffic inspector and stops appending the moment capture is
 // disabled. The probe is the test-only composition entry.
 async function discoveryTrafficServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-traffic-discovery-"));
-  const configPath = join(configDir, "agents.json");
-  const probeDir = await mkdtemp(join(tmpdir(), "acp-traffic-discovery-probe-"));
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-traffic-discovery-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SMOKE_AGENT],
-      displayName: "Smoke Agent",
-      env: { SMOKE_MARKER: join(configDir, "smoke-marker.log") },
-    },
-    "discovery-fixture": {
-      command: process.execPath,
-      args: [DISCOVERY_AGENT],
-      displayName: "Discovery Fixture",
-      env: { DISCOVERY_MODE: "session-list", DISCOVERY_MARKER: join(configDir, "discovery-marker.log") },
-    },
-  }));
-  const server = await startServerWith({
+  const probeDir = await tempDir("acp-traffic-discovery-probe-");
+  const ctx = await agentServer({
+    configPrefix: "acp-traffic-discovery-",
+    projectPrefix: "acp-traffic-discovery-project-",
     script: DISCOVERY_PROBE,
     scriptArgs: ["--port", "0"],
-    env: { SCHALTPULT_CONFIG: configPath, ACP_PROBE_DIR: probeDir },
+    env: { ACP_PROBE_DIR: probeDir },
+    rawAgents: (configDir) => ({
+      smoke: {
+        command: process.execPath,
+        args: [SMOKE_AGENT],
+        displayName: SMOKE_AGENT_NAME,
+        env: { SMOKE_MARKER: join(configDir, "smoke-marker.log") },
+      },
+      "discovery-fixture": {
+        command: process.execPath,
+        args: [DISCOVERY_AGENT],
+        displayName: "Discovery Fixture",
+        env: { DISCOVERY_MODE: "session-list", DISCOVERY_MARKER: join(configDir, "discovery-marker.log") },
+      },
+    }),
   });
   return {
-    server,
-    project,
+    server: ctx.server,
+    project: ctx.project,
     probeDir,
     dispose: async () => {
-      await server.dispose();
-      await rm(configDir, { recursive: true, force: true });
+      await ctx.dispose();
       await rm(probeDir, { recursive: true, force: true });
-      await rm(project, { recursive: true, force: true });
     },
   };
 }
 
 test("discovery traffic lines are attributed and stop immediately on disable", async ({ page }) => {
   const ctx = await discoveryTrafficServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await openDrawer(page);
     await toggle(page).click();
     await expect(status(page)).toHaveText("On — capturing chat and discovery traffic. Frames may contain sensitive content.");
@@ -328,6 +281,5 @@ test("discovery traffic lines are attributed and stop immediately on disable", a
     await expect(status(page)).toHaveText("Off — capture stopped. Lines below were captured before it was disabled.");
     await expect(entries(page)).toHaveCount(retained);
     await expect(page.locator("#diagnostics [data-role='traffic-entry']").filter({ hasText: String(second.operationId) })).toHaveCount(0);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

@@ -11,6 +11,7 @@ import {
   type DiagnosticsHandlers,
   type DiagnosticsHandlersCtx,
 } from "../src/server/handlers/diagnostics.js";
+import { createWorkQueue } from "./support/workQueue.js";
 
 const REPORT: StandaloneReport = {
   server: { platform: "test", arch: "test", pathDirs: [], clientVersion: "test" },
@@ -20,10 +21,12 @@ function fixture(overrides: Partial<DiagnosticsHandlersCtx> = {}): {
   handlers: DiagnosticsHandlers;
   frames: unknown[];
   reportCalls: Array<string | undefined>;
+  flush(): Promise<void>;
 } {
   const frames: unknown[] = [];
   const log = createRecordingLog();
   const reportCalls: Array<string | undefined> = [];
+  const queue = createWorkQueue();
   const ctx: DiagnosticsHandlersCtx = {
     deps: {
       projects: createFakeProjects(createFakeProject("p1"), createFakeProject("p2")),
@@ -35,11 +38,11 @@ function fixture(overrides: Partial<DiagnosticsHandlersCtx> = {}): {
     },
     send: message => { frames.push(message); },
     log: log.log,
-    runSafely: (_label, work) => { void work; },
+    runSafely: queue.runSafely,
     state: { boundProjectId: "p1" },
     ...overrides,
   };
-  return { handlers: createDiagnosticsHandlers(ctx), frames, reportCalls };
+  return { handlers: createDiagnosticsHandlers(ctx), frames, reportCalls, flush: queue.flush };
 }
 
 describe("8E1 diagnostics handlers", () => {
@@ -95,12 +98,12 @@ describe("8E1 diagnostics handlers", () => {
   it("serves report/read for the bound project and refuses a foreign claim", async () => {
     const fx = fixture();
     fx.handlers.handle({ command: "report/read", target: { kind: "report", projectId: "p1" } }, {});
-    await new Promise(resolve => setImmediate(resolve));
+    await fx.flush();
     assert.deepEqual(fx.reportCalls, ["p1"]);
     assert.equal((fx.frames[0] as { t?: unknown }).t, "report");
 
     fx.handlers.handle({ command: "report/read", target: { kind: "report", projectId: "p2" } }, {});
-    await new Promise(resolve => setImmediate(resolve));
+    await fx.flush();
     assert.deepEqual(fx.reportCalls, ["p1", undefined]);
     assert.equal((fx.frames[1] as { refused?: unknown }).refused, true);
   });
@@ -111,7 +114,7 @@ describe("8E1 diagnostics handlers", () => {
       ports: createStandalonePorts({ log: noopLog, clientVersion: "test" }),
     } });
     fx.handlers.handle({ command: "report/read", target: { kind: "report", projectId: null } }, {});
-    await new Promise(resolve => setImmediate(resolve));
+    await fx.flush();
     assert.deepEqual(fx.frames, [{ t: "report", failed: true }]);
   });
 });

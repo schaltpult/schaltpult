@@ -4,9 +4,9 @@
 
 import assert from "node:assert/strict";
 import { spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { tempDirs } from "./support/tempDir.js";
 
 const AGENT = resolve("test/support/installedSmokeAgent.ts");
 
@@ -85,13 +85,12 @@ function sendInitialize(fixture: Fixture): void {
 }
 
 describe("installed smoke agent lifetime (REVIEW WR-03)", () => {
-  let dir: string;
+  const dirs = tempDirs();
+  afterEach(dirs.afterEachCleanup());
   let markerPath: string;
-  beforeEach(() => {
-    dir = mkdtempSync(join(tmpdir(), "smoke-lifetime-"));
-    markerPath = join(dir, "markers");
+  beforeEach(async () => {
+    markerPath = join(await dirs.dir("smoke-lifetime-"), "markers");
   });
-  afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   it("exits 0 with transport-closed when stdin closes during a pending initialize delay", async function () {
     this.timeout(30000);
@@ -148,7 +147,10 @@ describe("installed smoke agent lifetime (REVIEW WR-03)", () => {
       sendInitialize(fixture);
       await waitForMarker(markerPath, pendingTimer, 5000, "initialize-pending");
 
-      await new Promise((done) => setTimeout(done, 1000));
+      fixture.child.stdin?.write(
+        `${JSON.stringify({ jsonrpc: "2.0", method: "session/cancel", params: { sessionId: "smoke-session" } })}\n`,
+      );
+      await waitForMarker(markerPath, lines => lines.includes("session-cancel"), 5000, "session-cancel while initialize is pending");
 
       assert.strictEqual(fixture.child.exitCode, null, "the agent is still running with an open transport");
       assert.strictEqual(fixture.child.signalCode, null, "the agent was not signalled");

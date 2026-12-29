@@ -8,40 +8,23 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pidsOf } from "./support/serverWaits.js";
-import { startUploadServer, type UploadClient, type UploadFrame, type UploadServer, type UploadProject } from "./support/uploadServerHarness.js";
+import {
+  killLeftovers,
+  latestAgents,
+  rowsOf,
+  sessionIds,
+  startUploadServer,
+  type UploadClient,
+  type UploadFrame,
+  type UploadServer,
+  type UploadProject,
+} from "./support/uploadServerHarness.js";
 import { delay } from "./support/ticks.js";
 import { alive, waitGone } from "./support/pids.js";
+import { waitFor } from "./support/waitFor.js";
 
-const HISTORY_AGENT = join(process.cwd(), "test/support/historyAgent.ts");
+import { HISTORY_AGENT } from "./support/smokeAgents.js";
 const AGENT = "smoke";
-
-
-function killLeftovers(pids: number[]): void {
-  for (const pid of pids) {
-    try {
-      if (alive(pid)) process.kill(pid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }
-}
-
-function rowsOf(frame: UploadFrame): Array<Record<string, unknown>> {
-  const snapshot = frame.snapshot as { rows?: unknown } | undefined;
-  return Array.isArray(snapshot?.rows) ? snapshot!.rows as Array<Record<string, unknown>> : [];
-}
-
-function sessionIds(rows: Array<Record<string, unknown>>): string[] {
-  return rows.filter(row => row.type === "session").map(row => String(row.sessionId));
-}
-
-function latestAgents(client: UploadClient): Array<Record<string, unknown>> | undefined {
-  for (let index = client.frames.length - 1; index >= 0; index--) {
-    const frame = client.frames[index]!;
-    if (frame.t === "agents") return rowsOf(frame);
-  }
-  return undefined;
-}
 
 describe("serverDiscoveryTabs: independent tabs, release and shutdown (57-05 Task 3)", function () {
   this.timeout(240_000);
@@ -68,16 +51,22 @@ describe("serverDiscoveryTabs: independent tabs, release and shutdown (57-05 Tas
         ...env,
       },
     });
-    const chatClient = await server.connect();
-    const { chatId } = await server.launch(chatClient);
-    await server.waitForMarker(lines => lines.includes("initialize"), "initialize");
-    await server.waitForChatReady(chatId);
-    const chatPid = pidsOf(await server.markerLines())[0]!;
-    const a = await server.connect();
-    const tokenA = await server.bindFresh(a);
-    const b = await server.connect();
-    await server.bindFresh(b);
-    return { server, project: server.project, a, b, tokenA, chatPid, allPids: [chatPid] };
+    try {
+      const chatClient = await server.connect();
+      const { chatId } = await server.launch(chatClient);
+      await server.waitForMarker(lines => lines.includes("initialize"), "initialize");
+      await server.waitForChatReady(chatId);
+      const chatPid = pidsOf(await server.markerLines())[0]!;
+      const a = await server.connect();
+      const tokenA = await server.bindFresh(a);
+      const b = await server.connect();
+      await server.bindFresh(b);
+      return { server, project: server.project, a, b, tokenA, chatPid, allPids: [chatPid] };
+    } catch (error) {
+      killLeftovers(pidsOf(await server.markerLines()).filter(alive));
+      await server.dispose().catch(() => {});
+      throw error;
+    }
   }
 
   async function expand(client: UploadClient, project: UploadProject, expectedSessions = 2): Promise<void> {
@@ -191,8 +180,7 @@ describe("serverDiscoveryTabs: independent tabs, release and shutdown (57-05 Tas
       const bBefore = JSON.stringify(latestAgents(fx.b));
 
       fx.a.ws.close();
-      const started = Date.now();
-      while (runtime.discovery.operations().length !== 1 && Date.now() - started < 10_000) await delay(25);
+      await waitFor(() => runtime.discovery.operations().length === 1, "A's operation to be released", 10_000);
       assert.equal(runtime.discovery.operations().length, 1, "A's operation was released");
       await waitGone(pidA);
       assert.equal(JSON.stringify(latestAgents(fx.b)), bBefore, "B's rows and cursor are unchanged");

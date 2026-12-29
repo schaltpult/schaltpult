@@ -135,7 +135,8 @@ and the chat (right), one message line, one status line.
   most half of the column). Drags stop where 18 columns, 40 columns of chat or
   two lines of a pane would be lost. The choice and the sizes are kept in
   `tui-view.json` in the state root and removed by the reset.
-- **Chat list.** State and agent per chat, the directory when it is
+- **Chat list.** State and agent per chat (the agent before the title from 40
+  columns on, otherwise below it), an empty line between two chats, the directory when it is
   not that of the project, unread mark `*`, pinned
   chats first (`Pinned` in the second line), and the
   chat's subagents below it. `>` marks the open entry. A group of idle
@@ -151,6 +152,9 @@ and the chat (right), one message line, one status line.
   "Messages" lists all with their details and actions. Without a message it says
   how many chats and subagents wait in other projects; "Go to the next chat that
   needs input" in the menu visits all that wait, in every project.
+  "Mark all read", in the menu and in the context menu of a chat, is there while
+  a chat or subagent of this project is unread (`*`). It clears the marks of this
+  client only.
 - **Status line.** Connection, chats that need input, working chats, keys.
 
 The transcript follows new text until you scroll up. `End` follows again.
@@ -259,6 +263,16 @@ selected entry, and the next arrow key goes on from that entry. "This terminal
 client" in the menu turns the scrollbars off; the chat then shows its own only
 while it scrolls.
 
+### Dense
+
+"This terminal client", then "Dense" in the menu fits more on the screen. It is
+off until you choose it. In the chat only your own messages have an empty line
+above them. `>` marks them, answers have no "Agent" line, a note stands beside
+its label, and "copy" stands after the last line of a message. Empty lines
+inside an answer stay. The chat list and the Agents pane have no empty lines and
+one line per entry; what does not fit beside the name keeps its second line. The
+choice counts at once and is kept in `tui-view.json`.
+
 ### Themes
 
 "This terminal client", then "Theme…" in the menu offers the web app's themes:
@@ -312,8 +326,9 @@ Keys count when the editor ends, colours from the next start.
 A click opens a chat, a menu entry or a tool row, answers a question and
 presses a key named in the status line. The wheel scrolls the transcript or
 moves in a list. Dragging selects text and copies it with OSC 52 on release, if
-the terminal allows that. Links open with a click. Most terminals keep their
-own selection on `Shift`+drag.
+the terminal allows that. A link opens with `Shift` or `Ctrl` and a click:
+this client captures the mouse. Most terminals keep their own selection on
+`Shift`+drag.
 
 A right click on a row opens a menu at the pointer. `Esc` or a click beside it
 closes it.
@@ -442,10 +457,19 @@ above the message box. The panel does not take the keyboard while you type;
 Nothing is cut silently: the panel counts hidden lines, and the answers stay
 visible below a long text.
 
+The panel has a frame with its keys in the lower edge, or a bar at the left where
+there are fewer than 44 columns. One question with choices takes a number (`1` to
+`9`) or `Enter` as the answer. Where several choices are allowed, a number or
+`Space` ticks one and `Enter` sends. The last line takes an answer of your own,
+where the agent offers a field for one. `d` declines and `c` cancels, except in a
+text field; a click on the word does the same.
+
 A form with several questions shows one at a time, with a line of all of them on
 top: `*` is a required one without an answer, `✓` an answered one, `!` one to
 correct. `Left` and `Right` go to another question, except in a text field, and
-so does "Next question". **Send** and **Decline** count for all of them.
+so does "Next question". An answer goes on to the next question; after the last
+one all answers are listed, and only "Confirm" there sends them. Declining and
+cancelling count for all of them.
 
 ### Unsent text
 

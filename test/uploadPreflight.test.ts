@@ -3,23 +3,10 @@
 // cases pin the verdict and the exact frame measurement the channel shares
 // with the real prompt build.
 import assert from "node:assert/strict";
-import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
 import { preflightUpload } from "../src/attachments/uploadPreflight.js";
+import { buildBlocks } from "../src/attachments/blockBuilder.js";
 import { PROMPT_SESSION_ID_RESERVE_BYTES, promptFrameBytes } from "../src/attachments/promptBudget.js";
-
-const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
-
-const textDraft = (overrides: Partial<AttachmentDraft> = {}): AttachmentDraft => ({
-  id: "att-1",
-  name: "notes.txt",
-  size: 5,
-  kind: "file",
-  bytes: encode("hello"),
-  mimeType: "text/plain",
-  ...overrides,
-});
-
-const ALL_CAPABILITIES = { embeddedContext: true, promptImage: true, promptAudio: true };
+import { ALL_CAPABILITIES, textDraft } from "./support/uploadFixtures.js";
 
 describe("preflightUpload (55-02)", () => {
   it("refuses a text draft when this agent cannot embed file context", () => {
@@ -33,6 +20,23 @@ describe("preflightUpload (55-02)", () => {
     assert.equal(verdict.refusal, "unrepresentable");
     assert.equal(verdict.attachmentId, "att-1");
     assert.equal(verdict.reason, "this agent does not support file attachments");
+  });
+
+  it("measures an attachments-only message with the same block omission as buildBlocks", () => {
+    const draft = textDraft();
+    const verdict = preflightUpload({
+      text: "",
+      drafts: [draft],
+      capabilities: ALL_CAPABILITIES,
+    });
+    assert.equal(verdict.ok, true);
+    if (!verdict.ok) return;
+    const built = buildBlocks({ text: "", attachments: [draft], capabilities: ALL_CAPABILITIES });
+    assert.equal(
+      verdict.frameBytes,
+      promptFrameBytes("", built.blocks) + PROMPT_SESSION_ID_RESERVE_BYTES,
+      "preflight measures exactly the prompt the send would build (no empty text block)",
+    );
   });
 
   it("accepts every representable draft and reports the exact measured frame", () => {

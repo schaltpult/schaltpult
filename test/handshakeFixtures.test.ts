@@ -4,8 +4,7 @@
 // regression gates for the tab work that follows.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { panelHostState } from "./support/panelHostState.js";
 import { client, methods, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
 import {
   initializeConnection,
@@ -19,18 +18,9 @@ import { createStandaloneAuthFlow, type StandaloneAuthHandle } from "../src/serv
 import { validatePanelIntent, type PanelHostState } from "../src/wire/intentValidator.js";
 import { ADVERSARIAL_TERMINAL_METHODS, MIXED_ADVERSARIAL_METHODS, createMockAgent } from "./mocks/agent.js";
 import type { SessionUpdate } from "@agentclientprotocol/sdk/unstable";
-import { createChatOpRouter, type ChatRegistry } from "../src/chat/chatRegistry.js";
+import { createChatOpRouter } from "../src/chat/chatRegistry.js";
 import type { TimelineItem } from "../src/timeline/types.js";
-import {
-  flushTwice,
-  loadHostPanel,
-  startChat,
-  startChatted,
-  type HostHarness,
-  activateChat,
-  requestClose,
-  permitOnPrompt,
-} from "./support/panelHostHarness.js";
+import { flushTwice, loadHostPanel, startChat, startChatted, type HostHarness, activateChat, requestClose, permitOnPrompt, disposeHost } from "./support/panelHostHarness.js";
 import { renderer, serializeTree, type Element } from "./support/fakeDom.js";
 import { waitFor } from "./support/waitFor.js";
 import { tick } from "./support/ticks.js";
@@ -175,37 +165,45 @@ describe("46-02 — terminal auth eligibility and non-advertisement (AM-04 / AM-
     }
   });
 
-  it("static pins: an advertisement can never become an executable browser capability", () => {
-    const srcRoot = resolve(process.cwd(), "src");
-    const flowSource = readFileSync(join(srcRoot, "server/standaloneAuth.ts"), "utf8");
-    const coreSource = readFileSync(join(srcRoot, "connection/authFlow.ts"), "utf8");
-    assert.match(
-      coreSource,
-      /manualGuidance \? flow\.methods\.filter\(\(method\) => method\.type === "agent"\)/,
-      "flow.pick refuses non-agent methods (the core's selectable set under manual guidance)",
-    );
-    assert.match(flowSource, /method\.type === "terminal"/, "terminal methods are only projected as manual guidance");
-    const validatorSource = readFileSync(join(srcRoot, "wire/intentRules/chat.ts"), "utf8");
-    assert.match(
-      validatorSource,
-      /flow\.methodIds\.includes\(raw\.methodId\)/,
-      "chat/auth-pick validates the id against the host-captured (agent-only) list",
-    );
-    const cardSource = readFileSync(join(srcRoot, "server/authCard.ts"), "utf8");
-    assert.match(cardSource, /flow\.terminalMethods\.map/, "terminal methods enter only the manual block");
+  it("an advertisement can never become an executable browser capability", async () => {
+    const a = createMockAgent({ auth: { methods: ADVERSARIAL_TERMINAL_METHODS, gated: [] } });
+    const { conn, init } = await initializeAdversarial(a, "browser");
+    try {
+      let authenticateCalls = 0;
+      const flow = createStandaloneAuthFlow({ isAuthIntent: () => true, log: noopLog });
+      const handle: StandaloneAuthHandle = {
+        chatId: "chat-1",
+        agentDefinition: ADVERSARIAL_AGENT_DEFINITION,
+        cwd: "/ws",
+        authMethods: init.authMethods,
+        applyAuthEvent: () => {},
+        authenticate: () => {
+          authenticateCalls += 1;
+          return Promise.resolve();
+        },
+        retryEstablishment: async () => {},
+        retainedEstablishment: () => false,
+      };
+      flow.notifyRpcError(handle, new Error("Authentication required"));
+      const described = flow.describe("chat-1")!;
+      assert.equal(described.state, "manual-waiting");
+      assert.deepEqual(described.methodIds, [], "no terminal id becomes selectable");
+      assert.equal(flow.pick("chat-1", "terminal-login"), false, "flow.pick refuses a non-agent method");
+      const card = buildAuthCard("chat-1", described, { agentDefinition: () => ADVERSARIAL_AGENT_DEFINITION, cwd: "/ws" });
+      assert.deepEqual(card.methods, [], "an advertisement never becomes an executable browser capability");
+      assert.deepEqual(card.manualMethods?.map((m) => m.id), ["terminal-login"], "terminal methods enter only the manual block");
+      await tick();
+      assert.equal(authenticateCalls, 0, "no authenticate round trip is issued for a terminal method");
+      assert.equal(a.received.authenticate.length, 0, "the agent received zero authenticate frames");
+    } finally {
+      conn.close();
+    }
 
-    const hostState: PanelHostState = {
-      view: "show-chat",
+    const hostState: PanelHostState = panelHostState({
       chatId: "chat-1",
-      live: true,
-      crashed: false,
       openChatIds: ["chat-1"],
-      pendingCloseChatId: undefined,
-      pendingForm: undefined,
-      pendingRemoveAgent: undefined,
       authFlow: { chatId: "chat-1", state: "waiting-pick", methodIds: ["agent-login"] },
-      pendingInteractions: [],
-    };
+    });
     assert.equal(
       validatePanelIntent({ command: "chat/auth-pick", chatId: "chat-1", methodId: "terminal-login" }, hostState).accepted,
       false,
@@ -268,10 +266,6 @@ async function twoChats(h: HostHarness): Promise<[string, string]> {
   return [a, b];
 }
 
-async function disposeAll(h: HostHarness): Promise<void> {
-  await Promise.all(h.registry.all().map((e) => e.chat.dispose()));
-}
-
 const PERMIT_OPTIONS = [
   { optionId: "allow", name: "Allow", kind: "allow_once" as const },
   { optionId: "deny", name: "Deny", kind: "reject_once" as const },
@@ -322,7 +316,7 @@ describe("handshake fixtures (D-11)", () => {
           assert.ok(lastSnap, "an op post always follows its chat's snapshot");
           assert.ok(op.rev > lastSnap.rev, `op rev ${op.rev} > snapshot rev ${lastSnap.rev}`);
         }
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
 
     it("createChatOpRouter matrix: rev == snapshotRev is dropped, rev+1 delivered, foreign chat dropped", () => {
@@ -360,7 +354,7 @@ describe("handshake fixtures (D-11)", () => {
         for (const p of trace.slice(first, last + 1)) {
           if (p.t === "op") assert.equal(p.chatId, a, "no foreign op interleaves the focusChat trace");
         }
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
   });
 
@@ -397,7 +391,7 @@ describe("handshake fixtures (D-11)", () => {
         const settleStart = h.posts.indexOf(viewsForB[0]);
         assert.ok(!h.posts.slice(settleStart).some((p) => p.chatId === a && p.t !== "strip"),
           "no stale view/snapshot/op/turn post references the closed chat post-teardown");
-      } finally { release(); await disposeAll(h); }
+      } finally { release(); await disposeHost(h); }
     });
   });
 
@@ -429,7 +423,7 @@ describe("handshake fixtures (D-11)", () => {
         await switchFocus(h, a);
         assert.equal(h.rpcCount(), rpcBefore, "post-reload switch issues zero JSON-RPC");
         assertRendererMatchesSnapshot(rowsFromPosts(h.posts), h.registry.get(a)!.chat.snapshot().items, "post-reload switch: ");
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
   });
 
@@ -457,7 +451,7 @@ describe("handshake fixtures (D-11)", () => {
         const domB = renderer(false);
         for (const p of h.posts) domB.receive(p);
         assert.equal(serializeTree(domB.root).replace(/composer-(help|reason)-\d+/g, "composer-$1-instance"), settled, "ready-mid-switch converges to the identical DOM");
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
   });
 
@@ -495,7 +489,7 @@ describe("handshake fixtures (D-11)", () => {
         const liveOp = h.posts.filter((p) => p.t === "op").at(-1) as { chatId: string; rev: number };
         assert.ok(liveOp && liveOp.chatId === a && liveOp.rev === snapshotRev + 1, "rev == snapshotRev+1 delivers");
         assert.ok(unreadOf(h, a) === false, "a live op never re-flags the focused chat");
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
 
     it("a hidden panel flags even the focused chat (D-09) and unflags nothing else", async () => {
@@ -511,7 +505,7 @@ describe("handshake fixtures (D-11)", () => {
         assert.ok(unreadOf(h, b), "the focused chat flags while the panel is hidden");
         assert.ok(unreadOf(h, a) === false, "other chats stay unflagged without mutations");
         h.setViewVisible(true);
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
   });
 
@@ -548,7 +542,7 @@ describe("handshake fixtures (D-11)", () => {
         assert.equal(h.registry.get(a)!.chat.state().turn.phase, "running");
         assert.equal(h.registry.get(b)!.chat.state().turn.phase, "idle");
         assert.equal(h.toolsFor(a).mock.received.cancel.length, 0, "no session/cancel for the running turn");
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
   });
 
@@ -575,7 +569,7 @@ describe("handshake fixtures (D-11)", () => {
         assert.equal(replayed!.settled!.length, 0, "nothing settled behind the reload");
         const turn = h.posts.filter((p) => p.t === "turn").at(-1) as { phase: string };
         assert.equal(turn.phase, "waiting", "the turn is still waiting on the agent request");
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
 
     it("switch away and back replays the pending card AND frozen answered cards identically (frozen outcome in host state, not DOM)", async () => {
@@ -606,7 +600,7 @@ describe("handshake fixtures (D-11)", () => {
         assert.equal(replayed!.interactions!.length, 1, "pending card replays");
         assert.deepEqual(replayed!.settled, settledLive, "frozen answered card replays with the same outcome — not a re-open card");
         assert.equal(script.answers.length, 1, "replay never re-settles anything");
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
   });
 
@@ -645,7 +639,7 @@ describe("handshake fixtures (D-11)", () => {
         assert.equal(h.posts.filter((p) => p.t === "op").length, opsBefore, "commands updates never become timeline ops");
         const snapItems = h.registry.get(chatId)!.chat.snapshot().items;
         assert.ok(!snapItems.some((it) => "text" in it && /build|test/.test(it.text ?? "")), "no timeline row for commands");
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
 
     it("configOptions from session/new win over modes (never-both); config_option_update replaces state; unknown current_mode_update ignored; never rows", async () => {
@@ -703,7 +697,7 @@ describe("handshake fixtures (D-11)", () => {
         assert.equal(h.posts.filter((p) => p.t === "op").length, opsBefore, "option/mode updates never become timeline ops");
         const snapItems = h.registry.get(chatId)!.chat.snapshot().items;
         assert.ok(!snapItems.some((it) => "text" in it && /mode|config/i.test(it.text ?? "")), "no timeline row for options");
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
   });
 });

@@ -18,6 +18,7 @@ import { initializeConnectionV2, v2ClientProfile } from "../src/protocol/v2/init
 import type { AgentRequestPort, OpenRequestOptions, RegisterPendingInteraction } from "../src/connection/agentRequestTypes.js";
 import type { TrackedRequest } from "../src/chat/requestTracker.js";
 import { noopLog } from "../src/util/log.js";
+import { until } from "./support/ticks.js";
 
 
 type Tracked = {
@@ -78,10 +79,6 @@ function prompt(conn: Awaited<ReturnType<typeof connect>>) {
     sessionId: "s1",
     prompt: [{ type: "text", text: "go" }],
   });
-}
-
-async function until(ready: () => boolean, maxTicks = 100): Promise<void> {
-  for (let i = 0; i < maxTicks && !ready(); i += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
 describe("v2 permission handler (V4)", () => {

@@ -10,7 +10,8 @@
 import type { WorkspaceStateLike } from "../discovery/consent.js";
 import type { SessionOptionsView } from "../domain/acpProjection.js";
 import { cloneDictionary, getOwnValue, readValidatedDictionary, setOwnValue } from "../storage/dictionary.js";
-import { createVersionedWriter, type Latchable, type VersionedWriter } from "../storage/versionedWriter.js";
+import type { Latchable } from "../storage/versionedWriter.js";
+import { createWorkspaceWriter, readVersionedPayload } from "../storage/workspaceDocuments.js";
 import { isObjectLike } from "../util/guards.js";
 import { noopLog, type Log } from "../util/log.js";
 
@@ -23,7 +24,7 @@ type PersistedEntry = { fingerprint: string | null; view: SessionOptionsView };
  * under it. A snapshot is keyed to the definition the capturing session was
  * spawned with (`update`'s `spawnedFingerprint`), falling back to `fingerprintOf`
  * at write time. Absent = no gating (tests, hand-built hosts): every snapshot reads back. */
-export type OptionsCacheDeps = {
+type OptionsCacheDeps = {
   fingerprintOf?(agentName: string): string | undefined;
   log?: Log;
 };
@@ -74,14 +75,12 @@ function isPersistedEntry(v: unknown): v is PersistedEntry {
 }
 
 function readAgents(state: WorkspaceStateLike): Record<string, PersistedEntry> {
-  const raw = state.get(OPTIONS_CACHE_STORAGE_KEY);
-  if (!isObjectLike(raw)) return {};
-  const shape = raw;
   // Unknown versions (incl. the ungated v1 shape) start cold; the next setup response rebuilds.
-  if (shape.version !== OPTIONS_CACHE_VERSION || typeof shape.agents !== "object" || shape.agents === null) {
-    return {};
-  }
-  return readValidatedDictionary(shape.agents, isPersistedEntry);
+  const agents = readVersionedPayload<Record<string, unknown>>(
+    state, OPTIONS_CACHE_STORAGE_KEY, OPTIONS_CACHE_VERSION, "agents",
+    (value): value is Record<string, unknown> => typeof value === "object" && value !== null,
+  );
+  return agents === undefined ? {} : readValidatedDictionary(agents, isPersistedEntry);
 }
 
 function sameView(a: SessionOptionsView, b: SessionOptionsView): boolean {
@@ -93,10 +92,7 @@ export function createOptionsCache(
   deps: OptionsCacheDeps = {},
 ): OptionsCache & Latchable {
   let agents = readAgents(state);
-  const writer: VersionedWriter = createVersionedWriter({
-    update: (key, value) => state.update(key, value),
-    log: deps.log ?? noopLog,
-  });
+  const writer = createWorkspaceWriter(state, deps.log ?? noopLog);
 
   // No resolver = no gating; otherwise only a matching current string fingerprint reads back.
   function visible(entry: PersistedEntry, agentName: string): boolean {

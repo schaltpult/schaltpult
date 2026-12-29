@@ -13,17 +13,11 @@
 
 import { randomBytes } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
-import { client, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
-import { connectTransport } from "../connection/transport.js";
 import type { CapabilityRecord, InitializeResult } from "../connection/initializeTypes.js";
-import { createV1Peer } from "../protocol/v1/peer.js";
-import { connectV2Agent } from "../protocol/v2/connect.js";
-import { protocolOf } from "../protocol/peer.js";
-import { initializeFailureOutcome, protocolGreeting, type ProtocolVersionCache } from "../protocol/negotiate.js";
+import { protocolGreeting, type ProtocolVersionCache } from "../protocol/negotiate.js";
 import type { NegotiatedProtocol } from "../domain/agentProtocol.js";
 import { negotiatedProtocolLabel } from "../presentation/protocolLabel.js";
 import type { AuthMethodView } from "../connection/initializeTypes.js";
-import { spawnAgent } from "../connection/spawn.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
 import type { ConsentLaunchTuple } from "../storage/consentIdentity.js";
 import {
@@ -31,6 +25,7 @@ import {
   reduceListingEvent,
   type DiscoveryDeps,
   type DiscoveryEvent,
+  type DiscoveryListing,
   type DiscoveryOutcome,
   type LiveListingState,
   type RemoteSessionInfo,
@@ -40,9 +35,10 @@ import { createDeletedSessions, type DeletedSessions } from "../discovery/delete
 import { launchIdentityOf, type DiscoveryTarget } from "../discovery/discoveryIdentity.js";
 import { isAuthIntent } from "../util/errors.js";
 import type { AgentInfoStore } from "../discovery/agentInfoStore.js";
-import type { CatalogEntry } from "../discovery/catalog.js";
-import { spawnOwned, type ProcessOwnership } from "../host/processOwnership.js";
-import { BROWSER_CLIENT_NAME, browserClientProfile, browserV2ClientProfile } from "./standalonePorts.js";
+import { entryFor, type CatalogEntry } from "../discovery/catalog.js";
+import type { ProcessOwnership } from "../host/processOwnership.js";
+import { browserClientProfile, browserV2ClientProfile } from "./standalonePorts.js";
+import { connectBrowserPeer, initializeWithFailureOutcome, spawnBrowserChild } from "./browserAgentConnection.js";
 import type { Diagnostics } from "./diagnostics.js";
 import type { TrafficStore } from "./traffic.js";
 import { secretRedactor } from "../util/secretRedactor.js";
@@ -72,16 +68,16 @@ export type DiscoveryOperationDeps = {
   log: Log;
 };
 
-export type DiscoveryStartOutcome = DiscoveryOutcome | { status: "unknown-agent" };
+type DiscoveryStartOutcome = DiscoveryOutcome | { status: "unknown-agent" };
 
-export type DiscoveryStartResult = {
+type DiscoveryStartResult = {
   operationId: string;
   generation: number;
   outcome: DiscoveryStartOutcome;
 };
 
 /** Every follow-up action on an operation the host minted. */
-export type DiscoveryActionOutcome =
+type DiscoveryActionOutcome =
   | DiscoveryOutcome
   /** Unknown, retired or foreign id — no effect. */
   | { status: "unknown-operation" }
@@ -89,7 +85,7 @@ export type DiscoveryActionOutcome =
    * started with; the operation was retired without an RPC. */
   | { status: "stale-agent-definition" };
 
-export type DiscoveryAuthOutcome =
+type DiscoveryAuthOutcome =
   | { status: "ok" }
   | { status: "unknown-operation" }
   | { status: "stale-agent-definition" }
@@ -109,13 +105,13 @@ export type DiscoveryOperationState = {
   outcome: DiscoveryOutcome["status"] | undefined;
 };
 
-export type DiscoveryStartOptions = {
+type DiscoveryStartOptions = {
   /** Called synchronously on every listing event after the state reduces, and
    * once more on retirement. The first call precedes the child spawn. */
   onChange?(state: DiscoveryOperationState): void;
 };
 
-export type DiscoveryOperationView = {
+type DiscoveryOperationView = {
   operationId: string;
   generation: number;
   agentName: string;
@@ -156,7 +152,7 @@ type Operation = {
   agentName: string;
   cwd: string;
   owners: number;
-  listing: ReturnType<typeof createDiscoveryListing>;
+  listing: DiscoveryListing;
   launchIdentity: string;
   authMethods: AuthMethodView[];
   state: LiveListingState | undefined;
@@ -227,7 +223,7 @@ export function createDiscoveryOperations(deps: DiscoveryOperationDeps): Discove
 
   /** The project's current agent definition for this operation's agent, if any. */
   function currentAgentDefinitionFor(operation: Operation): AgentDefinition | undefined {
-    return deps.catalog().find(candidate => candidate.name === operation.agentName)?.agentDefinition;
+    return entryFor(deps.catalog(), operation.agentName)?.agentDefinition;
   }
 
   /** Retires when the effective agent definition no longer has the launch (command, args, env) this
@@ -246,25 +242,12 @@ export function createDiscoveryOperations(deps: DiscoveryOperationDeps): Discove
       isTrusted: () => true,
       hasConsent: (agentName, candidate) => deps.hasConsent(agentName, candidate),
       spawnAgent(candidateAgentDefinition, cwd) {
-        record({ kind: "launch", executable: candidateAgentDefinition.command, argCount: (candidateAgentDefinition.args ?? []).length, cwd, operationId: operation.operationId, agentName: operation.agentName });
-        let spawned;
-        try {
-          spawned = spawnOwned(deps.ownership, onRetired => spawnAgent(candidateAgentDefinition, cwd, { onRetired }));
-        } catch (error) {
-          record({ kind: "error", outcome: "spawn-failed", detail: redact(errorMessage(error)), operationId: operation.operationId, agentName: operation.agentName });
-          throw error;
-        }
-        spawned.onStderrLine(line => record({ kind: "stderr", text: redact(line), operationId: operation.operationId, agentName: operation.agentName }));
-        spawned.onCrash(info => {
-          record({
-            kind: "crash",
-            outcome: `exit code=${info.code === null ? "none" : info.code} signal=${info.signal ?? "none"}`,
-            text: redact(info.stderr),
-            operationId: operation.operationId,
-            agentName: operation.agentName,
-          });
+        return spawnBrowserChild({
+          ownership: deps.ownership,
+          definition: candidateAgentDefinition,
+          cwd,
+          record: entry => record({ ...entry, operationId: operation.operationId, agentName: operation.agentName }),
         });
-        return spawned;
       },
       connect(child: ChildProcess, _agentName: string, negotiated?: NegotiatedProtocol) {
         const tap = deps.traffic.tapFor(deps.projectId, {
@@ -275,48 +258,40 @@ export function createDiscoveryOperations(deps: DiscoveryOperationDeps): Discove
         const logLine = negotiated === undefined
           ? (line: string) => deps.log.info(line)
           : (line: string) => deps.log.info(protocolGreeting(line, negotiated));
-        // The attempted version wins over an `auto` catalog definition.
-        const version = negotiated?.version ?? protocolOf(agentDefinition);
-        if (version === 2) {
-          return connectV2Agent({
-            child,
-            clientName: BROWSER_CLIENT_NAME,
-            clientVersion: deps.clientVersion,
-            profile: browserV2ClientProfile(deps.clientVersion),
-            tap,
-            log: deps.log,
-            logLine,
-          });
-        }
-        const app = client({ name: BROWSER_CLIENT_NAME });
-        const conn: ClientConnection = app.connect(connectTransport(child, tap));
-        return {
-          peer: createV1Peer(conn, browserClientProfile(deps.clientVersion), { clientVersion: deps.clientVersion, logLine }),
-          close: () => conn.close(),
-        };
+        return connectBrowserPeer({
+          child,
+          tap,
+          definitionProtocol: agentDefinition.protocol,
+          negotiated,
+          clientVersion: deps.clientVersion,
+          profile: browserClientProfile(deps.clientVersion),
+          v2Profile: browserV2ClientProfile(deps.clientVersion),
+          log: deps.log,
+          logLine,
+        });
       },
       async initialize(_agentName: string, peer, negotiated): Promise<InitializeResult> {
-        try {
-          const init = await peer.initialize();
-          deps.agentInfo.update(operation.agentName, init.agentInfo);
-          operation.authMethods = init.authMethods.map(method => ({ ...method }));
-          deps.onInitialized?.(operation.agentName, init.capabilities);
-          recordHandshake(
-            operation,
-            "initialized",
-            negotiated === undefined ? "" : negotiatedProtocolLabel(negotiated),
-          );
-          return init;
-        } catch (error) {
+        return initializeWithFailureOutcome({
+          protocol: agentDefinition.protocol,
+          negotiated,
+          initialize: async () => {
+            const init = await peer.initialize();
+            deps.agentInfo.update(operation.agentName, init.agentInfo);
+            operation.authMethods = init.authMethods.map(method => ({ ...method }));
+            deps.onInitialized?.(operation.agentName, init.capabilities);
+            recordHandshake(
+              operation,
+              "initialized",
+              negotiated === undefined ? "" : negotiatedProtocolLabel(negotiated),
+            );
+            return init;
+          },
           // Pitfall 13: a handshake failure is its own phase — never conflated
           // with the listing failure the same error may also surface.
-          recordHandshake(
-            operation,
-            initializeFailureOutcome(agentDefinition.protocol, negotiated, error),
-            redact(errorMessage(error)),
-          );
-          throw error;
-        }
+          onFailure: (outcome, error) => {
+            recordHandshake(operation, outcome, redact(errorMessage(error)));
+          },
+        });
       },
       isAuthIntent,
       ...(deps.protocolVersions === undefined ? {} : { versionCache: deps.protocolVersions }),
@@ -401,7 +376,7 @@ export function createDiscoveryOperations(deps: DiscoveryOperationDeps): Discove
 
   return {
     async start(agentName, options) {
-      const entry = deps.catalog().find(candidate => candidate.name === agentName);
+      const entry = entryFor(deps.catalog(), agentName);
       // Allocated BEFORE the consent gate so a refusal is still attributable.
       const identity = nextIdentity();
       const { operationId, generation } = identity;
@@ -490,7 +465,7 @@ export function createDiscoveryOperations(deps: DiscoveryOperationDeps): Discove
       const key = `${agentName}\0${sessionId}`;
       const running = deletions.get(key);
       if (running !== undefined) return running.outcome;
-      const agentDefinition = deps.catalog().find(candidate => candidate.name === agentName)?.agentDefinition;
+      const agentDefinition = entryFor(deps.catalog(), agentName)?.agentDefinition;
       if (closed || agentDefinition === undefined) return { status: "not-allowed" };
       // Only its identity is used: it names the process in diagnostics and traffic.
       const operation = newOperation(nextIdentity(), agentName, agentDefinition, undefined);

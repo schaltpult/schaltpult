@@ -7,16 +7,13 @@ import { parseQuotaStatus, quotaView, type QuotaMeter } from "../connection/quot
 import { errorMessage } from "../util/errorMessage.js";
 import type { QuotaView } from "../wire/protocol.js";
 import { chatNow } from "./chatDebug.js";
-import type { ChatAggregateDeps, GenerationOwner } from "./chatTypes.js";
+import type { ChatAggregateDeps, ChatRuntime, GenerationOwner } from "./chatTypes.js";
 
 /** The agents compute the reset time anew each time; it moves by seconds. */
 const SAME_WINDOW_MS = 10 * 60_000;
 
-export type AgentQuotaCtx = {
-  chatId: string;
+type AgentQuotaCtx = Pick<ChatRuntime, "chatId" | "current" | "owns"> & {
   deps: Pick<ChatAggregateDeps, "log" | "now">;
-  current(): GenerationOwner | undefined;
-  owns(owner: GenerationOwner): boolean;
   /** The conversation is open and can take a row. */
   open(): boolean;
   publishState(): void;
@@ -24,7 +21,7 @@ export type AgentQuotaCtx = {
   redact(text: string): string;
 };
 
-export type AgentQuota = {
+type AgentQuota = {
   /** Ask for the limits: on a new connection, and again when its session is open,
    * because some agents can read them only through a session. */
   refresh(owner: GenerationOwner | undefined): void;

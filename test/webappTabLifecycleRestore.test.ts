@@ -3,7 +3,9 @@
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import type { TabLifecycleFeatureCtx } from "../src/client/tabLifecycle.js";
 import { loadWebviewModule, minimalContext } from "./support/fakeDom.js";
+import { tabLifecycleCtx, webappSession } from "./support/webappFeatureFixtures.js";
 
 type TabLifecycleFeature = {
   handleSessionStatus(ws: unknown, data: object): boolean;
@@ -18,11 +20,7 @@ type SetupOptions = {
 
 function setup(options: SetupOptions) {
   const env = minimalContext();
-  const session = {
-    selection: { kind: "absent" } as { kind: "absent" } | { kind: "present"; projectId: string; canonicalDir: string },
-    currentChatId: undefined as string | undefined,
-    restoring: false,
-  };
+  const session = webappSession();
   const calls = {
     applied: [] as string[],
     clearedProject: 0,
@@ -36,7 +34,7 @@ function setup(options: SetupOptions) {
     ["last-project", JSON.stringify({ projectId: "p1", canonicalDir: "/work/p1" })],
     ["last-chat", JSON.stringify({ projectId: "p1", canonicalDir: "/work/p1", chatId: "chat-1" })],
   ]);
-  const ports = {
+  const ctx = tabLifecycleCtx({
     sessionStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => { stored.set(key, value); },
@@ -47,50 +45,11 @@ function setup(options: SetupOptions) {
       if (options.open !== undefined) return options.open();
       return { ok: true, status: 200, json: async () => ({ projectId: "p1", canonicalDir: "/work/p1" }) };
     },
-  };
-  const ctx: Record<string, unknown> = {
-    ...ports,
-    timers: { now: () => 0, schedule: () => undefined, cancel: () => undefined },
-    bootFragment: () => "",
-    clearBootFragment: () => undefined,
-    setConnection: () => undefined,
-    agentManagementOpen: () => options.agentManagementOpen === true,
-    localStatus: { raise: () => undefined, clear: () => undefined },
-    localDraft: {
-      clear: () => undefined,
-      connectionLost: () => undefined,
-      connectionRestored: () => undefined,
-      reconcile: () => ({ kind: "accept-server" }),
-      settleEpisode: () => undefined,
-    },
-    bootProjectHint: null,
-    lastChatKey: "last-chat",
-    lastProjectKey: "last-project",
     session,
-    socket: () => undefined,
-    reconnect: () => undefined,
-    setReconnect: () => undefined,
-    chatMounted: () => false,
-    show: () => undefined,
-    openSocket: () => undefined,
+    agentManagementOpen: () => options.agentManagementOpen === true,
     setDisplay: (state: string) => { calls.displays.push(state); },
     clearStoredChat: () => { calls.clearedChat += 1; },
     clearStoredProject: () => { calls.clearedProject += 1; },
-    postToHost: () => undefined,
-    applyConnectionGating: () => undefined,
-    refreshQueueGating: () => undefined,
-    refreshFailedGating: () => undefined,
-    resetTransientUi: () => undefined,
-    clearProbeFailures: () => undefined,
-    noteReceiptsConnectionState: () => undefined,
-    filesConnectionRestored: () => undefined,
-    showResumeEnded: () => undefined,
-    refreshDuplicateButtonState: () => undefined,
-    onCloneTicket: () => undefined,
-    onCloneResult: () => undefined,
-    onCloneExpired: () => undefined,
-    renderPendingStrip: () => undefined,
-    scheduleAckMeasure: () => undefined,
     applySelectionState: (projectId: string, canonicalDir: string) => {
       calls.applied.push(`${projectId}:${canonicalDir}`);
       session.selection = { kind: "present", projectId, canonicalDir };
@@ -99,22 +58,16 @@ function setup(options: SetupOptions) {
       calls.catalogLoads += 1;
       await options.loadLauncherAgents();
     },
-    renderNoConversationSurface: () => undefined,
     showRefusal: (reason: string) => { calls.refusals.push(reason); },
-    applyConfigurationPreselect: () => undefined,
     refreshConfiguration: async () => {
       calls.configurationRefreshes += 1;
       await options.refreshConfiguration?.();
     },
-    settingsOpen: () => false,
-    requestSettingsRead: () => undefined,
-    noteDraft: () => undefined,
-    applyRestoredDraft: () => undefined,
-  };
+  });
   const module = loadWebviewModule(
     env.context,
     join(__dirname, "..", "src", "client", "tabLifecycle.js"),
-  ) as { createTabLifecycleFeature(input: Record<string, unknown>): TabLifecycleFeature };
+  ) as { createTabLifecycleFeature(input: TabLifecycleFeatureCtx): TabLifecycleFeature };
   const feature = module.createTabLifecycleFeature(ctx);
   return { env, feature, session, calls };
 }

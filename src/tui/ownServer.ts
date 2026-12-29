@@ -22,7 +22,7 @@ export type OwnServer = {
   release(): Promise<boolean>;
 };
 
-export type OwnServerOptions = {
+type OwnServerOptions = {
   /** `dist/server/main.js`. */
   serverPath: string;
   args: readonly string[];

@@ -7,7 +7,7 @@ import { encodeConsentIdentity, type ConsentLaunchTuple } from "../storage/conse
 
 /** Stable fingerprint of the spawn agent definition (command, args and
  * env: another account can be only an env value). Env values are hashed. */
-export type LaunchIdentity = string;
+type LaunchIdentity = string;
 
 export function launchIdentityOf(launchTuple: ConsentLaunchTuple): LaunchIdentity {
   // The agent's name is a field of its own in `DiscoveryTarget`.

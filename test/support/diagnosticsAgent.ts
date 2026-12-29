@@ -3,14 +3,12 @@
 // credential sentinels) before and during a chat, and can crash on demand.
 // Markers are real-fs evidence the tests own.
 import { Readable, Writable } from 'node:stream';
-import { appendFileSync } from 'node:fs';
 import { agent, methods, ndJsonStream, type AgentConnection } from '@agentclientprotocol/sdk/unstable';
+import { installTransportLifetime } from './fixtureLifetime.ts';
+import { envMarkerWriter } from './markerFile.ts';
 
-const mark = (line: string): void => {
-  const path = process.env.DIAG_MARKER;
-  if (!path) return;
-  try { appendFileSync(path, `${line}\n`); } catch { /* markers are best-effort */ }
-};
+const mark = envMarkerWriter('DIAG_MARKER');
+installTransportLifetime(mark);
 
 mark(`pid:${process.pid}`);
 

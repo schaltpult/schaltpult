@@ -3,15 +3,10 @@
 // free only the evicted tab's draft and retained owners; chat-owned submission
 // and failed bytes are untouchable there. Runtime end releases everything.
 import assert from "node:assert/strict";
-import { mkdtemp, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createProjectRuntimes } from "../src/server/projects.js";
 import type { ProjectRuntime } from "../src/server/projectTypes.js";
-import { createProjectCatalog } from "../src/server/projectCatalog.js";
 import type { TabOwner } from "../src/server/tabContext.js";
 import type { ByteOwnership, DraftOwner, FailedOwner, SubmissionOwner } from "../src/application/byteOwnership.js";
-import { noopLog } from "../src/util/log.js";
+import { newProjectRuntimes, type ProjectRuntimeFixture } from "./support/projectRuntimeFixture.js";
 
 
 const bytesOf = (value: string): Uint8Array => new TextEncoder().encode(value);
@@ -22,16 +17,18 @@ const tabOwner = (tabId: string): TabOwner => ({
   deliverReceipt: () => {},
 });
 
-async function runtimeWith(limits: { maxDisconnected?: number }): Promise<ProjectRuntime> {
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-uploads-state-"));
-  const projects = createProjectRuntimes(createProjectCatalog({ stateDir, log: noopLog }), {
-    ...(limits.maxDisconnected === undefined ? {} : { tabContextLimits: { maxDisconnected: limits.maxDisconnected } }),
+describe("55-06 runtime byte release points", () => {
+  const fixtures: ProjectRuntimeFixture[] = [];
+  afterEach(async () => {
+    for (const fx of fixtures.splice(0).reverse()) await fx.dispose();
   });
-  const selected = await projects.select(await realpath(await mkdtemp(join(tmpdir(), "acp-uploads-project-"))));
-  assert.equal(selected.ok, true);
-  if (!selected.ok) throw new Error("selection failed");
-  return projects.get(selected.projectId)!;
+
+async function runtimeWith(limits: { maxDisconnected?: number }): Promise<ProjectRuntime> {
+  const fx = await newProjectRuntimes({ maxDisconnected: limits.maxDisconnected });
+  fixtures.push(fx);
+  return await fx.selectRuntime("acp-uploads-project-");
 }
+
 
 function accept(store: ByteOwnership, owner: DraftOwner, name: string): string {
   const result = store.acceptClientFile(owner, { bytes: bytesOf(`body of ${name}`), fileName: name });
@@ -39,7 +36,6 @@ function accept(store: ByteOwnership, owner: DraftOwner, name: string): string {
   return result.ok ? result.id : "";
 }
 
-describe("55-06 runtime byte release points", () => {
   it("tab-context eviction releases only the evicted tab's draft and retained owners", async () => {
     const runtime = await runtimeWith({ maxDisconnected: 1 });
     const store = runtime.bytes();

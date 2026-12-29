@@ -2,8 +2,6 @@
 
 import assert from "node:assert";
 import { once } from "node:events";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   STDERR_TAIL_MAX_BYTES,
@@ -11,8 +9,11 @@ import {
   parseShellEnvNulOutput,
   spawnAgent,
 } from "../src/connection/spawn.js";
+import { tempDirs } from "./support/tempDir.js";
 
 const CHILD_MOCK = "dist-test/test/child-mock.js";
+const temp = tempDirs();
+afterEach(temp.afterEachCleanup);
 
 function runScript(script: string) {
   return spawnAgent(
@@ -73,7 +74,7 @@ describe("spawnAgent", () => {
   });
 
   it("uses cwd as the fixed spawn working directory", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "acp-spawn-"));
+    const dir = await temp.dir("acp-spawn-");
     const spawned = spawnAgent(
       { command: process.execPath, args: [join(process.cwd(), CHILD_MOCK)] },
       dir,

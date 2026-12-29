@@ -8,25 +8,27 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { attachNotes, storeOf, attachmentsOf, attachmentsFrame, startUploadServer, type UploadClient } from "./support/uploadServerHarness.js";
-import { installFsSpy } from "./support/fsSpy.js";
+import {
+  attachNotes,
+  attachmentsFrame,
+  attachmentsOf,
+  promptBlockCount,
+  startUploadServer,
+  storeOf,
+  waitForAttachmentSupport,
+  type UploadClient,
+} from "./support/uploadServerHarness.js";
+import { expectFsSpyLive, installFsSpy } from "./support/fsSpy.js";
 import { delay } from "./support/ticks.js";
 
 const BODY = "restart bytes";
 const BASE64_BODY = Buffer.from(BODY).toString("base64");
-
 
 const tagOf = (id: string): string => {
   const parts = id.split("-");
   assert.equal(parts.length, 3, `minted id shape: ${id}`);
   return parts[1]!;
 };
-
-const attach = (client: UploadClient, projectId: string, chatId: string): Promise<string> =>
-  attachNotes(client, projectId, chatId, BASE64_BODY);
-
-const promptBlockCount = async (server: Awaited<ReturnType<typeof startUploadServer>>): Promise<number> =>
-  (await server.markerLines()).filter(line => line.startsWith("prompt-blocks ")).length;
 
 /** Boot one project + chat on a server and return the ids the case needs. A
  * durable consent grant (a restarted server) goes straight to the chat. */
@@ -37,44 +39,22 @@ async function boot(server: Awaited<ReturnType<typeof startUploadServer>>): Prom
 }> {
   const client = await server.connect();
   const selected = (server.project as { projectId: string } | undefined) ?? await server.selectProject();
-  const projectId = selected.projectId;
-  const from = client.frames.length;
-  client.send({ command: "welcome/click", projectId, name: "smoke" });
-  const first = await client.waitFor(
-    frame => frame.t === "view" && (frame.view === "consent" || frame.view === "show-chat"),
-    "launch surface",
-    from,
-    20_000,
-  );
-  let chatId = String(first.chatId);
-  if (first.view === "consent") {
-    const acceptedFrom = client.frames.length;
-    client.send({ command: "consent/accept", projectId, chatId });
-    const shown = await client.waitFor(
-      frame => frame.t === "view" && frame.view === "show-chat",
-      "show-chat",
-      acceptedFrom,
-      20_000,
-    );
-    chatId = String(shown.chatId);
-  }
-  await client.waitFor(frame => attachmentsFrame(chatId)(frame) && frame.supported === true, "attachment support", 0, 30_000);
-  return { client, chatId, projectId };
+  const { chatId } = await server.launch(client, "smoke");
+  await waitForAttachmentSupport(client, chatId);
+  return { client, chatId, projectId: selected.projectId };
 }
 
 describe("55-09 restart and claim authority (real server, real agent)", () => {
   it("refuses a previous runtime's handle and accepts only the new runtime's own", async function () {
     this.timeout(180_000);
     const root = await mkdtemp(join(tmpdir(), "acp-upload-restart-"));
-    const clients: UploadClient[] = [];
     let first: Awaited<ReturnType<typeof startUploadServer>> | undefined;
     let second: Awaited<ReturnType<typeof startUploadServer>> | undefined;
     try {
       // Server A accepts one attachment.
       first = await startUploadServer({ root });
       const a = await boot(first);
-      clients.push(a.client);
-      const idA = await attach(a.client, a.projectId, a.chatId);
+      const idA = await attachNotes(a.client, a.projectId, a.chatId, BASE64_BODY);
       const tagA = tagOf(idA);
       assert.equal(storeOf(first).size(), 1);
       a.client.ws.terminate();
@@ -85,13 +65,12 @@ describe("55-09 restart and claim authority (real server, real agent)", () => {
       // Server B starts on the same state directory with a new runtime id.
       second = await startUploadServer({ root, projectDir });
       const b = await boot(second);
-      clients.push(b.client);
-      const idB = await attach(b.client, b.projectId, b.chatId);
+      const idB = await attachNotes(b.client, b.projectId, b.chatId, BASE64_BODY);
       assert.notEqual(tagOf(idB), tagA, "a restarted server mints a different runtime tag");
       assert.equal(storeOf(second).size(), 1, "only the new runtime's own entry is held");
 
       // The old handle is refused from the tag alone: no receipt, no prompt.
-      const promptsBefore = await promptBlockCount(second);
+      const promptsBefore = promptBlockCount(await second.markerLines());
       const sendFrom = b.client.frames.length;
       b.client.send({ command: "chat/send", projectId: b.projectId, chatId: b.chatId, text: "old bytes", attachmentIds: [idA], actionId: "restart-send-1" });
       const refused = await b.client.waitFor(
@@ -107,7 +86,7 @@ describe("55-09 restart and claim authority (real server, real agent)", () => {
         "nothing was accepted",
       );
       await delay(250);
-      assert.equal(await promptBlockCount(second), promptsBefore, "the agent received nothing for the old handle");
+      assert.equal(promptBlockCount(await second.markerLines()), promptsBefore, "the agent received nothing for the old handle");
       assert.equal(storeOf(second).size(), 1, "the refusal consumed and released nothing");
 
       // Removing the old handle is refused truthfully; the live chip is untouched.
@@ -152,7 +131,6 @@ describe("55-09 restart and claim authority (real server, real agent)", () => {
         assert.deepEqual(frame.ids, [idA]);
       }
     } finally {
-      for (const client of clients) client.ws.terminate();
       if (first !== undefined) await first.dispose();
       if (second !== undefined) await second.dispose();
       await rm(root, { recursive: true, force: true });
@@ -166,11 +144,9 @@ describe("55-09 restart and claim authority (real server, real agent)", () => {
     const spy = installFsSpy(token);
     spy.install();
     const server = await startUploadServer();
-    const clients: UploadClient[] = [];
     try {
       const b = await boot(server);
-      clients.push(b.client);
-      const promptsBefore = await promptBlockCount(server);
+      const promptsBefore = promptBlockCount(await server.markerLines());
       const shapes = ["/etc/passwd", sentinel, "up-aaaaaaaa-1/../../etc/passwd", "../../secret.txt", `${"x".repeat(200)}`];
       for (const [index, shape] of shapes.entries()) {
         const from = b.client.frames.length;
@@ -208,15 +184,11 @@ describe("55-09 restart and claim authority (real server, real agent)", () => {
       }
       assert.equal(storeOf(server).size(), 0, "no claim created or consumed an entry");
       await delay(250);
-      assert.equal(await promptBlockCount(server), promptsBefore, "the agent received nothing");
+      assert.equal(promptBlockCount(await server.markerLines()), promptsBefore, "the agent received nothing");
       assert.deepEqual(spy.calls, [], "no filesystem call received a claimed shape");
 
-      // Positive control: the spies are live and record a real call.
-      const fs = require("node:fs") as { statSync(path: string): unknown };
-      try { fs.statSync(sentinel); } catch { /* nonexistent path is fine */ }
-      assert.equal(spy.calls.length, 1, "the spies observed the positive control");
+      expectFsSpyLive(spy, sentinel);
     } finally {
-      for (const client of clients) client.ws.terminate();
       await server.dispose();
       spy.restore();
     }
@@ -225,14 +197,11 @@ describe("55-09 restart and claim authority (real server, real agent)", () => {
   it("refuses another tab's same-runtime handle without touching its bytes or name", async function () {
     this.timeout(120_000);
     const server = await startUploadServer();
-    const clients: UploadClient[] = [];
     try {
       const c = await boot(server);
-      clients.push(c.client);
-      const idC = await attach(c.client, c.projectId, c.chatId);
+      const idC = await attachNotes(c.client, c.projectId, c.chatId, BASE64_BODY);
 
       const d = await server.connect();
-      clients.push(d);
       await server.bindFresh(d);
       const presented = d.frames.length;
       d.send({ command: "overview/activate", projectId: c.projectId, chatId: c.chatId });
@@ -260,7 +229,6 @@ describe("55-09 restart and claim authority (real server, real agent)", () => {
       assert.deepEqual(cChips.map(chip => String(chip.id)), [idC], "C's chip list is unchanged");
       assert.equal(cChips[0]!.name, "notes.txt");
     } finally {
-      for (const client of clients) client.ws.terminate();
       await server.dispose();
     }
   });

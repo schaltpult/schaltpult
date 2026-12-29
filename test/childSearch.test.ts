@@ -4,23 +4,9 @@
 // Idle-group rows are never hits; a collapsed or grouped row still matches,
 // because search runs over the delivered snapshot and never re-opens anything.
 import assert from "node:assert/strict";
-import type { CardSummary, ChildRowSummary } from "../src/agentOverview/contract.js";
+import type { ChildRowSummary } from "../src/agentOverview/contract.js";
 import { matchSummary, searchOverview } from "../src/agentOverview/search.js";
-
-function card(overrides: Partial<CardSummary> & { chatId: string } = { chatId: "root-1" }): CardSummary {
-  return {
-    title: "Conversation",
-    agentDisplayName: "smoke",
-    agentKey: "smoke",
-    directoryLabel: "project",
-    directoryFull: "/work/project",
-    primary: "ready",
-    unread: false,
-    draft: false,
-    permittedActions: [],
-    ...overrides,
-  };
-}
+import { card } from "./support/overviewFixtures.js";
 
 function childRow(overrides: Partial<ChildRowSummary> & { childId: string; title: string }): ChildRowSummary {
   return {

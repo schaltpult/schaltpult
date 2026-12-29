@@ -6,7 +6,7 @@
 
 import type { ReconcileInput } from "../chat/historyStore.js";
 
-export type CompleteSweepInput<Result> = {
+type CompleteSweepInput<Result> = {
   history: { reconcile(input: ReconcileInput): Result };
   agentName: string;
   /** The listed folder — the same string upsert wrote. */

@@ -11,16 +11,17 @@
 // EVID-03 is NOT RUN here and is not due until after every feature phase.
 // Every spawned server/agent is disposed in finally (AGENTS.md).
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { startStandalone } from "../src/server/server.js";
-import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
+import { readFile } from "node:fs/promises";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
+import { type Frame, type WsClient } from "./support/wsClient.js";
+import { launchViaConsent } from "./support/standaloneApi.js";
 import { percentile } from "./support/workloadStats.js";
 import { delay } from "./support/ticks.js";
-import { createMarkerReader } from "./support/serverWaits.js";
+import { pidsOf } from "./support/serverWaits.js";
+import { navigationMarkerLines } from "./support/childServerHarness.js";
+import { alive } from "./support/pids.js";
 
-const SUBAGENT_AGENT = join(process.cwd(), "test/browser/webapp/support/subagentSmokeAgent.ts");
+import { SUBAGENT_SMOKE_AGENT as SUBAGENT_AGENT, smokeAgentDefinition } from "./support/smokeAgents.js";
 const ROOTS = 5;
 const CHILDREN = 10;
 const ITEMS = 500;
@@ -31,92 +32,35 @@ type ChildRow = { childId: string; title: string; depth: number; ancestorTitles:
 type Card = { chatId: string; children?: ChildRow[] };
 type Server = Awaited<ReturnType<typeof workloadServer>>;
 
-
 async function workloadServer() {
-  const root = await mkdtemp(join(tmpdir(), "acp-child-workload-"));
-  const stateDir = join(root, "state");
-  await mkdir(stateDir);
-  const projectDir = await realpath(await mkdtemp(join(root, "project-")));
-  const configPath = join(root, "agents.json");
-  const markerPath = join(root, "marker.log");
-  const agentDefinitions = Object.fromEntries(Array.from({ length: ROOTS }, (_, index) => {
-    const name = `workload-${index + 1}`;
-    return [name, {
-      command: process.execPath,
-      args: [SUBAGENT_AGENT],
-      displayName: `Workload ${index + 1}`,
-      env: { SUB_MARKER: markerPath, UPLOAD_MARKER: markerPath },
-    }];
-  }));
-  await writeFile(configPath, JSON.stringify(agentDefinitions));
-  const runtime = await startStandalone({ port: 0, config: { kind: "path", path: configPath }, stateDir });
-  const origin = new URL(runtime.url).origin;
-  const session = await fetch(`${origin}/api/session`, {
-    method: "POST",
-    headers: { origin, "content-type": "application/json" },
-    body: JSON.stringify({ token: new URL(runtime.url).hash.slice(1) }),
+  const server = await startStandaloneFixture({
+    port: 0,
+    tmpPrefix: "acp-child-workload-",
+    markerTimeoutMs: 120_000,
+    agents: (_paths, markerPath) => Object.fromEntries(Array.from({ length: ROOTS }, (_, index) => {
+      const name = `workload-${index + 1}`;
+      return [name, smokeAgentDefinition({
+        script: SUBAGENT_AGENT,
+        displayName: `Workload ${index + 1}`,
+        env: { SUB_MARKER: markerPath, UPLOAD_MARKER: markerPath },
+      })];
+    })),
   });
-  assert.equal(session.status, 200);
-  const cookie = session.headers.get("set-cookie")!.split(";")[0];
-  const selected = await fetch(`${origin}/api/projects/select`, {
-    method: "POST",
-    headers: { origin, cookie, "content-type": "application/json" },
-    body: JSON.stringify({ directory: projectDir }),
-  });
-  assert.equal(selected.status, 200);
-  const project = (await selected.json()) as { projectId: string };
-  const markerLines = createMarkerReader(markerPath);
-  const waitForMarker = async (predicate: (lines: string[]) => boolean, label: string, timeoutMs = 120_000): Promise<void> => {
-    const started = Date.now();
-    while (Date.now() - started < timeoutMs) {
-      if (predicate(await markerLines())) return;
-      await delay(50);
-    }
-    throw new Error(`timed out waiting for ${label}`);
-  };
-  const count = (lines: readonly string[], prefix: string): number => lines.filter(line => line.startsWith(prefix)).length;
-  const dispose = async (): Promise<void> => {
-    await runtime.server.shutdown().catch(() => {});
-    await runtime.dispose().catch(() => {});
-    await rm(root, { recursive: true, force: true });
-  };
   return {
-    runtime,
-    origin,
-    cookie,
-    projectId: project.projectId,
-    markerLines,
-    waitForMarker,
-    count,
-    connect: () => connectClient(origin, cookie, { timeoutMs: 30_000 }),
-    dispose,
+    runtime: server.runtime,
+    origin: server.origin,
+    cookie: server.cookie,
+    projectId: server.projectId,
+    markerLines: server.markerLines,
+    waitForMarker: server.waitForMarker,
+    count: (lines: readonly string[], prefix: string): number => lines.filter(line => line.startsWith(prefix)).length,
+    connect: () => server.connect({ timeoutMs: 30_000 }),
+    dispose: server.dispose,
   };
 }
 
-/** The marker lines that prove an ACP session navigation or prompt happened. */
-const navigationLines = (lines: readonly string[]): string[] =>
-  lines.filter(line => line.startsWith("session-new")
-    || line.startsWith("session-load")
-    || line.startsWith("session-resume")
-    || line.startsWith("prompt-start"));
-
 function launch(client: WsClient, server: Server, name: string): Promise<string> {
-  const send = (message: Record<string, unknown>): void => client.send({ ...message, projectId: server.projectId });
-  const from = client.frames.length;
-  send({ command: "welcome/click", name });
-  return client
-    .waitFor(frame => frame.t === "view" && frame.view === "consent", `${name} consent`, from, 60_000)
-    .then(async consent => {
-      const accepted = client.frames.length;
-      send({ command: "consent/accept", chatId: consent.chatId });
-      const chat = await client.waitFor(
-        frame => frame.t === "view" && frame.view === "show-chat",
-        `${name} show-chat`,
-        accepted,
-        60_000,
-      );
-      return String(chat.chatId);
-    });
+  return launchViaConsent(client, server.projectId, name, { timeoutMs: 60_000 }).then(({ chatId }) => chatId);
 }
 
 function latestCard(client: WsClient, chatId: string): Card | undefined {
@@ -128,15 +72,6 @@ function latestCard(client: WsClient, chatId: string): Card | undefined {
     if (card !== undefined) return card;
   }
   return undefined;
-}
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 describe("phase 56 child workload (real server, real agents)", () => {
@@ -191,7 +126,7 @@ describe("phase 56 child workload (real server, real agents)", () => {
       // Twenty alternating root/child switches, four per root. Latency is the
       // wall time from the command to its own expected frame; no sleeps inside
       // the measured region.
-      const navigationBefore = navigationLines(await server.markerLines()).length;
+      const navigationBefore = navigationMarkerLines(await server.markerLines()).length;
       const samples: number[] = [];
       const measure = async (label: string, send: () => void, predicate: (frame: Frame) => boolean): Promise<void> => {
         const from = client!.frames.length;
@@ -222,7 +157,7 @@ describe("phase 56 child workload (real server, real agents)", () => {
           );
         }
       }
-      const navigationAfter = navigationLines(await server.markerLines()).length;
+      const navigationAfter = navigationMarkerLines(await server.markerLines()).length;
       assert.equal(navigationAfter - navigationBefore, 0, "switches gained no session or prompt line");
 
       const p50 = percentile(samples, 0.5);
@@ -247,7 +182,7 @@ describe("phase 56 child workload (real server, real agents)", () => {
       // The pids are recorded agent-side; every process must be gone after the
       // explicit stops and the server shutdown.
       const lines = await server.markerLines();
-      const pids = lines.filter(line => line.startsWith("pid:")).map(line => Number(line.slice("pid:".length)));
+      const pids = pidsOf(lines);
       assert.equal(pids.length, ROOTS, `five recorded agent processes (saw ${pids.length})`);
 
       // `chat/stop` is valid only from the chat's own view, so each root is
@@ -284,8 +219,8 @@ describe("phase 56 child workload (real server, real agents)", () => {
 
       for (const pid of pids) {
         const goneAt = Date.now();
-        while (processAlive(pid) && Date.now() - goneAt < 10_000) await delay(50);
-        assert.equal(processAlive(pid), false, `agent pid ${pid} is still alive`);
+        while (alive(pid) && Date.now() - goneAt < 10_000) await delay(50);
+        assert.equal(alive(pid), false, `agent pid ${pid} is still alive`);
       }
     } finally {
       for (const launcher of launchers) launcher.ws.terminate();

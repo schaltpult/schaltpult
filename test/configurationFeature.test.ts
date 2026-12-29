@@ -335,3 +335,56 @@ describe("configuration feature: nothing typed is lost", () => {
     assert.equal(h.byId("configuration-command").value, "/bin/b2");
   });
 });
+
+describe("configuration feature: a pending read never overwrites another draft", () => {
+  it("drops a waiting Edit when a new-agent draft opens", () => {
+    const h = setup();
+    h.frame("configuration/management", [entry("a", "rev1")]);
+    h.frame("configuration/effective", [entry("a", "rev2")]);
+    h.posted.length = 0;
+    h.edit("a");
+    assert.deepEqual(h.posted.map(message => message.command), ["configuration/read"]);
+    assert.equal(h.byId("configuration-form").hidden, true);
+    h.byId("configuration-add").click();
+    h.byId("configuration-name").value = "MyNewAgent";
+    h.typeCommand("/bin/new");
+    h.frame("configuration/management", [entry("a", "rev2", definition({ command: "/bin/current" }))]);
+    assert.equal(textOf(h.byId("configuration-form-title")), "Add agent");
+    assert.equal(h.byId("configuration-name").value, "MyNewAgent");
+    assert.equal(h.byId("configuration-command").value, "/bin/new");
+  });
+
+  it("drops a waiting Edit when another entry's draft opens", () => {
+    const h = setup();
+    h.frame("configuration/management", [entry("a", "rev1"), entry("b", "rev1")]);
+    h.frame("configuration/effective", [entry("a", "rev2"), entry("b", "rev1")]);
+    h.edit("a");
+    h.edit("b");
+    h.typeCommand("/bin/b-mine");
+    h.frame("configuration/management", [entry("a", "rev2"), entry("b", "rev1")]);
+    assert.equal(textOf(h.byId("configuration-form-title")), "Edit b");
+    assert.equal(h.byId("configuration-command").value, "/bin/b-mine");
+  });
+
+  it("drops a waiting Use current when another entry's draft opens", () => {
+    const h = setup();
+    h.frame("configuration/management", [entry("a", "rev1"), entry("b", "rev1")]);
+    h.edit("a");
+    h.typeCommand("/bin/mine");
+    h.frame("configuration/effective", [
+      entry("a", "rev2", definition({ command: "/bin/current" })),
+      entry("b", "rev1"),
+    ]);
+    h.byRole("configuration-notice-use-current").click();
+    assert.equal(h.byId("configuration-status").dataset.result, "pending");
+    h.edit("b");
+    h.typeCommand("/bin/b-mine");
+    h.frame("configuration/management", [
+      entry("a", "rev2", definition({ command: "/bin/current" })),
+      entry("b", "rev1"),
+    ]);
+    assert.equal(h.byId("configuration-name").value, "b");
+    assert.equal(h.byId("configuration-command").value, "/bin/b-mine");
+    assert.notEqual(h.byId("configuration-status").dataset.result, "current");
+  });
+});

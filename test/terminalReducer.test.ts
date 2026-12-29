@@ -4,31 +4,19 @@
 // a streamed reference both render the output that already arrived.
 
 import assert from "node:assert/strict";
-import { createV1TimelineReducer } from "./support/v1Updates.js";
+import {
+  FIXED_NOW,
+  makeReducer,
+  tool,
+  toolsOf,
+} from "./support/reducerFixtures.js";
+import { terminalUpdateFixture as terminalUpdate } from "./support/toolFixtures.js";
 import type { Envelope, ToolItem } from "../src/timeline/types.js";
 import { createPresentationScheduler } from "../src/timeline/presentationScheduler.js";
-import { CLEAR, KEEP, set, type NormalizedTerminalFields, type NormalizedUpdate } from "../src/protocol/normalized.js";
+import { CLEAR, KEEP, set, type NormalizedUpdate } from "../src/protocol/normalized.js";
 
-const FIXED_NOW = 1_760_000_000_000;
-const make = () => createV1TimelineReducer("v2-terminals", { now: () => FIXED_NOW });
+const make = () => makeReducer({ chatId: "v2-terminals" });
 const b64 = (text: string): string => Buffer.from(text, "utf8").toString("base64");
-
-function terminalFields(overrides: Partial<NormalizedTerminalFields> = {}): NormalizedTerminalFields {
-  return {
-    command: KEEP,
-    cwd: KEEP,
-    size: KEEP,
-    output: KEEP,
-    exitStatus: KEEP,
-    ...overrides,
-  };
-}
-
-const terminalUpdate = (terminalId: string, overrides: Partial<NormalizedTerminalFields> = {}): NormalizedUpdate => ({
-  kind: "terminal",
-  terminalId,
-  fields: terminalFields(overrides),
-});
 
 const terminalChunk = (terminalId: string, text: string): NormalizedUpdate => ({
   kind: "terminalChunk",
@@ -37,23 +25,16 @@ const terminalChunk = (terminalId: string, text: string): NormalizedUpdate => ({
 });
 
 const toolWithTerminal = (toolCallId: string, terminalId: string): NormalizedUpdate => ({
-  kind: "tool",
-  toolCallId,
-  create: true,
-  upsert: true,
-  fields: {
+  ...tool(toolCallId, true, {
     title: set("Run"),
     kind: set("execute"),
     status: set("in_progress"),
     content: set([{ type: "terminal", terminalId }]),
-    locations: KEEP,
-    rawInput: KEEP,
-    rawOutput: KEEP,
-  },
-});
+  }),
+  upsert: true,
+} as NormalizedUpdate);
 
-const tools = (r: ReturnType<typeof make>): ToolItem[] =>
-  r.snapshot().filter((item): item is ToolItem => item.type === "tool");
+const tools = (r: ReturnType<typeof make>): ToolItem[] => toolsOf(r.snapshot());
 
 describe("v2 terminal entities (V6)", () => {
   it("holds a terminal that arrives before any tool references it, then renders it", () => {
@@ -171,8 +152,8 @@ describe("v2 terminal entities (V6)", () => {
 
   it("coalesces output chunks per flush and leaves the open thought run alone", () => {
     const presented: Envelope[] = [];
-    const r = createV1TimelineReducer("v2-terminals", {
-      now: () => FIXED_NOW,
+    const r = makeReducer({
+      chatId: "v2-terminals",
       scheduler: createPresentationScheduler({ schedule: () => {}, cancel: () => {} }),
       onPresent: (env) => presented.push(env),
     });

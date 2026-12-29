@@ -1,8 +1,8 @@
 // Working-directory resolution. VS Code's own primitives
 // only — no custom picker UI. Injected `ui` shim keeps this host-free/testable.
 
-export type UriLike = { fsPath: string };
-export type WorkspaceFolderLike = { uri: UriLike };
+type UriLike = { fsPath: string };
+type WorkspaceFolderLike = { uri: UriLike };
 
 /** The two VS Code window primitives the path policy allows. */
 export type WorkingDirUi = {
@@ -14,7 +14,7 @@ export type WorkingDirUi = {
   }): Promise<UriLike[] | undefined>;
 };
 
-export type WorkingDirInput = {
+type WorkingDirInput = {
   /** Highest precedence: an explicitly chosen directory. */
   explicit?: string;
   /** `schaltpult.defaultWorkingDirectory` setting value. */

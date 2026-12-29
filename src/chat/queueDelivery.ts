@@ -6,9 +6,10 @@ import { AttachmentSendError } from "../attachments/blockBuilder.js";
 import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
 import { PromptTooLargeError } from "../attachments/promptBudget.js";
 import { createPromptSchedule } from "./promptSchedule.js";
+import { closeQueuePlan, type QueueClosedNotice, type QueueCloseCounts } from "./queueClosePolicy.js";
 import { NOT_SENT_CANCELLED_REASON } from "../domain/failedWorkReasons.js";
 import { promptFailureReason } from "./promptFailureReason.js";
-import type { ChatAggregateDeps, GenerationOwner, PromptSendOptions } from "./chatTypes.js";
+import type { ChatRuntime, GenerationOwner, PromptSendOptions } from "./chatTypes.js";
 import {
   beginDelivery,
   clearCancelFor,
@@ -23,7 +24,6 @@ import {
   type DeliveryCancelHandle,
 } from "./chatDeliveryState.js";
 import { createDeliveryCell } from "./deliveryCell.js";
-import type { LifecycleState } from "../connection/lifecycle.js";
 import type { ProtocolVersion } from "../domain/agentProtocol.js";
 import {
   createPromptQueue,
@@ -33,49 +33,51 @@ import {
   type UnsentRow,
 } from "./promptQueue.js";
 import type { Submission, SubmissionOwner } from "./submission.js";
-import { establishmentError, mayCreateSession, type SessionBinding } from "../connection/sessionBinding.js";
+import { canDrainQueue, SEND_GATE_RULES, sendBlockReason, type SendGateInput } from "./sendGate.js";
 import { chatDebug, redactDetail } from "./chatDebug.js";
 import type { AutoContinue } from "../wire/protocol.js";
 import { classifyPromptFailure, type ReachedLimit } from "../util/errors.js";
 import { errorMessage } from "../util/errorMessage.js";
 import type { RecordSpec } from "./agentMessages.js";
-import type { TurnState } from "../domain/turn.js";
 
 /** Every non-delivery fact the queue controller reads. */
-export type QueueDeliveryCtx = {
-  readonly chatId: string;
-  readonly deps: ChatAggregateDeps;
-  owns(owner: GenerationOwner): boolean;
+type QueueDeliveryCtx = Pick<
+  ChatRuntime,
+  | "chatId"
+  | "deps"
+  | "owns"
+  | "isDisposed"
+  | "current"
+  | "lifecycle"
+  | "turn"
+  | "binding"
+  | "protocolVersionOf"
+> & {
   /** `session/rewind` is under way: nothing may be sent until it ends. */
   rewinding(): boolean;
-  isDisposed(): boolean;
-  current(): GenerationOwner | undefined;
-  lifecycle(): LifecycleState;
-  turn(): TurnState;
-  binding(): SessionBinding;
   /** True until a prompt is actually sent in a session this chat created. */
   firstPromptPending(): boolean;
-  protocolVersionOf(owner: GenerationOwner): ProtocolVersion | undefined;
   nextQueueId(): string;
   emitRecord(record: RecordSpec): void;
   limitName(limit: ReachedLimit): string | undefined;
   promptFailureSpec(error: unknown, localDetail: string, protocol: ProtocolVersion | undefined): RecordSpec;
 };
 
-export type QueueDeliveryOptions = {
+/** The single recursion edge from the queue back into promptDelivery's
+ * `prompt()`: every queued delivery goes through this port. */
+export type SendPromptPort = (
+  text: string,
+  attachments?: readonly AttachmentDraft[],
+  options?: PromptSendOptions,
+) => Promise<void>;
+
+type QueueDeliveryOptions = {
   /** Late-bound call into promptDelivery's `prompt()`. */
-  prompt: (
-    text: string,
-    attachments?: readonly AttachmentDraft[],
-    options?: PromptSendOptions,
-  ) => Promise<void>;
+  sendPrompt: SendPromptPort;
 };
 
-export type QueueClosedNotice =
-  | { readonly key: "queue.cleared-closed" }
-  | { readonly key: "queue.cleared-next"; readonly count: number };
-
-export type QueueDelivery = {
+/** The aggregate- and lifecycle-facing queue surface. */
+export type QueueDeliveryPublic = {
   enqueuePrompt(submission: Submission): QueuedPromptProjection;
   enqueueNextPrompt(submission: Submission): QueuedPromptProjection;
   removeQueued(id: string): boolean;
@@ -98,13 +100,10 @@ export type QueueDelivery = {
   dismissLimit(): boolean;
   restoreUnsent(rows: readonly RestoredRow[]): void;
   unsentRows(): UnsentRow[];
-  /** A message on its way that the agent was not given yet. */
-  noteUnsent(message: UnsentMessage): void;
-  settleUnsent(message: UnsentMessage): void;
   discardForClose(options: {
     announce(notice: QueueClosedNotice): void;
     cancel: boolean;
-  }): void;
+  }): QueueCloseCounts;
   notifyQueuedChange(): void;
   settleDroppedQueued(dropped: readonly QueuedPromptItem[]): void;
   pauseQueueOnStop(owner: GenerationOwner): void;
@@ -112,11 +111,26 @@ export type QueueDelivery = {
   scheduleQueueDrain(owner: GenerationOwner): void;
   settleInFlightDelivery(): Promise<void>;
   notePromptSent(owner: GenerationOwner): void;
+};
+
+/** promptDelivery-only delivery cell, unsent tracking, direct handoff and held-prompt cancel. */
+export type QueueDeliveryInternal = {
+  /** A message on its way that the agent was not given yet. */
+  noteUnsent(message: UnsentMessage): void;
+  settleUnsent(message: UnsentMessage): void;
   heldPromptCancelOf(owner: GenerationOwner | undefined): boolean;
   beginDirectHandoff(item: QueuedPromptItem, cancelHandle?: DeliveryCancelHandle): void;
   markDirectSent(item: QueuedPromptItem): void;
   clearDirectHandoff(item: QueuedPromptItem): void;
 };
+
+export type QueueDelivery = QueueDeliveryPublic & QueueDeliveryInternal;
+
+/** The subset chatLifecycle drives (teardown, queue projection and drain). */
+export type QueueDeliveryLifecycle = Pick<
+  QueueDeliveryPublic,
+  "waitingCount" | "queuePaused" | "discardForClose" | "notifyQueuedChange" | "settleDroppedQueued" | "settleInFlightDelivery" | "scheduleQueueDrain"
+>;
 
 type UnsentMessage = Pick<QueuedPromptItem, "text" | "attachments" | "missingAttachments" | "sendAt">;
 
@@ -133,7 +147,7 @@ export class PromptCancelledError extends Error {
 export class PromptHeldError extends Error {}
 
 export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliveryOptions): QueueDelivery {
-  const { prompt } = options;
+  const { sendPrompt } = options;
   // The delivery cell is owned here; its only change callback is the queue
   // projection push.
   const deliveryCell = createDeliveryCell(notifyQueuedChange);
@@ -194,13 +208,28 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
     });
   }
 
+  function sendGateInput(owner: GenerationOwner | undefined): SendGateInput {
+    return {
+      owner,
+      owns: owner !== undefined && ctx.owns(owner),
+      state: ctx.lifecycle().phase,
+      binding: ctx.binding(),
+      turn: ctx.turn().phase,
+      operation: owner?.operation,
+      rewinding: ctx.rewinding(),
+      disposed: ctx.isDisposed(),
+    };
+  }
+
   const schedule = createPromptSchedule({
     chatId: ctx.chatId,
     deps: ctx.deps,
     queue,
     isDisposed: ctx.isDisposed,
-    sendable: () => ctx.current()?.connection !== undefined && ctx.lifecycle().phase === "ready"
-      && establishmentError(ctx.binding()) === undefined,
+    sendable: () => {
+      const owner = ctx.current();
+      return sendBlockReason(sendGateInput(owner), SEND_GATE_RULES.scheduled) === undefined;
+    },
     limitName: (limit) => ctx.limitName(limit),
     changed: notifyQueuedChange,
     dueRow: (item) => {
@@ -412,7 +441,7 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
       // "the agent did not run this message".
       let delivered = false;
       try {
-        await prompt(head.text, head.attachments.length > 0 ? head.attachments : undefined, {
+        await sendPrompt(head.text, head.attachments.length > 0 ? head.attachments : undefined, {
           origin: "queued" as const,
           onHandOver: () => settleUnsent(head),
           ...(head.idempotencyKey !== undefined ? { idempotencyKey: head.idempotencyKey } : {}),
@@ -449,7 +478,8 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
    * never re-enter while the operation slot is held. */
   function scheduleQueueDrain(owner: GenerationOwner): void {
     queueMicrotask(() => {
-      if (queue.waitingLength() === 0 || queue.paused() || !mayDispatch(owner)) return;
+      const gate = sendGateInput(owner);
+      if (queue.waitingLength() === 0 || queue.paused() || sendBlockReason(gate, SEND_GATE_RULES.dispatch) !== undefined) return;
       // Send-now next rows drain first, as soon as the operation slot is
       // free — not gated on turn idle (they exist only on v2).
       const next = queue.shiftNext();
@@ -459,7 +489,7 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
       }
       // Queue work drains only after the running turn settles, on every
       // protocol. prompt()'s v2 mid-turn allowance serves direct sends.
-      if (ctx.turn().phase !== "idle") return;
+      if (!canDrainQueue(gate)) return;
       const head = queue.shift();
       if (head === undefined) return;
       dispatch(owner, head, "queued", "prompt");
@@ -467,19 +497,10 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
   }
   /** May a queued prompt go out on this connection at this moment? */
   function mayDispatch(owner: GenerationOwner): boolean {
-    if (!ctx.owns(owner) || ctx.isDisposed()) return false;
-    if (!owner.connection) return false; // no live connection yet — HOLD
-    if (ctx.rewinding()) return false; // HOLD: the history is being cut
-    if (owner.operation !== undefined) return false; // a send owns the slot (incl. creatingSession)
-    if (ctx.lifecycle().phase !== "ready") return false; // HOLD — not a fail-drop
-    // Hold on EVERY non-deliverable binding state,
-    // gated BEFORE prompt() is ever called (auth-required, failed-open,
-    // restoration-required, opening-existing — even when a sessionId is
-    // retained, e.g. a failed restore after auth). establishmentError is
-    // undefined exactly for provisional/established; string matching below
-    // stays only as a backstop for raced in-flight guards.
-    if (establishmentError(ctx.binding()) !== undefined) return false;
-    return owner.sessionId !== undefined || mayCreateSession(ctx.binding());
+    // Hold on EVERY non-deliverable binding state, gated BEFORE prompt() is
+    // ever called; turn idle is the drain's own check (next rows may go
+    // mid-turn on v2).
+    return sendBlockReason(sendGateInput(owner), SEND_GATE_RULES.dispatch) === undefined;
   }
   function dispatch(owner: GenerationOwner, item: QueuedPromptItem, kind: "queued" | "next", label: string): void {
     chatDebug(ctx.deps, owner.identity, `${label} dequeued for delivery (remaining=${queue.waitingLength()})`);
@@ -607,20 +628,21 @@ export function createQueueDelivery(ctx: QueueDeliveryCtx, options: QueueDeliver
   function discardForClose(options: {
     announce(notice: QueueClosedNotice): void;
     cancel: boolean;
-  }): void {
+  }): QueueCloseCounts {
     schedule.stop();
     const scheduled = queue.discardScheduled();
-    if (queue.waitingLength() === 0 && scheduled.length === 0) return;
+    if (queue.waitingLength() === 0 && scheduled.length === 0) return { cleared: 0, clearedNext: 0 };
     const queued = queue.items();
     const next = queue.nextItems();
     const dropped = [...queued, ...next, ...scheduled];
+    const plan = closeQueuePlan({ queued: queued.length, scheduled: scheduled.length, next: next.length });
     if (!options.cancel) {
-      if (queued.length + scheduled.length > 0) options.announce({ key: "queue.cleared-closed" });
-      if (next.length > 0) options.announce({ key: "queue.cleared-next", count: next.length });
+      for (const notice of plan.notices) options.announce(notice);
     }
     queue.discardAll();
     if (!options.cancel) notifyQueuedChange();
     settleDroppedQueued(dropped);
+    return { cleared: plan.cleared, clearedNext: plan.clearedNext };
   }
 
   return {

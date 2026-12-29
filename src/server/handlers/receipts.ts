@@ -4,23 +4,17 @@
 // every command and never treat an action id as a credential. No module-scope
 // mutable state.
 
-import type { SubmissionAcceptanceRecord, SubmissionIdentity } from "../../application/submissionAcceptance.js";
-import type { RetainedDraft } from "../../application/stoppedWork.js";
-import type { ReceiptView } from "../../application/submissionReceipts.js";
 import {
   deliveryStatusKey,
-  hostStatusSink,
   raiseDeliveryUncertain,
   raiseRestoreStatus,
   restoreStatusKey,
   type RestoreOutcome,
   type StatusSink,
 } from "../../messages/deliveryMessages.js";
-import type { HostMessage } from "../../wire/protocol.js";
+import { statusSinkOf } from "../messageSinks.js";
 import type { AuthorizedOf } from "../authority/types.js";
-import type { ProjectRuntime } from "../projectTypes.js";
-import type { ConnectionState } from "../connectionState.js";
-import type { ConnectionAccess } from "../connectionAccess.js";
+import type { ViewPort } from "../channelDeps.js";
 
 export const RECEIPTS_COMMANDS = [
   "receipt/read",
@@ -28,20 +22,17 @@ export const RECEIPTS_COMMANDS = [
   "receipt/restore",
 ] as const;
 
-export type ReceiptsCommand = (typeof RECEIPTS_COMMANDS)[number];
+type ReceiptsCommand = (typeof RECEIPTS_COMMANDS)[number];
 type ReceiptsAuthorized = AuthorizedOf<ReceiptsCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
 export type ReceiptsHandlersCtx = {
-  readonly post: (message: HostMessage) => void;
-  submissionIdentity(runtime: ProjectRuntime, chatId: string): SubmissionIdentity | undefined;
-  receiptOf(record: SubmissionAcceptanceRecord): ReceiptView;
-  readonly state: Pick<ConnectionState, "focusedChatId" | "viewContext">;
-  draftOfChat(chatId: string): RetainedDraft;
-  /** This connection's tab identity (4C: per-tab status keys). */
-  readonly tabId: string;
-} & Pick<ConnectionAccess, "authorizedRuntime" | "centerOf">;
+  readonly state: Pick<ViewPort["state"], "focusedChatId" | "viewContext">;
+} & Pick<
+  ViewPort,
+  "post" | "submissionIdentity" | "receiptOf" | "draftOfChat" | "tabId" | "authorizedRuntime" | "centerOf"
+>;
 
 export type ReceiptsHandlers = {
   handle(authorized: ReceiptsAuthorized): void;
@@ -50,8 +41,7 @@ export type ReceiptsHandlers = {
 export function createReceiptsHandlers(ctx: ReceiptsHandlersCtx): ReceiptsHandlers {
   /** The delivery/restore status port of one project (4C). */
   function statusSink(projectId: string): StatusSink | undefined {
-    const center = ctx.centerOf(projectId);
-    return center === undefined ? undefined : hostStatusSink(center);
+    return statusSinkOf(ctx.centerOf(projectId));
   }
 
   const RESTORE_CODES = {

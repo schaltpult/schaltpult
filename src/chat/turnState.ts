@@ -20,7 +20,7 @@ export type TurnEvent =
   | { type: "foregroundState"; state: string; stopReason?: string; error?: unknown }
   | { type: "promptResponse"; stopReason?: string };
 
-export type TurnEffects = {
+type TurnEffects = {
   /** Send `session/cancel` — true at most once per turn. */
   sendCancel: boolean;
   /** Protocol SHOULD: mark unfinished tool calls `cancel requested` preemptively. */

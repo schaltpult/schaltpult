@@ -2,17 +2,19 @@
 // Chromium; the reasoning card is measured against a collapsed tool row, the
 // start-up stderr is one quiet row above the first prompt, the inline diff is
 // the only review surface, and a settled permission is a one-line receipt.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";
 import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
+import { box } from "./support/geometry";
 import { openChat, openProject, startAgent } from "./support/openChat";
 import { decodePng, inkRows } from "./support/inkPixels";
 import { test } from "./support/serverHarness";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { composer } from "./support/composer";
 
 const ROWS_AGENT = join(process.cwd(), "test/browser/webapp/support/round2RowsAgent.ts");
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 
 async function expandFinishedRun(page: Page): Promise<void> {
   const summary = page.locator("#app .tool-run-summary").first();
@@ -31,42 +33,37 @@ const permissionServer = () => agentServer({
   configPrefix: "acp-rows-perm-",
   projectPrefix: "acp-rows-perm-project-",
   cleanup: false,
-  agents: [{ key: "smoke", displayName: "Smoke Agent", args: [SMOKE_AGENT] }],
+  agents: [{ key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT] }],
 });
 
 test("reasoning matches a tool row, start-up stderr is one quiet row and the inline diff is the review surface", async ({ page }) => {
   const ctx = await rowsServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChat(page, ctx.server.url, ctx.project, "rows");
     await expect(composer(page)).toBeEnabled();
     await composer(page).fill("show the rows");
     await composer(page).press("Enter");
     await expect(page.locator("#app .tool-run-summary").first()).toBeVisible({ timeout: 20_000 });
-    const editRow = page.locator("#app .row.tool").filter({ hasText: "Edit src/http/client.ts" });
+    const editRow = page.locator("#app [data-role='row-tool']").filter({ hasText: "Edit src/http/client.ts" });
     await expect(page.locator("#app .row.thought")).toHaveCount(1);
 
     // F15: the collapsed reasoning card is a tool-row peer.
-    const heights = await page.evaluate(() => {
-      const thought = document.querySelector("#app .row.thought") as HTMLElement;
-      const tool = document.querySelector("#app .row.tool-run") as HTMLElement;
-      return { thought: thought.getBoundingClientRect().height, tool: tool.getBoundingClientRect().height };
-    });
+    const heights = {
+      thought: (await box(page, "#app .row.thought")).height,
+      tool: (await box(page, "#app .row.tool-run")).height,
+    };
     expect(Math.abs(heights.thought - heights.tool), `thought ${heights.thought}px vs tool ${heights.tool}px`).toBeLessThanOrEqual(1);
 
     // F11: one start-up row above the first prompt, with a tight gap.
     const startUp = page.locator("#app .row.stderr[data-stderr-startup='1']").first();
     await expect(startUp).toBeVisible();
     await expect(startUp.locator(".stderr-label")).toHaveText(/^Agent started · \d+ log lines?$/);
-    const gap = await page.evaluate(() => {
-      const head = document.querySelector("#app .row.stderr[data-stderr-startup='1']") as HTMLElement;
-      const user = document.querySelector("#app .row.user") as HTMLElement;
-      return {
-        top: head.getBoundingClientRect().top - user.getBoundingClientRect().top,
-        gap: user.getBoundingClientRect().top - head.getBoundingClientRect().bottom,
-      };
-    });
+    const headBox = await box(page, "#app .row.stderr[data-stderr-startup='1']");
+    const userBox = await box(page, "#app [data-role='row-user']");
+    const gap = {
+      top: headBox.y - userBox.y,
+      gap: userBox.y - (headBox.y + headBox.height),
+    };
     expect(gap.top, "the start-up row precedes the first user message").toBeLessThan(0);
     expect(gap.gap, `gap ${gap.gap}px`).toBeLessThanOrEqual(16);
     expect(gap.gap).toBeGreaterThanOrEqual(0);
@@ -75,7 +72,7 @@ test("reasoning matches a tool row, start-up stderr is one quiet row and the inl
     await expandFinishedRun(page);
     await expect(editRow).toBeVisible();
     await expect(editRow.locator(".review-diff")).toHaveCount(0);
-    await editRow.locator(".tool-toggle").click();
+    await editRow.locator("[data-role='tool-toggle']").click();
     await expect(editRow).toHaveClass(/open/);
     const viewer = editRow.locator("[data-role='diff-viewer']");
     await expect(viewer).toHaveAttribute("data-state", "ready");
@@ -93,32 +90,28 @@ test("reasoning matches a tool row, start-up stderr is one quiet row and the inl
     const newBox = (await viewer.locator("[data-role='diff-side-new']").boundingBox())!;
     expect(Math.abs(oldBox.y - newBox.y)).toBeLessThanOrEqual(1);
     expect(newBox.x).toBeGreaterThan(oldBox.x + oldBox.width - 1);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("the permission card leads with the kind icon and settles into a one-line receipt", async ({ page }) => {
   const ctx = await permissionServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openProject(page, ctx.server.url, ctx.project);
     await startAgent(page, "smoke");
     await expect(composer(page)).toBeEnabled();
     await composer(page).fill("please permission");
     await composer(page).press("Enter");
-    const pending = page.locator("#app .permission-card").filter({ hasText: "Smoke permission" }).first();
+    const pending = page.locator("#app [data-role='permission-card']").filter({ hasText: "Smoke permission" }).first();
     await expect(pending).toBeVisible();
     await expect(pending.locator(".permission-head .acp-icon")).toHaveCount(1);
     await expect(pending).not.toContainText("(other)");
     await pending.getByRole("button", { name: "Allow", exact: true }).click();
 
-    const settled = page.locator("#app .permission-card.frozen").filter({ hasText: "Smoke permission" }).first();
+    const settled = page.locator("#app [data-role='permission-card'][data-frozen='true']").filter({ hasText: "Smoke permission" }).first();
     await expect(settled).toBeVisible();
     await expect(settled.locator(".permission-receipt")).toContainText("Allowed");
     const height = await settled.evaluate(el => el.getBoundingClientRect().height);
     expect(height, `settled card is ${height}px`).toBeLessThanOrEqual(48);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -173,10 +166,10 @@ async function chipGeometry(page: Page): Promise<ChipGeometry> {
       return style.display !== "none" && style.visibility !== "hidden" && el.getClientRects().length > 0;
     };
     const right = (el: Element) => el.getBoundingClientRect().right;
-    const rows = Array.from(document.querySelectorAll("#app .row.tool"));
+    const rows = Array.from(document.querySelectorAll("#app [data-role='row-tool']"));
     const diffStats = rows.flatMap(row => Array.from(row.querySelectorAll(".tool-diffstat"))).filter(shown);
     return {
-      toggles: rows.map(row => right(row.querySelector(".tool-toggle")!)),
+      toggles: rows.map(row => right(row.querySelector("[data-role='tool-toggle']")!)),
       chips: rows.flatMap(row => Array.from(row.querySelectorAll(".acp-chip")).filter(shown).map(right)),
       elapsed: Array.from(document.querySelectorAll("#app .row.thought .thought-elapsed")).filter(shown).map(right),
       diffStats: diffStats.length,
@@ -200,8 +193,6 @@ async function expectChipRightEdge(page: Page, viewport: string): Promise<void> 
 
 test("attention chips sit on the row's right edge; finished calls show none", async ({ page }) => {
   const ctx = await rowsServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openChat(page, ctx.server.url, ctx.project, "rows");
@@ -209,19 +200,16 @@ test("attention chips sit on the row's right edge; finished calls show none", as
     await composer(page).fill("show the rows");
     await composer(page).press("Enter");
     await expandFinishedRun(page);
-    await expect(page.locator("#app .row.tool").filter({ hasText: "Edit src/http/client.ts" })).toBeVisible();
+    await expect(page.locator("#app [data-role='row-tool']").filter({ hasText: "Edit src/http/client.ts" })).toBeVisible();
     await expectChipRightEdge(page, "1440x900");
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expectChipRightEdge(page, "390x844");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("tool row titles paint descenders below the trimmed baseline and still ellipsize", async ({ page }) => {
   const ctx = await rowsServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openChat(page, ctx.server.url, ctx.project, "rows");
@@ -229,7 +217,7 @@ test("tool row titles paint descenders below the trimmed baseline and still elli
     await composer(page).fill("show the rows");
     await composer(page).press("Enter");
     await expandFinishedRun(page);
-    const editRow = page.locator("#app .row.tool").filter({ hasText: "Edit src/http/client.ts" });
+    const editRow = page.locator("#app [data-role='row-tool']").filter({ hasText: "Edit src/http/client.ts" });
     await expect(editRow).toBeVisible();
     const title = editRow.locator(".tool-target");
     await page.evaluate(() => document.fonts.ready);
@@ -269,6 +257,5 @@ test("tool row titles paint descenders below the trimmed baseline and still elli
     expect(ellipsis.scrollWidth).toBeGreaterThan(ellipsis.clientWidth);
     expect(ellipsis.textOverflow).toBe("ellipsis");
     expect(ellipsis.whiteSpace).toBe("nowrap");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

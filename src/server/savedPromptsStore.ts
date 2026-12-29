@@ -5,9 +5,9 @@
 import { join } from "node:path";
 import { createSavedPrompts, SAVED_PROMPTS_VERSION, type SavedPrompts } from "../chat/savedPrompts.js";
 import { readJsonDocument, serializeJsonDocument } from "../storage/jsonDocumentCodec.js";
-import { normalizeStateDir, writeAtomicFile, type StateDirInput } from "./agentDefinitionStoreSupport.js";
+import { normalizeStateDir, writeAtomicFile, type StateDirInput } from "../storage/atomicDocumentFile.js";
 
-export const SAVED_PROMPTS_FILE = "saved-prompts.json";
+const SAVED_PROMPTS_FILE = "saved-prompts.json";
 
 export function createSavedPromptsStore(options: { stateDir: StateDirInput }): SavedPrompts {
   const resolved = normalizeStateDir(options.stateDir);

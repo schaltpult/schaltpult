@@ -7,43 +7,20 @@ import { PassThrough } from "node:stream";
 import { connectTransport } from "../src/connection/transport.js";
 import {
   classifyTrafficFrame,
-  createLogChannels,
   createTrafficConfigHandler,
-  type LogChannel,
 } from "../src/util/logging.js";
 import type { LogLevel } from "../src/util/log.js";
+import { fakeLogChannels, LOG_NOW } from "./support/fakeLogChannels.js";
 
-const NOW = () => new Date("2026-12-15T10:00:00.000Z");
-const STAMP = "2026-12-15T10:00:00.000Z";
+const FIXED_STAMP = LOG_NOW.toISOString();
 
-function memoryChannel(): LogChannel & { lines: string[]; shown: number } {
-  const lines: string[] = [];
-  const ch: LogChannel & { lines: string[]; shown: number } = {
-    lines,
-    appendLine: (l) => lines.push(l),
-    shown: 0,
-    show: () => {
-      ch.shown += 1;
-    },
-  };
-  return ch;
-}
-
-function factoryLog(made: string[], byName: Map<string, ReturnType<typeof memoryChannel>>) {
-  return (name: string) => {
-    made.push(name);
-    const ch = memoryChannel();
-    byName.set(name, ch);
-    return ch;
-  };
-}
-
-function makeChannels(
-  createChannel: (name: string) => LogChannel,
-  logTraffic: boolean,
-  logLevel: LogLevel = "info",
-) {
-  return createLogChannels({ createChannel, logTraffic, logLevel, now: NOW });
+/** Logging-channel fixture: records every created channel by name. */
+function logHarness(options: { logTraffic?: boolean; logLevel?: LogLevel } = {}) {
+  const { channels, created: made, byName } = fakeLogChannels({
+    logTraffic: options.logTraffic ?? false,
+    logLevel: options.logLevel ?? "info",
+  });
+  return { channels, made, byName };
 }
 
 function stubChild(): { child: ChildProcess; stdin: PassThrough; stdout: PassThrough } {
@@ -54,9 +31,7 @@ function stubChild(): { child: ChildProcess; stdin: PassThrough; stdout: PassThr
 
 describe("logging", () => {
   it("bound taps capture immutable identity, preserve raw text and check live permission in both directions", () => {
-    const made: string[] = [];
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog(made, byName), false);
+    const { made, byName, channels } = logHarness();
     const identity = { chatId: "chat-a", generation: 3 };
     const tap = channels.bindTraffic(identity);
     identity.chatId = "mutated"; identity.generation = 99;
@@ -80,9 +55,7 @@ describe("logging", () => {
 
   it("a real transport renders classified request and response lines with identity", async () => {
     const { child, stdin, stdout } = stubChild();
-    const made: string[] = [];
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog(made, byName), false);
+    const { made, byName, channels } = logHarness();
     const stream = connectTransport(child, channels.bindTraffic({ chatId: "chat-a", generation: 3 }));
     channels.enableTraffic();
 
@@ -111,9 +84,7 @@ describe("logging", () => {
   });
 
   it("creates no traffic channel when disabled; enableTraffic() lazily creates exactly one with the sensitivity warning", () => {
-    const made: string[] = [];
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog(made, byName), false);
+    const { made, byName, channels } = logHarness();
     assert.deepStrictEqual(made, ["Schaltpult"]);
     channels.enableTraffic();
     assert.deepStrictEqual(made, ["Schaltpult", "Schaltpult Traffic"]);
@@ -122,9 +93,7 @@ describe("logging", () => {
   });
 
   it("enableTraffic() is idempotent — same channel, no re-create, no re-warn", () => {
-    const made: string[] = [];
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog(made, byName), true);
+    const { made, byName, channels } = logHarness({ logTraffic: true });
     channels.enableTraffic();
     const a = byName.get("Schaltpult Traffic")!;
     const b = channels.enableTraffic();
@@ -135,9 +104,7 @@ describe("logging", () => {
   });
 
   it("tap drops frames while disabled and logs them after a mid-session enableTraffic()", () => {
-    const made: string[] = [];
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog(made, byName), false);
+    const { made, byName, channels } = logHarness();
     channels.tap("client->agent", "dropped-frame");
     assert.deepStrictEqual(made, ["Schaltpult"]); // nothing created by the tap
     channels.enableTraffic();
@@ -152,9 +119,7 @@ describe("logging", () => {
   });
 
   it("createTrafficConfigHandler: true reveals the traffic channel; false logs one off-line and suppresses later frames until re-enabled", () => {
-    const made: string[] = [];
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog(made, byName), false);
+    const { made, byName, channels } = logHarness();
     const onConfig = createTrafficConfigHandler(channels);
 
     onConfig(true);
@@ -166,7 +131,7 @@ describe("logging", () => {
     const before = client.lines.length;
     onConfig(false);
     const offLines = client.lines.slice(before);
-    assert.deepStrictEqual(offLines, [`${STAMP} [info] traffic logging off`]);
+    assert.deepStrictEqual(offLines, [`${FIXED_STAMP} [info] traffic logging off`]);
 
     // T-1-17: disable suppresses appends on the retained channel; the frames
     // dropped while off never surface after re-enable.
@@ -203,9 +168,7 @@ describe("logging", () => {
       assert.equal(classifyTrafficFrame(frame), cls, `classification of ${frame}`);
     }
 
-    const made: string[] = [];
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog(made, byName), false);
+    const { made, byName, channels } = logHarness();
     const tap = channels.bindTraffic({ chatId: "c1", generation: 1 });
     channels.enableTraffic();
     const expected: string[] = [];
@@ -236,9 +199,7 @@ describe("logging", () => {
   });
 
   it("redacts base64-shaped class tokens and sanitizes the discovery prefix", () => {
-    const made: string[] = [];
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog(made, byName), true);
+    const { made, byName, channels } = logHarness({ logTraffic: true });
     const longId = "A".repeat(5000);
     channels.tap("agent->client", JSON.stringify({ id: longId, result: {} }));
     const discovery = channels.bindDiscoveryTraffic("probe\nforged-agent");
@@ -251,9 +212,7 @@ describe("logging", () => {
   });
 
   it("permission is checked before any classification: disabled taps classify nothing and replay nothing", () => {
-    const made: string[] = [];
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog(made, byName), false);
+    const { made, byName, channels } = logHarness();
     const tap = channels.bindTraffic({ chatId: "c1", generation: 1 });
     tap("client->agent", '{"jsonrpc":"2.0","id":1,"method":"ignored"}');
     tap("agent->client", "malformed");
@@ -267,8 +226,7 @@ describe("logging", () => {
   });
 
   it("redaction runs after classification and preserves the identity prefix and class token", () => {
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog([], byName), false);
+    const { byName, channels } = logHarness();
     const tap = channels.bindTraffic({ chatId: "c1", generation: 1 });
     channels.enableTraffic();
     const data = "A".repeat(5000);
@@ -284,44 +242,28 @@ describe("logging", () => {
   });
 
   it("reveal forwards preserveFocus to the main channel and never reveals the traffic channel", () => {
-    const showArgs: Array<boolean | undefined> = [];
-    const trafficShows: Array<boolean | undefined> = [];
-    const channels = createLogChannels({
-      createChannel: (name) => name === "Schaltpult"
-        ? { appendLine: () => {}, show: (preserveFocus) => { showArgs.push(preserveFocus); } }
-        : { appendLine: () => {}, show: (preserveFocus) => { trafficShows.push(preserveFocus); } },
-      logTraffic: false,
-      logLevel: "info",
-      now: NOW,
-    });
+    const { channels, byName } = fakeLogChannels({ logTraffic: false });
     channels.reveal(true);
     channels.reveal(false);
     channels.reveal();
-    assert.deepStrictEqual(showArgs, [true, false, undefined]);
-    assert.deepStrictEqual(trafficShows, [], "reveal must not show the traffic channel");
+    assert.deepStrictEqual(byName.get("Schaltpult")!.showArgs, [true, false, undefined]);
+    assert.deepStrictEqual(byName.get("Schaltpult Traffic")?.showArgs ?? [], [], "reveal must not show the traffic channel");
     channels.enableTraffic();
-    assert.deepStrictEqual(trafficShows, [], "enabling traffic does not reveal it");
+    assert.deepStrictEqual(byName.get("Schaltpult Traffic")!.showArgs, [], "enabling traffic does not reveal it");
   });
 
   it("reveal and logging tolerate a channel implementation without show", () => {
-    const lines: string[] = [];
-    const channels = createLogChannels({
-      createChannel: () => ({ appendLine: (line) => lines.push(line) }),
-      logTraffic: false,
-      logLevel: "info",
-      now: NOW,
-    });
+    const { channels, lines } = fakeLogChannels({ logTraffic: false, omitShow: true });
     assert.doesNotThrow(() => channels.reveal(true));
     assert.doesNotThrow(() => channels.reveal());
     channels.log.info("still-logs");
-    assert.deepStrictEqual(lines, [`${STAMP} [info] still-logs`]);
+    assert.deepStrictEqual(lines.get("Schaltpult"), [`${FIXED_STAMP} [info] still-logs`]);
   });
 });
 
 describe("discovery traffic binding (FIX-11/A-15)", () => {
   it("renders every class plus RAW under the discovery label, never a chat identity", () => {
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog([], byName), false);
+    const { byName, channels } = logHarness();
     const tap = channels.bindDiscoveryTraffic("agent-x");
     channels.enableTraffic();
     const request = '{"jsonrpc":"2.0","id":1,"method":"initialize"}';
@@ -346,9 +288,7 @@ describe("discovery traffic binding (FIX-11/A-15)", () => {
   });
 
   it("checks permission before classifying: disabled appends nothing, later frames appear", () => {
-    const made: string[] = [];
-    const byName = new Map<string, ReturnType<typeof memoryChannel>>();
-    const channels = makeChannels(factoryLog(made, byName), false);
+    const { made, byName, channels } = logHarness();
     const tap = channels.bindDiscoveryTraffic("agent-x");
     tap("client->agent", '{"jsonrpc":"2.0","id":1,"method":"initialize"}');
     assert.deepStrictEqual(made, ["Schaltpult"]);

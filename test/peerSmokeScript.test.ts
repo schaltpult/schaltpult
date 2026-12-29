@@ -1,4 +1,4 @@
-// V8 E: scripts/acp-peer-smoke.mjs against the two fake agents. The script
+// V8 E: scripts/acp-peer-smoke.mts against the two fake agents. The script
 // itself drives the compiled app modules (dist-test, produced by the suite's
 // tsc-test step): v1-only with auto → 1, v2 with v2 → 2, v2 with auto → 2.
 
@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
-const SCRIPT = join(process.cwd(), "scripts/acp-peer-smoke.mjs");
+const SCRIPT = join(process.cwd(), "scripts/acp-peer-smoke.mts");
 
 async function smoke(args: string[]): Promise<{ stdout: string; stderr: string }> {
   const cwd = await mkdtemp(join(tmpdir(), "acp-smoke-"));

@@ -5,49 +5,31 @@
 // and that losing tab moves focus once to the composer. A form settled in one
 // tab removes the other tab's controls and never carries its typed values
 // into a replacement request. Real server + real ACP agent process only.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { answeredNotice } from "../support/messageBar";
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { openChat, openProject, presentRoot } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
 import { receiptServer as sharedReceiptServer } from "./support/receiptAgentServer";
-import { createMarkerReader } from "../../support/serverWaits.js";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { composer, typePrompt, composerButton } from "./support/composer";
+import { STANDARD, MEDIUM } from "./support/timeouts";
+import { nextFrames, settleWindow } from "../support/waits.js";
 
-
-async function raceServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-races-"));
-  const configPath = join(configDir, "agents.json");
-  const markerPath = join(configDir, "smoke-marker.log");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-races-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SMOKE_AGENT],
-      displayName: "Smoke Agent",
-      env: { SMOKE_MARKER: markerPath },
-    },
-  }));
+const raceServer = () => agentServer({
+  configPrefix: "acp-races-",
+  projectPrefix: "acp-races-project-",
   // 43-05 seam: this evidence server advertises form+url elicitation.
-  const server = await startServerWith({
-    env: { SCHALTPULT_CONFIG: configPath },
-    scriptArgs: ["--port", "0", "--elicit", "form,url"],
-  });
-  const markerLines = createMarkerReader(markerPath);
-  return { server, project, markerLines, dispose: () => server.dispose() };
-}
+  scriptArgs: ["--port", "0", "--elicit", "form,url"],
+  marker: { fileName: "smoke-marker.log", envName: "SMOKE_MARKER" },
+  agents: [{ key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT] }],
+});
 
 type Ctx = Awaited<ReturnType<typeof raceServer>>;
 
 /** 51-10: the receipt agent definition with a controllable `hold` release gate. */
 const receiptRaceServer = () => sharedReceiptServer({ configPrefix: "acp-races-receipt-", projectPrefix: "acp-races-receipt-project-" });
-
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
-const notices = answeredNotice;
-const noticeText = answeredNotice;
-const cards = (page: Page) => page.locator("#running-region .card");
 
 /** Frames this page SENT on the websocket (client→host command names). */
 function sentFrames(page: Page): string[] {
@@ -61,9 +43,8 @@ function sentFrames(page: Page): string[] {
   return frames;
 }
 
-async function secondTab(context: { newPage(): Promise<Page> }, ctx: Ctx, errors: string[]): Promise<{ page: Page; frames: string[] }> {
+async function secondTab(context: { newPage(): Promise<Page> }, ctx: Ctx): Promise<{ page: Page; frames: string[] }> {
   const second = await context.newPage();
-  second.on("pageerror", error => errors.push(error.message));
   // Attach before navigation: a socket opened earlier is never announced.
   const frames = sentFrames(second);
   await second.goto(ctx.server.url);
@@ -72,36 +53,29 @@ async function secondTab(context: { newPage(): Promise<Page> }, ctx: Ctx, errors
 }
 
 /** Present the first running root from the launcher card list. */
-async function prompt(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
-
 /** Click the Allow option inside the page: no actionability wait, so a racing
  * settlement in the other tab cannot stall the gesture. */
 function clickAllow(page: Page): Promise<void> {
   return page.evaluate(() => {
-    const card = Array.from(document.querySelectorAll("#app .permission-card"))
+    const card = Array.from(document.querySelectorAll("#app [data-role='permission-card']"))
       .find(element => (element.textContent ?? "").includes("Smoke permission"));
     card?.querySelector<HTMLButtonElement>("button.opt-allow")?.click();
   });
 }
 
 test("two tabs answering one permission settle once; the loser gets the audit and one notice", async ({ page, context }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(STANDARD);
   const ctx = await raceServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const framesA = sentFrames(page);
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await prompt(page, "please permission");
-    const cardA = page.locator("#app .permission-card").filter({ hasText: "Smoke permission" }).first();
+    await typePrompt(page, "please permission");
+    const cardA = page.locator("#app [data-role='permission-card']").filter({ hasText: "Smoke permission" }).first();
     await expect(cardA).toBeVisible();
 
-    const { page: second, frames: framesB } = await secondTab(context, ctx, errors);
+    const { page: second, frames: framesB } = await secondTab(context, ctx);
     await presentRoot(second);
-    const cardB = second.locator("#app .permission-card").filter({ hasText: "Smoke permission" }).first();
+    const cardB = second.locator("#app [data-role='permission-card']").filter({ hasText: "Smoke permission" }).first();
     await expect(cardB).toBeVisible();
 
     // Both tabs try to answer in one turn. The settlement may reach the second
@@ -113,46 +87,43 @@ test("two tabs answering one permission settle once; the loser gets the audit an
 
     // Both tabs show the same immutable settled audit.
     for (const tab of [page, second]) {
-      await expect(tab.locator("#app .row.md", { hasText: "Permission: selected" })).toHaveCount(1);
-      await expect(tab.locator("#app .permission-card").filter({ hasText: "Smoke permission" }).first()).toBeVisible();
+      await expect(tab.locator("#app [data-role='row-md']", { hasText: "Permission: selected" })).toHaveCount(1);
+      await expect(tab.locator("#app [data-role='permission-card']").filter({ hasText: "Smoke permission" }).first()).toBeVisible();
     }
 
     // Exactly one tab carries the losing-tab notice, the other none.
-    await expect.poll(async () => (await notices(page).count()) + (await notices(second).count())).toBe(1);
-    const loser = (await notices(page).count()) === 1 ? page : second;
+    await expect.poll(async () => (await answeredNotice(page).count()) + (await answeredNotice(second).count())).toBe(1);
+    const loser = (await answeredNotice(page).count()) === 1 ? page : second;
     const winner = loser === page ? second : page;
-    await expect(noticeText(loser)).toHaveText(/^Answered in another tab: .+\.$/);
-    await expect(notices(winner)).toHaveCount(0);
+    await expect(answeredNotice(loser)).toHaveText(/^Answered in another tab: .+\.$/);
+    await expect(answeredNotice(winner)).toHaveCount(0);
 
     // Each tab answers at most once and the two together at most twice; the
     // agent marker above is the proof that exactly one answer was accepted.
-    await page.waitForTimeout(300);
+    await nextFrames(page, 2);
     const answersA = framesA.filter(frame => frame === "chat/permission-answer").length;
     const answersB = framesB.filter(frame => frame === "chat/permission-answer").length;
     expect(answersA).toBeLessThanOrEqual(1);
     expect(answersB).toBeLessThanOrEqual(1);
     expect(answersA + answersB).toBeGreaterThanOrEqual(1);
     expect(answersA + answersB).toBeLessThanOrEqual(2);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("the tab whose focused option another tab settled moves focus once to the composer", async ({ page, context }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(STANDARD);
   const ctx = await raceServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await prompt(page, "please permission");
-    const cardA = page.locator("#app .permission-card").filter({ hasText: "Smoke permission" }).first();
+    await typePrompt(page, "please permission");
+    const cardA = page.locator("#app [data-role='permission-card']").filter({ hasText: "Smoke permission" }).first();
     await expect(cardA).toBeVisible();
 
     // B is the foreground tab and holds focus on the option.
-    const { page: second } = await secondTab(context, ctx, errors);
+    const { page: second } = await secondTab(context, ctx);
     await presentRoot(second);
     await second.bringToFront();
-    const cardB = second.locator("#app .permission-card").filter({ hasText: "Smoke permission" }).first();
+    const cardB = second.locator("#app [data-role='permission-card']").filter({ hasText: "Smoke permission" }).first();
     const allowB = cardB.getByRole("button", { name: "Allow", exact: true });
     await allowB.focus();
     await expect(allowB).toBeFocused();
@@ -164,32 +135,29 @@ test("the tab whose focused option another tab settled moves focus once to the c
 
     // §11.1.1-4: the settled audit stays, the pending controls are gone, and
     // the focusing tab receives exactly one notice and one focus move.
-    await expect(second.locator("#app .row.md", { hasText: "Permission: selected" })).toHaveCount(1);
-    await expect(notices(second)).toHaveCount(1);
-    await expect(noticeText(second)).toHaveText(/^Answered in another tab: .+\.$/);
+    await expect(second.locator("#app [data-role='row-md']", { hasText: "Permission: selected" })).toHaveCount(1);
+    await expect(answeredNotice(second)).toHaveCount(1);
+    await expect(answeredNotice(second)).toHaveText(/^Answered in another tab: .+\.$/);
     // The frozen audit keeps the chosen option, disabled and marked.
     await expect(cardB.getByRole("button", { name: /Allow/ })).toBeDisabled();
     await expect(composer(second)).toBeFocused();
-    await expect(notices(page)).toHaveCount(0);
-    expect(errors).toEqual([]);
+    await expect(answeredNotice(page)).toHaveCount(0);
   } finally { await ctx.dispose(); }
 });
 
 test("a form settled in one tab removes the other tab's controls and never carries its values", async ({ page, context }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(STANDARD);
   const ctx = await raceServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const framesA = sentFrames(page);
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await prompt(page, "elicitation:form");
-    const formA = page.locator("#app .elicitation-card").filter({ hasText: "Smoke elicitation form" }).first();
+    await typePrompt(page, "elicitation:form");
+    const formA = page.locator("#app [data-role='elicitation-card']").filter({ hasText: "Smoke elicitation form" }).first();
     await expect(formA).toBeVisible();
 
-    const { page: second, frames: framesB } = await secondTab(context, ctx, errors);
+    const { page: second, frames: framesB } = await secondTab(context, ctx);
     await presentRoot(second);
-    const formB = second.locator("#app .elicitation-card").filter({ hasText: "Smoke elicitation form" }).first();
+    const formB = second.locator("#app [data-role='elicitation-card']").filter({ hasText: "Smoke elicitation form" }).first();
     await expect(formB).toBeVisible();
 
     const noteA = formA.locator("input[data-field-name='note']");
@@ -208,25 +176,22 @@ test("a form settled in one tab removes the other tab's controls and never carri
 
     // A replacement form on the same root starts clean in the other tab: no
     // value typed for the settled request is carried forward.
-    await prompt(page, "elicitation:form");
+    await typePrompt(page, "elicitation:form");
     // The settled audit card stays in the transcript; the replacement is the newest one.
-    const replacementB = second.locator("#app .elicitation-card").filter({ hasText: "Smoke elicitation form" }).last();
+    const replacementB = second.locator("#app [data-role='elicitation-card']").filter({ hasText: "Smoke elicitation form" }).last();
     await expect(replacementB).toBeVisible();
     await expect(replacementB.locator("input[data-field-name='note']")).toHaveValue("smoke");
 
     // No second answer frame from either tab after settlement.
-    await page.waitForTimeout(300);
+    await nextFrames(page, 2);
     expect(framesA.filter(frame => frame === "chat/elicitation-answer")).toHaveLength(1);
     expect(framesB.filter(frame => frame === "chat/elicitation-answer")).toHaveLength(0);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("R3: a T1 cancel held in transit never cancels the queued T2 turn", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(MEDIUM);
   const ctx = await receiptRaceServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   // The first outgoing cancel is held in transit; every other frame flows.
   const held: { frame?: string; count: number } = { count: 0 };
   let upstream: { send(message: string): void } | undefined;
@@ -248,16 +213,16 @@ test("R3: a T1 cancel held in transit never cancels the queued T2 turn", async (
   });
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await prompt(page, "hold one");
+    await typePrompt(page, "hold one");
     await expect.poll(async () => (await ctx.markerLines()).filter(line => line.startsWith("prompt-start:")))
       .toEqual(["prompt-start:hold one"]);
 
     // T2 is accepted and queued behind the running T1.
-    await prompt(page, "second");
+    await typePrompt(page, "second");
     await expect(page.locator("[data-role='queue-preview'] .queue-text")).toHaveText(["second"]);
 
     // A captures T1 and the frame is held before it reaches the host.
-    const stop = page.locator("[data-role='composer-btn']");
+    const stop = composerButton(page);
     await expect(stop).toContainText("Stop");
     await stop.click();
     await expect.poll(() => held.count).toBe(1);
@@ -275,40 +240,36 @@ test("R3: a T1 cancel held in transit never cancels the queued T2 turn", async (
     const lines = await ctx.markerLines();
     expect(lines.filter(line => line === "session-cancel")).toHaveLength(0);
     expect(lines.filter(line => line === "prompt-start:second")).toHaveLength(1);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("R5: tab A stops T1 while tab B enqueues T2 — one cancel, T2 waits paused until Send queued", async ({ page, context }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(MEDIUM);
   const ctx = await raceServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const framesA = sentFrames(page);
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await prompt(page, "hold this turn");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 2." })).toHaveCount(1);
-    const { page: second, frames: framesB } = await secondTab(context, ctx, errors);
+    await typePrompt(page, "hold this turn");
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 2." })).toHaveCount(1);
+    const { page: second, frames: framesB } = await secondTab(context, ctx);
     await presentRoot(second);
 
     // B enqueues T2 behind the running T1, then A stops T1.
-    await prompt(second, "next");
+    await typePrompt(second, "next");
     await expect(page.locator("[data-role='queue-preview'] .queue-text")).toHaveText(["next"]);
-    await page.locator("[data-role='composer-btn']").click();
+    await composerButton(page).click();
     await expect.poll(async () => (await ctx.markerLines()).filter(line => line === "session-cancel"))
       .toEqual(["session-cancel"]);
     const strip = page.locator("[data-role='queue-preview']");
     await expect(strip.locator(".queue-preview-title")).toHaveText("Queued · paused", { timeout: 10_000 });
-    await page.waitForTimeout(300);
+    await settleWindow(page, 300, "a paused queue does not start the next turn");
     expect((await ctx.markerLines()).filter(line => line === "prompt-start:next")).toEqual([]);
 
     await strip.locator(".queue-resume").click();
     await expect.poll(async () => (await ctx.markerLines()).filter(line => line === "prompt-start:next"))
       .toEqual(["prompt-start:next"]);
-    await page.waitForTimeout(300);
+    await nextFrames(page, 2);
     expect(framesA.filter(frame => frame === "chat/cancel-turn")).toHaveLength(1);
     expect(framesB.filter(frame => frame === "chat/send")).toHaveLength(1);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

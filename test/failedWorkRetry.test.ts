@@ -5,68 +5,15 @@
 
 import assert from "node:assert/strict";
 import { couldntRetry, RETRIED_SENTENCE } from "../src/presentation/failedWorkCopy.js";
+import type { Element as FakeElement } from "./support/fakeDom.js";
 import {
-  createFailedWorkView,
-  type FailedWorkRow,
-  type FailedWorkView,
-  type RetryTarget,
-} from "../src/webapp/failedWorkView.js";
-import { minimalContext, type Element as FakeElement } from "./support/fakeDom.js";
-
-const row = (itemId: string, extra: Partial<FailedWorkRow> = {}): FailedWorkRow => ({
-  itemId,
-  sequence: 1,
-  text: "line one",
-  attachments: [],
-  outcome: "failed",
-  ...extra,
-});
-
-type Harness = {
-  list: FakeElement;
-  status: FakeElement;
-  view: FailedWorkView;
-  retried: RetryTarget[];
-  backup: unknown;
-};
-
-function harness(): Harness {
-  const env = minimalContext();
-  const doc = env.context.document as { createElement(tag: string): FakeElement };
-  const section = doc.createElement("section");
-  const list = doc.createElement("ul");
-  const overflow = doc.createElement("p");
-  const status = doc.createElement("p");
-  const fallback = doc.createElement("button");
-  section.append(list, overflow);
-  const holder = globalThis as { document?: unknown };
-  const backup = holder.document;
-  holder.document = env.context.document;
-  let minted = 0;
-  const retried: RetryTarget[] = [];
-  const view = createFailedWorkView({
-    section: section as unknown as HTMLElement,
-    list: list as unknown as HTMLElement,
-    overflow: overflow as unknown as HTMLElement,
-    status: status as unknown as HTMLElement,
-    mintId: () => `rec-${++minted}`,
-    isLive: () => true,
-    onRecover: () => {},
-    onDiscard: () => {},
-    onRetry: (target) => retried.push(target),
-    focusFallback: () => fallback as unknown as HTMLElement,
-  });
-  return { list, status, view, retried, backup };
-}
+  failedWorkRow as row,
+  withFailedWorkHarness,
+  type FailedWorkHarness as Harness,
+} from "./support/failedWorkViewHarness.js";
 
 function withHarness(run: (h: Harness) => void): void {
-  const h = harness();
-  try {
-    run(h);
-  } finally {
-    h.view.clear();
-    (globalThis as { document?: unknown }).document = h.backup;
-  }
+  withFailedWorkHarness(run, { retry: true });
 }
 
 const rowEl = (h: Harness, index = 0): FakeElement => h.list.children[index]!;
@@ -111,6 +58,16 @@ describe("failed-work Retry (V9)", () => {
     assert.equal(h.list.children.length, 1, "the row stays");
     assert.equal(rowEl(h).getAttribute("aria-busy"), null);
     assert.equal(h.status.textContent, couldntRetry("the conversation is not connected over ACP v2"));
+  }));
+
+  it("drops a failed retry from pendingRecoveries while a pending one stays", () => withHarness((h) => {
+    h.view.render("c1", [row("failed-1", { outcome: "uncertain" })], { retry: true });
+    retryOf(h)!.click();
+    assert.deepEqual(h.view.pendingRecoveries(), [{ itemId: "failed-1", recoveryId: "rec-1" }]);
+    h.view.applyOutcome({ kind: "pending", itemId: "failed-1" });
+    assert.deepEqual(h.view.pendingRecoveries(), [{ itemId: "failed-1", recoveryId: "rec-1" }], "pending is not an answer");
+    h.view.retryFailed("failed-1", "it was withdrawn before it was sent");
+    assert.deepEqual(h.view.pendingRecoveries(), []);
   }));
 
   it("drops the row and announces only after an accepted retry", () => withHarness((h) => {

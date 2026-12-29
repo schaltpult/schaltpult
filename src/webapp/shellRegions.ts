@@ -11,6 +11,7 @@ import { brandLockup } from "./brand.js";
 import { RAIL_MIN, REGION_MIN } from "./shellSplit.js";
 import { focusableIn } from "./focusable.js";
 import { createMessageBarHandle, type MessageBarHandle } from "../webview/messageView.js";
+import { messageText } from "../messages/catalog.js";
 import type { MessageAnchor } from "../messages/model.js";
 import type { ShellHandlers, ShellMessageHandlers } from "./shell.js";
 
@@ -324,7 +325,7 @@ export function buildChatBody() {
   deliveryNotice.setAttribute("aria-labelledby", "delivery-notice-heading");
   deliveryNotice.hidden = true;
   const deliveryHeading = el("h3", "delivery-notice-heading");
-  deliveryHeading.textContent = "Delivery";
+  deliveryHeading.textContent = messageText("section.delivery");
   const deliveryText = el("p", "delivery-notice-text");
   deliveryNotice.append(deliveryHeading, deliveryText);
   // The tab-private rejected-work slot. Built
@@ -336,7 +337,7 @@ export function buildChatBody() {
     overflow: rejectedWorkOverflow,
   } = listSection(
     "rejected-work",
-    "Not sent",
+    messageText("section.rejected-work"),
     "rejected-work-list",
     "More unsent messages are listed below. Scroll the list.",
   );
@@ -356,7 +357,7 @@ export function buildChatBody() {
     overflow: failedWorkOverflow,
   } = listSection(
     "failed-work",
-    "Failed to send",
+    messageText("section.failed-work"),
     "failed-work-list",
     "More failed messages are listed below. Scroll the list.",
   );

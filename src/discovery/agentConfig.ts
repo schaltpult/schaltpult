@@ -8,10 +8,10 @@ import type { AgentDefinition } from "../connection/spawnTypes.js";
 import { cloneDictionary, getOwnValue, setOwnValue } from "../storage/dictionary.js";
 import { isPlainObject } from "../util/guards.js";
 import {
-  checkHiddenOptions,
   MAX_HIDDEN_OPTIONS,
   MAX_HIDDEN_OPTION_LENGTH,
   parseAgentDefinition,
+  type AgentDefinitionFault,
 } from "./agentDefinitionParse.js";
 import { noopLog, type Log } from "../util/log.js";
 
@@ -21,22 +21,38 @@ export type InspectLike<T = Record<string, AgentDefinition>> = {
   globalValue?: T;
 };
 
-export type WriteTarget = { target: "folder" | "workspace" | "user" };
+type WriteTarget = { target: "folder" | "workspace" | "user" };
+
+export type ScopeName = WriteTarget["target"];
+
+const SCOPE_PRECEDENCE: readonly ScopeName[] = ["folder", "workspace", "user"];
+
+const SCOPE_FIELD: Readonly<Record<ScopeName, keyof InspectLike>> = {
+  folder: "workspaceFolderValue",
+  workspace: "workspaceValue",
+  user: "globalValue",
+};
+
+/** Every inspected scope with its own value, in precedence order. */
+function layersOf(inspection: InspectLike<unknown>): [ScopeName, unknown][] {
+  return SCOPE_PRECEDENCE.map(scope => [scope, inspection[SCOPE_FIELD[scope]]]);
+}
 
 /**
  * The write-back target is the highest-precedence scope that already
  * defines `schaltpult.agents` (folder → workspace), else the user scope.
  */
 export function resolveWriteTarget(inspection: InspectLike<unknown>): WriteTarget {
-  if (inspection.workspaceFolderValue !== undefined) return { target: "folder" };
-  if (inspection.workspaceValue !== undefined) return { target: "workspace" };
+  for (const [scope, value] of layersOf(inspection)) {
+    if (value !== undefined) return { target: scope };
+  }
   return { target: "user" };
 }
 
 function scopeObject(inspection: InspectLike<unknown>): Record<string, AgentDefinition> | undefined {
-  if (inspection.workspaceFolderValue !== undefined) return asAgents(inspection.workspaceFolderValue);
-  if (inspection.workspaceValue !== undefined) return asAgents(inspection.workspaceValue);
-  if (inspection.globalValue !== undefined) return asAgents(inspection.globalValue);
+  for (const [, value] of layersOf(inspection)) {
+    if (value !== undefined) return asAgents(value);
+  }
   return undefined;
 }
 
@@ -46,13 +62,9 @@ function asAgents(v: unknown): Record<string, AgentDefinition> | undefined {
     : undefined;
 }
 
-export type ScopeName = WriteTarget["target"];
-
-const SCOPE_PRECEDENCE: readonly ScopeName[] = ["folder", "workspace", "user"];
-
 /** Which editable fields a form controls; fields it does not edit keep their
  * stored value when an incoming definition omits them. */
-export type AgentFormCapabilities = {
+type AgentFormCapabilities = {
   env: boolean;
   protocol: boolean;
   hiddenOptions: boolean;
@@ -79,7 +91,7 @@ export const STORED_SAVE_CAPABILITIES: AgentFormCapabilities = {
   hiddenOptions: true,
 };
 
-export type AgentFormValues = {
+type AgentFormValues = {
   command: string;
   displayName: string;
   /** Omitted omits the `args` key; supplied writes the argv verbatim. */
@@ -134,11 +146,7 @@ export function scopeObjectFor(
   inspection: InspectLike<unknown>,
   scope: ScopeName,
 ): Record<string, AgentDefinition> | undefined {
-  const raw =
-    scope === "folder" ? inspection.workspaceFolderValue
-      : scope === "workspace" ? inspection.workspaceValue
-        : inspection.globalValue;
-  return asAgents(raw);
+  return asAgents(inspection[SCOPE_FIELD[scope]]);
 }
 
 /**
@@ -261,6 +269,67 @@ export type AgentLiteralFormValues = {
 
 export type LiteralFormErrors = Partial<Record<"name" | "displayName" | "command" | "args" | "env" | "protocol" | "hiddenOptions", string>>;
 
+const COMMAND_REQUIRED = "Command is required";
+const ARGS_STRING_ARRAY = "Arguments must be an array of strings";
+const ENV_KEY_VALUE_MAP = "Environment must be a key/value map";
+const ENV_VALUES_STRINGS = "Environment values must be strings";
+const ENV_KEYS_EMPTY = "Environment keys must not be empty";
+const PROTOCOL_INVALID = 'Protocol must be "v1", "v2" or "auto"';
+const HIDDEN_STRING_ARRAY = "Hidden options must be an array of strings";
+
+/** The definition fields the form checks, in the order their errors appear. */
+const FORM_FIELDS = ["command", "args", "env", "protocol", "hiddenOptions"] as const;
+
+/** One structured parse fault in the form's own copy. */
+function formFaultMessage(fault: AgentDefinitionFault): string {
+  switch (fault.field) {
+    case "command":
+      return COMMAND_REQUIRED;
+    case "args":
+      return ARGS_STRING_ARRAY;
+    case "env":
+      return fault.kind === "not-map" ? ENV_KEY_VALUE_MAP : ENV_VALUES_STRINGS;
+    case "protocol":
+      return PROTOCOL_INVALID;
+    case "hiddenOptions":
+      if (fault.kind === "not-string-array") return HIDDEN_STRING_ARRAY;
+      if (fault.kind === "invalid-entry") {
+        return `Hidden options must be non-empty strings of at most ${MAX_HIDDEN_OPTION_LENGTH} characters`;
+      }
+      return `Hidden options must have at most ${MAX_HIDDEN_OPTIONS} entries`;
+    case "entry":
+    case "displayName":
+      // The form's field list never asks the parser about these.
+      return "";
+  }
+}
+
+/**
+ * The form's per-field validation. The structural shape rules come from
+ * `parseAgentDefinition`; the name, command-trim and env-key rules stay here.
+ */
+export function agentFormFaults(values: AgentLiteralFormValues): LiteralFormErrors {
+  const errors: LiteralFormErrors = {};
+  const name = values.name;
+  if (name.length === 0) errors.name = "Name is required";
+  else if (name.includes(".")) errors.name = "Name must not contain '.'";
+  else if (name !== name.trim()) errors.name = "Name must not have leading or trailing whitespace";
+  for (const field of FORM_FIELDS) {
+    const parsed = parseAgentDefinition(values, { order: [field] });
+    if (!parsed.ok) {
+      errors[field] = formFaultMessage(parsed.fault);
+      continue;
+    }
+    if (field === "command" && values.command.trim().length === 0) {
+      errors.command = COMMAND_REQUIRED;
+    }
+    if (field === "env" && values.env !== undefined && Object.keys(values.env).some(key => key.length === 0)) {
+      errors.env = ENV_KEYS_EMPTY;
+    }
+  }
+  return errors;
+}
+
 /**
  * Host-side form validation. Name rule (settings key inside `schaltpult.agents`):
  * non-empty, no ".", no leading/trailing whitespace. Errors keep the
@@ -272,45 +341,7 @@ export type LiteralFormErrors = Partial<Record<"name" | "displayName" | "command
 export function validateLiteralAgentForm(
   values: AgentLiteralFormValues,
 ): { ok: true } | { ok: false; errors: LiteralFormErrors } {
-  const errors: LiteralFormErrors = {};
-  const name = values.name;
-  if (name.length === 0) errors.name = "Name is required";
-  else if (name.includes(".")) errors.name = "Name must not contain '.'";
-  else if (name !== name.trim()) errors.name = "Name must not have leading or trailing whitespace";
-  if (values.command.trim().length === 0) errors.command = "Command is required";
-  if (!Array.isArray(values.args)) {
-    errors.args = "Arguments must be an array of strings";
-  } else {
-    for (const element of values.args) {
-      if (typeof element !== "string") {
-        errors.args = "Arguments must be an array of strings";
-        break;
-      }
-    }
-  }
-  if (values.env !== undefined) {
-    const env = values.env;
-    if (typeof env !== "object" || env === null || Array.isArray(env)) {
-      errors.env = "Environment must be a key/value map";
-    } else {
-      for (const [key, value] of Object.entries(env)) {
-        if (key.length === 0) { errors.env = "Environment keys must not be empty"; break; }
-        if (typeof value !== "string") { errors.env = "Environment values must be strings"; break; }
-      }
-    }
-  }
-  if (values.protocol !== undefined && !isAgentProtocol(values.protocol)) {
-    errors.protocol = 'Protocol must be "v1", "v2" or "auto"';
-  }
-  if (values.hiddenOptions !== undefined) {
-    const fault = checkHiddenOptions(values.hiddenOptions);
-    if (fault === "not-string-array") errors.hiddenOptions = "Hidden options must be an array of strings";
-    else if (fault === "invalid-entry") {
-      errors.hiddenOptions = `Hidden options must be non-empty strings of at most ${MAX_HIDDEN_OPTION_LENGTH} characters`;
-    } else if (fault === "too-many") {
-      errors.hiddenOptions = `Hidden options must have at most ${MAX_HIDDEN_OPTIONS} entries`;
-    }
-  }
+  const errors = agentFormFaults(values);
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   return { ok: true };
 }
@@ -339,7 +370,7 @@ export type ManagementFormValues = AgentLiteralFormValues & {
   hiddenOptions: string[];
 };
 
-export type AgentDefinitionToManagementResult =
+type AgentDefinitionToManagementResult =
   | { ok: true; values: ManagementFormValues }
   | { ok: false; error: string };
 
@@ -406,10 +437,10 @@ export function rawJsonToManagementForm(
   for (const [key, label] of [["name", "Name"], ["displayName", "Display name"], ["command", "Command"]] as const) {
     if (raw[key] !== undefined && typeof raw[key] !== "string") return { ok: false, error: `${label} must be a string` };
   }
-  if (raw.args !== undefined && !Array.isArray(raw.args)) return { ok: false, error: "Arguments must be an array of strings" };
-  if (raw.env !== undefined && !isPlainObject(raw.env)) return { ok: false, error: "Environment must be a key/value map" };
-  if (raw.protocol !== undefined && !isAgentProtocol(raw.protocol)) return { ok: false, error: 'Protocol must be "v1", "v2" or "auto"' };
-  if (raw.hiddenOptions !== undefined && !Array.isArray(raw.hiddenOptions)) return { ok: false, error: "Hidden options must be an array of strings" };
+  if (raw.args !== undefined && !Array.isArray(raw.args)) return { ok: false, error: ARGS_STRING_ARRAY };
+  if (raw.env !== undefined && !isPlainObject(raw.env)) return { ok: false, error: ENV_KEY_VALUE_MAP };
+  if (raw.protocol !== undefined && !isAgentProtocol(raw.protocol)) return { ok: false, error: PROTOCOL_INVALID };
+  if (raw.hiddenOptions !== undefined && !Array.isArray(raw.hiddenOptions)) return { ok: false, error: HIDDEN_STRING_ARRAY };
   if (opts.pinnedName !== undefined && typeof raw.name === "string" && raw.name !== opts.pinnedName) {
     return { ok: false, error: `Name cannot change while editing "${opts.pinnedName}"` };
   }

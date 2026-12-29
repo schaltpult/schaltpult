@@ -3,23 +3,19 @@
 // phrase; the last runs a real reset through the shipped restart path
 // (dist/server/main.js wrapper + forked child on the same port).
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sentFrames, receivedFrames } from "./support/frames";
-import { startServerWith, test } from "./support/serverHarness";
+import { startServerWith, test, tempDir } from "./support/serverHarness";
 import { clickHeaderMenu } from "./support/headerMenu";
+import { openAuthorized } from "./support/openChat";
+import { SHORT } from "./support/timeouts";
 
 const PHRASE = "Yes, I want  to reset";
 
 const dialog = (page: Page) => page.getByRole("alertdialog", { name: "Reset Schaltpult settings and state" });
 const phraseInput = (page: Page) => dialog(page).getByLabel("Confirmation phrase");
 const confirmButton = (page: Page) => dialog(page).getByRole("button", { name: "Reset settings and state" });
-
-async function authorized(page: Page, url: string): Promise<void> {
-  await page.goto(url);
-  await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-}
 
 async function openFromPalette(page: Page): Promise<void> {
   await page.keyboard.press("Control+k");
@@ -33,7 +29,7 @@ test("the palette opens the reset dialog; only the exact phrase enables confirm,
   const server = await startServerWith();
   try {
     const sent = sentFrames(page);
-    await authorized(page, server.url);
+    await openAuthorized(page, server.url);
     await page.locator("#files-toggle").focus();
     await openFromPalette(page);
 
@@ -68,7 +64,7 @@ test("the settings drawer item opens the same dialog; Cancel and the backdrop cl
   const server = await startServerWith();
   try {
     const sent = sentFrames(page);
-    await authorized(page, server.url);
+    await openAuthorized(page, server.url);
     await clickHeaderMenu(page, "Settings");
     await expect(page.locator("#settings-panel")).toBeVisible();
     const item = page.locator("[data-role='settings-reset']");
@@ -90,8 +86,8 @@ test("the settings drawer item opens the same dialog; Cancel and the backdrop cl
 });
 
 test("the exact phrase resets: named files go, the server restarts on the same URL and every tab reloads", async ({ page }) => {
-  test.setTimeout(60_000);
-  const configDir = await mkdtemp(join(tmpdir(), "acp-reset-config-"));
+  test.setTimeout(SHORT);
+  const configDir = await tempDir("acp-reset-config-");
   const agentsPath = join(configDir, "agents.json");
   await writeFile(agentsPath, JSON.stringify({ custom: { command: "custom-agent", args: [] } }));
   await writeFile(join(configDir, "settings.json"), JSON.stringify({ version: 1, settings: { inactivityWarningSeconds: 42 } }));
@@ -100,7 +96,7 @@ test("the exact phrase resets: named files go, the server restarts on the same U
   try {
     const sent = sentFrames(page);
     const received = receivedFrames(page);
-    await authorized(page, server.url);
+    await openAuthorized(page, server.url);
     await page.evaluate(() => {
       localStorage.setItem("schaltpult.theme", "light");
       localStorage.setItem("other.app.key", "keep");
@@ -108,7 +104,7 @@ test("the exact phrase resets: named files go, the server restarts on the same U
     });
 
     const other = await page.context().newPage();
-    await authorized(other, server.url);
+    await openAuthorized(other, server.url);
     const loads = { page: 0, other: 0 };
     page.on("load", () => { loads.page += 1; });
     other.on("load", () => { loads.other += 1; });

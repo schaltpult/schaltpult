@@ -3,15 +3,19 @@
 // control reverts to its committed value, and a later online change of the
 // same key reaches server truth that a second tab reads. Real server, real
 // Chromium, real child agent.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type WebSocketRoute } from "@playwright/test";
-import { mkdtemp, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startServerWith, test } from "./support/serverHarness";
+import { startServerWith, test, tempDir } from "./support/serverHarness";
 import { clickHeaderMenu } from "./support/headerMenu";
 import { openChat } from "./support/openChat";
 import { sentFrames } from "./support/frames";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { STANDARD } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: STANDARD });
 
 const selectOf = (page: import("@playwright/test").Page, key: string) =>
   page.locator(`#settings-list li[data-key='${key}'] [data-role='settings-value']`);
@@ -26,24 +30,21 @@ async function choose(page: import("@playwright/test").Page, key: string, value:
 }
 
 test("a settings change while reconnecting is refused and reverted, and a later online save persists", async ({ page }) => {
-  test.setTimeout(90_000);
-  const configDir = await mkdtemp(join(tmpdir(), "acp-settings-reconnect-"));
+  const configDir = await tempDir("acp-settings-reconnect-");
   await writeFile(join(configDir, "agents.json"), JSON.stringify({
-    smoke: { command: process.execPath, args: [SMOKE_AGENT], displayName: "Smoke Agent" },
+    smoke: { command: process.execPath, args: [SMOKE_AGENT], displayName: SMOKE_AGENT_NAME },
   }), "utf8");
   const server = await startServerWith({ env: { SCHALTPULT_CONFIG: join(configDir, "agents.json") } });
   const frames = sentFrames(page);
   const streams: WebSocketRoute[] = [];
   let held: WebSocketRoute | undefined;
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   await page.routeWebSocket(/\/api\/stream$/, ws => {
     streams.push(ws);
     if (streams.length === 1) ws.connectToServer();
     else held = ws;
   });
   try {
-    const project = await realpath(await mkdtemp(join(tmpdir(), "acp-settings-reconnect-project-")));
+    const project = await realpath(await tempDir("acp-settings-reconnect-project-"));
     await openChat(page, server.url, project, "smoke");
     await expect(page.locator("#app")).toHaveAttribute("data-connection", "live", { timeout: 20_000 });
     await clickHeaderMenu(page, "Settings");
@@ -69,8 +70,6 @@ test("a settings change while reconnecting is refused and reverted, and a later 
     const upstream = held!.connectToServer();
     held!.onMessage(message => { upstream.send(message); });
     await expect(page.locator("#app")).toHaveAttribute("data-connection", "live", { timeout: 20_000 });
-    await page.waitForTimeout(1000);
-    expect(frames.filter(frame => frame.command === "settings/save" || frame.command === "settings/remove")).toEqual([]);
     await expect(page.locator("#settings-status")).toHaveAttribute("data-result", "refused");
     await expect(selectOf(page, "autoApprovePermissions")).toHaveValue("");
 
@@ -78,7 +77,11 @@ test("a settings change while reconnecting is refused and reverted, and a later 
     await page.locator("#settings-scope-switch").getByRole("radio", { name: "Global", exact: true }).click();
     await choose(page, "autoApprovePermissions", "allowAll");
     await expect(page.locator("#settings-status")).toHaveAttribute("data-result", "saved", { timeout: 10_000 });
-    expect(frames.some(frame => frame.command === "settings/save" && frame.key === "autoApprovePermissions" && frame.value === "allowAll")).toBe(true);
+    // The one save on the wire is the deliberate online one: the refused
+    // offline change was never replayed on reconnect.
+    const saves = frames.filter(frame => frame.command === "settings/save" || frame.command === "settings/remove");
+    expect(saves).toHaveLength(1);
+    expect(saves[0]).toMatchObject({ command: "settings/save", key: "autoApprovePermissions", value: "allowAll", scope: "global" });
 
     // A second tab reads the persisted value from the server.
     const other = await page.context().newPage();
@@ -86,7 +89,6 @@ test("a settings change while reconnecting is refused and reverted, and a later 
     await expect(other.locator("#app")).toHaveAttribute("data-state", "authorized", { timeout: 15_000 });
     await clickHeaderMenu(other, "Settings");
     await expect(selectOf(other, "autoApprovePermissions")).toHaveValue("allowAll");
-    expect(errors).toEqual([]);
   } finally {
     await server.dispose();
   }

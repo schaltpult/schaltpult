@@ -1,36 +1,29 @@
 // The panel's agent-management wiring out of createPanel: the shared
 // management controller's host ports (form view pushes, epoch guards, chat
 // teardown before write) and the add-agent form entry point. The navigation
-// epoch is read live through getFlow; the panel visibility check stays the
+// epoch is read live through the panel host; the visibility check stays the
 // panel's own.
 
-import type { PanelDeps } from "./panelTypes.js";
-import type { FlowTransition, PanelFlowState } from "../wire/panelState.js";
+import type { PanelHost } from "./panelTypes.js";
+import type { OverviewCoordinator } from "../agentOverview/coordinator.js";
 import type { PanelNoticePort } from "./panelNotices.js";
-import type { HostMessage } from "../wire/protocol.js";
-import type { PanelViewName } from "../wire/intentValidator.js";
 import { createAgentManagementController } from "./agentManagementController.js";
+import { entryFor } from "../discovery/catalog.js";
 
-export type PanelAgentManagementCtx = {
-  readonly deps: PanelDeps;
+type PanelAgentManagementCtx = Pick<
+  PanelHost,
+  "deps" | "flow" | "ui" | "focusedChatId" | "focusChat" | "showWelcome" | "refreshWelcome" | "post" | "applyFlow"
+> & {
   readonly notices: PanelNoticePort;
-  /** The live flow (createPanel reassigns it on every transition). */
-  getFlow(): PanelFlowState;
+  readonly coordinator: OverviewCoordinator;
   panelVisible(): boolean;
-  applyFlow(transition: FlowTransition, expectEpoch?: number): boolean;
-  post(frame: HostMessage): void;
-  ui(): { view: PanelViewName; chatId: string };
-  focusedChatId(): string;
   /** The panel's one way to close chats; reports those that did not stop. */
   retireChats(chatIds: readonly string[]): Promise<{ failed: string[] }>;
-  focusChat(chatId: string): void;
-  showWelcome(): void;
-  refreshWelcome(): void;
 };
 
 export function createPanelAgentManagement(ctx: PanelAgentManagementCtx) {
   const {
-    deps, notices, getFlow, panelVisible, applyFlow, post, ui, focusedChatId, retireChats, focusChat, showWelcome, refreshWelcome,
+    deps, notices, coordinator, panelVisible, applyFlow, post, ui, focusedChatId, retireChats, focusChat, showWelcome, refreshWelcome,
   } = ctx;
 
   // --- Agent management workflow: the focused
@@ -43,7 +36,7 @@ export function createPanelAgentManagement(ctx: PanelAgentManagementCtx) {
       removeAgent: deps.removeAgent,
     },
     {
-      catalogEntry: (name) => deps.catalog().find((e) => e.name === name),
+      catalogEntry: (name) => entryFor(deps.catalog(), name),
       catalogHasName: (name) => deps.catalog().some((e) => e.name === name),
       liveChatsOf: (agentName) =>
         deps.registry.all().filter((e) => e.agentName === agentName).length,
@@ -55,15 +48,7 @@ export function createPanelAgentManagement(ctx: PanelAgentManagementCtx) {
           .map((e) => e.chatId);
         const shownChatId = focusedChatId();
         // §7.4: the nearest chat that is not being closed (next then previous).
-        const closing = new Set(chatIds);
-        const live = deps.registry.all();
-        const shownAt = live.findIndex((entry) => entry.chatId === shownChatId);
-        let survivor: string | undefined;
-        if (shownAt >= 0) {
-          const next = live.slice(shownAt + 1).find((entry) => !closing.has(entry.chatId));
-          const previous = live.slice(0, shownAt).reverse().find((entry) => !closing.has(entry.chatId));
-          survivor = next?.chatId ?? previous?.chatId;
-        }
+        const survivor = coordinator.survivorFor(chatIds, shownChatId);
         const { failed } = await retireChats(chatIds);
         return { closedIds: chatIds, failedIds: failed, shownChatId, survivor };
       },
@@ -111,9 +96,9 @@ export function createPanelAgentManagement(ctx: PanelAgentManagementCtx) {
       },
       beginTransitioning: () => {
         applyFlow({ t: "transitioning" });
-        return getFlow().epoch;
+        return ctx.flow().epoch;
       },
-      currentEpoch: () => getFlow().epoch,
+      currentEpoch: () => ctx.flow().epoch,
       repushWriteError: (values, error) => {
         applyFlow({ t: "add-form" });
         const editing = mgmt.editingName();

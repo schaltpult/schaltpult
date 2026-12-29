@@ -4,8 +4,15 @@
 // through ctx, which is the wiring this test pins.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { Element, loadWebviewModule, minimalContext, type MinimalContext } from "./support/fakeDom.js";
+import type { CatalogRecord, LauncherCatalogEntry } from "../src/client/agentChoices.js";
+import { Element, minimalContext, type MinimalContext } from "./support/fakeDom.js";
+import {
+  createEscapeStack,
+  createShellStub,
+  loadFeature,
+  recordedCalls,
+  type EscapeStack,
+} from "./support/featureHarness.js";
 
 type Palette = { mount(): void; open(): void; close(restoreFocus?: boolean): void; isOpen(): boolean };
 
@@ -13,19 +20,19 @@ type Setup = {
   env: MinimalContext;
   palette: Palette;
   calls: string[];
-  stack: Set<string>;
+  stack: EscapeStack;
   toggle: Element;
   setConnectionLive(next: boolean): void;
-  setLauncherCatalog(next: { projectId: string; entries: unknown[] } | undefined): void;
+  setLauncherCatalog(next: { projectId: string; entries: readonly CatalogRecord[] } | undefined): void;
   setSelection(next: { kind: "absent" } | { kind: "present"; projectId: string; canonicalDir: string }): void;
 };
 
 function setup(): Setup {
   const env = minimalContext();
-  const calls: string[] = [];
-  const stack = new Set<string>();
+  const { calls, note } = recordedCalls();
+  const stack = createEscapeStack();
   let connectionLive = true;
-  let catalogEntries: { projectId: string; entries: unknown[] } | undefined;
+  let catalogEntries: { projectId: string; entries: readonly CatalogRecord[] } | undefined;
   const session: { selection: { kind: "absent" } | { kind: "present"; projectId: string; canonicalDir: string } } = {
     selection: { kind: "absent" },
   };
@@ -33,36 +40,27 @@ function setup(): Setup {
   toggle.id = "command-palette";
   toggle.ownerDocument = env.document;
   env.root.append(toggle);
-  const shell = { regions: { paletteToggle: toggle, filesToggle: new Element("button") } };
-  const escapeStack = {
-    open: (surface: string) => { stack.add(surface); },
-    close: (surface: string) => { stack.delete(surface); },
-    isOpen: (surface: string) => stack.has(surface),
-  };
-  const module = loadWebviewModule(
-    env.context,
-    join(__dirname, "..", "src", "webapp", "features", "paletteFeature.js"),
-  ) as { createPaletteFeature(ctx: Record<string, unknown>): Palette };
-  const palette = module.createPaletteFeature({
+  const shell = createShellStub({ paletteToggle: toggle, filesToggle: new Element("button") });
+  const palette = loadFeature<Palette>("palette", env, {
     shell,
-    escapeStack,
+    escapeStack: stack,
     session,
     lastOverviewSnapshot: () => undefined,
     recentRecords: () => [{ id: "p1", displayName: "One", canonicalDir: "/work/p1", lastOpenedAt: "2026-01-02T00:00:00Z", createdAt: "2026-01-01T00:00:00Z" }],
-    catalogEntries: () => catalogEntries as never,
-    launcherEntries: (entries: readonly unknown[]) => entries.map(entry => ({
-      agentKey: (entry as { name: string }).name,
-      displayName: (entry as { name: string }).name,
+    catalogEntries: () => catalogEntries,
+    launcherEntries: (entries: readonly CatalogRecord[]): LauncherCatalogEntry[] => entries.map(entry => ({
+      agentKey: entry.name,
+      displayName: entry.name,
     })),
-    connectionIsLive: () => connectionLive,
+    connectionIsUsable: () => connectionLive,
     chatIsLive: () => false,
-    requestRootActivation: (chatId: string) => { calls.push(`activate:${chatId}`); },
-    openRecent: async (projectId: string) => { calls.push(`recent:${projectId}`); },
-    openLauncher: () => { calls.push("launcher"); },
-    selectLauncherAgent: (agentKey: string) => { calls.push(`select:${agentKey}`); },
-    focusLauncherChoice: () => { calls.push("focus-choice"); },
-    openDrawer: (key: string) => { calls.push(`drawer:${key}`); },
-    setThemeChoice: (next: string) => { calls.push(`theme:${next}`); },
+    requestRootActivation: (chatId: string) => { note(`activate:${chatId}`); },
+    openRecent: async (projectId: string) => { note(`recent:${projectId}`); },
+    openLauncher: () => { note("launcher"); },
+    selectLauncherAgent: (agentKey: string) => { note(`select:${agentKey}`); },
+    focusLauncherChoice: () => { note("focus-choice"); },
+    openDrawer: (key: string) => { note(`drawer:${key}`); },
+    setThemeChoice: (next: string) => { note(`theme:${next}`); },
   });
   return {
     env, palette, calls, stack, toggle,
@@ -85,7 +83,7 @@ describe("palette feature (compiled module via shared fakeDom)", () => {
     toggle.dispatch("click");
     assert.equal(palette.isOpen(), true);
     assert.equal(layer.hidden, false);
-    assert.equal(stack.has("palette"), true);
+    assert.equal(stack.isOpen("palette"), true);
     assert.equal(env.document.activeElement?.id, "palette-input");
   });
 
@@ -109,7 +107,7 @@ describe("palette feature (compiled module via shared fakeDom)", () => {
     assert.ok(list && list.children.length > 0, "the project catalog is a palette entry");
     list.children[0]!.dispatch("click");
     assert.equal(palette.isOpen(), false);
-    assert.equal(stack.has("palette"), false);
+    assert.equal(stack.isOpen("palette"), false);
     assert.deepEqual(calls, ["recent:p1"]);
   });
 
@@ -131,7 +129,7 @@ describe("palette feature (compiled module via shared fakeDom)", () => {
   it("offers no new-conversation entry and refuses its activation while the connection is not live", () => {
     const { env, palette, calls, setConnectionLive, setLauncherCatalog, setSelection } = setup();
     setSelection({ kind: "present", projectId: "p1", canonicalDir: "/work/p1" });
-    setLauncherCatalog({ projectId: "p1", entries: [{ name: "alpha" }] });
+    setLauncherCatalog({ projectId: "p1", entries: [{ name: "alpha", agentDefinition: { command: "alpha" } }] });
     palette.mount();
     palette.open();
     const option = () => env.document.body.find(el => el.dataset.kind === "new-conversation");

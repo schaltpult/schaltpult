@@ -11,7 +11,7 @@ import type { Log } from "../util/log.js";
 import { capturedRawRequest } from "../application/toolBodies.js";
 import { basename } from "../util/format.js";
 
-export type ToolActionPorts = {
+type ToolActionPorts = {
   /** Pure path-family resolver (host-independent Windows/POSIX). */
   resolvePath(path: string, cwd: string): string | undefined;
   /** Existence probe (host fs). Absent = skip the check and let the opener

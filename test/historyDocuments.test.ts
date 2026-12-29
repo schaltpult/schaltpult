@@ -1,23 +1,26 @@
 // 57-01 (HIST-01, T-57-01/T-57-02/T-57-03): the project-keyed documents are
 // versioned, isolated, capped, debounced, atomic under concurrent writers,
 // defect-safe and free of secrets. Real temp state roots; every root is removed
-// in finally. The shipped stores are exercised through the document adapter.
+// by the tracked temp-dir cleanup even on failure. The shipped stores are
+// exercised through the document adapter.
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, rm, access, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, access, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { createHistoryDocuments, type HistoryDocuments } from "../src/server/historyDocuments.js";
+import { createHistoryDocuments } from "../src/server/historyDocuments.js";
 import type { HistoryTimer } from "../src/chat/historyStore.js";
-import { noopLog, type Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
-
+import { noopLog } from "../src/util/log.js";
+import { sinkLog } from "./support/recordingLog.js";
+import { tempDirs } from "./support/tempDir.js";
 
 const CAP = 120;
 const MAX = 50;
 
-async function tempRoot(label: string): Promise<{ root: string; stateDir: string }> {
-  const root = await mkdtemp(join(tmpdir(), `acp-history-docs-${label}-`));
-  return { root, stateDir: join(root, "state") };
+const dirs = tempDirs();
+afterEach(dirs.afterEachCleanup());
+
+async function tempRoot(label: string): Promise<{ stateDir: string }> {
+  const root = await dirs.dir(`acp-history-docs-${label}-`);
+  return { stateDir: join(root, "state") };
 }
 
 async function readJson(path: string): Promise<Record<string, unknown>> {
@@ -99,9 +102,9 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
   this.timeout(60_000);
 
   it("missing files: load resolves ready, creates no file and every store reads empty", async () => {
-    const { root, stateDir } = await tempRoot("missing");
+    const { stateDir } = await tempRoot("missing");
     const logs: string[] = [];
-    const docs = createHistoryDocuments({ stateDir, log: collectLog((line) => logs.push(line)) });
+    const docs = createHistoryDocuments({ stateDir, log: sinkLog((line) => logs.push(line)) });
     try {
       await docs.load();
       assert.deepEqual(docs.state(), {
@@ -121,12 +124,11 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
       assert.deepEqual(logs, []);
     } finally {
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 
   it("round trip: writes the documented shapes and a fresh document layer reads them back", async () => {
-    const { root, stateDir } = await tempRoot("roundtrip");
+    const { stateDir } = await tempRoot("roundtrip");
     const docs = createHistoryDocuments({ stateDir, log: noopLog });
     try {
       await docs.load();
@@ -174,12 +176,11 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
       assert.deepEqual(freshA.commands.get("agent"), [{ name: "deploy", description: "Deploy the app" }]);
     } finally {
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 
   it("isolation: project B never sees or alters project A's slice", async () => {
-    const { root, stateDir } = await tempRoot("isolation");
+    const { stateDir } = await tempRoot("isolation");
     const docs = createHistoryDocuments({ stateDir, log: noopLog });
     try {
       await docs.load();
@@ -202,12 +203,11 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
       assert.equal(a.history.entriesFor("agent", "/cwd").some((entry) => entry.sessionId === "b-session"), false);
     } finally {
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 
   it("caps: 50 entries per agent, 120-code-unit strings on write and read, own-key __proto__", async () => {
-    const { root, stateDir } = await tempRoot("caps");
+    const { stateDir } = await tempRoot("caps");
     const docs = createHistoryDocuments({ stateDir, log: noopLog });
     try {
       await docs.load();
@@ -248,12 +248,11 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
       assert.equal(protoDocs.length, 1);
     } finally {
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 
   it("debounce: five upserts in one window schedule one write; flush/dispose writes immediately", async () => {
-    const { root, stateDir } = await tempRoot("debounce");
+    const { stateDir } = await tempRoot("debounce");
     const manual = manualHistoryTimer();
     const docs = createHistoryDocuments({ stateDir, log: noopLog, timerFactory: () => manual.timer });
     try {
@@ -269,26 +268,21 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
 
       // A pending debounce is flushed by dispose/flush, not only by the timer.
       {
-        const pendingRoot = await mkdtemp(join(tmpdir(), "acp-history-docs-pending-"));
-        try {
-          const pendingTimer = manualHistoryTimer();
-          const pendingDocs = createHistoryDocuments({ stateDir: join(pendingRoot, "state"), log: noopLog, timerFactory: () => pendingTimer.timer });
-          await pendingDocs.load();
-          pendingDocs.forProject("A").recorder.onSessionNew("agent", "/cwd", "s", "prompt");
-          await pendingDocs.forProject("A").flush();
-          assert.equal(await exists(join(pendingRoot, "state", "history.json")), true, "flush writes the pending entry");
-        } finally {
-          await rm(pendingRoot, { recursive: true, force: true });
-        }
+        const pendingRoot = await dirs.dir("acp-history-docs-pending-");
+        const pendingTimer = manualHistoryTimer();
+        const pendingDocs = createHistoryDocuments({ stateDir: join(pendingRoot, "state"), log: noopLog, timerFactory: () => pendingTimer.timer });
+        await pendingDocs.load();
+        pendingDocs.forProject("A").recorder.onSessionNew("agent", "/cwd", "s", "prompt");
+        await pendingDocs.forProject("A").flush();
+        assert.equal(await exists(join(pendingRoot, "state", "history.json")), true, "flush writes the pending entry");
       }
     } finally {
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 
   it("concurrency: interleaved project writers leave a parseable document with both slices", async () => {
-    const { root, stateDir } = await tempRoot("concurrency");
+    const { stateDir } = await tempRoot("concurrency");
     const docs = createHistoryDocuments({ stateDir, log: noopLog });
     try {
       await docs.load();
@@ -317,7 +311,6 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
       await docs.forProject("A").flush().catch(() => {});
       await docs.forProject("B").flush().catch(() => {});
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 
@@ -329,50 +322,42 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
       { name: "non-object-projects", content: JSON.stringify({ version: 1, projects: [] }) },
     ];
     for (const variant of variants) {
-      const { root, stateDir } = await tempRoot(`defect-${variant.name}`);
-      try {
-        await mkdir(stateDir, { recursive: true });
-        const path = join(stateDir, "history.json");
-        await writeFile(path, variant.content);
-        const logs: string[] = [];
-        const docs = createHistoryDocuments({ stateDir, log: collectLog((line) => logs.push(line)) });
-        await docs.load();
-        assert.equal((docs.state().history as { kind: string }).kind, "error", variant.name);
-        const stores = docs.forProject("A");
-        assert.deepEqual(stores.history.entriesFor("agent", "/cwd"), []);
-        stores.recorder.onSessionNew("agent", "/cwd", "s", "prompt");
-        stores.capabilities.update("agent", { sessionList: true, loadSession: true, sessionResume: true });
-        await docs.flush();
-        assert.equal(await readFile(path, "utf8"), variant.content, `${variant.name}: refused write leaves the file byte-identical`);
-        assert.equal(logs.length, 1, "one diagnostic per document");
-        assert.equal(logs[0]!.includes(variant.content), false, "diagnostic never carries document content");
-      } finally {
-        await rm(root, { recursive: true, force: true });
-      }
+      const { stateDir } = await tempRoot(`defect-${variant.name}`);
+      await mkdir(stateDir, { recursive: true });
+      const path = join(stateDir, "history.json");
+      await writeFile(path, variant.content);
+      const logs: string[] = [];
+      const docs = createHistoryDocuments({ stateDir, log: sinkLog((line) => logs.push(line)) });
+      await docs.load();
+      assert.equal((docs.state().history as { kind: string }).kind, "error", variant.name);
+      const stores = docs.forProject("A");
+      assert.deepEqual(stores.history.entriesFor("agent", "/cwd"), []);
+      stores.recorder.onSessionNew("agent", "/cwd", "s", "prompt");
+      stores.capabilities.update("agent", { sessionList: true, loadSession: true, sessionResume: true });
+      await docs.flush();
+      assert.equal(await readFile(path, "utf8"), variant.content, `${variant.name}: refused write leaves the file byte-identical`);
+      assert.equal(logs.length, 1, "one diagnostic per document");
+      assert.equal(logs[0]!.includes(variant.content), false, "diagnostic never carries document content");
     }
   });
 
   it("path fault keeps the projection answerable and refuses writes", async () => {
-    const { root, stateDir } = await tempRoot("path-fault");
-    try {
-      // A directory where the history file should be is a read fault, not ENOENT.
-      await mkdir(join(stateDir, "history.json"), { recursive: true });
-      const logs: string[] = [];
-      const docs = createHistoryDocuments({ stateDir, log: collectLog((line) => logs.push(line)) });
-      await docs.load();
-      assert.equal((docs.state().history as { kind: string }).kind, "error");
-      const stores = docs.forProject("A");
-      assert.deepEqual(stores.history.entriesFor("agent", "/cwd"), []);
-      stores.recorder.onSessionNew("agent", "/cwd", "s", "prompt");
-      await docs.flush();
-      assert.equal(logs.length >= 1, true);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    const { stateDir } = await tempRoot("path-fault");
+    // A directory where the history file should be is a read fault, not ENOENT.
+    await mkdir(join(stateDir, "history.json"), { recursive: true });
+    const logs: string[] = [];
+    const docs = createHistoryDocuments({ stateDir, log: sinkLog((line) => logs.push(line)) });
+    await docs.load();
+    assert.equal((docs.state().history as { kind: string }).kind, "error");
+    const stores = docs.forProject("A");
+    assert.deepEqual(stores.history.entriesFor("agent", "/cwd"), []);
+    stores.recorder.onSessionNew("agent", "/cwd", "s", "prompt");
+    await docs.flush();
+    assert.equal(logs.length >= 1, true);
   });
 
   it("no secrets: no env value, long text or forbidden field ever reaches a document", async () => {
-    const { root, stateDir } = await tempRoot("secrets");
+    const { stateDir } = await tempRoot("secrets");
     const secret = `SECRET_${Date.now()}_${"q".repeat(24)}`;
     process.env.ACP_HISTORY_TEST_SECRET = secret;
     const docs = createHistoryDocuments({ stateDir, log: noopLog });
@@ -403,12 +388,11 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
     } finally {
       delete process.env.ACP_HISTORY_TEST_SECRET;
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 
   it("options: a snapshot is visible only while the catalog reports the fingerprint it was written under", async () => {
-    const { root, stateDir } = await tempRoot("options-fingerprint");
+    const { stateDir } = await tempRoot("options-fingerprint");
     const fingerprints: Record<string, string | undefined> = { agent: "A", other: undefined };
     const fingerprintFor = (projectId: string, agentName: string) => projectId === "A" ? fingerprints[agentName] : undefined;
     const docs = createHistoryDocuments({ stateDir, log: noopLog, fingerprintFor });
@@ -435,12 +419,11 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
       assert.equal(fresh.forProject("A").options.get("agent"), undefined);
     } finally {
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 
   it("idempotency: repeating the same writes leaves each document unchanged", async () => {
-    const { root, stateDir } = await tempRoot("idempotency");
+    const { stateDir } = await tempRoot("idempotency");
     const docs = createHistoryDocuments({ stateDir, log: noopLog });
     try {
       await docs.load();
@@ -483,12 +466,11 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
       assert.deepEqual(second.commands, first.commands);
     } finally {
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 
   it("dropProject: removes one project's slice from every document, leaving others untouched", async () => {
-    const { root, stateDir } = await tempRoot("drop");
+    const { stateDir } = await tempRoot("drop");
     const docs = createHistoryDocuments({ stateDir, log: noopLog });
     try {
       await docs.load();
@@ -539,12 +521,11 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
       assert.equal(await readFile(join(stateDir, "history.json"), "utf8"), unchanged);
     } finally {
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 
   it("reconcile: a pruning sweep notifies the project's change listeners once, a no-op sweep never does (57 WR-01)", async () => {
-    const { root, stateDir } = await tempRoot("reconcile-notify");
+    const { stateDir } = await tempRoot("reconcile-notify");
     const docs = createHistoryDocuments({ stateDir, log: noopLog });
     try {
       await docs.load();
@@ -568,12 +549,11 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
       assert.equal(notifications, 1, "a no-op sweep does not notify");
     } finally {
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 
   it("onChange: notifies once per write, honours unsubscribe and survives a throwing listener", async () => {
-    const { root, stateDir } = await tempRoot("onchange");
+    const { stateDir } = await tempRoot("onchange");
     const docs = createHistoryDocuments({ stateDir, log: noopLog });
     try {
       await docs.load();
@@ -606,14 +586,13 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
       );
     } finally {
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 
   it("dropProject: reports a failed durable drop instead of resolving silently (57 IN-03)", async () => {
-    const { root, stateDir } = await tempRoot("drop-failed");
+    const { stateDir } = await tempRoot("drop-failed");
     const logs: string[] = [];
-    const docs = createHistoryDocuments({ stateDir, log: collectLog((line) => logs.push(line)) });
+    const docs = createHistoryDocuments({ stateDir, log: sinkLog((line) => logs.push(line)) });
     try {
       await docs.load();
       const a = docs.forProject("A");
@@ -639,12 +618,11 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
     } finally {
       await chmod(stateDir, 0o755).catch(() => {});
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 
   it("dropProject: a pending debounced write cannot resurrect the dropped slice", async () => {
-    const { root, stateDir } = await tempRoot("drop-pending");
+    const { stateDir } = await tempRoot("drop-pending");
     const manual = manualHistoryTimer();
     const docs = createHistoryDocuments({ stateDir, log: noopLog, timerFactory: () => manual.timer });
     try {
@@ -659,16 +637,15 @@ describe("historyDocuments: durable project-keyed documents (HIST-01)", function
       assert.equal(await exists(join(stateDir, "history.json")), false, "the dropped slice stays gone");
     } finally {
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 });
 
 describe("historyDocuments: dropped project stores (57-09)", function () {
   it("a stale store cannot resurrect the dropped slice in memory or on disk", async () => {
-    const { root, stateDir } = await tempRoot("stale-store");
+    const { stateDir } = await tempRoot("stale-store");
     const logs: string[] = [];
-    const docs = createHistoryDocuments({ stateDir, log: collectLog((line) => logs.push(line)) });
+    const docs = createHistoryDocuments({ stateDir, log: sinkLog((line) => logs.push(line)) });
     try {
       await docs.load();
       const stale = docs.forProject("A");
@@ -702,7 +679,6 @@ describe("historyDocuments: dropped project stores (57-09)", function () {
       assert.equal(logs.filter(line => line.includes("ignored")).length, 1, "the drop is logged exactly once");
     } finally {
       await docs.flush().catch(() => {});
-      await rm(root, { recursive: true, force: true });
     }
   });
 });

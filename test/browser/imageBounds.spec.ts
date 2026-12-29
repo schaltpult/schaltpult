@@ -4,9 +4,11 @@
 // image while pinned to the bottom must produce ZERO post-decode scroll
 // shift (the native width/height attributes reserve the layout box before
 // decode). Real decodable PNGs are built with node:zlib at load time.
-import { test, expect, type Page } from "@playwright/test";
+import { type Page } from "@playwright/test";
+import { expect, testWithOptions } from "./support/fixtures.js";
+import { nextFrames } from "./support/waits.js";
 import { deflateSync } from "node:zlib";
-import { openRenderer } from "./support/rendererHarness.js";
+import { type Renderer } from "./support/rendererHarness.js";
 
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
@@ -98,89 +100,71 @@ async function deliver(r: Renderer, item: unknown): Promise<void> {
 const WIDE = png(1200, 800); // aspect 1.5 — width-constrained under a narrow viewport
 const TALL = png(400, 1200);
 
-test("oversized wide image letterboxes inside max-width:100% — no horizontal overflow, aspect preserved", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 360, height: 600 } });
-  try {
-    const r = await openRenderer(ctx);
-    await deliver(r, imageItem("img-wide", 1200, 800, WIDE));
-    const img = r.page.locator("img.image-frame");
-    await expect(img).toHaveCount(1);
-    await img.evaluate((el) => (el as HTMLImageElement).decode());
-    const box = await firstImgBox(r.page);
-    expect(box.naturalWidth, "image really decodes at intrinsic size").toBe(1200);
-    expect(box.height, "height capped by width, well under 300px").toBeLessThanOrEqual(300);
-    const [ov, tlRect] = await Promise.all([
-      overflowState(r.page),
-      r.page.locator("[data-role='timeline']").evaluate((el) => {
-        const r2 = el.getBoundingClientRect();
-        return { left: r2.left, right: r2.right };
-      }),
-    ]);
-    expect(ov.scrollWidth, "no horizontal overflow of the timeline").toBeLessThanOrEqual(ov.clientWidth);
-    expect(box.left, "img left edge inside the timeline").toBeGreaterThanOrEqual(tlRect.left - 0.5);
-    expect(box.right, "img right edge inside the timeline").toBeLessThanOrEqual(tlRect.right + 0.5);
-    // The no-stretch guarantee is object-fit:contain (letterbox painting
-    // inside the attribute-reserved box), not box-aspect equality — the
-    // shipped CSS caps the box and lets contain preserve the content.
-    expect(box.objectFit, "object-fit:contain preserves the painted aspect").toBe("contain");
-    expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
-  } finally {
-    await ctx.close();
-  }
+testWithOptions("oversized wide image letterboxes inside max-width:100% — no horizontal overflow, aspect preserved", { viewport: { width: 360, height: 600 } }, async ({ renderer: r }) => {
+  await deliver(r, imageItem("img-wide", 1200, 800, WIDE));
+  const img = r.page.locator("img.image-frame");
+  await expect(img).toHaveCount(1);
+  await img.evaluate((el) => (el as HTMLImageElement).decode());
+  const box = await firstImgBox(r.page);
+  expect(box.naturalWidth, "image really decodes at intrinsic size").toBe(1200);
+  expect(box.height, "height capped by width, well under 300px").toBeLessThanOrEqual(300);
+  const [ov, tlRect] = await Promise.all([
+    overflowState(r.page),
+    r.page.locator("[data-role='timeline']").evaluate((el) => {
+      const r2 = el.getBoundingClientRect();
+      return { left: r2.left, right: r2.right };
+    }),
+  ]);
+  expect(ov.scrollWidth, "no horizontal overflow of the timeline").toBeLessThanOrEqual(ov.clientWidth);
+  expect(box.left, "img left edge inside the timeline").toBeGreaterThanOrEqual(tlRect.left - 0.5);
+  expect(box.right, "img right edge inside the timeline").toBeLessThanOrEqual(tlRect.right + 0.5);
+  // The no-stretch guarantee is object-fit:contain (letterbox painting
+  // inside the attribute-reserved box), not box-aspect equality — the
+  // shipped CSS caps the box and lets contain preserve the content.
+  expect(box.objectFit, "object-fit:contain preserves the painted aspect").toBe("contain");
+  expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
 });
 
-test("tall image is height-capped at 300px with contain letterboxing — content never cropped", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 360, height: 600 } });
-  try {
-    const r = await openRenderer(ctx);
-    await deliver(r, imageItem("img-tall", 400, 1200, TALL));
-    const img = r.page.locator("img.image-frame");
-    await expect(img).toHaveCount(1);
-    await img.evaluate((el) => (el as HTMLImageElement).decode());
-    const box = await firstImgBox(r.page);
-    expect(box.height, "max-height:300px caps the frame").toBeLessThanOrEqual(300);
-    expect(box.height, "the 300px cap is actually binding for a 1200px-tall image").toBeGreaterThanOrEqual(299);
-    const ov = await overflowState(r.page);
-    expect(ov.scrollWidth).toBeLessThanOrEqual(ov.clientWidth);
-    expect(box.objectFit).toBe("contain");
-    expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
-  } finally {
-    await ctx.close();
-  }
+testWithOptions("tall image is height-capped at 300px with contain letterboxing — content never cropped", { viewport: { width: 360, height: 600 } }, async ({ renderer: r }) => {
+  await deliver(r, imageItem("img-tall", 400, 1200, TALL));
+  const img = r.page.locator("img.image-frame");
+  await expect(img).toHaveCount(1);
+  await img.evaluate((el) => (el as HTMLImageElement).decode());
+  const box = await firstImgBox(r.page);
+  expect(box.height, "max-height:300px caps the frame").toBeLessThanOrEqual(300);
+  expect(box.height, "the 300px cap is actually binding for a 1200px-tall image").toBeGreaterThanOrEqual(299);
+  const ov = await overflowState(r.page);
+  expect(ov.scrollWidth).toBeLessThanOrEqual(ov.clientWidth);
+  expect(box.objectFit).toBe("contain");
+  expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
 });
 
-test("pinned-bottom append of an image produces zero scroll shift after decode", async ({ browser }) => {
-  const ctx = await browser.newContext({ viewport: { width: 360, height: 500 } });
-  try {
-    const r = await openRenderer(ctx);
-    await r.showChat();
-    // Fill past the viewport so the timeline scrolls.
-    for (let i = 0; i < 30; i++) {
-      await r.receive({
-        t: "op", chatId: "c1", rev: 1,
-        op: { kind: "append", item: { type: "agent_message", id: `m${i}`, html: `<div class='md'><p>filler ${i}</p></div>` } },
-      });
-    }
-    await r.page.locator("[data-role='timeline']").evaluate((el) => { el.scrollTop = el.scrollHeight; });
-    const item = imageItem("img-pin", 200, 150, png(200, 150));
-    await r.receive({ t: "op", chatId: "c1", rev: 1, op: { kind: "append", item } });
-    const img = r.page.locator("img.image-frame");
-    await expect(img).toHaveCount(1);
-    // Let the ScrollBurst microtask flush (it sets scrollTop = scrollHeight).
-    await r.page.evaluate(() => Promise.resolve());
-    await r.page.waitForTimeout(50);
-    const read = () => r.page.locator("[data-role='timeline']").evaluate((el) => ({
-      top: el.scrollTop, atBottom: el.scrollHeight - el.scrollTop - el.clientHeight,
-    }));
-    const before = await read();
-    expect(before.atBottom, "pinned follow ran: view sits at the bottom").toBeLessThanOrEqual(1);
-    // Decode completes AFTER layout was reserved — scroll must not move.
-    await img.evaluate((el) => (el as HTMLImageElement).decode());
-    await r.page.waitForTimeout(100);
-    const after = await read();
-    expect(after.top, "zero scroll shift after decode (attrs reserved the height)").toBe(before.top);
-    expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
-  } finally {
-    await ctx.close();
+testWithOptions("pinned-bottom append of an image produces zero scroll shift after decode", { viewport: { width: 360, height: 500 } }, async ({ renderer: r }) => {
+  await r.showChat();
+  // Fill past the viewport so the timeline scrolls.
+  for (let i = 0; i < 30; i++) {
+    await r.receive({
+      t: "op", chatId: "c1", rev: 1,
+      op: { kind: "append", item: { type: "agent_message", id: `m${i}`, html: `<div class='md'><p>filler ${i}</p></div>` } },
+    });
   }
+  await r.page.locator("[data-role='timeline']").evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  const item = imageItem("img-pin", 200, 150, png(200, 150));
+  await r.receive({ t: "op", chatId: "c1", rev: 1, op: { kind: "append", item } });
+  const img = r.page.locator("img.image-frame");
+  await expect(img).toHaveCount(1);
+  // Let the ScrollBurst microtask flush (it sets scrollTop = scrollHeight).
+  await r.page.evaluate(() => Promise.resolve());
+  const read = () => r.page.locator("[data-role='timeline']").evaluate((el) => ({
+    top: el.scrollTop, atBottom: el.scrollHeight - el.scrollTop - el.clientHeight,
+  }));
+  await expect.poll(async () => (await read()).atBottom).toBeLessThanOrEqual(1);
+  const before = await read();
+  expect(before.atBottom, "pinned follow ran: view sits at the bottom").toBeLessThanOrEqual(1);
+  // Decode completes AFTER layout was reserved — scroll must not move.
+  await img.evaluate((el) => (el as HTMLImageElement).decode());
+  await nextFrames(r.page, 2);
+  const after = await read();
+  expect(after.top, "zero scroll shift after decode (attrs reserved the height)").toBe(before.top);
+  expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
 });

@@ -14,15 +14,18 @@ import type {
   AgentsPermittedAction,
   AgentsRowAnnotation,
   AgentsRowConfirm,
+  AgentsRowView,
   AgentsSnapshot,
 } from "../agentsView/contract.js";
 import type { CatalogEntry } from "../discovery/catalog.js";
 import type { SessionCapabilityRecord } from "../discovery/capabilityCache.js";
+import { SCOPE_LABELS } from "../presentation/scopeLabels.js";
 import type { AuthMethodView } from "../connection/initializeTypes.js";
 import { CONSENT_LOCAL_CODE_WARNING, CONSENT_NPX_NOTE } from "../discovery/consent.js";
 import type { HistoryEntry } from "../chat/historyStore.js";
 import type { ListingSlot } from "../host/historyDiscoveryCoordinator.js";
 import { consentIdentity, type ConsentLaunchTuple } from "../storage/consentIdentity.js";
+import { getOwnValue } from "../storage/dictionary.js";
 import { projectAgentsSnapshot } from "../agentsView/projection.js";
 import {
   forgetConfirmation,
@@ -139,10 +142,9 @@ export type BuildAgentsSnapshotInput = {
   permittedActions: readonly AgentsPermittedAction[];
   now: number;
   annotations?: Record<string, AgentsRowAnnotation>;
+  /** One-shot statuses resolved from the first projection's rows. */
+  statusAnnotations?: (rows: readonly AgentsRowView[]) => Record<string, AgentsRowAnnotation> | undefined;
 };
-
-/** The agent row chip, worded like the launcher's. */
-const SCOPE_LABELS = { global: "Global", project: "This project" } as const;
 
 export function buildAgentsSnapshot(input: BuildAgentsSnapshotInput): Omit<AgentsSnapshot, "rev"> {
   const state: SessionTreeState = {
@@ -173,7 +175,7 @@ export function buildAgentsSnapshot(input: BuildAgentsSnapshotInput): Omit<Agent
   }
   if (input.historyCwd !== undefined) {
     for (const entry of input.catalog) {
-      if (input.consented[entry.name] === true) continue;
+      if (getOwnValue(input.consented, entry.name) === true) continue;
       annotations[`agent:${entry.name}:consent`] = consentAnnotation(entry.name, entry.agentDefinition, input.historyCwd);
     }
   }
@@ -201,6 +203,13 @@ export function buildAgentsSnapshot(input: BuildAgentsSnapshotInput): Omit<Agent
   }
   if (Object.keys(forget).length > 0) {
     for (const [id, annotation] of Object.entries(forget)) {
+      annotations[id] = { ...(annotations[id] ?? {}), ...annotation };
+    }
+    projected = projectAgentsSnapshot({ ...projectionArgs, annotations });
+  }
+  const statusAnnotations = input.statusAnnotations?.(projected.rows);
+  if (statusAnnotations !== undefined && Object.keys(statusAnnotations).length > 0) {
+    for (const [id, annotation] of Object.entries(statusAnnotations)) {
       annotations[id] = { ...(annotations[id] ?? {}), ...annotation };
     }
     projected = projectAgentsSnapshot({ ...projectionArgs, annotations });

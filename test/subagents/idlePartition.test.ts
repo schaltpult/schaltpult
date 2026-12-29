@@ -15,6 +15,10 @@ import {
   type SubagentTreeView,
 } from "../../src/agentOverview/treeProjection.js";
 import { makeTreeFixture, waitFor, type TreeFixture } from "../support/sessionTreeHarness.js";
+import { permissionRequest } from "../support/sessionUpdates.js";
+import { workStateLabel } from "../../src/subagents/workStateLabels.js";
+
+const IDLE_FINISHED = workStateLabel({ kind: "idle", stopReason: "end_turn", outcome: "normal" }).label;
 
 // --- 22-01: whole-subtree predicate + partition truth table -----------------
 
@@ -90,7 +94,7 @@ describe("subagents/idlePartition — stored-kind matrix (IDLE-01: only OBSERVED
       f.mock.announceSubagent("child-1", "child-1a", { title: "Kid", state: { state: "running" } });
       await waitFor(() => rowsOf(f).groups.length === 2, "two groups");
       f.mock.announceSubagent("s1", "child-1", { state: { state: "idle", stopReason: "end_turn" } });
-      await waitFor(() => groupOf(rowsOf(f), "s1").rows[0]!.stateLabel === "Idle · finished", "idle parent");
+      await waitFor(() => groupOf(rowsOf(f), "s1").rows[0]!.stateLabel === IDLE_FINISHED, "idle parent");
       assert.equal(groupOf(rowsOf(f), "s1").idleGroup, undefined, "the working descendant keeps the branch discoverable");
       f.mock.announceSubagent("child-1", "child-1a", { state: { state: "idle", stopReason: "end_turn" } });
       await waitFor(() => groupOf(rowsOf(f), "s1").idleGroup?.count === 1, "whole subtree now groups");
@@ -141,7 +145,7 @@ describe("subagents/idlePartition — three-level branches (IDLE-01)", () => {
       await waitFor(() => rowsOf(f).groups.length === 3, "three groups");
       f.mock.announceSubagent("child-1", "child-1a", { state: { state: "idle", stopReason: "end_turn" } });
       await waitFor(
-        () => flatten(rowsOf(f)).find((r) => r.childId === "c2")?.stateLabel === "Idle · finished",
+        () => flatten(rowsOf(f)).find((r) => r.childId === "c2")?.stateLabel === IDLE_FINISHED,
         "G idle",
       );
       const gGroup = groupOf(rowsOf(f), "child-1");
@@ -240,18 +244,11 @@ describe("subagents/idlePartition — chatAggregate join boundary rows (IDLE-01)
     try {
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
       await waitRows(f, 1, "child row");
-      const pending = f.mock.requestPermission({
-        sessionId: "child-1",
-        toolCall: { toolCallId: "t1", title: "Sandbox" },
-        options: [
-          { optionId: "allow", name: "Allow", kind: "allow_once" },
-          { optionId: "deny", name: "Deny", kind: "reject_once" },
-        ],
-      });
+      const pending = f.mock.requestPermission(permissionRequest("child-1"));
       void pending.catch(() => {});
       await waitFor(() => f.chat.pendingInteractions().length === 1, "child card pending");
       f.mock.announceSubagent("s1", "child-1", { state: { state: "idle", stopReason: "end_turn" } });
-      await waitFor(() => groupOf(rowsOf(f), "s1").rows[0]!.stateLabel === "Idle · finished", "stored idle");
+      await waitFor(() => groupOf(rowsOf(f), "s1").rows[0]!.stateLabel === IDLE_FINISHED, "stored idle");
       assert.equal(groupOf(rowsOf(f), "s1").idleGroup, undefined, "a live child-scoped interaction blocks grouping");
     } finally {
       await f.dispose();
@@ -268,7 +265,7 @@ describe("subagents/idlePartition — nodeAbsent descendants (WR-01, IDLE-01)", 
     parentSessionId: "s1",
     announcementOrder: 1,
     title: "C1",
-    state: { label: "Idle · finished", error: false, tag: "idle" },
+    state: { label: IDLE_FINISHED, error: false, tag: "idle" },
     depth: 1,
     ancestorTitles: [],
     unread: false,

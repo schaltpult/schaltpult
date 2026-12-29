@@ -21,7 +21,6 @@ describe("project path resolution (item 16)", () => {
     assert.deepEqual(resolveProjectPath("/work/proj-x/a.ts", "/work/proj"), { ok: false, reason: "outside" });
     assert.deepEqual(resolveProjectPath("/work/proj", "/work/proj"), { ok: false, reason: "outside" });
     assert.deepEqual(resolveProjectPath("../other/a.ts", "/work/proj"), { ok: false, reason: "outside" });
-    assert.deepEqual(resolveProjectPath("notes.txt", "/work/proj", "/work/proj/late", ), { ok: true, path: "late/notes.txt" });
     assert.deepEqual(resolveProjectPath("~/a.ts", "/work/proj"), { ok: false, reason: "outside" });
     assert.deepEqual(resolveProjectPath("", "/work/proj"), { ok: false, reason: "invalid" });
     assert.deepEqual(resolveProjectPath("a\u0000b", "/work/proj"), { ok: false, reason: "invalid" });
@@ -32,6 +31,18 @@ describe("project path resolution (item 16)", () => {
     assert.deepEqual(resolveProjectPath("C:\\Work\\Proj\\src\\a.ts", "c:/work/proj"), { ok: true, path: "src/a.ts" });
     assert.deepEqual(resolveProjectPath("D:\\other\\a.ts", "C:\\work\\proj"), { ok: false, reason: "outside" });
     assert.deepEqual(resolveProjectPath("src\\a.ts", "C:\\work\\proj"), { ok: true, path: "src/a.ts" });
+  });
+
+  it("resolves paths under a filesystem or drive root, keeping other drives outside", () => {
+    assert.deepEqual(resolveProjectPath("/a.ts", "/"), { ok: true, path: "a.ts" });
+    assert.deepEqual(resolveProjectPath("a.ts", "/"), { ok: true, path: "a.ts" });
+    assert.deepEqual(resolveProjectPath("C:/a.ts", "C:/"), { ok: true, path: "a.ts" });
+    assert.deepEqual(resolveProjectPath("a.ts", "C:/"), { ok: true, path: "a.ts" });
+    assert.deepEqual(resolveProjectPath("D:/x", "C:/"), { ok: false, reason: "outside" });
+    assert.deepEqual(resolveProjectPath("/a.ts", "C:/"), { ok: false, reason: "outside" });
+    // Lowercasing "İ" makes the prefix longer; the relative path is cut from the original.
+    assert.deepEqual(resolveProjectPath("C:/İ/abc.ts", "C:/İ"), { ok: true, path: "abc.ts" });
+    assert.deepEqual(changedPathsFromItems([{ type: "tool", kind: "edit", locations: [{ path: "/a.ts" }] }], "/"), ["a.ts"]);
   });
 });
 

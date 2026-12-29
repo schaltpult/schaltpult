@@ -12,23 +12,17 @@ import type { ChatAggregate } from "../src/chat/chatTypes.js";
 import type { ChatMessagePort } from "../src/messages/chatPort.js";
 import type { RaiseOptions } from "../src/messages/messageCenter.js";
 import type { MessageCode } from "../src/messages/model.js";
-import { connectV2Agent } from "../src/protocol/v2/connect.js";
-import { v2ClientProfile } from "../src/protocol/v2/initialize.js";
 import type { ExitInfo, SpawnedAgent } from "../src/connection/spawnTypes.js";
 import { isAuthRequired } from "../src/util/errors.js";
 import { noopLog } from "../src/util/log.js";
+import { createRealConnection } from "./support/realAgentConnection.js";
+import { createWaitFor } from "./support/waitFor.js";
 
 const AGENT = join(process.cwd(), "dist-test/test/support/echoAgent.js");
 /** The sentence a bare `error` sends (the agent header's DEFAULT_DETAIL). */
 const DEFAULT_DETAIL = "simulated error with no detail (type `error: <text>` to send one)";
 
-async function waitFor(ready: () => boolean, what: string, timeoutMs = 5_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!ready()) {
-    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`);
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-}
+const waitFor = createWaitFor(5, 5_000);
 
 function startAgent(env: NodeJS.ProcessEnv = {}): SpawnedAgent {
   const child = spawn(process.execPath, [AGENT], { env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
@@ -97,13 +91,14 @@ async function openChat(port: ChatMessagePort): Promise<{
       chatId: "chat-echo",
       deps: {
         spawnAgent: () => spawned,
-        createConnection: (child, hooks) =>
-          connectV2Agent({
+        createConnection: (child, hooks, identity, definition) =>
+          createRealConnection({
             child,
             hooks,
-            clientName: "test",
+            identity,
+            definition,
+            label: "test",
             clientVersion: "1",
-            profile: v2ClientProfile("test", "1"),
             log: noopLog,
             logLine: noopLog.info,
           }),

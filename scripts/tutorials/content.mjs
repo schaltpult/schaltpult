@@ -64,7 +64,7 @@ export const TUTORIALS = {
         title: "Open settings and choose how busy sends work",
         image: "Schaltpult settings",
         body:
-          "Run **Schaltpult: Settings** from the Command Palette to open the extension's settings, including `schaltpult.busySendMode` (shown here as **Busy Send Mode**).\n\nWhile an agent connected over ACP v2 is working, a send-action button appears next to Send: with **Queue** (the default), <Kbd>Enter</Kbd> queues your message and the button reads **Send now**; with **Send now**, <Kbd>Enter</Kbd> sends to the running turn at once and the button reads **Queue**. The button and <Kbd>Alt+Enter</Kbd> send the current draft with the other mode. A send-now bypasses the queue; the agent decides whether to insert it into the current work or hold it, and if another request is already in flight the message waits as a **Sends next** row above queued rows. On ACP v1 messages always queue and the control stays hidden.",
+          "Run **Schaltpult: Settings** from the Command Palette to open the extension's settings, including `schaltpult.busySendMode` (shown here as **Busy Send Mode**).\n\n<BusySendNote />",
       },
       {
         id: "08-editor-tab",
@@ -201,7 +201,7 @@ export const TUTORIALS = {
         title: "Adjust settings and appearance",
         image: "Settings panel",
         body:
-          "The **Settings** drawer shows each setting with its effective value and defining scope, global or per project. **Appearance** in the same drawer holds the theme and density choices.\n\nThe Conversation section includes **Send while busy** (`busySendMode`). While an agent connected over ACP v2 is working, a send-action button appears next to Send: with **Queue** (the default), <Kbd>Enter</Kbd> queues your message and the button reads **Send now**; with **Send now**, <Kbd>Enter</Kbd> sends to the running turn at once and the button reads **Queue**. The button and <Kbd>Alt+Enter</Kbd> send the current draft with the other mode. A send-now bypasses the queue; the agent decides whether to insert it into the current work or hold it, and if another request is already in flight the message waits as a **Sends next** row above queued rows. On ACP v1 messages always queue and the control stays hidden.",
+          "The **Settings** drawer shows each setting with its effective value and defining scope, global or per project. **Appearance** in the same drawer holds the theme and density choices.\n\nThe Conversation section includes **Send while busy** (`busySendMode`). <BusySendNote inline />",
       },
       {
         id: "11-attachments",

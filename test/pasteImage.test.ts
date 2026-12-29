@@ -15,13 +15,11 @@ import {
 } from "../src/attachments/attachmentDraft.js";
 import { buildBlocks } from "../src/attachments/blockBuilder.js";
 import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
-import { lastPostedMessage, loadHostPanel, startChat, flushTwice, waitFor } from "./support/panelHostHarness.js";
+import { lastAttachments, lastPostedMessage, loadHostPanel, startChat, flushTwice, waitForValue } from "./support/panelHostHarness.js";
 import { renderer } from "./support/fakeDom.js";
+import { b64, PNG_1X1 } from "./support/png.js";
+import { deferred } from "./support/deferred.js";
 
-const PNG_1X1 = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-  "base64",
-);
 const JPEG_MAGIC = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46, 0x49, 0x46]);
 const GIF_MAGIC = Buffer.from("GIF89a\x01\x00\x01\x00\x00\x00\x00", "latin1");
 const WEBP_MAGIC = Buffer.from("RIFF\x24\x00\x00\x00WEBPVP8 ", "latin1");
@@ -31,18 +29,12 @@ const SVG_SCRIPT = Buffer.from(
   "utf8",
 );
 
-const b64 = (buf: Uint8Array): string => Buffer.from(buf).toString("base64");
 
 type AttachDto = {
   chatId: string;
   attachments: { id: string; name: string; size?: number; image?: boolean; error?: string }[];
   notices?: { id: string; text: string }[];
 };
-
-function lastAttachments(h: ReturnType<typeof loadHostPanel>, chatId: string): AttachDto {
-  const posts = h.posts.filter((p): p is AttachDto => p.t === "chat-attachments" && p.chatId === chatId);
-  return posts[posts.length - 1] ?? { chatId, attachments: [] };
-}
 
 describe("pasteImage host acceptance (T-9.1-01/T-9.1-02)", () => {
   beforeEach(() => resetPasteCounterForTests());
@@ -133,7 +125,7 @@ describe("paste → chip → send end-to-end against the image-capable mock (ATT
     const tools = h.toolsFor(chatId);
     // Sends settle after real-fs round-trips beyond h.receive()'s flush
     // budget — observe the terminal frame, don't assume settlement.
-    await waitFor(() => tools.mock.received.prompt.at(-1));
+    await waitForValue(() => tools.mock.received.prompt.at(-1));
     await flushTwice();
     assert.equal(tools.mock.received.prompt.length, 1, "exactly one session/prompt frame");
     const blocks = tools.mock.received.prompt[0]!.prompt as { type: string; data?: string; mimeType?: string; text?: string }[];
@@ -151,7 +143,7 @@ describe("paste → chip → send end-to-end against the image-capable mock (ATT
     const chip = lastAttachments(h, chatId).attachments[0]!;
 
     await h.receive({ command: "chat/send", chatId, text: "", attachmentIds: [chip.id] });
-    await waitFor(() => h.posts.find((p) => p.t === "prompt-error"));
+    await waitForValue(() => h.posts.find((p) => p.t === "prompt-error"));
     await flushTwice();
     const tools = h.toolsFor(chatId);
     assert.equal(tools.mock.received.prompt.length, 0, "zero RPC prompt frames");
@@ -165,11 +157,6 @@ describe("paste → chip → send end-to-end against the image-capable mock (ATT
 });
 
 describe("composer paste capture (webview, fakeDom)", () => {
-  const flush = async (): Promise<void> => {
-    await new Promise((r) => setTimeout(r, 0));
-    await new Promise((r) => setTimeout(r, 0));
-  };
-
   it("an image item in clipboardData triggers exactly one paste intent and no default text insert", async () => {
     const r = renderer(false);
     r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws" });
@@ -183,7 +170,7 @@ describe("composer paste capture (webview, fakeDom)", () => {
       },
     });
     assert.equal(prevented, true, "default paste behavior suppressed for the image item");
-    await flush();
+    await flushTwice();
     const intents = r.sent.filter((m) => m.command === "chat/attach-paste-image");
     assert.equal(intents.length, 1);
     const payload = intents[0]!;
@@ -202,7 +189,7 @@ describe("composer paste capture (webview, fakeDom)", () => {
         items: [{ kind: "file", type: "image/png", getAsFile: () => ({ name: "chart.png", arrayBuffer: async () => PNG_1X1 }) }],
       },
     });
-    await flush();
+    await flushTwice();
     const intents = r.sent.filter((m) => m.command === "chat/attach-paste-image");
     assert.equal(intents.length, 1);
     assert.equal(intents[0]!.fileName, "chart.png");
@@ -215,7 +202,7 @@ describe("composer paste capture (webview, fakeDom)", () => {
     const prevented = input.dispatch("paste", {
       clipboardData: { items: [{ kind: "string", type: "text/plain", getAsFile: () => null }] },
     });
-    await flush();
+    await flushTwice();
     assert.equal(prevented, false, "native text paste untouched");
     assert.equal(r.sent.filter((m) => m.command === "chat/attach-paste-image").length, 0);
   });
@@ -238,7 +225,7 @@ describe("composer paste capture (webview, fakeDom)", () => {
         }],
       },
     });
-    await flush();
+    await flushTwice();
     assert.equal(read, false, "oversized file is never read/encoded");
     assert.equal(r.sent.filter((m) => m.command === "chat/attach-paste-image").length, 0);
     const note = r.root.find((e) => e.dataset.role === "composer-paste-note");
@@ -254,7 +241,7 @@ describe("composer paste capture (webview, fakeDom)", () => {
         items: [{ kind: "file", type: "image/png", getAsFile: () => ({ name: "ok.png", size: PNG_1X1.length, arrayBuffer: async () => PNG_1X1 }) }],
       },
     });
-    await flush();
+    await flushTwice();
     assert.equal(r.sent.filter((m) => m.command === "chat/attach-paste-image").length, 1);
     assert.equal(r.root.find((e) => e.dataset.role === "composer-paste-note")!.textContent, "");
   });
@@ -263,21 +250,21 @@ describe("composer paste capture (webview, fakeDom)", () => {
     const r = renderer(false);
     r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws" });
     const input = r.root.find((e) => e.dataset.role === "composer-input")!;
-    let release!: (buf: ArrayBuffer) => void;
+    const bufferGate = deferred<ArrayBuffer>();
     input.dispatch("paste", {
       clipboardData: {
         items: [{
           kind: "file",
           type: "image/png",
-          getAsFile: () => ({ name: "slow.png", size: PNG_1X1.length, arrayBuffer: () => new Promise<ArrayBuffer>((res) => { release = res; }) }),
+          getAsFile: () => ({ name: "slow.png", size: PNG_1X1.length, arrayBuffer: () => bufferGate.promise }),
         }],
       },
     });
     // The chat goes not-ready while arrayBuffer is still pending — the paste
     // channel closes (a plain busy turn no longer closes it).
     r.receive({ t: "turn", chatId: "c", phase: "running", ready: false });
-    release(PNG_1X1.buffer.slice(PNG_1X1.byteOffset, PNG_1X1.byteOffset + PNG_1X1.byteLength));
-    await flush();
+    bufferGate.resolve(PNG_1X1.buffer.slice(PNG_1X1.byteOffset, PNG_1X1.byteOffset + PNG_1X1.byteLength));
+    await flushTwice();
     assert.equal(r.sent.filter((m) => m.command === "chat/attach-paste-image").length, 0, "no paste intent through the closed gate");
   });
 

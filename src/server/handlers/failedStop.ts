@@ -4,10 +4,7 @@
 // `stoppedDraft` move with their only callers; every other helper is reached
 // through ctx. No module-scope mutable state.
 
-import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import type { AttachmentDescriptor } from "../../application/submissionAcceptance.js";
-import type { RetainedDraft } from "../../application/stoppedWork.js";
-import type { AttachmentDraft } from "../../attachments/attachmentDraft.js";
 import type { AuthorizedOf } from "../authority/types.js";
 import type {
   FailedRecoveryOutcome,
@@ -15,10 +12,8 @@ import type {
   FailedRetryResult,
   ProjectRuntime,
 } from "../projectTypes.js";
-import type { ConnectionState } from "../connectionState.js";
-import type { ConnectionAccess } from "../connectionAccess.js";
+import type { ViewPort } from "../channelDeps.js";
 
-import type { Log } from "../../util/log.js";
 export const FAILED_STOP_COMMANDS = [
   "failed/recover",
   "failed/discard",
@@ -28,19 +23,17 @@ export const FAILED_STOP_COMMANDS = [
   "stop/discard",
 ] as const;
 
-export type FailedStopCommand = (typeof FAILED_STOP_COMMANDS)[number];
+type FailedStopCommand = (typeof FAILED_STOP_COMMANDS)[number];
 type FailedStopAuthorized = AuthorizedOf<FailedStopCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
 export type FailedStopHandlersCtx = {
-  readonly send: (message: ServerFrame) => void;
-  readonly log: Log;
-  postAttachments(chatId: string): void;
-  readonly state: Pick<ConnectionState, "context" | "view" | "focusedChatId" | "viewContext">;
-  draftOfChat(chatId: string): RetainedDraft;
-  descriptorOf(draft: AttachmentDraft): AttachmentDescriptor;
-} & Pick<ConnectionAccess, "runSafely" | "authorizedRuntime">;
+  readonly state: Pick<ViewPort["state"], "context" | "view" | "focusedChatId" | "viewContext">;
+} & Pick<
+  ViewPort,
+  "send" | "log" | "postAttachments" | "draftOfChat" | "descriptorOf" | "runSafely" | "authorizedRuntime"
+>;
 
 export type FailedStopHandlers = {
   handle(authorized: FailedStopAuthorized): void;

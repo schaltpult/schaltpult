@@ -96,3 +96,54 @@ export function consumeEscape(card: HTMLElement): void {
   });
 }
 
+// --- Open-question reveal ---------------------------------------------------
+// The interaction cards' class/data-attribute vocabulary lives here, beside
+// the builders, so revealing one never re-declares card markup.
+
+const tagOf = (el: Element): string => {
+  const tag = (el as { tagName?: string }).tagName ?? (el as unknown as { tag?: string }).tag;
+  return typeof tag === "string" ? tag.toLowerCase() : "";
+};
+
+const isControlDisabled = (el: Element): boolean =>
+  (el as HTMLButtonElement).disabled === true || el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true";
+
+const isHiddenNode = (el: Element): boolean =>
+  el.hasAttribute("hidden") || (el as HTMLElement).hidden === true;
+
+const isPendingCard = (el: Element): el is HTMLElement =>
+  (el.classList.contains("permission-card") || el.classList.contains("elicitation-card"))
+  && !el.classList.contains("frozen") && !isHiddenNode(el)
+  && (el.hasAttribute("data-interaction-id") || (el as HTMLElement).dataset.interactionId !== undefined);
+
+const findPendingCard = (parent: Element): HTMLElement | null => {
+  for (const child of Array.from(parent.children) as Element[]) {
+    if (isPendingCard(child)) return child;
+    const nested = findPendingCard(child);
+    if (nested !== null) return nested;
+  }
+  return null;
+};
+
+const firstControlOf = (card: Element): HTMLElement | null => {
+  for (const child of Array.from(card.children) as Element[]) {
+    const tag = tagOf(child);
+    if ((tag === "button" || tag === "input" || tag === "select" || tag === "textarea" || tag === "a")
+      && !isControlDisabled(child) && !isHiddenNode(child)) {
+      return child as HTMLElement;
+    }
+    const nested = firstControlOf(child);
+    if (nested !== null) return nested;
+  }
+  return null;
+};
+
+/** Scroll the first open request card under `scope` into view and focus its
+ * first usable control. */
+export function revealPendingCard(scope: Element): void {
+  const card = findPendingCard(scope);
+  if (card === null) return;
+  if (typeof card.scrollIntoView === "function") card.scrollIntoView({ block: "center" });
+  firstControlOf(card)?.focus();
+}
+

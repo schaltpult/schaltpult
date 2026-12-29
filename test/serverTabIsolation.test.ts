@@ -1,71 +1,38 @@
-// 48-01 (TAB-01/TAB-02): independent tabs of one project. Two sockets on one
-// runtime: another tab's create/rename never presents a chat on this
-// connection, never replaces its launcher or consent card, and reaches it only
-// as one attributed, content-free project message. The acting tab is silent. Drafts,
-// partial values and frames stay per connection.
-//
-// Two clients per case; every spawned server/agent is disposed in finally, and a
-// failed setup disposes before rethrowing (never leak a child).
-
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import {writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startIsolatedStandalone } from "./support/isolatedServer.js";
-import { createWaitForMarker, createMarkerReader } from "./support/serverWaits.js";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
-import { isTabNoticeFrame, messageOf, tabNoticeChatIdOf, tabNoticesIn } from "./support/tabNotices.js";
+import { isTabNoticeFrame, messageOf, tabNoticeChatIdOf } from "./support/tabNotices.js";
 import { launchViaConsent } from "./support/standaloneApi.js";
 import { delay } from "./support/ticks.js";
-import { SMOKE_AGENT } from "./support/smokeAgents.js";
-
-
-
-type Project = { projectId: string; canonicalDir: string };
+import { SMOKE_AGENT, smokeAgentDefinition } from "./support/smokeAgents.js";
+import { tabHarness } from "./support/tabHarness.js";
 
 async function isolationServer() {
-  let projectDir = "";
   let otherDir = "";
-  let markerPath = "";
-  const runtime = await startIsolatedStandalone({
+  const server = await startStandaloneFixture({
     port: 0,
-    config: ({ root }) => ({ kind: "path", path: join(root, "agents.json") }),
-    prepare: async ({ root, projectDir: makeProjectDir }) => {
-      projectDir = await makeProjectDir("project-");
-      otherDir = await makeProjectDir("other-");
-      markerPath = join(root, "smoke-marker.log");
+    markerTimeoutMs: 10_000,
+    prepare: async paths => { otherDir = await paths.projectDir("other-"); },
+    agents: (_paths, markerPath) => {
       const env: Record<string, string> = { SMOKE_MARKER: markerPath };
-      const agentDefinition = (displayName: string) => ({ command: process.execPath, args: [SMOKE_AGENT], displayName, env });
-      await writeFile(join(root, "agents.json"), JSON.stringify({ one: agentDefinition("Agent One"), two: agentDefinition("Agent Two") }));
+      const agentDefinition = (displayName: string) => smokeAgentDefinition({ script: SMOKE_AGENT, displayName, env });
+      return { one: agentDefinition("Agent One"), two: agentDefinition("Agent Two") };
     },
   });
-  try {
-    const url = new URL(runtime.url);
-    const origin = url.origin;
-    const session = await fetch(`${origin}/api/session`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
-    });
-    assert.equal(session.status, 200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
-    const select = async (directory: string): Promise<Project> => {
-      const response = await fetch(`${origin}/api/projects/select`, {
-        method: "POST",
-        headers: { origin, cookie, "content-type": "application/json" },
-        body: JSON.stringify({ directory }),
-      });
-      return (await response.json()) as Project;
-    };
-    const project = await select(projectDir);
-    const other = await select(otherDir);
-    const markerLines = createMarkerReader(markerPath);
-    const waitForMarker = createWaitForMarker(markerLines, 10_000);
-    const chats = () => runtime!.server.projects.get(project.projectId)?.application()?.registry.all() ?? [];
-    return { runtime, origin, cookie, project, other, chats, markerLines, waitForMarker, dispose: runtime.dispose };
-  } catch (error) {
-    await runtime.dispose().catch(() => {});
-    throw error;
-  }
+  const other = await server.selectProject(otherDir);
+  return {
+    runtime: server.runtime,
+    origin: server.origin,
+    cookie: server.cookie,
+    project: server.project,
+    other,
+    chats: server.chats,
+    markerLines: server.markerLines,
+    waitForMarker: server.waitForMarker,
+    dispose: server.dispose,
+  };
 }
 
 type Server = Awaited<ReturnType<typeof isolationServer>>;
@@ -74,40 +41,12 @@ type Server = Awaited<ReturnType<typeof isolationServer>>;
 const launch = (client: WsClient, server: Server, name: string): Promise<{ chatId: string }> =>
   launchViaConsent(client, server.project.projectId, name);
 
-/** Open the launcher without launching: readiness binds, nothing is presented. */
-async function launcherTab(client: WsClient, server: Server): Promise<void> {
-  const from = client.frames.length;
-  client.send({ command: "webview/ready", projectId: server.project.projectId });
-  await client.waitFor(frame => frame.t === "overview", "roots snapshot", from);
-}
-
-const notices = (client: WsClient, from = 0): Frame[] =>
-  tabNoticesIn(client.frames, from);
-
 const noticeCode = (frame: Frame): string | undefined => messageOf(frame).code;
 
 const chatFrames = (client: WsClient, chatId: string, from = 0): Frame[] =>
   client.frames.slice(from).filter(frame =>
     frame.chatId === chatId
     && (frame.t === "view" || frame.t === "snapshot" || frame.t === "interactions" || frame.t === "op"));
-
-const rename = (client: WsClient, server: Server, chatId: string, title: string): void =>
-  client.send({ command: "overview/rename", projectId: server.project.projectId, chatId, title });
-
-const activate = (client: WsClient, server: Server, chatId: string): void =>
-  client.send({ command: "overview/activate", projectId: server.project.projectId, chatId });
-
-const cardTitles = (client: WsClient, from = 0): string[] => {
-  const latest = client.frames.slice(from).filter(frame => frame.t === "overview").at(-1);
-  const snapshot = latest?.snapshot as { cards?: Array<{ chatId: string; title: string }> } | undefined;
-  return (snapshot?.cards ?? []).map(card => card.title);
-};
-
-const cardTitleOf = (client: WsClient, chatId: string, from = 0): string | undefined => {
-  const latest = client.frames.slice(from).filter(frame => frame.t === "overview").at(-1);
-  const snapshot = latest?.snapshot as { cards?: Array<{ chatId: string; title: string }> } | undefined;
-  return (snapshot?.cards ?? []).find(card => card.chatId === chatId)?.title;
-};
 
 describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
   it("a launcher tab is never presented another tab's root and gets one created notice", async function () {
@@ -118,7 +57,9 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
     try {
       clientA = await connectClient(server.origin, server.cookie);
       clientB = await connectClient(server.origin, server.cookie);
-      await launcherTab(clientA, server);
+      const tabA = tabHarness({ client: clientA, projectId: server.project.projectId });
+      const tabB = tabHarness({ client: clientB, projectId: server.project.projectId });
+      await tabA.launcherTab();
       const from = clientA.frames.length;
       const created = await launch(clientB, server, "one");
       const notice = await clientA.waitFor(
@@ -133,10 +74,10 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
       assert.notEqual(clientB.tabId, clientA.tabId, "each connection mints its own tabId");
       assert.equal(
         messageOf(notice).text,
-        `Created in another tab: ${cardTitleOf(clientA, created.chatId, from)}.`,
+        `Created in another tab: ${tabA.cardTitleOf(created.chatId, from)}.`,
         "the notice names the card's own title",
       );
-      assert.equal(notices(clientA, from).length, 1);
+      assert.equal(tabA.notices(from).length, 1);
 
       // No presentation and no transcript frame for the other tab's root.
       assert.deepEqual(
@@ -149,13 +90,13 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
         "the launcher tab's view never changed",
       );
       // The acting tab is silent about its own create.
-      assert.deepEqual(notices(clientB), []);
+      assert.deepEqual(tabB.notices(), []);
 
       // TAB-01: one runtime, one process per root, one registry.
       await server.waitForMarker(lines => lines.filter(line => line === "initialize").length >= 1, "agent initialized");
       assert.equal(server.chats().length, 1, "one live chat, not one per tab");
       assert.equal((await server.markerLines()).filter(line => line === "agent-started").length, 1);
-      assert.equal(cardTitles(clientA, from).length, 1, "both tabs see the same single card");
+      assert.equal(tabA.cardTitles(from).length, 1, "both tabs see the same single card");
     } finally {
       clientA?.ws.terminate();
       clientB?.ws.terminate();
@@ -171,11 +112,13 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
     try {
       clientA = await connectClient(server.origin, server.cookie);
       clientB = await connectClient(server.origin, server.cookie);
-      await launcherTab(clientA, server);
+      const tabA = tabHarness({ client: clientA, projectId: server.project.projectId });
+      const tabB = tabHarness({ client: clientB, projectId: server.project.projectId });
+      await tabA.launcherTab();
       const created = await launch(clientB, server, "one");
       // Two revisions on the first binding: the created card, then its rename.
       const renamedFrom = clientA.frames.length;
-      rename(clientB, server, created.chatId, "Renamed root");
+      tabB.rename(created.chatId, "Renamed root");
       await clientA.waitFor(
         frame => frame.t === "overview" && JSON.stringify(frame.snapshot).includes("Renamed root"),
         "renamed roots snapshot",
@@ -215,6 +158,8 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
     try {
       clientA = await connectClient(server.origin, server.cookie);
       clientB = await connectClient(server.origin, server.cookie);
+      const tabA = tabHarness({ client: clientA, projectId: server.project.projectId });
+      const tabB = tabHarness({ client: clientB, projectId: server.project.projectId });
       // A stops at its own consent card and never accepts it.
       clientA.send({ command: "welcome/click", projectId: server.project.projectId, name: "one" });
       await clientA.waitFor(frame => frame.t === "view" && frame.view === "consent", "A consent");
@@ -235,7 +180,7 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
         "the consent card was not replaced",
       );
       assert.deepEqual(chatFrames(clientA, created.chatId, from), [], "no frame of the other root reaches the consent tab");
-      assert.deepEqual(notices(clientB), []);
+      assert.deepEqual(tabB.notices(), []);
     } finally {
       clientA?.ws.terminate();
       clientB?.ws.terminate();
@@ -251,6 +196,8 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
     try {
       clientA = await connectClient(server.origin, server.cookie);
       clientB = await connectClient(server.origin, server.cookie);
+      const tabA = tabHarness({ client: clientA, projectId: server.project.projectId });
+      const tabB = tabHarness({ client: clientB, projectId: server.project.projectId });
       const rootR = await launch(clientA, server, "one");
       // A's private draft on R — never part of any notice.
       const DRAFT = "tab-a-private-draft-3f9a";
@@ -281,7 +228,7 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
       // B renames its root: one renamed notice with the new title, none for B.
       const renamedFrom = clientA.frames.length;
       const renamedBFrom = clientB.frames.length;
-      rename(clientB, server, rootS.chatId, "Shared plan");
+      tabB.rename(rootS.chatId, "Shared plan");
       const renamed = await clientA.waitFor(
         frame => isTabNoticeFrame(frame) && noticeCode(frame) === "tab.renamed",
         "renamed notice",
@@ -290,16 +237,16 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
       assert.equal(messageOf(renamed).text, "Renamed in another tab: Shared plan.");
       assert.equal(tabNoticeChatIdOf(renamed), rootS.chatId);
       await delay(150);
-      assert.equal(notices(clientA, renamedFrom).length, 1, "no second notice per event");
-      assert.deepEqual(notices(clientB, renamedBFrom), [], "the acting tab is silent");
+      assert.equal(tabA.notices(renamedFrom).length, 1, "no second notice per event");
+      assert.deepEqual(tabB.notices(renamedBFrom), [], "the acting tab is silent");
 
       // B activating its own root is silent presence-free behaviour.
       const activateFrom = clientA.frames.length;
       const activateBFrom = clientB.frames.length;
-      activate(clientB, server, rootS.chatId);
+      tabB.activate(rootS.chatId);
       await clientB.waitFor(frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === rootS.chatId, "B activation", activateBFrom);
       await delay(150);
-      assert.deepEqual(notices(clientA, activateFrom), [], "a selection never notifies");
+      assert.deepEqual(tabA.notices(activateFrom), [], "a selection never notifies");
       assert.deepEqual(
         clientA.frames.slice(activateFrom).filter(frame => frame.t === "view"),
         [],
@@ -309,10 +256,10 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
       // A's own switch away and back restores its exact draft; the draft text
       // never appears in any frame the other tab received.
       const backFrom = clientA.frames.length;
-      activate(clientA, server, rootS.chatId);
+      tabA.activate(rootS.chatId);
       await clientA.waitFor(frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === rootS.chatId, "A switch", backFrom);
       const returnFrom = clientA.frames.length;
-      activate(clientA, server, rootR.chatId);
+      tabA.activate(rootR.chatId);
       const restored = await clientA.waitFor(
         frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === rootR.chatId,
         "A return",
@@ -320,14 +267,14 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
       );
       assert.equal(restored.draft, DRAFT, "A's own draft is restored verbatim");
       assert.equal(JSON.stringify(clientB.frames).includes(DRAFT), false, "the other tab never receives A's draft");
-      assert.deepEqual(notices(clientA, returnFrom), [], "A's own switching is silent");
+      assert.deepEqual(tabA.notices(returnFrom), [], "A's own switching is silent");
 
       // WR-01: B renames a root A created — the rename notice names what A
       // shows, and A's own origin check (not a self-created set) is what keeps
       // A silent about its own actions.
       const ownRenameFrom = clientA.frames.length;
       const ownRenameBFrom = clientB.frames.length;
-      rename(clientB, server, rootR.chatId, "Renamed by the other tab");
+      tabB.rename(rootR.chatId, "Renamed by the other tab");
       const ownRenamed = await clientA.waitFor(
         frame => isTabNoticeFrame(frame) && noticeCode(frame) === "tab.renamed" && tabNoticeChatIdOf(frame) === rootR.chatId,
         "renamed notice for a root this tab created",
@@ -335,9 +282,9 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
       );
       assert.equal(messageOf(ownRenamed).text, "Renamed in another tab: Renamed by the other tab.");
       await delay(150);
-      assert.equal(notices(clientA, ownRenameFrom).length, 1, "exactly one notice for the other tab's rename");
-      assert.deepEqual(notices(clientB, ownRenameBFrom), [], "the renaming tab stays silent");
-      assert.equal(cardTitleOf(clientA, rootR.chatId, ownRenameFrom), "Renamed by the other tab");
+      assert.equal(tabA.notices(ownRenameFrom).length, 1, "exactly one notice for the other tab's rename");
+      assert.deepEqual(tabB.notices(ownRenameBFrom), [], "the renaming tab stays silent");
+      assert.equal(tabA.cardTitleOf(rootR.chatId, ownRenameFrom), "Renamed by the other tab");
     } finally {
       clientA?.ws.terminate();
       clientB?.ws.terminate();
@@ -351,6 +298,7 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
     let clientA: WsClient | undefined;
     try {
       clientA = await connectClient(server.origin, server.cookie);
+      const tabA = tabHarness({ client: clientA, projectId: server.project.projectId });
       const root = await launch(clientA, server, "one");
       const from = clientA.frames.length;
       clientA.send({ command: "webview/ready", projectId: server.other.projectId });
@@ -365,7 +313,7 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
       assert.deepEqual(foreignRoots, [], "no roots snapshot from the foreign project");
       // The held binding still wins for its own project.
       const ownFrom = clientA.frames.length;
-      activate(clientA, server, root.chatId);
+      tabA.activate(root.chatId);
       await clientA.waitFor(
         frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === root.chatId,
         "own project activation",
@@ -385,6 +333,8 @@ describe("independent project tabs (48-01, TAB-01/TAB-02)", () => {
     try {
       clientA = await connectClient(server.origin, server.cookie);
       clientB = await connectClient(server.origin, server.cookie);
+      const tabA = tabHarness({ client: clientA, projectId: server.project.projectId });
+      const tabB = tabHarness({ client: clientB, projectId: server.project.projectId });
       const status = clientA.frames[0];
       assert.deepEqual(Object.keys(status).sort(), ["features", "runtimeId", "status", "tabId", "type"]);
       assert.match(clientA.tabId, /^[0-9a-f]{16}$/);

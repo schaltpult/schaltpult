@@ -27,6 +27,7 @@ import { oneLine } from "../util/log.js";
 import { redactTrafficFrameText } from "../util/logging.js";
 import { secretRedactor } from "../util/secretRedactor.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
+import { errorMessage } from "../util/errorMessage.js";
 
 /** Process-level lines stay raw and unfiltered (no levels, timestamps). */
 const rawProcessLog: Log = {
@@ -190,7 +191,7 @@ async function main(args = process.argv.slice(2), env = process.env) {
     });
   } catch (error) {
     if (isRestartChild) {
-      process.send?.({ type: FAILED_MESSAGE, reason: error instanceof Error ? error.message : String(error) });
+      process.send?.({ type: FAILED_MESSAGE, reason: errorMessage(error) });
     }
     throw error;
   }

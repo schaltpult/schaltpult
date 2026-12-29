@@ -7,18 +7,35 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
 import type { Browser, BrowserContext, Locator, Page } from "@playwright/test";
 import { Terminal, type IBufferCell } from "@xterm/headless";
-import { DEMO_AGENT, FOCUS_ASPECT, OTHER_PROJECT_NAME, PROJECT_NAME, OTHER_PROMPT, VIEWPORT, saveFocus, saveShot, writeDemoProject, type Box, type Scheme, type ShotCollection } from "./shared";
+import { fontFile } from "../lib/fonts.mjs";
+import { posixQuote } from "../lib/exec.mjs";
+import {
+  DEMO_AGENT,
+  FOCUS_ASPECT,
+  OTHER_PROJECT_NAME,
+  OTHER_PROMPT,
+  PROJECT_NAME,
+  SHOTS_CLOCK_ISO,
+  VIEWPORT,
+  demoAgents,
+  fixedClockHref,
+  projectEntry,
+  saveFocus,
+  saveShot,
+  writeDemoProject,
+  type Box,
+  type Scheme,
+  type ShotCollection,
+} from "./shared";
 
 // 25 px gives a letter of exactly 15 px; Chromium rounds other widths.
 const COLUMNS = 124;
 const ROWS = 34;
 const CELL = { width: 15, height: 30 } as const;
-const FIXED_CLOCK = pathToFileURL(join(process.cwd(), "scripts/screenshots/fixedClock.mjs")).href;
-const FONT = join(process.cwd(), "node_modules/@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2");
-const OPENED_AT = "2026-12-01T11:55:00.000Z";
+const FIXED_CLOCK = fixedClockHref();
+const FONT = fontFile(process.cwd(), "mono");
 
 /** Catppuccin's terminal colours: foreground, background, then ANSI 0-15. */
 const PALETTES: Record<Scheme, Readonly<Palette>> = {
@@ -133,6 +150,20 @@ export async function openOtherProject(session: TuiGallerySession): Promise<void
   await waitFor("Always allow edits");
 }
 
+/** Switch the dense layout in the menu, and close the menu. */
+export async function switchDense(session: TuiGallerySession, mark: "on" | "off"): Promise<void> {
+  const { press, waitFor, click } = session;
+  press(KEYS.f5);
+  await waitFor("Session options…");
+  await click("Display");
+  await waitFor("This terminal client…");
+  await click("This terminal client…");
+  await waitFor("Dense: fewer");
+  await click("Dense: fewer");
+  await waitFor(new RegExp(`Dense: fewer.* ${mark}`));
+  for (let step = 0; step < 5 && /Dense: fewer|Session options…/.test(session.text()); step++) { press(KEYS.escape); await pause(200); }
+}
+
 const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 const plain = (text: string): boolean => /^[ -~]$/.test(text);
 const escapeHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -238,7 +269,7 @@ export async function openTuiGallery(browser: Browser, options: TuiGalleryOption
       await mkdir(stateDir);
       await writeFile(join(stateDir, "projects.json"), JSON.stringify({
         version: 1,
-        projects: [{ id: PROJECT_NAME, displayName: PROJECT_NAME, chosenPath: project, canonicalDir: project, createdAt: OPENED_AT, lastOpenedAt: OPENED_AT }],
+        projects: [projectEntry(project)],
       }));
       // The consent question shows the literal command: make it a short one.
       const bin = join(root, "bin");
@@ -247,21 +278,19 @@ export async function openTuiGallery(browser: Browser, options: TuiGalleryOption
       await chmod(join(bin, "demo-agent"), 0o755);
       // Agents get the environment of a login shell, which sets its own PATH.
       await writeFile(join(root, ".profile"), `PATH="${bin}:$PATH"; export PATH\n`);
-      await writeFile(config, JSON.stringify({
-        demo: { command: "demo-agent", args: ["--acp"], displayName: "Demo Agent", env: options.demoEnv ?? {}, hiddenOptions: ["busy_prompt"] },
-        other: { command: "acp-agent", args: ["--acp"], displayName: "ACP Agent" },
-      }));
+      await writeFile(config, JSON.stringify(demoAgents(options.demoEnv, { variant: "tui" })));
     }
 
     const emulator = new Terminal({ cols: COLUMNS, rows: ROWS, allowProposedApi: true });
     const { NO_COLOR: _noColor, SSH_CONNECTION: _ssh, ...env } = process.env;
-    const command = `stty rows ${ROWS} cols ${COLUMNS}; exec "${process.execPath}" "${join(process.cwd(), "dist/tui/main.js")}" ${options.join === undefined ? `--config "${config}"` : `--project "${project}"`}`;
+    const programFlag = options.join === undefined ? `--config ${posixQuote(config)}` : `--project ${posixQuote(project)}`;
+    const command = `stty rows ${ROWS} cols ${COLUMNS}; exec ${posixQuote(process.execPath)} ${posixQuote(join(process.cwd(), "dist/tui/main.js"))} ${programFlag}`;
     const program = spawn("script", ["-qfec", command, "/dev/null"], {
       cwd: project,
       stdio: ["pipe", "pipe", "inherit"],
       env: {
         ...env, HOME: root, SHELL: "/bin/sh", TERM: "xterm-256color", COLORTERM: "truecolor", LANG: "en_US.UTF-8", TZ: "UTC",
-        SCHALTPULT_STATE_DIR: stateDir, SCHALTPULT_SHOTS_CLOCK: "2026-12-01T12:00:00.000Z",
+        SCHALTPULT_STATE_DIR: stateDir, SCHALTPULT_SHOTS_CLOCK: SHOTS_CLOCK_ISO,
         NODE_OPTIONS: `--import=${FIXED_CLOCK}`, NODE_NO_WARNINGS: "1",
       },
     });

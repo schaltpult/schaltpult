@@ -6,7 +6,7 @@
 // Ownership & Policy Inheritance").
 
 /** Durable settings layer that supplied an allow-all value. */
-export type DurableAutoApproveLayer = "global" | "project";
+type DurableAutoApproveLayer = "global" | "project";
 
 /** Durable approval policy read at request time: the mode plus the layer that
  * defines it, so provenance survives into the settled-card audit record. */

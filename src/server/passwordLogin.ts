@@ -5,7 +5,7 @@ import { isIPv6 } from "node:net";
 import { isPlainObject } from "../util/guards.js";
 import { normalizeUsername, PASSWORD_MAX_LENGTH, USERNAME_MAX_LENGTH } from "./authFile.js";
 
-export type PasswordLoginBody =
+type PasswordLoginBody =
   | { ok: true; username: string; password: string }
   | { ok: false };
 
@@ -43,7 +43,7 @@ export function parsePasswordLoginBody(contentType: string | undefined, body: Bu
 }
 
 /** Delay after the Nth consecutive failure: 0, 1 s, 2 s, 4 s, 8 s, then 30 s cap. */
-export function failureDelayMs(failures: number): number {
+function failureDelayMs(failures: number): number {
   if (failures <= 1) return 0;
   if (failures === 2) return 1000;
   if (failures === 3) return 2000;
@@ -68,7 +68,7 @@ export function throttleClientOf(address: string | undefined): string {
   return `${groups.slice(0, 4).map(group => group.toString(16)).join(":")}::/64`;
 }
 
-export type LoginThrottle = {
+type LoginThrottle = {
   begin(client?: string): { kind: "run" } | { kind: "limited"; retryAfterMs: number };
   finish(success: boolean, client?: string): void;
 };
@@ -80,7 +80,7 @@ export const MAX_THROTTLE_CLIENTS = 1024;
 export const MAX_RUNNING_CHECKS = 2;
 /** One more check, only for clients that signed in before: strangers who keep the
  * others busy cannot keep the owner out. */
-export const RESERVED_CHECKS = 1;
+const RESERVED_CHECKS = 1;
 /** Idle time after the failure delay before an entry is pruned and resets. */
 export const THROTTLE_ENTRY_IDLE_MS = 5 * 60_000;
 

@@ -4,9 +4,9 @@ import type { LauncherCatalogEntry } from "../client/agentChoices.js";
 import type { OverviewSelection } from "../agentOverview/contract.js";
 
 /** The card fields a launcher prefill may read. */
-export type LauncherCard = { readonly chatId: string; readonly agentKey: string; readonly directoryFull: string };
+type LauncherCard = { readonly chatId: string; readonly agentKey: string; readonly directoryFull: string };
 
-export type LauncherPrefill = {
+type LauncherPrefill = {
   readonly agentKey: string;
   readonly directory: string;
   readonly sourceChatId?: string;
@@ -21,7 +21,7 @@ export type LauncherState = {
   readonly sourceChatId?: string;
 };
 
-export type LauncherMode = "ready" | "zero-agents" | "directory-unavailable";
+type LauncherMode = "ready" | "zero-agents" | "directory-unavailable";
 
 /** Selected card, else the most recent root in stable creation order, else the
  * bound project's canonical directory. */

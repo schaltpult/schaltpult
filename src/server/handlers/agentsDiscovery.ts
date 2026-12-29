@@ -4,21 +4,14 @@
 // `agentsSession`, overlay maps and facts/auth subscriptions stay on the
 // connection. No module-scope mutable state.
 
-import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import type { ChatApplication } from "../../application/chatApplication.js";
-import type { HostMessage } from "../../wire/protocol.js";
 import { noticeFrame } from "../../messages/noticeFrames.js";
 import { forkChat, mayPresentCompletedChat, rewindChat } from "../../application/chatCommands.js";
-import type { Log } from "../../util/log.js";
-import type { AgentsSession } from "../agentsSession.js";
 import { AGENTS_STATUS_TEXT } from "../agentsCopy.js";
 import { hostStatusSink } from "../../messages/deliveryMessages.js";
-import type { ProjectRuntimes } from "../projects.js";
-import type { ActivationPorts } from "../projectTypes.js";
 import type { ProjectRuntime } from "../projectTypes.js";
 import type { AuthorizedOf } from "../authority/types.js";
-import type { ConnectionState } from "../connectionState.js";
-import type { ConnectionAccess } from "../connectionAccess.js";
+import type { ViewChannelDeps, ViewPort } from "../channelDeps.js";
 import { openSessionOutcomeEffects, type OpenSessionMessageKey } from "../../sessionTree/openSession.js";
 
 
@@ -38,33 +31,23 @@ export const AGENTS_DISCOVERY_COMMANDS = [
   "chat/rewind",
 ] as const;
 
-export type AgentsDiscoveryCommand = (typeof AGENTS_DISCOVERY_COMMANDS)[number];
+type AgentsDiscoveryCommand = (typeof AGENTS_DISCOVERY_COMMANDS)[number];
 
 type AgentsDiscoveryAuthorized = AuthorizedOf<AgentsDiscoveryCommand>;
 
 /** The connection facts this family reads. The reassigned connection facts are the shared
  * `state` record (N-2), so a read is always the live value. */
 export type AgentsDiscoveryHandlersCtx = {
-  readonly deps: {
-    readonly projects: ProjectRuntimes;
-  };
-  readonly agentsSession: AgentsSession;
-  readonly log: Log;
+  readonly deps: Pick<ViewChannelDeps, "projects">;
   /** The title this tab shows for a chat (a rename outranks the session title). */
   titleOf(chatId: string): string | undefined;
-  readonly send: (message: ServerFrame) => void;
-  readonly post: (message: HostMessage) => void;
-  readonly loadOverlays: Map<string, string>;
-  readonly seenOpenInFlight: Set<string>;
-  /** 4G: this connection's tab id (the unsupported-open sentence is its answer). */
-  readonly tabId: string;
-  presentLiveChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void;
-  postAgents(force?: boolean): void;
-  activationPorts(runtime: ProjectRuntime): ActivationPorts;
-  ensureFactsSubscribed(runtime: ProjectRuntime, application: ChatApplication): void;
-  ensureAuthSubscribed(runtime: ProjectRuntime): void;
-  readonly state: Pick<ConnectionState, "view" | "focusedChatId" | "viewContext" | "lease" | "browsing">;
-} & Pick<ConnectionAccess, "runSafely" | "centerOf" | "viewportExtras">;
+  readonly state: Pick<ViewPort["state"], "view" | "focusedChatId" | "viewContext" | "lease" | "browsing">;
+} & Pick<
+  ViewPort,
+  | "agentsSession" | "log" | "send" | "post" | "loadOverlays" | "seenOpenInFlight"
+  | "tabId" | "presentLiveChat" | "postAgents" | "activationPorts"
+  | "ensureFactsSubscribed" | "ensureAuthSubscribed" | "runSafely" | "centerOf" | "viewportExtras"
+>;
 
 export type AgentsDiscoveryHandlers = {
   handle(authorized: AgentsDiscoveryAuthorized): void;

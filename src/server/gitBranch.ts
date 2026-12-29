@@ -5,7 +5,7 @@ import { open, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 
 /** `name` is a branch, or the short id of a commit without one. */
-export type GitHead = { readonly name: string; readonly detached: boolean };
+type GitHead = { readonly name: string; readonly detached: boolean };
 
 const MAX_BYTES = 4096;
 

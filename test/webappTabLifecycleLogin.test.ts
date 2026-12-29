@@ -4,7 +4,9 @@
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import type { TabLifecycleFeatureCtx } from "../src/client/tabLifecycle.js";
 import { loadWebviewModule, minimalContext } from "./support/fakeDom.js";
+import { tabLifecycleCtx, webappSession } from "./support/webappFeatureFixtures.js";
 
 type TabLifecycleFeature = {
   start(): Promise<void>;
@@ -25,63 +27,31 @@ type Calls = {
 function setup() {
   const env = minimalContext();
   const calls: Calls = { disposed: 0, machines: [], opens: 0, connections: [], statusWrites: [] };
-  const localStatus = {
-    raise: () => undefined,
-    clear: () => undefined,
+  const session = webappSession();
+  const reconnect = {
+    start: () => undefined,
+    installed: () => undefined,
+    closed: () => undefined,
+    superseded: () => undefined,
+    stale: () => undefined,
+    holdRetries: () => undefined,
+    releaseRetries: () => undefined,
+    state: () => "connecting" as const,
+    dispose: () => { calls.disposed += 1; },
   };
-  const ctx: Record<string, unknown> = {
+  const ctx = tabLifecycleCtx({
     http: async () => ({ ok: false, status: 401, json: async () => ({}) }),
-    timers: { now: () => 0, schedule: () => undefined, cancel: () => undefined },
-    bootFragment: () => "",
-    clearBootFragment: () => undefined,
-    sessionStorage: { getItem: () => null, setItem: () => undefined, removeItem: () => undefined },
-    setConnection: (state: string) => calls.connections.push(state),
-    agentManagementOpen: () => false,
-    localStatus,
-    localDraft: { clear: () => {}, connectionLost: () => {}, connectionRestored: () => {}, reconcile: () => ({ kind: "keep-local", text: "" }), settleEpisode: () => {} },
-    bootProjectHint: null,
-    lastChatKey: "k",
-    lastProjectKey: "p",
-    session: { selection: { kind: "absent" }, currentChatId: undefined, restoring: false },
-    socket: () => undefined,
-    reconnect: () => ({ dispose: () => { calls.disposed += 1; } }),
-    setReconnect: (machine: unknown) => { calls.machines.push(machine); },
-    chatMounted: () => false,
-    show: (state: string) => calls.statusWrites.push(state),
+    session,
+    setConnection: (state) => { calls.connections.push(state); },
+    reconnect: () => reconnect,
+    setReconnect: (machine) => { calls.machines.push(machine); },
+    show: (state) => { calls.statusWrites.push(state); },
     openSocket: () => { calls.opens += 1; },
-    setDisplay: () => undefined,
-    clearStoredChat: () => undefined,
-    clearStoredProject: () => undefined,
-    postToHost: () => undefined,
-    applyConnectionGating: () => undefined,
-    refreshQueueGating: () => undefined,
-    refreshFailedGating: () => undefined,
-    resetTransientUi: () => undefined,
-    clearProbeFailures: () => undefined,
-    noteReceiptsConnectionState: () => undefined,
-    filesConnectionRestored: () => undefined,
-    showResumeEnded: () => undefined,
-    refreshDuplicateButtonState: () => undefined,
-    onCloneTicket: () => undefined,
-    onCloneResult: () => undefined,
-    onCloneExpired: () => undefined,
-    renderPendingStrip: () => undefined,
-    scheduleAckMeasure: () => undefined,
-    applySelectionState: () => undefined,
-    loadLauncherAgents: async () => undefined,
-    renderNoConversationSurface: () => undefined,
-    showRefusal: () => undefined,
-    applyConfigurationPreselect: () => undefined,
-    refreshConfiguration: async () => undefined,
-    settingsOpen: () => false,
-    requestSettingsRead: () => undefined,
-    noteDraft: () => undefined,
-    applyRestoredDraft: () => undefined,
-  };
+  });
   const module = loadWebviewModule(
     env.context,
     join(__dirname, "..", "src", "client", "tabLifecycle.js"),
-  ) as { createTabLifecycleFeature(input: Record<string, unknown>): TabLifecycleFeature };
+  ) as { createTabLifecycleFeature(input: TabLifecycleFeatureCtx): TabLifecycleFeature };
   const feature = module.createTabLifecycleFeature(ctx);
   return { env, calls, feature };
 }

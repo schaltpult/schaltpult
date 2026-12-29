@@ -27,14 +27,11 @@
 //                          each is an agent_message_chunk with its own messageId, the same shape
 //                          the subagent smoke fixture's load replay uses
 import { Readable, Writable } from 'node:stream';
-import { appendFileSync } from 'node:fs';
 import { agent, methods, ndJsonStream, RequestError, type AgentConnection } from '@agentclientprotocol/sdk/unstable';
+import { installTransportLifetime } from './fixtureLifetime.ts';
+import { envMarkerWriter } from './markerFile.ts';
 
-const mark = (line: string): void => {
-  if (process.env.HISTORY_MARKER) {
-    try { appendFileSync(process.env.HISTORY_MARKER, `${line}\n`); } catch { /* markers are best-effort */ }
-  }
-};
+const mark = envMarkerWriter('HISTORY_MARKER');
 
 const capNames = (process.env.HISTORY_CAPS ?? 'list,load,resume')
   .split(',')
@@ -111,16 +108,7 @@ function pageOf(cursor: unknown, cwd: unknown): { sessions: ListRow[]; nextCurso
   return { sessions: rows, ...next };
 }
 
-const transportClosed = new AbortController();
-const onTransportClosed = (): void => { transportClosed.abort(); };
-process.stdin.once('end', onTransportClosed);
-process.stdin.once('close', onTransportClosed);
-process.stdin.once('error', onTransportClosed);
-process.once('disconnect', onTransportClosed);
-transportClosed.signal.addEventListener('abort', () => {
-  mark('transport-closed');
-  process.exit(0);
-}, { once: true });
+installTransportLifetime(mark);
 
 let connection: AgentConnection;
 

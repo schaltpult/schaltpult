@@ -97,6 +97,19 @@ export function createReadStates(options?: { maxUnseenPerChat?: number }) {
       delete states.get(chatId)?.marked;
     },
 
+    /** Everything that arrived so far is read, and no mark stays; what comes
+     * later is unread again. Answers the chats that lost their first-unseen marker. */
+    readAll(): string[] {
+      const cleared: string[] = [];
+      for (const [chatId, state] of states) {
+        if (state.unseen.length > 0) cleared.push(chatId);
+        state.ackedRevision = Math.max(state.ackedRevision, state.latestUnseenRevision);
+        state.unseen = [];
+        delete state.marked;
+      }
+      return cleared;
+    },
+
     firstUnseen(chatId: string): FirstUnseenChange["firstUnseen"] {
       return markerOf(states.get(chatId));
     },

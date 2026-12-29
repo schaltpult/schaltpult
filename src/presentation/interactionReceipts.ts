@@ -6,7 +6,7 @@ import type { SettledElicitationCard, SettledPermissionCard } from "../wire/prot
 /** Settled-card provenance copy, mapped from the projected enum. No client
  * derives provenance from the toggle or autoPicked; each durable layer is
  * named explicitly. Unknown runtime values render nothing. */
-export const AUTO_APPROVAL_COPY: Record<AutoApprovalSource, string> = {
+const AUTO_APPROVAL_COPY: Record<AutoApprovalSource, string> = {
   "setting-global": "Auto-approval enabled by Settings (global)",
   "setting-project": "Auto-approval enabled by Settings (this project)",
   chat: "Auto-approval enabled for this conversation",
@@ -21,7 +21,7 @@ export function autoApprovalText(card: Pick<SettledPermissionCard, "autoApproval
   return `${AUTO_APPROVAL_COPY[source]}${rule === undefined ? "" : `: ${rule}`}`;
 }
 
-export type PermissionReceipt = { outcome: "allowed" | "rejected" | "cancelled"; text: string };
+type PermissionReceipt = { outcome: "allowed" | "rejected" | "cancelled"; text: string };
 
 export function permissionReceipt(c: Pick<SettledPermissionCard, "title" | "options" | "chosenOptionId" | "outcome">): PermissionReceipt {
   const chosen = c.options.find(option => option.optionId === c.chosenOptionId);

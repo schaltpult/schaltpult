@@ -6,8 +6,10 @@
 // teardown clear-with-notice seams (doClose, chat/reconnect intent).
 
 import assert from "node:assert/strict";
+import { PANEL_LOG_PREFIX } from "../src/vscode/panelLog.js";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
-import { attachFiles, loadHostPanel, startChat, flushTwice, waitFor } from "./support/panelHostHarness.js";
+import { attachFiles, loadHostPanel, postsOf, startChat, flushTwice, waitForValue } from "./support/panelHostHarness.js";
+import { deferred } from "./support/deferred.js";
 
 type QueuedPost = {
   t: string;
@@ -19,23 +21,16 @@ type QueuedPost = {
 };
 
 function queuedPosts(h: ReturnType<typeof loadHostPanel>): QueuedPost[] {
-  return h.posts.filter((p) => p.t === "queued-prompts") as unknown as QueuedPost[];
+  return postsOf(h, "queued-prompts") as unknown as QueuedPost[];
 }
 
 describe("panel queue routing (17-02 QUEUE-03)", () => {
   it("a send during a busy host turn enqueues: queued-prompts pushed, no prompt-error, boundary applied", async () => {
-    let resolveTurn: (() => void) | undefined;
-    const h = loadHostPanel(
-      (getMock) => ({
-        prompt: () =>
-          new Promise((_res) => {
-            resolveTurn = () => _res({ stopReason: "end_turn" } as never);
-          }),
-      }),
-    );
+    const turn = deferred<never>();
+    const h = loadHostPanel(() => ({ prompt: () => turn.promise }));
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text: "first" }); // idle → submits, turn running
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+    await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     await h.receive({ command: "chat/send", chatId, text: "queued while busy" });
 
     const pushes = queuedPosts(h);
@@ -49,7 +44,7 @@ describe("panel queue routing (17-02 QUEUE-03)", () => {
     assert.equal(attPosts.at(-1)!.attachments.length, 0, "attachments cleared at queue accept (Pitfall 6)");
     // exactly one in-flight prompt — the queue never mints a second one
     assert.equal(h.toolsFor(chatId).mock.received.prompt.length, 1);
-    resolveTurn!();
+    turn.resolve(undefined as never);
     await flushTwice();
   });
 
@@ -59,7 +54,7 @@ describe("panel queue routing (17-02 QUEUE-03)", () => {
     }));
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text: "edit my files" });
-    await waitFor(() => h.registry.get(chatId)!.chat.snapshot().items
+    await waitForValue(() => h.registry.get(chatId)!.chat.snapshot().items
       .find((item) => item.type === "notice" && item.text.includes("not restored")));
     assert.equal(h.posts.filter((p) => p.t === "prompt-error").length, 0);
     assert.ok(h.registry.get(chatId)!.chat.snapshot().items.some((item) => item.type === "user"));
@@ -70,64 +65,50 @@ describe("panel queue routing (17-02 QUEUE-03)", () => {
     const h = loadHostPanel(() => ({}));
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text: "hello" });
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+    await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     assert.equal(h.toolsFor(chatId).mock.received.prompt.at(-1)!.prompt.length, 1);
     assert.equal(queuedPosts(h).filter((p) => p.count > 0).length, 0, "nothing queued while idle");
   });
 
   it("text over DRAFT_CAP is truncated to 100_000 at queue accept (stored item text)", async () => {
-    let resolveTurn: (() => void) | undefined;
-    const h = loadHostPanel(
-      () => ({
-        prompt: () =>
-          new Promise((_res) => {
-            resolveTurn = () => _res({ stopReason: "end_turn" } as never);
-          }),
-      }),
-    );
+    const turn = deferred<never>();
+    const h = loadHostPanel(() => ({ prompt: () => turn.promise }));
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text: "turn one" });
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+    await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     // >100k text cannot cross the validator — the host-side enqueue seam is
     // the choke point: the aggregate API truncates before storing.
     h.registry.get(chatId)!.chat.enqueuePrompt({ text: "x".repeat(100_005) });
-    resolveTurn!(); // settle → the queued head delivers as a plain session/prompt
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt[1]);
+    turn.resolve(undefined as never); // settle → the queued head delivers as a plain session/prompt
+    await waitForValue(() => h.toolsFor(chatId).mock.received.prompt[1]);
     const delivered = h.toolsFor(chatId).mock.received.prompt.at(-1)!;
     const textBlock = delivered.prompt.find((b) => (b as { type: string }).type === "text") as { text: string };
     assert.equal(textBlock.text.length, 100_000, "stored/delivered queued text is exactly the cap");
   });
 
   it("WR-03: unknown attachment ids during a busy turn enqueue with only the resolved attachments", async () => {
-    let resolveTurn: (() => void) | undefined;
-    const h = loadHostPanel(
-      () => ({
-        prompt: () =>
-          new Promise((_res) => {
-            resolveTurn = () => _res({ stopReason: "end_turn" } as never);
-          }),
-      }),
-    );
+    const turn = deferred<never>();
+    const h = loadHostPanel(() => ({ prompt: () => turn.promise }));
     const chatId = await startChat(h);
     await attachFiles(h, chatId, "a.txt");
     const dto = [...h.posts].reverse().find((p) => p.t === "chat-attachments") as { attachments: { id: string }[] };
     const realId = dto.attachments[0]!.id;
     await h.receive({ command: "chat/send", chatId, text: "with files" }); // busy turn starts
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+    await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     await h.receive({ command: "chat/send", chatId, text: "queued with files", attachmentIds: [realId, "att-forged"] });
 
     const last = queuedPosts(h).at(-1)!;
     assert.equal(last.count, 1);
     assert.equal(last.items[0]!.attachments, 1, "only the resolved attachment rides the queued item");
-    resolveTurn!();
+    turn.resolve(undefined as never);
     await flushTwice();
   });
 
   it("A4: a send during the creatingSession first-send window enqueues (routing test)", async () => {
-    let resolveNew: ((r: unknown) => void) | undefined = undefined;
+    const created = deferred<never>();
     const h = loadHostPanel(
       () => ({
-        newSession: () => new Promise<never>((res) => { resolveNew = res as (r: unknown) => void; }),
+        newSession: () => created.promise,
       }),
     );
     const chatId = await startChat(h);
@@ -137,23 +118,16 @@ describe("panel queue routing (17-02 QUEUE-03)", () => {
     assert.ok(last, "queued-prompts pushed during the creatingSession window");
     assert.equal(last.count, 1);
     assert.equal(h.toolsFor(chatId).mock.received.prompt.length, 0, "no second session/prompt minted");
-    resolveNew!({ sessionId: "s1" });
+    created.resolve({ sessionId: "s1" } as never);
     await flushTwice();
   });
 
   it("a send-now intent while a v1 turn is busy is accepted as a queue submission (downgrade)", async () => {
-    let resolveTurn: (() => void) | undefined;
-    const h = loadHostPanel(
-      (getMock) => ({
-        prompt: () =>
-          new Promise((_res) => {
-            resolveTurn = () => _res({ stopReason: "end_turn" } as never);
-          }),
-      }),
-    );
+    const turn = deferred<never>();
+    const h = loadHostPanel(() => ({ prompt: () => turn.promise }));
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text: "first" });
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+    await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     await h.receive({ command: "chat/send", chatId, text: "send now on v1", mode: "send-now" });
     const last = queuedPosts(h).at(-1)!;
     assert.ok(last, "the stale send-now intent queued");
@@ -161,7 +135,7 @@ describe("panel queue routing (17-02 QUEUE-03)", () => {
     assert.equal(last.items[0]!.preview, "send now on v1");
     assert.equal(h.toolsFor(chatId).mock.received.prompt.length, 1, "nothing is sent mid-turn on v1");
     assert.equal(h.posts.filter((p) => p.t === "prompt-error").length, 0);
-    resolveTurn!();
+    turn.resolve(undefined as never);
     await flushTwice();
   });
 
@@ -169,28 +143,21 @@ describe("panel queue routing (17-02 QUEUE-03)", () => {
     const h = loadHostPanel(() => ({}));
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text: "bad mode", mode: "steer" });
-    assert.ok(h.log.some((line) => line.includes("rejected webview intent")), "the intent is rejected");
+    assert.ok(h.log.some((line) => line.startsWith(PANEL_LOG_PREFIX.rejectedIntent)), "the intent is rejected");
     assert.equal(queuedPosts(h).filter((p) => p.count > 0).length, 0, "nothing queued");
     assert.equal(h.toolsFor(chatId).mock.received.prompt.length, 0, "nothing prompted");
   });
 
   it("WR-01 strict chatId: a queue-bound send for a foreign chat never mutates the focused chat's queue", async () => {
-    let resolveTurn: (() => void) | undefined;
-    const h = loadHostPanel(
-      () => ({
-        prompt: () =>
-          new Promise((_res) => {
-            resolveTurn = () => _res({ stopReason: "end_turn" } as never);
-          }),
-      }),
-    );
+    const turn = deferred<never>();
+    const h = loadHostPanel(() => ({ prompt: () => turn.promise }));
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text: "turn one" });
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+    await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     await h.receive({ command: "chat/send", chatId: "chat-does-not-exist", text: "forged" });
     assert.equal(queuedPosts(h).filter((p) => p.count > 0).length, 0,
       "a non-existent/foreign chatId is a validation reject — never a queue mutation");
-    resolveTurn!();
+    turn.resolve(undefined as never);
     await flushTwice();
   });
 });
@@ -198,7 +165,7 @@ describe("panel queue routing (17-02 QUEUE-03)", () => {
 describe("panel teardown clears the queue with a notice (17-02 QUEUE-01 teardown half)", () => {
   async function queueOne(h: ReturnType<typeof loadHostPanel>, chatId: string): Promise<void> {
     await h.receive({ command: "chat/send", chatId, text: "turn one" });
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+    await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     await h.receive({ command: "chat/send", chatId, text: "will be cleared at teardown" });
     const last = queuedPosts(h).at(-1)!;
     assert.equal(last.count, 1, "one item queued before teardown");
@@ -248,7 +215,7 @@ describe("panel teardown clears the queue with a notice (17-02 QUEUE-01 teardown
 describe("queue intents chat/queue-remove, chat/queue-clear and chat/queue-resume (17-02 QUEUE-07)", () => {
   async function queueTwo(h: ReturnType<typeof loadHostPanel>, chatId: string): Promise<string[]> {
     await h.receive({ command: "chat/send", chatId, text: "turn one" });
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt[0]);
+    await waitForValue(() => h.toolsFor(chatId).mock.received.prompt[0]);
     await h.receive({ command: "chat/send", chatId, text: "first queued" });
     await h.receive({ command: "chat/send", chatId, text: "second queued" });
     const last = queuedPosts(h).at(-1)!;
@@ -275,7 +242,7 @@ describe("queue intents chat/queue-remove, chat/queue-clear and chat/queue-resum
     const [id] = await queueTwo(h, chatId);
     const pushesBefore = queuedPosts(h).length;
     await h.receive({ command: "chat/queue-remove", chatId: "chat-other", id });
-    assert.ok(h.log.some((l) => l.includes("rejected webview intent")),
+    assert.ok(h.log.some((l) => l.startsWith(PANEL_LOG_PREFIX.rejectedIntent)),
       "the owning-chatId check rejects the foreign intent");
     assert.equal(queuedPosts(h).length, pushesBefore);
     assert.equal(h.registry.get(chatId)!.chat.queuedProjection().count, 2);
@@ -329,7 +296,7 @@ describe("queue intents chat/queue-remove, chat/queue-clear and chat/queue-resum
     await h.receive({ command: "chat/queue-resume", chatId: "c" });
     await h.receive({ command: "chat/queue-show", chatId: "c", id: "q-1" });
     assert.ok(
-      h.log.filter((l) => l.includes("rejected webview intent")).length >= 4,
+      h.log.filter((l) => l.startsWith(PANEL_LOG_PREFIX.rejectedIntent)).length >= 4,
       "all queue intents rejected before any effect (welcome view, no host chat)",
     );
   });

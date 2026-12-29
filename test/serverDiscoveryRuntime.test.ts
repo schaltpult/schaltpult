@@ -4,7 +4,6 @@
 // runtime. Real children only (AGENTS.md: no shared-seam stubs).
 import assert from "node:assert/strict";
 import { describe, it } from "mocha";
-import { readFileSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,6 +18,9 @@ import { createProcessOwnership, type ProcessOwnership } from "../src/host/proce
 import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import { TEST_CLIENT_VERSION } from "./support/testInitialize.js";
 import { noopLog } from "../src/util/log.js";
+import { waitFor } from "./support/waitFor.js";
+import { pidsOfFileSync } from "./support/serverWaits.js";
+import { alive } from "./support/pids.js";
 
 const AGENT = "discovery-runtime-fixture";
 // Absolute: the discovery cwd is the project directory, not the repo root.
@@ -93,7 +95,7 @@ async function makeFixture(mode: string): Promise<RuntimeFixture> {
         await candidate.shutdown().catch(() => {});
       }
       for (let ordinal = 1; ordinal <= starts; ordinal++) {
-        for (const pid of pids(marker(ordinal))) {
+        for (const pid of pidsOfFileSync(marker(ordinal))) {
           try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
         }
       }
@@ -103,39 +105,6 @@ async function makeFixture(mode: string): Promise<RuntimeFixture> {
     },
   };
 }
-
-function markerLines(path: string): string[] {
-  try {
-    return readFileSync(path, "utf8").split("\n").filter(line => line.length > 0);
-  } catch {
-    return [];
-  }
-}
-
-function pids(path: string): number[] {
-  return markerLines(path)
-    .filter(line => line.startsWith("pid:"))
-    .map(line => Number(line.slice(4)))
-    .filter(pid => Number.isInteger(pid) && pid > 0);
-}
-
-async function waitFor(predicate: () => boolean, timeoutMs = 4000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  assert.fail("timed out waiting for the expected state");
-}
-
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
 
 const ofKind = <K extends DiagnosticEntry["kind"]>(f: RuntimeFixture, kind: K): Extract<DiagnosticEntry, { kind: K }>[] =>
   (f.diagnostics.read(f.projectId)?.entries ?? []).filter((entry): entry is Extract<DiagnosticEntry, { kind: K }> => entry.kind === kind);
@@ -163,7 +132,7 @@ describe("project runtime discovery ownership (45-05, AM-13)", () => {
       assert.equal(setup.length, 1);
       assert.equal(setup[0].outcome, "consent-required");
       assert.equal(setup[0].operationId, result.operationId);
-      assert.deepEqual(pids(f.marker(1)), [], "a refusal must never spawn a child");
+      assert.deepEqual(pidsOfFileSync(f.marker(1)), [], "a refusal must never spawn a child");
     } finally {
       await f.dispose();
     }
@@ -176,13 +145,13 @@ describe("project runtime discovery ownership (45-05, AM-13)", () => {
       f.runtime.consent.grant(AGENT, agentDefinitionFor("hold", f.marker(2)));
       await f.runtime.consent.flush();
       const pending = [f.runtime.discovery.start(AGENT).catch(() => undefined), f.runtime.discovery.start(AGENT).catch(() => undefined)];
-      await waitFor(() => f.runtime.discovery.operations().length === 2 && pids(f.marker(1)).length === 1 && pids(f.marker(2)).length === 1);
+      await waitFor(() => f.runtime.discovery.operations().length === 2 && pidsOfFileSync(f.marker(1)).length === 1 && pidsOfFileSync(f.marker(2)).length === 1);
       assert.equal(f.ownership.size(), 2);
 
       await f.runtime.shutdown();
       await waitFor(() => f.ownership.size() === 0);
       assert.equal(f.runtime.discovery.operations().length, 0);
-      for (const pid of [...pids(f.marker(1)), ...pids(f.marker(2))]) assert.equal(alive(pid), false);
+      for (const pid of [...pidsOfFileSync(f.marker(1)), ...pidsOfFileSync(f.marker(2))]) assert.equal(alive(pid), false);
       await Promise.all(pending);
     } finally {
       await f.dispose();
@@ -195,8 +164,8 @@ describe("project runtime discovery ownership (45-05, AM-13)", () => {
       f.runtime.consent.grant(AGENT, agentDefinitionFor("hold", f.marker(1)));
       await f.runtime.consent.flush();
       const pending = f.runtime.discovery.start(AGENT).catch(() => undefined);
-      await waitFor(() => pids(f.marker(1)).length === 1);
-      const [pid] = pids(f.marker(1));
+      await waitFor(() => pidsOfFileSync(f.marker(1)).length === 1);
+      const [pid] = pidsOfFileSync(f.marker(1));
       assert.ok(pid !== undefined && alive(pid));
 
       f.runtime.dispose();

@@ -10,7 +10,7 @@
 
 import assert from "node:assert/strict";
 import { deliverV1 } from "./support/v1Updates.js";
-import { client, methods, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
+import { client, methods, type ClientConnection, type PromptRequest, type PromptResponse } from "@agentclientprotocol/sdk/unstable";
 import { createChatApplication } from "../src/application/chatApplication.js";
 import { createChatRegistry } from "../src/chat/chatRegistry.js";
 import { browserClientProfile, settleUnsupportedBrowserElicitations } from "../src/server/standalonePorts.js";
@@ -22,7 +22,7 @@ import type { ChatHooks } from "../src/chat/chatTypes.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { noopLog } from "../src/util/log.js";
 
-const ENTRY: CatalogEntry = { name: "demo-agent", agentDefinition: { command: "mock" } } as unknown as CatalogEntry;
+const ENTRY: CatalogEntry = { name: "demo-agent", agentDefinition: { command: "mock" } };
 
 type HostKind = "native" | "standalone";
 
@@ -33,7 +33,9 @@ type Host = {
   mock(): ReturnType<typeof createMockAgent>;
 };
 
-function startHost(kind: HostKind, prompt: (mock: () => ReturnType<typeof createMockAgent>) => (params: { sessionId: string; prompt: unknown[] }) => Promise<{ stopReason: string }>): Host {
+type PromptHandler = (params: PromptRequest) => Promise<PromptResponse>;
+
+function startHost(kind: HostKind, prompt: (mock: () => ReturnType<typeof createMockAgent>) => PromptHandler): Host {
   const registry = createChatRegistry();
   let mock: ReturnType<typeof createMockAgent> | undefined;
   const app = createChatApplication({
@@ -45,7 +47,7 @@ function startHost(kind: HostKind, prompt: (mock: () => ReturnType<typeof create
       ({
         spawnAgent: () => mockSpawnedAgent(),
         createConnection: (_c: unknown, hooks: ChatHooks) => {
-          const agent = createMockAgent({ prompt: prompt(() => agent) as never });
+          const agent = createMockAgent({ prompt: prompt(() => agent) });
           mock = agent;
           const effective = kind === "standalone" ? settleUnsupportedBrowserElicitations(hooks, noopLog) : hooks;
           const app = client({ name: "cross-host-parity" }).onNotification(
@@ -59,7 +61,7 @@ function startHost(kind: HostKind, prompt: (mock: () => ReturnType<typeof create
         isAuthIntent: () => false,
         isAuthRequired: () => false,
         log: noopLog,
-      }) as never,
+      }),
     log: noopLog,
   });
   return { kind, app, chatId: "", mock: () => mock! };
@@ -83,7 +85,7 @@ function chatOf(host: Host) {
 }
 
 /** One deterministic conversation both adapters must interpret identically. */
-const sharedCorpus = (getMock: () => ReturnType<typeof createMockAgent>) => async (params: { sessionId: string }) => {
+const sharedCorpus: (getMock: () => ReturnType<typeof createMockAgent>) => PromptHandler = (getMock) => async (params) => {
   const mock = getMock();
   mock.emitSessionUpdate(params.sessionId, { sessionUpdate: "user_message_chunk", content: { type: "text", text: "parity é 🎉" } });
   mock.emitSessionUpdate(params.sessionId, { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "thinking" } });

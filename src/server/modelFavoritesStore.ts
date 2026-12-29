@@ -9,17 +9,16 @@
 import { join } from "node:path";
 import { getOwnValue, readValidatedDictionary, setOwnValue } from "../storage/dictionary.js";
 import { omitKeys, readJsonDocument, serializeKnownFirst } from "../storage/jsonDocumentCodec.js";
-import type { StateDirInput } from "./agentDefinitionStoreSupport.js";
 import type { ModelFavoriteSetResult } from "../chat/modelFavorites.js";
-import * as storeSupport from "./agentDefinitionStoreSupport.js";
-import { errorMessage } from "../util/errorMessage.js";
+import { normalizeStateDir, writeAtomicFile, type StateDirInput } from "../storage/atomicDocumentFile.js";
+import { createDurableDocument } from "../storage/durableDocument.js";
 import type { Log } from "../util/log.js";
 import { fieldsOf, isPlainObject } from "../util/guards.js";
 
 const MODEL_FAVORITES_FILE = "model-favorites.json";
 
-export type ModelFavoritesErrorKind = "malformed" | "unreadable" | "unsupported-version" | "state-dir";
-export type ModelFavoritesError = { kind: ModelFavoritesErrorKind; detail: string };
+type ModelFavoritesErrorKind = "malformed" | "unreadable" | "unsupported-version" | "state-dir";
+type ModelFavoritesError = { kind: ModelFavoritesErrorKind; detail: string };
 
 export type ModelFavoritesState =
   | { state: "ready" }
@@ -48,7 +47,7 @@ export type ModelFavoritesStore = {
   flush(): Promise<void>;
 };
 
-export type ModelFavoritesStoreOptions = {
+type ModelFavoritesStoreOptions = {
   stateDir: StateDirInput;
   log: Log;
 };
@@ -167,14 +166,11 @@ function buildRecord(projectId: string, agentName: string, configId: string, val
 }
 
 export function createModelFavoritesStore(options: ModelFavoritesStoreOptions): ModelFavoritesStore {
-  const resolved = storeSupport.normalizeStateDir(options.stateDir);
+  const resolved = normalizeStateDir(options.stateDir);
   const stateDir = resolved.ok ? resolved.stateDir : undefined;
-  const enqueue = storeSupport.createMutationQueue();
   const reportedDiagnostics = new Set<string>();
-  let loading: Promise<void> | undefined;
   let entries: Entry[] = [];
   let publicState: ModelFavoritesState = { state: "ready" };
-  let tail: Promise<unknown> = Promise.resolve();
 
   function reportDiagnostics(diagnostics: readonly string[]): void {
     for (const diagnostic of diagnostics) {
@@ -223,13 +219,14 @@ export function createModelFavoritesStore(options: ModelFavoritesStoreOptions): 
     };
   }
 
+  const document = createDurableDocument<ReadResult>({
+    log: options.log,
+    read: readState,
+    adopt: applyRead,
+  });
+
   function load(): Promise<void> {
-    if (loading === undefined) {
-      loading = readState().then(read => {
-        applyRead(read);
-      });
-    }
-    return loading;
+    return document.trackedLoad().then(() => undefined);
   }
 
   /**
@@ -271,8 +268,7 @@ export function createModelFavoritesStore(options: ModelFavoritesStoreOptions): 
   }
 
   async function mutate(input: ModelFavoriteSetInput): Promise<ModelFavoriteSetResult> {
-    const read = await readState();
-    applyRead(read);
+    const read = await document.refresh();
     if (read.kind === "error") {
       // The document's content is unknown, so any write would replace it from
       // a fabricated empty tree and destroy every project's records.
@@ -285,13 +281,11 @@ export function createModelFavoritesStore(options: ModelFavoritesStoreOptions): 
     const records = nextRecords(read.entries, input);
     if (records === null) return { ok: true };
 
-    try {
-      await storeSupport.writeAtomicFile(stateDir, MODEL_FAVORITES_FILE, serialize(read.extras, records));
-    } catch (error) {
-      const diagnostic = errorMessage(error);
-      options.log.error(`modelFavorites store: write failed: ${diagnostic}`);
-      return { ok: false, reason: "write-failed", diagnostic };
-    }
+    const written = await document.commitAtomic(
+      () => writeAtomicFile(stateDir, MODEL_FAVORITES_FILE, serialize(read.extras, records)),
+      { stateDir, fileName: MODEL_FAVORITES_FILE, failureLabel: "modelFavorites store: write failed" },
+    );
+    if (!written.ok) return { ok: false, reason: "write-failed", diagnostic: written.diagnostic };
     const projected = projectDocument(records);
     entries = projected.entries;
     reportDiagnostics(projected.diagnostics);
@@ -300,9 +294,7 @@ export function createModelFavoritesStore(options: ModelFavoritesStoreOptions): 
   }
 
   function set(input: ModelFavoriteSetInput): Promise<ModelFavoriteSetResult> {
-    const run = enqueue(() => mutate(input));
-    tail = run.then(() => undefined, () => undefined);
-    return run;
+    return document.enqueue(() => mutate(input));
   }
 
   return {
@@ -318,8 +310,8 @@ export function createModelFavoritesStore(options: ModelFavoritesStoreOptions): 
       return out;
     },
     set,
-    async flush() {
-      await tail;
+    flush() {
+      return document.flush();
     },
   };
 }

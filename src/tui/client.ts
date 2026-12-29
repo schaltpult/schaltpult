@@ -34,15 +34,17 @@ import type { ViewSessionState } from "../client/viewSessionState.js";
 import type { UserMessage } from "../messages/model.js";
 import type { AgentsSnapshot } from "../agentsView/contract.js";
 import type { FilesEntryView } from "../files/contract.js";
-import { refusalSentence } from "../files/refusalCopy.js";
 import { APP_RESET_ALL_COMMAND } from "../wire/resetPhrase.js";
 import type { HostMessage } from "../wire/protocol.js";
 import { createEmitter } from "../util/emitter.js";
 import { randomUUID } from "node:crypto";
 import { isAllowedUrl } from "../util/safeUrl.js";
-import type { PromptHistoryMode } from "../domain/promptHistoryMode.js";
 import { messageText } from "../messages/catalog.js";
 import { createFailedWork, type FailedWork } from "./failedWork.js";
+import { createFileRequests, type ProjectFile } from "./fileRequests.js";
+import { createMessageSettings, type MessageSetting } from "./messageSettings.js";
+import { createAnswerQueue } from "./request.js";
+import { createStopDecision } from "./stopDecision.js";
 import type { ServerLink } from "./nodePorts.js";
 import type { EarlierPrompts } from "./promptList.js";
 import type { SavedPromptsRequest } from "../chat/savedPrompts.js";
@@ -103,7 +105,6 @@ export type ComposerPort = {
 };
 
 export type ResetResult = { readonly runtime: string | undefined; readonly failures: readonly { path: string; reason: string }[] };
-export type ProjectFile = { readonly text: string } | { readonly refused: string };
 
 export type StopDecision = { readonly chatId: string; readonly consequences: readonly string[] };
 
@@ -157,6 +158,7 @@ export type TuiClient = {
   branch(): string | undefined;
   /** A command about the project or this connection, not the displayed chat. */
   projectCommand(message: ClientCommand): boolean;
+  markAllRead(): void;
   dismiss(message: UserMessage): void;
   /** Draw again: something outside the frames changed. */
   refresh(): void;
@@ -181,7 +183,6 @@ export type TuiClient = {
   dispose(): Promise<void>;
 };
 
-export type MessageSetting = "promptHistory" | "keepUnsent";
 /** Long enough for pi-tui to have written the frame that shows a revision. */
 const PAINT_MS = 50;
 /** Commands this client sends by itself; they never speak while offline. */
@@ -229,7 +230,6 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
   let starting = false;
   /** Still true when the chat was shown already: the agent can end after that. */
   let launchPending = false;
-  let stopDecision: StopDecision | undefined;
   let unsent: readonly RejectedRow[] = [];
   let uncertain = 0;
   let restoreUnsent: (chatId: string, actionId: string) => void = noop;
@@ -240,7 +240,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     mounted = false;
     session.currentChatId = undefined;
     session.currentChildId = undefined;
-    stopDecision = undefined;
+    stop.closed();
     options.composer.chatClosed();
     changed(feed.close());
   }
@@ -255,13 +255,12 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
   }
 
   const receipts = createReceiptsFeature({
-    messages, session, localStatus, sessionStorage: storage, bridge,
+    messages, session, navigation, localStatus, sessionStorage: storage, bridge,
     createViews: onRestore => {
       restoreUnsent = onRestore;
       return {
         renderDelivery: count => { uncertain = count; changed(); },
         renderRejected: rows => { unsent = rows; changed(); },
-        clearRestoring: noop,
       };
     },
     composer: {
@@ -278,7 +277,6 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     },
     lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
     setDisplay,
-    setSelectionTitle: noop,
     requestRootActivation: openChat,
     disposeChatView: closeChat,
     forgetRevision: chatId => revisions.forget(chatId),
@@ -288,7 +286,6 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
   receipts.mount();
 
   const commands = createCommandBridge({
-    shell: { drawerKey: () => undefined },
     localStatus, pendingAuthority, localDraft, bridge, sessionStorage: storage, session,
     browserActions: {
       openSafeLink: url => {
@@ -300,9 +297,24 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     socket: () => connection.socket,
     ownTabId: () => tab.ownTabId(),
     noteSend: receipts.noteSend,
-    noteOwnAnswer: noop, openSettingsDrawer: noop, openLocation: noop, cycleDisplayMode: noop,
     refuseOfflineLauncherStart: () => startFailed(messageText("launch.connection-lost")),
-    settingsRefusedOffline: noop,
+  });
+
+  const stop = createStopDecision({
+    post: message => { sendUser(message); },
+    tell: options.tell,
+    keep: options.keep,
+    composer: options.composer,
+    currentChatId: () => session.currentChatId,
+    lastCards: () => connection.lastOverviewSnapshot?.cards,
+    endOwner: chatId => receipts.endOwner(chatId),
+    closeStopped: (_chatId, kept) => {
+      closeChat();
+      emptyText = `This conversation was stopped.${kept === "" ? "" : " Its unsent text is kept: see Unsent texts in the menu."}`;
+      setDisplay("stopped");
+      localStatus.clear(LOCAL_KEYS.loading);
+    },
+    changed: () => changed(),
   });
 
   const acks = createReadAcks({
@@ -348,7 +360,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
   }, options.agentsMemory.groups);
   const tab = createTabLifecycleFeature({
     http: link.http, timers, sessionStorage: storage, localStatus, localDraft, session,
-    bootFragment: () => "", clearBootFragment: noop,
+    bootFragment: () => "",
     setConnection: state => {
       if (state !== "live") { attached = false; clearPendingPicks(feed.model); }
       else {
@@ -357,7 +369,6 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       }
       changed();
     },
-    agentManagementOpen: () => false,
     // The project is chosen before this client exists; nothing is restored.
     bootProjectHint: project.projectId,
     ...(options.target === undefined ? {} : { switchTarget: options.target }),
@@ -375,19 +386,11 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     show,
     openSocket: () => client.openSocket(),
     setDisplay,
-    clearStoredChat: noop, clearStoredProject: noop,
     postToHost: commands.postToHost,
-    applyConnectionGating: noop, refreshQueueGating: noop, refreshFailedGating: noop, resetTransientUi: noop,
     clearProbeFailures: () => client.clearProbeFailures(),
     noteReceiptsConnectionState: receipts.onConnectionState,
-    filesConnectionRestored: noop,
     showResumeEnded: receipts.showResumeEnded,
-    forgetChat: noop, refreshDuplicateButtonState: noop,
-    onCloneTicket: noop, onCloneResult: noop, onCloneExpired: noop, renderPendingStrip: noop,
     scheduleAckMeasure: () => acks.observe(),
-    applySelectionState: noop, loadLauncherAgents: async () => {}, renderNoConversationSurface: noop,
-    showRefusal: noop, applyConfigurationPreselect: noop, refreshConfiguration: async () => {},
-    settingsOpen: () => false, requestSettingsRead: noop,
     noteDraft: (chatId, text) => { restoredDraft = { chatId, text }; },
     applyRestoredDraft,
   });
@@ -396,11 +399,10 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
   const childFrames = createChildFrameClassifier();
   const revisionHandoff = createRevisionHandoff({ revisions, childFrames });
   const viewPresentation = createViewPresentationFeature({
-    showChatSurface: noop,
     display: () => display,
     clearEndedSurfaces: () => { emptyText = undefined; },
     navigation,
-    chatMount: { switchRoot: noop, ensure: () => { mounted = true; }, consumeFocusAfterSwitch: noop, applyRestoredDraft },
+    chatMount: { ensure: () => { mounted = true; }, applyRestoredDraft },
     ack: {
       beginPresentation: acks.beginPresentation,
       forgetDisplayedChild: () => {
@@ -411,19 +413,15 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       },
       scheduleMeasure: () => acks.observe(),
     },
-    launcher: { setStarting: next => { starting = next; }, conversationPresented: noop, clearPendingPrompt: noop },
+    launcher: { setStarting: next => { starting = next; } },
     stop: {
-      resetForChat: noop,
       onChatPresented: chatId => {
-        if (stopDecision !== undefined && stopDecision.chatId !== chatId) answerStop(false);
+        const decision = stop.current();
+        if (decision !== undefined && decision.chatId !== chatId) stop.answer(false);
       },
     },
-    failed: { onChatPresented: noop },
-    projects: { renderRecents: noop },
     chatView: () => mounted ? feed : undefined,
-    reconnect: () => connection.reconnect,
     session,
-    rememberChat: noop, clearStoredChat: noop, welcome: noop,
     setDisplay,
     clearLoadingConversation: () => localStatus.clear(LOCAL_KEYS.loading),
     applyShellSelection: () => changed(),
@@ -431,173 +429,66 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
 
   // --- Stopping a chat -------------------------------------------------------
 
-  function answerStop(stop: boolean): void {
-    if (stopDecision === undefined) return;
-    const { chatId } = stopDecision;
-    stopDecision = undefined;
-    commands.postToHost({ command: stop ? "chat/close-stop" : "chat/close-keep", chatId });
-    changed();
-  }
-
-  const stopFrames = framesOf("early", frame => {
-    if (frame.t === "stop/decision") {
-      stopDecision = { chatId: frame.chatId, consequences: frame.consequences };
-      changed();
-      return;
-    }
-    if (frame.t === "stop/decision-expired") {
-      if (stopDecision?.chatId === frame.chatId) stopDecision = undefined;
-      options.tell("Nothing was pending; the conversation is still running.");
-      changed();
-      return;
-    }
-    const { chatId } = frame;
-    const title = connection.lastOverviewSnapshot?.cards.find(card => card.chatId === chatId)?.title ?? "Stopped chat";
-    if (session.currentChatId !== undefined && chatId !== session.currentChatId) {
-      // Another chat stopped while this one is displayed: keep its stored text.
-      const stored = options.composer.takeStored?.(chatId) ?? "";
-      if (stored !== "") options.keep(title, stored);
-      receipts.endOwner(chatId);
-      changed();
-      return;
-    }
-    // The server also keeps the text, but this client has it already.
-    const kept = options.composer.text();
-    if (kept !== "") options.keep(title, kept);
-    closeChat();
-    emptyText = `This conversation was stopped.${kept === "" ? "" : " Its unsent text is kept: see Unsent texts in the menu."}`;
-    setDisplay("stopped");
-    localStatus.clear(LOCAL_KEYS.loading);
-    receipts.endOwner(chatId);
-    connection.reconnect?.installed();
-  }, ["stop/decision", "stop/decision-expired", "stop/stopped", "stop/ended"]);
-
   // --- Files -----------------------------------------------------------------
 
-  type FileFrame = Extract<HostMessage, { t: "files/listing" | "files/content" | "files/refused" }>;
-  type FileRequest = { settle(frame: FileFrame | undefined): void; answer: Promise<FileFrame | undefined> };
-  /** One request per kind and path in flight; an answer names its path. */
-  const fileRequests = new Map<string, FileRequest>();
-  const fileFrames = framesOf("late", frame => {
-    const request = frame.t === "files/refused" ? frame.request : frame.t === "files/listing" ? "list" : "read";
-    for (const [key, wait] of fileRequests) {
-      // A refusal without a path answers whatever was asked.
-      if (frame.path === undefined ? !key.startsWith(`${request}:`) : key !== `${request}:${frame.path}`) continue;
-      fileRequests.delete(key);
-      wait.settle(frame);
-    }
-  }, ["files/listing", "files/content", "files/refused"]);
+  const files = createFileRequests({ live: () => connectionState() === "live", post: commands.postToHost });
 
-  function askFiles(request: "list" | "read", path: string): Promise<FileFrame | undefined> {
-    const key = `${request}:${path}`;
-    const waiting = fileRequests.get(key);
-    if (waiting !== undefined) return waiting.answer;
-    if (connectionState() !== "live") return Promise.resolve(undefined);
-    let settle: FileRequest["settle"] = noop;
-    const answer = new Promise<FileFrame | undefined>(resolve => { settle = resolve; });
-    fileRequests.set(key, { settle, answer });
-    commands.postToHost({ command: `files/${request}`, path });
-    return answer;
-  }
+  // --- Earlier messages and saved prompts ------------------------------------
 
-  async function listFiles(path: string): Promise<readonly FilesEntryView[]> {
-    const frame = await askFiles("list", path);
-    return frame?.t === "files/listing" ? frame.entries : [];
-  }
-
-  async function readFile(path: string): Promise<ProjectFile> {
-    const frame = await askFiles("read", path);
-    if (frame?.t === "files/content") return { text: frame.text };
-    return { refused: frame?.t === "files/refused" ? refusalSentence(frame.reason, "read", path) : "The connection was lost." };
-  }
-
-  // --- Earlier messages ------------------------------------------------------
-
-  let promptsWaiting: ((found: EarlierPrompts | undefined) => void)[] = [];
-  const settlePrompts = (found: EarlierPrompts | undefined): void => {
-    const waiting = promptsWaiting;
-    promptsWaiting = [];
-    for (const settle of waiting) settle(found);
-  };
-  const promptFrames = framesOf("late", settlePrompts, ["chat-prompts"]);
+  const prompts = createAnswerQueue<{ chatId: string }, EarlierPrompts, Extract<HostMessage, { t: "chat-prompts" }>>({
+    keyOf: ({ chatId }) => chatId,
+    send: ({ chatId }) => commands.postToHost({ command: "chat/prompts", chatId }),
+    answerOf: frame => ({ where: () => true, value: frame }),
+  });
+  const promptFrames = framesOf("late", prompts.settle, ["chat-prompts"]);
 
   function earlierPrompts(): Promise<EarlierPrompts | undefined> {
     const { currentChatId: chatId } = session;
     if (chatId === undefined || feed.surface() !== "chat" || connectionState() !== "live") return Promise.resolve(undefined);
-    return new Promise(resolve => {
-      promptsWaiting.push(resolve);
-      commands.postToHost({ command: "chat/prompts", chatId });
-    });
+    return prompts.ask({ chatId });
   }
 
-  let savedWaiting: ((answer: SavedPromptsAnswer | undefined) => void)[] = [];
-  const settleSaved = (answer: SavedPromptsAnswer | undefined): void => {
-    const waiting = savedWaiting;
-    savedWaiting = [];
-    for (const settle of waiting) settle(answer);
-  };
-  let textsWaiting: { id: string; resolve(text: string | undefined): void }[] = [];
-  /** Without a frame: none will come any more. */
-  const settleTexts = (frame?: Extract<HostMessage, { t: "queued-prompt-text" }>): void => {
-    const answered = textsWaiting.filter(entry => frame === undefined || entry.id === frame.id);
-    textsWaiting = textsWaiting.filter(entry => !answered.includes(entry));
-    for (const { resolve } of answered) resolve(frame?.status === "present" ? frame.text : undefined);
-  };
-  const textFrames = framesOf("late", settleTexts, ["queued-prompt-text"]);
+  const textQueue = createAnswerQueue<{ chatId: string; id: string }, string | undefined, Extract<HostMessage, { t: "queued-prompt-text" }>>({
+    keyOf: ({ id }) => id,
+    send: ({ chatId, id }) => commands.postToHost({ command: "chat/queue-show", chatId, id }),
+    answerOf: frame => ({ where: key => key === frame.id, value: frame.status === "present" ? frame.text : undefined }),
+  });
+  const textFrames = framesOf("late", textQueue.settle, ["queued-prompt-text"]);
   function queuedText(id: string): Promise<string | undefined> {
     const { currentChatId: chatId } = session;
     if (chatId === undefined || feed.surface() !== "chat" || connectionState() !== "live") return Promise.resolve(undefined);
-    return new Promise(resolve => {
-      textsWaiting.push({ id, resolve });
-      commands.postToHost({ command: "chat/queue-show", chatId, id });
-    });
+    return textQueue.ask({ chatId, id });
   }
 
-  const savedFrames = framesOf("late", settleSaved, ["saved-prompts"]);
+  const saved = createAnswerQueue<{ request: SavedPromptsRequest; chatId: string }, SavedPromptsAnswer, Extract<HostMessage, { t: "saved-prompts" }>>({
+    keyOf: ({ chatId }) => chatId,
+    send: ({ request, chatId }) => commands.postToHost({ ...request, chatId }),
+    answerOf: frame => ({ where: () => true, value: frame }),
+  });
+  const savedFrames = framesOf("late", saved.settle, ["saved-prompts"]);
 
   function savedPrompts(request: SavedPromptsRequest): Promise<SavedPromptsAnswer | undefined> {
     const { currentChatId: chatId } = session;
     if (chatId === undefined || feed.surface() !== "chat" || connectionState() !== "live") return Promise.resolve(undefined);
-    return new Promise(resolve => {
-      savedWaiting.push(resolve);
-      commands.postToHost({ ...request, chatId });
-    });
+    return saved.ask({ request, chatId });
   }
 
-  let rulesWaiting: ((answer: PermissionRulesAnswer | undefined) => void)[] = [];
-  const settleRules = (answer: PermissionRulesAnswer | undefined): void => {
-    const waiting = rulesWaiting;
-    rulesWaiting = [];
-    for (const settle of waiting) settle(answer);
-  };
-  const rulesFrames = framesOf("late", settleRules, ["permission-rules"]);
+  const rules = createAnswerQueue<{ id: string | undefined }, PermissionRulesAnswer, Extract<HostMessage, { t: "permission-rules" }>>({
+    keyOf: ({ id }) => id ?? "",
+    send: ({ id }) => commands.postToHost(id === undefined ? { command: "settings/permission-rules" } : { command: "settings/permission-rule-remove", id }),
+    answerOf: frame => ({ where: () => true, value: frame }),
+  });
+  const rulesFrames = framesOf("late", rules.settle, ["permission-rules"]);
   function permissionRules(removeId?: string): Promise<PermissionRulesAnswer | undefined> {
     if (connectionState() !== "live") return Promise.resolve(undefined);
-    return new Promise(resolve => {
-      rulesWaiting.push(resolve);
-      commands.postToHost(removeId === undefined ? { command: "settings/permission-rules" } : { command: "settings/permission-rule-remove", id: removeId });
-    });
+    return rules.ask({ id: removeId });
   }
 
-  /** The wanted value of the setting, until the server said which one it replaces. */
-  let wanted: { key: MessageSetting; value: PromptHistoryMode } | undefined;
-  let keepsUnsent = false;
-  let settingsAsked = false;
-  const settingsFrames = framesOf("late", frame => {
-    if (frame.t === "settings/management" || frame.t === "settings/effective") {
-      keepsUnsent = frame.settings.keepUnsent.value === "save";
-      if (wanted === undefined || frame.t !== "settings/management") return;
-      const { key, value } = wanted;
-      wanted = undefined;
-      const { layers } = frame.settings[key];
-      // The project's own value counts before the general one.
-      const scope = layers.project === undefined ? "global" : "project";
-      commands.postToHost({ command: "settings/save", scope, key, value, expectedRevision: layers[scope]?.revision ?? null });
-    } else if (frame.key === "promptHistory" || frame.key === "keepUnsent") {
-      if (frame.t === "settings/rejected") options.tell(`The setting was not changed: ${frame.reason}.`);
-      else options.tell("The setting is changed.");
-    }
-  }, ["settings/management", "settings/effective", "settings/saved", "settings/rejected"]);
+  const settings = createMessageSettings({
+    post: commands.postToHost,
+    tell: options.tell,
+    live: () => connectionState() === "live",
+  });
 
   const agentDefinitions = createAgentDefinitions({
     post: commands.postToHost,
@@ -629,43 +520,36 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     tabLifecycle: tab,
     composerPresented: () => feed.surface() === "chat",
     onSocketClosed: () => {
-      stopDecision = undefined;
+      stop.disconnected();
       failed.socketClosed();
       projectFeed.disconnected();
       agentProjects.disconnected();
-      for (const [path, wait] of fileRequests) { fileRequests.delete(path); wait.settle(undefined); }
-      settlePrompts(undefined);
-      settleSaved(undefined);
-      settleRules(undefined);
+      files.close();
+      prompts.close();
+      saved.close();
+      rules.close();
       agentDefinitions.disconnected();
-      settleTexts();
-      wanted = undefined;
-      settingsAsked = false;
+      textQueue.close();
+      settings.disconnected();
       if (starting) startFailed(messageText("launch.connection-lost"));
     },
-    onDisconnected: noop,
-    SHELL_FRAME_HANDLERS: new Map([...tab.frames, ...projectFeed.frames, ...receipts.frames, ...stopFrames, ...fileFrames, ...failed.frames, ...resetFrames, ...promptFrames, ...savedFrames, ...rulesFrames, ...textFrames, ...settingsFrames, ...agentDefinitions.frames, ...missingFrames]),
+    SHELL_FRAME_HANDLERS: new Map([...tab.frames, ...projectFeed.frames, ...receipts.frames, ...stop.frames, ...files.frames, ...failed.frames, ...resetFrames, ...promptFrames, ...savedFrames, ...rulesFrames, ...textFrames, ...settings.frames, ...agentDefinitions.frames, ...missingFrames]),
     agentsListeners: { emit: snapshot => agentProjects.receiveOwn(snapshot) },
     overviewListeners: {
       emit: () => {
         // A project without an open chat gets no view, only its list. Here the
-        // list is the whole screen, so it completes the connection; without
-        // this a later loss would not be retried.
-        if (!mounted) connection.reconnect?.installed();
-        if (!settingsAsked) {
-          settingsAsked = true;
-          commands.postToHost({ command: "settings/read" });
-        }
+        // list is the whole screen, so it completes the connection through the
+        // one base-install step; without this a later loss would not be retried.
+        if (!mounted) client.noteBaseInstalled();
+        settings.overviewSeen();
         changed();
       },
     },
     bridgeListeners: bridge,
     applyShellSelection: () => changed(),
-    clearStoredChat: noop, announceOverview: noop,
     showRefusedNotice: text => { emptyText = text; changed(); },
-    search: { renderResults: noop, focusAfterRootReveal: noop },
     shell: { messages },
-    attention: { noteFrame: record => { noteAnswerAuthority(pendingAuthority, record); return noop; }, takeFocusAfterOtherAnswer: () => false, focusIsStranded: () => false, focusLosingAnswerTarget: noop },
+    attention: { noteFrame: record => { noteAnswerAuthority(pendingAuthority, record); return noop; }, takeFocusAfterOtherAnswer: () => false, focusIsStranded: () => false },
     ack: acks,
     launcher: { isStarting: () => starting, hasPendingStart: () => launchPending, setStarting: next => { starting = next; }, reopenAfterFailure: reason => { startFailed(reason ?? ""); return true; } },
     chatView: () => mounted ? feed : undefined,
@@ -683,7 +567,6 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     },
     revisionHandoff,
     postToHost: commands.postToHost,
-    chatHead: { noteFrame: noop, syncControls: noop, bindTranscriptEdge: noop },
   });
 
   function show(state: typeof connection.state): void {
@@ -706,6 +589,12 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     return true;
   }
 
+  /** A user choice: offline it is refused by the one policy, live it goes out. */
+  function sendUser(message: ClientCommand): void {
+    if (refusedOffline(message.command, () => commands.postToHost(message))) return;
+    commands.postToHost(message);
+  }
+
   function openChat(chatId: string): boolean {
     // Not "live": in a project that shows no chat yet, this makes it live.
     if (!client.connectionIsUsable()) {
@@ -715,6 +604,13 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     navigation.request(chatId);
     const fromChild = feed.model.session.childSelection?.chatId === chatId;
     commands.postToHost({ command: fromChild ? "child/select" : "overview/activate", chatId });
+    return true;
+  }
+
+  function projectCommand(message: ClientCommand): boolean {
+    const post = (): void => { commands.postToHost(message); };
+    if (refusedOffline(message.command, post)) return false;
+    if (agentProjects.passesOwn(message)) post();
     return true;
   }
 
@@ -753,19 +649,15 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       changed();
     },
     starting: () => starting,
-    listFiles,
-    readFile,
+    listFiles: files.listFiles,
+    readFile: files.readFile,
     earlierPrompts,
     savedPrompts,
     permissionRules,
     agentDefinitions,
-    keepsUnsent: () => keepsUnsent,
+    keepsUnsent: settings.keepsUnsent,
     queuedText,
-    saveMessages(key, on) {
-      if (connectionState() !== "live") return options.tell("Not connected to the server. The setting was not changed.");
-      wanted = { key, value: on ? "save" : "off" };
-      commands.postToHost({ command: "settings/read" });
-    },
+    saveMessages: settings.saveMessages,
     unreadRow: unread.row,
     openChild(chatId, childId) {
       if (!client.connectionIsUsable()) {
@@ -777,29 +669,29 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       return true;
     },
     history: () => agentProjects.own().snapshot,
-    projectCommand: message => {
-      const post = (): void => { commands.postToHost(message); };
-      if (refusedOffline(message.command, post)) return false;
-      if (agentProjects.passesOwn(message)) post();
-      return true;
+    projectCommand,
+    markAllRead() {
+      if (!projectCommand({ command: "overview/mark-all-read" })) return;
+      unread.clear();
+      changed();
     },
     dismiss(message) {
-      if (message.owner === "host") commands.postToHost({ command: "message/dismiss", key: message.key, ...(message.episode === undefined ? {} : { episode: message.episode }) });
+      if (message.owner === "host") {
+        sendUser({ command: "message/dismiss", key: message.key, ...(message.episode === undefined ? {} : { episode: message.episode }) });
+      }
       messages.clear(message.key);
     },
     refresh: () => changed(),
     reset(phrase) {
-      if (connectionState() !== "live" || connection.socket === undefined) return false;
-      connection.socket.send(JSON.stringify({ command: APP_RESET_ALL_COMMAND, phrase }));
-      return true;
+      return commands.postToHost({ command: APP_RESET_ALL_COMMAND, phrase });
     },
     canOpenBrowser: options.openBrowser !== undefined,
     openLink(interactionId, how) {
       linkOpener = how;
       if (session.currentChatId !== undefined) commands.postToHost({ command: "chat/url-open", chatId: session.currentChatId, interactionId });
     },
-    stopDecision: () => stopDecision,
-    answerStop,
+    stopDecision: stop.current,
+    answerStop: stop.answer,
     unsent: () => unsent,
     restoreUnsent: row => restoreUnsent(row.chatId, row.actionId),
     failed,

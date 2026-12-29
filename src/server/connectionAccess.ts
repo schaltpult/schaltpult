@@ -2,8 +2,9 @@
 // modules read them from one object. Each consumer lists the members it uses
 // as its own Pick<ConnectionAccess, ...>; no consumer receives the whole object.
 
-import { deliveryStatusKey, hostStatusSink, type StatusSink } from "../messages/deliveryMessages.js";
+import { deliveryStatusKey, type StatusSink } from "../messages/deliveryMessages.js";
 import { clearFieldFailures } from "../messages/optionFailures.js";
+import { resolveMessageSink } from "./messageSinks.js";
 import type { ChatRegistryEntry } from "../chat/chatRegistry.js";
 import type { MessageCenter } from "../messages/messageCenter.js";
 import type { ViewChannelDeps } from "./channelDeps.js";
@@ -11,8 +12,9 @@ import type { ConnectionState, Shown } from "./connectionState.js";
 import type { ProjectRuntime } from "./projectTypes.js";
 import type { TabContext } from "./tabContext.js";
 import type { Log } from "../util/log.js";
+import { errorMessage } from "../util/errorMessage.js";
 
-export type ConnectionAccessCtx = {
+type ConnectionAccessCtx = {
   readonly conn: ConnectionState;
   readonly deps: Pick<ViewChannelDeps, "projects" | "messages">;
   readonly tabId: string;
@@ -43,8 +45,7 @@ export function createConnectionAccess(ctx: ConnectionAccessCtx) {
 
   /** The project's center for a real project; a forged id never creates one. */
   function messageSinkOf(projectId: string): StatusSink | undefined {
-    if (deps.messages === undefined || deps.projects.get(projectId) === undefined) return undefined;
-    return hostStatusSink(deps.messages.forProject(projectId));
+    return statusSinkFor(projectId, { existing: true });
   }
 
   /** The saved viewport of the NAMED chat rides show-chat so
@@ -87,6 +88,11 @@ export function createConnectionAccess(ctx: ConnectionAccessCtx) {
     if (surface !== undefined) setSurface(surface);
   }
 
+  /** The chat a consent card covers; "" when the card covers none. */
+  function coveredChatId(): string {
+    return conn.shown.kind === "consent" ? conn.shown.behind : "";
+  }
+
   /** The card is answered once, also while the answer is still at work. */
   function consumeConsent(): void {
     setSurface({ kind: "launcher" });
@@ -96,14 +102,17 @@ export function createConnectionAccess(ctx: ConnectionAccessCtx) {
    * covers synchronous throws; an unhandled rejection would terminate the
    * server under Node's default policy and drop every live chat. */
   function runSafely(label: string, work: Promise<unknown>): void {
-    void work.catch(error => log.error(`channel: ${label} failed (${error instanceof Error ? error.message : String(error)})`));
+    void work.catch(error => log.error(`channel: ${label} failed (${errorMessage(error)})`));
   }
 
   /** The delivery/stop status port of one bound project (4C); undefined in
-   * hand-built channels that never raise a message. */
-  function statusSinkFor(projectId: string | undefined): StatusSink | undefined {
-    if (projectId === undefined || deps.messages === undefined) return undefined;
-    return hostStatusSink(deps.messages.forProject(projectId));
+   * hand-built channels that never raise a message. `existing` also rejects an
+   * unopened project id. */
+  function statusSinkFor(
+    projectId: string | undefined,
+    options?: { readonly existing?: boolean },
+  ): StatusSink | undefined {
+    return resolveMessageSink(deps.messages, deps.projects, projectId, options);
   }
 
   /** The same port narrowed to this connection: an upload rejection belongs to the acting tab. */
@@ -144,7 +153,7 @@ export function createConnectionAccess(ctx: ConnectionAccessCtx) {
   }
 
   return {
-    authorizedRuntime, displayedChildIdFor, messageSinkOf, viewportExtras, show, cover, consumeConsent, runSafely,
+    authorizedRuntime, displayedChildIdFor, messageSinkOf, viewportExtras, show, cover, coveredChatId, consumeConsent, runSafely,
     statusSinkFor, actingSinkFor, clearDeliveryStatus, clearPresentedFieldFailures, pendingRuntime, entryOf,
     centerOf,
   };

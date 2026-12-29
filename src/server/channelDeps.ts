@@ -5,6 +5,21 @@
 import type { CatalogEntry, EffectiveAgentDefinition } from "../discovery/catalog.js";
 import type { CapturedBodyStore } from "../host/capturedBodyStore.js";
 import type { Log } from "../util/log.js";
+import type { AttachmentDescriptor, SubmissionAcceptanceRecord, SubmissionIdentity } from "../application/submissionAcceptance.js";
+import type { ReceiptView } from "../application/submissionReceipts.js";
+import type { RetainedDraft } from "../application/stoppedWork.js";
+import type { ChatApplication } from "../application/chatApplication.js";
+import type { AttachmentDraft } from "../attachments/attachmentDraft.js";
+import type { ChildRowSummary } from "../agentOverview/contract.js";
+import type { ExpansionState, IdleGroupExpansionState } from "../agentOverview/expansion.js";
+import type { ChatRegistryEntry } from "../chat/chatRegistry.js";
+import type { ConversationRecovery } from "../host/conversationRecovery.js";
+import type { HostMessage } from "../wire/protocol.js";
+import type { ServerFrame } from "../wire/standaloneFrames.js";
+import type { AgentsSession } from "./agentsSession.js";
+import type { ConnectionAccess } from "./connectionAccess.js";
+import type { ConnectionState } from "./connectionState.js";
+import type { ConsentPending } from "./handlers/launchConsent.js";
 import type {
   AgentDefinitionRemoveRequest,
   AgentDefinitionSaveRequest,
@@ -19,11 +34,14 @@ import type { PermissionRules } from "../chat/permissionRules.js";
 import type { SavedPrompts } from "../chat/savedPrompts.js";
 import type { ProjectEvents } from "./projectEvents.js";
 import type { ProjectRuntimes } from "./projects.js";
+import type { ActivationPorts, ProjectRuntime, StopOutcome } from "./projectTypes.js";
 import type { ServerReset } from "./resetAll.js";
-import type { EffectiveSettings, SettingsKey } from "./settings.js";
+import type { EffectiveSettings, SettingsKey, SettingsProjection } from "./settings.js";
 import type { SettingsMutationResult } from "./settingsStore.js";
 import type { StandalonePorts } from "./standalonePorts.js";
 import type { StandaloneReport } from "./standaloneReport.js";
+import type { StandaloneAuthDescription } from "./standaloneAuth.js";
+import type { ConsentPurpose, TabContext, TabLaunch } from "./tabContext.js";
 
 /** Settings mutation routing. A global write goes to the settings.json
  * store; a project write goes to configuration.json's reserved settings
@@ -109,3 +127,80 @@ export type ViewChannelDeps = {
   reset?: Pick<ServerReset, "start" | "active">;
   log: Log;
 };
+
+/** The flat per-connection port `attachView` hands to its handler families:
+ * `ViewChannelDeps` plus the shared connection facts, its access helpers and
+ * the presentation/consent/broadcast helpers. Family contexts pick only the
+ * slice they read, so a field added here is still checked against the real
+ * port at the call site. */
+export type ViewPort = {
+  readonly deps: ViewChannelDeps;
+  readonly state: ConnectionState;
+  readonly conn: ConnectionState;
+  readonly log: Log;
+  readonly tabId: string;
+  readonly projects: ProjectRuntimes;
+  readonly projectEvents: ProjectEvents;
+  readonly agentsSession: AgentsSession;
+  readonly recoveryCtl: ConversationRecovery;
+  readonly loadOverlays: Map<string, string>;
+  readonly seenOpenInFlight: Set<string>;
+  readonly childExpansion: ExpansionState;
+  readonly idleGroupExpansion: IdleGroupExpansionState;
+  readonly send: (message: ServerFrame) => void;
+  readonly post: (message: HostMessage) => void;
+  publishRoots(): void;
+  scheduleRoots(): void;
+  postAgents(force?: boolean): void;
+  bindProject(projectId: string): { resumed: boolean } | undefined;
+  unbindProject(): void;
+  holdsNoProjectState(): boolean;
+  activationPorts(runtime: ProjectRuntime): ActivationPorts;
+  ensureFactsSubscribed(runtime: ProjectRuntime, application: ChatApplication): void;
+  ensureAuthSubscribed(runtime: ProjectRuntime): void;
+  postAuthCard(chatId: string, description: StandaloneAuthDescription | undefined): void;
+  postWelcome(): void;
+  presentLiveChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void;
+  presentResumedChat(runtime: ProjectRuntime, application: ChatApplication, chatId: string): void;
+  presentChild(
+    runtime: ProjectRuntime,
+    application: ChatApplication,
+    chatId: string,
+    childId: string,
+    recovery?: "auto" | "defer",
+    restored?: boolean,
+  ): void;
+  postChildStaleNotice(chatId: string, childId: string | undefined): void;
+  postInteractions(chatId: string, childId?: string): void;
+  postAttachments(chatId: string): void;
+  postTurnHealthNow(chatId: string): void;
+  postRecovery(chatId: string): void;
+  postRestart(chatId: string): void;
+  postReceipts(): void;
+  draftOfChat(chatId: string): RetainedDraft;
+  applyStopOutcome(chatId: string, outcome: StopOutcome): void;
+  setLoadOverlayState(chatId: string, up: boolean, label?: string): void;
+  recordLaunchOutcome(launch: TabLaunch, outcome: NonNullable<TabLaunch["outcome"]>): boolean;
+  requestReconnectConsent(runtime: ProjectRuntime, entry: CatalogEntry, chatId: string): Promise<boolean>;
+  consentPending(): ConsentPending | undefined;
+  consentMessage(runtime: ProjectRuntime, pending: ConsentPending): HostMessage & { t: "view"; view: "consent" };
+  showConsentCard(runtime: ProjectRuntime, entry: CatalogEntry, purpose: ConsentPurpose): void;
+  startGranted(runtime: ProjectRuntime, entry: CatalogEntry, startId?: string): Promise<void>;
+  consentIsDurable(runtime: ProjectRuntime, granted?: CatalogEntry): Promise<boolean>;
+  answerConsent(consentChatId: string, granted: boolean): boolean;
+  restoreChatView(runtime: ProjectRuntime, chatId: string): void;
+  reconnectChatAfterConsent(runtime: ProjectRuntime, chatId: string): void;
+  publishEffective(projectId: string, changed: string[]): void;
+  publishEffectiveEverywhere(changed: string[]): void;
+  settingsProjectionFor(projectId: string | undefined): { revision: string; settings: SettingsProjection } | undefined;
+  publishSettingsEverywhere(changed: SettingsKey[]): void;
+  publishSettingsScoped(projectId: string, changed: SettingsKey[]): void;
+  childRowsOf(chatId: string, unreadOf?: (childId: string) => boolean): readonly ChildRowSummary[];
+  favoritesFor(runtime: ProjectRuntime, entry: ChatRegistryEntry): Record<string, readonly string[]>;
+  descriptorOf(draft: AttachmentDraft): AttachmentDescriptor;
+  deliverSettledReceipt(tabContext: TabContext, receipt: ReceiptView): void;
+  receiptOf(record: SubmissionAcceptanceRecord): ReceiptView;
+  submissionIdentity(runtime: ProjectRuntime, chatId: string): SubmissionIdentity | undefined;
+  resumeSurface(runtime: ProjectRuntime, application: ChatApplication | undefined, mountedChatId: string | undefined): void;
+  restoreChild(runtime: ProjectRuntime, application: ChatApplication, chatId: string, childId: string): void;
+} & ConnectionAccess;

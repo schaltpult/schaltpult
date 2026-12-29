@@ -14,7 +14,7 @@ import { createMockAgent } from "./mocks/agent.js";
 import { connectMockAgent } from "./support/agentFixtures.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { createRecordingLog } from "./support/recordingLog.js";
-import { settle } from "./support/ticks.js";
+import { settle, settleTicks } from "./support/ticks.js";
 
 const FAIL_REASON = "agent could not start";
 const SECRET_TEXT = "DISTINCTIVE-PROMPT-TEXT-42";
@@ -114,7 +114,7 @@ describe("chat debug lifecycle logging (v1)", () => {
     const f = fixture();
     await f.chat.start();
     f.chat.enqueuePrompt({ text: SECRET_TEXT });
-    for (let i = 0; i < 10; i += 1) await settle();
+    await settleTicks(10);
     assertSequence(f.debug(), [
       /prompt queued \(depth=1, chat=ready, turn=idle\)/,
       /prompt dequeued for delivery \(remaining=0\)/,

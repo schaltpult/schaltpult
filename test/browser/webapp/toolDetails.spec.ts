@@ -2,13 +2,16 @@
 // retained tool details and host-captured diffs. No synthetic core-only
 // evidence: every row below goes through the full webapp stack. Linux only.
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
-import { mkdtemp, writeFile, realpath, readdir, stat, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile, readdir, stat, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { sentFrames } from "./support/frames";
 import { openProject, startAgent } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
+import { typePrompt } from "./support/composer";
+import { STANDARD } from "./support/timeouts";
+import { nextFrames } from "../support/waits.js";
 
 const AGENT = join(process.cwd(), "test/browser/webapp/support/toolDetailsAgent.ts");
 const HOSTILE = '<script>alert(1)</script><svg onload="alert(2)"></svg>';
@@ -36,75 +39,75 @@ async function manifest(dir: string): Promise<Record<string, string>> {
 
 type Ctx = Awaited<ReturnType<typeof detailsServer>>;
 
-async function detailsServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-details-config-"));
-  const configPath = join(configDir, "agents.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-details-project-")));
-  await writeFile(join(project, "captured.txt"), "DISK-CURRENT\n");
-  await writeFile(configPath, JSON.stringify({
-    smoke: { command: process.execPath, args: [AGENT], displayName: "Tool Details Agent" },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  return { server, project, dispose: () => server.dispose() };
-}
+const detailsServer = () => agentServer({
+  configPrefix: "acp-details-config-",
+  projectPrefix: "acp-details-project-",
+  projectFiles: { "captured.txt": "DISK-CURRENT\n" },
+  agents: [{ key: "smoke", displayName: "Tool Details Agent", args: [AGENT] }],
+});
 
 async function openChatWithToolRows(page: Page, ctx: Ctx): Promise<void> {
   await openProject(page, ctx.server.url, ctx.project);
   await startAgent(page, "smoke");
-  const composer = page.locator("textarea[data-role='composer-input']");
-  await composer.fill("show tool details");
-  await composer.press("Enter");
-  await expect(page.locator("#app .row.tool").first()).toBeVisible({ timeout: 20_000 });
+  await typePrompt(page, "show tool details");
+  await expect(page.locator("#app [data-role='row-tool']").first()).toBeVisible({ timeout: 20_000 });
   const summary = page.locator("#app .tool-run-summary").first();
   await expect(summary).toBeVisible();
   await summary.click();
-  await expect(page.locator("#app .row.tool").filter({ hasText: "New file diff" })).toBeVisible();
+  await expect(page.locator("#app [data-role='row-tool']").filter({ hasText: "New file diff" })).toBeVisible();
 }
 
 const row = (page: Page, title: string) =>
-  page.locator("#app .row.tool").filter({ hasText: title });
+  page.locator("#app [data-role='row-tool']").filter({ hasText: title });
 
 async function expandRow(page: Page, title: string): Promise<void> {
   const target = row(page, title);
-  if (!await target.evaluate(el => el.classList.contains("open"))) {
-    await target.locator(".tool-toggle").click();
+  if (await target.getAttribute("data-open") !== "true") {
+    await target.locator("[data-role='tool-toggle']").click();
   }
-  await expect(target).toHaveClass(/open/);
+  await expect(target).toHaveAttribute("data-open", "true");
+}
+
+/** The keyed raw-detail disclosure of a tool row (input and output are siblings). */
+function rawDisclosure(page: Page, title: string, label: "input" | "output") {
+  return row(page, title).locator("[data-role='tool-disclosure']").filter({
+    has: page.getByRole("button", { name: `Details — raw ${label}` }),
+  });
+}
+
+/** The Copy control inside the named raw-detail disclosure. */
+function rawCopy(page: Page, title: string, label: "input" | "output") {
+  return rawDisclosure(page, title, label).locator("[data-role='copy-btn']");
 }
 
 async function openRaw(page: Page, title: string, label: "input" | "output"): Promise<void> {
   await expandRow(page, title);
-  const toggle = row(page, title).locator(`.disclosure .toggle[aria-label="Details — raw ${label}"]`);
+  const toggle = rawDisclosure(page, title, label).locator(`.toggle[aria-label="Details — raw ${label}"]`);
   if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
 
 test("retained details: capped raw output shows marker, disabled Copy and inert hostile text", async ({ page }) => {
   const ctx = await detailsServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChatWithToolRows(page, ctx);
-    const capped = row(page, "Capped output");
     await openRaw(page, "Capped output", "output");
-    const outputDetail = capped.locator(".raw-detail").filter({ hasText: "truncated at 100 KB" });
+    const outputDetail = rawDisclosure(page, "Capped output", "output").locator("[data-role='raw-detail']").filter({ hasText: "truncated at 100 KB" });
     await expect(outputDetail).toBeVisible();
-    const outputCopy = capped.locator(".tool-body > .disclosure").nth(1).locator(".copy-btn");
+    const outputCopy = rawCopy(page, "Capped output", "output");
     await expect(outputCopy).toBeDisabled();
     await expect(outputCopy).toHaveAttribute("aria-disabled", "true");
     await expect(outputCopy).toHaveAttribute("title", "Raw output was truncated at 100 KB and cannot be copied in full.");
-    const inputCopy = capped.locator(".tool-body > .disclosure").nth(0).locator(".copy-btn");
+    const inputCopy = rawCopy(page, "Capped output", "input");
     await expect(inputCopy).toBeEnabled();
 
-    const failed = row(page, "Inspect hostile payload");
     await expandRow(page, "Inspect hostile payload");
     await openRaw(page, "Inspect hostile payload", "output");
-    await expect(row(page, "Inspect hostile payload").locator(".disclosure").filter({ hasText: "Details — raw output" }).locator(".raw-detail")).toContainText("alert(1)");
-    expect(errors).toEqual([]);
+    await expect(rawDisclosure(page, "Inspect hostile payload", "output").locator("[data-role='raw-detail']")).toContainText("alert(1)");
     expect(await page.evaluate(() => ({
-      scripts: document.querySelectorAll("#app .row.tool script").length,
+      scripts: document.querySelectorAll("#app [data-role='row-tool'] script").length,
       onloadNodes: document.querySelectorAll("#app [onload]").length,
-      active: document.querySelectorAll("#app .row.tool iframe, #app .row.tool object, #app .row.tool embed").length,
+      active: document.querySelectorAll("#app [data-role='row-tool'] iframe, #app [data-role='row-tool'] object, #app [data-role='row-tool'] embed").length,
     }))).toEqual({ scripts: 0, onloadNodes: 0, active: 0 });
   } finally { await ctx.dispose(); }
 });
@@ -155,8 +158,6 @@ test("new-file and truncated-side diffs refuse explicitly without a partial body
 test("delimiter diff: a separator inside both captured sides renders each side exactly", async ({ page }) => {
   const ctx = await detailsServer();
   const frames = sentFrames<WireFrame>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChatWithToolRows(page, ctx);
     const target = row(page, "Delimiter diff");
@@ -172,7 +173,6 @@ test("delimiter diff: a separator inside both captured sides renders each side e
     expect(oldText.includes("NEW-"), "the old side never borrows new-side markers").toBe(false);
     expect(newText.includes("OLD-"), "the new side never borrows old-side markers").toBe(false);
 
-    expect(errors).toEqual([]);
     expect(frames.filter(f => f.command === "files/read" || f.command === "files/list"),
       "no filesystem command for a captured diff").toEqual([]);
   } finally { await ctx.dispose(); }
@@ -194,8 +194,7 @@ test("wire discipline: every sent tool/captured-body command carries bounded ids
   try {
     await openChatWithToolRows(page, ctx);
     await expandRow(page, "Capped output");
-    const target = row(page, "Capped output");
-    const copy = target.locator(".tool-body > .disclosure").nth(0).locator(".copy-btn");
+    const copy = rawCopy(page, "Capped output", "input");
     await openRaw(page, "Capped output", "input");
     await copy.click();
     await expect(copy).toHaveText("Copied");
@@ -224,12 +223,11 @@ test("copy success: requires Copied and the exact retained text on the clipboard
   try {
     await openChatWithToolRows(page, ctx);
     await expandRow(page, "Capped output");
-    const target = row(page, "Capped output");
-    const disclosure = target.locator(".tool-body > .disclosure").nth(0);
-    const copy = disclosure.locator(".copy-btn");
+    const disclosure = rawDisclosure(page, "Capped output", "input");
+    const copy = disclosure.locator("[data-role='copy-btn']");
     await openRaw(page, "Capped output", "input");
     // The exact body the host retained and released for this field.
-    const retained = (await disclosure.locator(".raw-detail").textContent()) ?? "";
+    const retained = (await disclosure.locator("[data-role='raw-detail']").textContent()) ?? "";
     expect(retained.length).toBeGreaterThan(0);
     await copy.evaluate(button => {
       (window as unknown as { __copyStates: string[] }).__copyStates = [];
@@ -268,8 +266,7 @@ test("copy failure: a rejected clipboard write reports Copy failed and re-enable
   try {
     await openChatWithToolRows(page, ctx);
     await expandRow(page, "Capped output");
-    const target = row(page, "Capped output");
-    const copy = target.locator(".tool-body > .disclosure").nth(0).locator(".copy-btn");
+    const copy = rawCopy(page, "Capped output", "input");
     await openRaw(page, "Capped output", "input");
     await copy.click();
     await expect(copy).toHaveText("Copy failed", { timeout: 10_000 });
@@ -288,10 +285,10 @@ test("copy fallback: a missing clipboard API still copies through the legacy com
   try {
     await openChatWithToolRows(page, ctx);
     await expandRow(page, "Capped output");
-    const disclosure = row(page, "Capped output").locator(".tool-body > .disclosure").nth(0);
-    const copy = disclosure.locator(".copy-btn");
+    const disclosure = rawDisclosure(page, "Capped output", "input");
+    const copy = disclosure.locator("[data-role='copy-btn']");
     await openRaw(page, "Capped output", "input");
-    const retained = (await disclosure.locator(".raw-detail").textContent()) ?? "";
+    const retained = (await disclosure.locator("[data-role='raw-detail']").textContent()) ?? "";
     expect(retained.length).toBeGreaterThan(0);
     await copy.click();
     await expect(copy).toHaveText("Copied", { timeout: 10_000 });
@@ -305,12 +302,11 @@ test("local backstop: a socket that is not OPEN while the connection reads live 
   const frames = sentFrames<WireFrame>(page);
   try {
     await openChatWithToolRows(page, ctx);
-    const capped = row(page, "Capped output");
-    const disclosure = capped.locator(".tool-body > .disclosure").nth(0);
-    const copy = disclosure.locator(".copy-btn");
+    const disclosure = rawDisclosure(page, "Capped output", "input");
+    const copy = disclosure.locator("[data-role='copy-btn']");
     await openRaw(page, "Capped output", "input");
     // The exact body the host retained and released for this field.
-    const retained = (await disclosure.locator(".raw-detail").textContent()) ?? "";
+    const retained = (await disclosure.locator("[data-role='raw-detail']").textContent()) ?? "";
     expect(retained.length).toBeGreaterThan(0);
     await expandRow(page, "Inspect hostile payload");
     const before = frames.length;
@@ -370,11 +366,10 @@ test("offline gate: Copy is inert while the connection is not live; the inline d
   });
   try {
     await openChatWithToolRows(page, ctx);
-    const capped = row(page, "Capped output");
-    const disclosure = capped.locator(".tool-body > .disclosure").nth(0);
-    const copy = disclosure.locator(".copy-btn");
+    const disclosure = rawDisclosure(page, "Capped output", "input");
+    const copy = disclosure.locator("[data-role='copy-btn']");
     await openRaw(page, "Capped output", "input");
-    const retained = (await disclosure.locator(".raw-detail").textContent()) ?? "";
+    const retained = (await disclosure.locator("[data-role='raw-detail']").textContent()) ?? "";
     await expandRow(page, "Inspect hostile payload");
     await expect(copy).toBeEnabled();
     const inline = row(page, "Inspect hostile payload").locator("[data-role='diff-viewer']");
@@ -389,7 +384,7 @@ test("offline gate: Copy is inert while the connection is not live; the inline d
 
     const before = frames.length;
     await copy.click({ force: true });
-    await page.waitForTimeout(300);
+    await nextFrames(page, 2);
     await expect(copy).toHaveAttribute("data-copy-state", "idle");
     await expect(copy).toHaveText("Copy");
     // The inline diff needs no wire: it stays readable and its local toggle works.
@@ -417,7 +412,7 @@ test("offline gate: Copy is inert while the connection is not live; the inline d
 });
 
 test("no host answer: a pending Copy lands on its fixed failure state at the deadline and retries", async ({ page, context }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(STANDARD);
   const ctx = await detailsServer();
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(ctx.server.url).origin });
   const frames = sentFrames<WireFrame>(page);
@@ -446,10 +441,10 @@ test("no host answer: a pending Copy lands on its fixed failure state at the dea
   try {
     await openChatWithToolRows(page, ctx);
     const capped = row(page, "Capped output");
-    const disclosure = capped.locator(".tool-body > .disclosure").nth(0);
-    const copy = disclosure.locator(".copy-btn");
+    const disclosure = rawDisclosure(page, "Capped output", "input");
+    const copy = disclosure.locator("[data-role='copy-btn']");
     await openRaw(page, "Capped output", "input");
-    const retained = (await disclosure.locator(".raw-detail").textContent()) ?? "";
+    const retained = (await disclosure.locator("[data-role='raw-detail']").textContent()) ?? "";
     await expandRow(page, "Inspect hostile payload");
     await expect(copy).toBeEnabled();
 
@@ -472,13 +467,13 @@ test("no host answer: a pending Copy lands on its fixed failure state at the dea
     expect(await copy.evaluate(el => (el as HTMLButtonElement).disabled), "deadline re-enables the control").toBe(false);
     // A host outcome is a chat message in the bar, but this deadline has no host
     // frame, so the sr-only polite live region of the failed control announces it.
-    await expect(capped.locator(".copy-status").filter({ hasText: "Copy failed" })).toHaveCount(1);
-    await expect(capped.locator(".copy-status").first()).toHaveClass(/\bsr-only\b/);
+    await expect(capped.locator("[data-role='copy-status']").filter({ hasText: "Copy failed" })).toHaveCount(1);
+    await expect(capped.locator("[data-role='copy-status']").first()).toHaveAttribute("aria-live", "polite");
     await expect(copy).toHaveText("Copy failed");
 
     const before = frames.length;
     await copy.click({ force: true });
-    await page.waitForTimeout(300);
+    await nextFrames(page, 2);
     await expect(copy).toHaveText("Copy failed");
     expect(frames.slice(before).filter(frame => frame.command === "captured/body"),
       "offline activations send no captured/body").toEqual([]);
@@ -531,21 +526,21 @@ test("refreshed tool rows: kind icon, mono target and a status chip; hostile tex
     await openChatWithToolRows(page, ctx);
     const done = row(page, "Capped output");
     await expect(done.locator(".tool-target")).toHaveText("Capped output");
-    await expect(done.locator(".tool-toggle > svg.acp-icon")).toHaveCount(1);
-    await expect(done.locator(".tool-toggle > .toggle-glyph > svg.acp-icon")).toHaveCount(1);
+    await expect(done.locator("[data-role='tool-toggle'] > svg.acp-icon")).toHaveCount(1);
+    await expect(done.locator("[data-role='tool-toggle'] > .toggle-glyph > svg.acp-icon")).toHaveCount(1);
     await expect(done.locator(".acp-chip")).toHaveCount(0);
-    await expect(done.locator(".tool-toggle > .status-done.sr-only")).toHaveText("done");
-    await expect(done.locator(".tool-toggle > svg.acp-icon")).toHaveClass(/kind-ok/);
-    await expect(done.locator(".tool-toggle > .sr-only").first()).toHaveText("(execute)");
+    await expect(done.locator("[data-role='tool-toggle'] > .status-done.sr-only")).toHaveText("done");
+    await expect(done.locator("[data-role='tool-toggle'] > svg.acp-icon")).toHaveClass(/kind-ok/);
+    await expect(done.locator("[data-role='tool-toggle'] > .sr-only").first()).toHaveText("(execute)");
 
     const failed = row(page, "Inspect hostile payload");
     await expect(failed.locator(".acp-chip")).toHaveAttribute("data-tone", "bad");
     await expect(failed.locator(".acp-chip")).toHaveText("failed");
-    await expect(failed.locator(".tool-toggle > .sr-only").first()).toHaveText("(read)");
+    await expect(failed.locator("[data-role='tool-toggle'] > .sr-only").first()).toHaveText("(read)");
 
     await expandRow(page, "Inspect hostile payload");
     await openRaw(page, "Inspect hostile payload", "output");
-    const output = failed.locator(".disclosure").filter({ hasText: "Details — raw output" }).locator(".raw-detail");
+    const output = rawDisclosure(page, "Inspect hostile payload", "output").locator("[data-role='raw-detail']");
     await expect(output).toContainText("<script>alert(1)</script>");
     await expect(output).toContainText("onload=");
     await expect(failed.locator("script")).toHaveCount(0);
@@ -555,8 +550,6 @@ test("refreshed tool rows: kind icon, mono target and a status chip; hostile tex
 
 test("inline unified diff: hostile text stays literal, a new file is all additions", async ({ page }) => {
   const ctx = await detailsServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChatWithToolRows(page, ctx);
     const target = row(page, "Inspect hostile payload");
@@ -584,7 +577,6 @@ test("inline unified diff: hostile text stays literal, a new file is all additio
     await expect(newFile.locator("[data-diff-index='1'] [data-role='diff-unified']")).toHaveCount(0);
     await expect(newFile.locator("[data-diff-index='1'] .diff-preview")).toHaveCount(1);
 
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 

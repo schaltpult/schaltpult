@@ -5,30 +5,25 @@
 // optionsOf projection.
 
 import * as vscode from "vscode";
-import type { PanelCommands, PanelDeps } from "./panelTypes.js";
-import type { ActivationOrigin, OverviewCoordinator } from "../agentOverview/coordinator.js";
+import type { PanelCommands, PanelHost } from "./panelTypes.js";
+import type { OverviewCoordinator } from "../agentOverview/coordinator.js";
 import type { ChatAggregate } from "../chat/chatTypes.js";
 import type { MessageCenter } from "../messages/messageCenter.js";
 import type { PanelNoticePort } from "./panelNotices.js";
 import type { SessionOptionsView } from "../domain/acpProjection.js";
-import type { HostMessage } from "../wire/protocol.js";
 import { LEGACY_MODE_OPTION_ID } from "../domain/acpProjection.js";
 import { PRIMARY_STATE_LABELS, rankByAttention } from "../agentOverview/projection.js";
 import { findCategoryOption } from "../presentation/sessionOptions.js";
 import { projectChatOptions } from "../presentation/chatSemantics.js";
-import { clearOptionFailure, optionFailure, raiseFieldFailure } from "../messages/optionFailures.js";
-import { cancelLiveTurn } from "../application/chatCommands.js";
+import { clearOptionFailure, raiseFieldFailure } from "../messages/optionFailures.js";
+import { cancelLiveTurn, selectSessionOption } from "../application/chatCommands.js";
 
-export type PanelCommandsCtx = {
-  readonly deps: PanelDeps;
+type PanelCommandsCtx = Pick<PanelHost, "deps" | "post" | "focusChat" | "showWelcome"> & {
   readonly coordinator: OverviewCoordinator;
   readonly notices: PanelNoticePort;
   readonly messageCenter: MessageCenter;
   optionsOf(chatId: string | undefined, chat: ChatAggregate | undefined): SessionOptionsView | null;
-  post(frame: HostMessage): void;
-  focusChat(chatId: string, origin?: ActivationOrigin): void;
   closeChat(chatId: string): Promise<void>;
-  showWelcome(): void;
   openLauncher(fromChatId?: string): void;
 };
 
@@ -43,16 +38,16 @@ export function createPanelCommands(ctx: PanelCommandsCtx): { commands: PanelCom
   async function setAgentOption(kind: "mode" | "model"): Promise<void> {
     const focused = deps.registry.focused();
     const chat = focused?.chat;
-    const pickerOf = (options: SessionOptionsView | null): { id: string; name: string; values: { value: string; label: string }[] } | undefined => {
+    const pickerOf = (options: SessionOptionsView | null): { id: string; values: { value: string; label: string }[] } | undefined => {
       if (options?.source === "configOptions") {
         // The designated selector wins over a sibling in the same panel
         // category (e.g. model_config); array order breaks ties.
         const option = findCategoryOption(options.options, kind);
         if (option !== undefined) {
-          return { id: option.id, name: option.name, values: option.values.map((v) => ({ value: v.value, label: v.label })) };
+          return { id: option.id, values: option.values.map((v) => ({ value: v.value, label: v.label })) };
         }
       } else if (options?.source === "modes" && kind === "mode") {
-        return { id: LEGACY_MODE_OPTION_ID, name: "Mode", values: options.available.map((m) => ({ value: m.id, label: m.name })) };
+        return { id: LEGACY_MODE_OPTION_ID, values: options.available.map((m) => ({ value: m.id, label: m.name })) };
       }
       return undefined;
     };
@@ -75,12 +70,18 @@ export function createPanelCommands(ctx: PanelCommandsCtx): { commands: PanelCom
       { placeHolder: `Set agent ${kind}` },
     );
     if (picked === undefined) return;
-    clearOptionFailure(messageCenter, focused.chatId); // a new pick clears the old failure
-    const result = await chat.setOption(picker.id, picked.value);
-    if (result !== undefined && !result.ok) {
-      raiseFieldFailure(messageCenter, optionFailure(focused.chatId, picker.id, picker.name, result.reason));
-      post({ t: "option-error", chatId: focused.chatId, optionName: picker.name, reason: result.reason });
-    }
+    // The same in-pane state machine: clears the old failure, resolves the
+    // advertised option name live, posts the rollback frame and returns the
+    // field failure for the surface to raise.
+    const result = await selectSessionOption(
+      chat,
+      { chatId: focused.chatId, configId: picker.id, value: picked.value },
+      {
+        clearFailure: () => clearOptionFailure(messageCenter, focused.chatId),
+        post,
+      },
+    );
+    if (result !== undefined) raiseFieldFailure(messageCenter, result.failure);
   }
 
   function pickChat(

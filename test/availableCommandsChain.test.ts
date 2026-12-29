@@ -8,7 +8,7 @@
 // replaces it.
 
 import assert from "node:assert/strict";
-import { loadHostPanel, startChatted, type HostHarness } from "./support/panelHostHarness.js";
+import { loadHostPanel, startChatted, type HostHarness, disposeAll } from "./support/panelHostHarness.js";
 import { renderer, type Element as FakeElement } from "./support/fakeDom.js";
 import { waitFor } from "./support/waitFor.js";
 
@@ -17,10 +17,6 @@ type MetaPost = { t?: string; chatId?: string; availableCommands?: { name: strin
 function lastCommandsMeta(posts: Record<string, unknown>[]): { name: string }[] | null | undefined {
   const metas = posts.filter((p) => p.t === "session-meta" && (p as MetaPost).availableCommands !== undefined) as MetaPost[];
   return metas[metas.length - 1]?.availableCommands;
-}
-
-async function disposeAll(h: HostHarness): Promise<void> {
-  await Promise.all(h.registry.all().map((e) => e.chat.dispose()));
 }
 
 /** Delivers a raw session/update notification from the agent side. */

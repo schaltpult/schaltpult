@@ -3,53 +3,12 @@
 // and explicit results come out. No permission settlement, no RPC.
 
 import assert from "node:assert/strict";
-import { createToolActions } from "../src/host/toolActions.js";
 import type { ToolItem } from "../src/timeline/types.js";
-import { createRecordingLog, type RecordingLog } from "./support/recordingLog.js";
-
-function makePorts(opts?: {
-  resolvePath?: (path: string, cwd: string) => string | undefined;
-  openLocation?: (path: string, line?: number) => Promise<void>;
-  openDiff?: (title: string, oldText: string | null, newText: string) => Promise<void>;
-  copyText?: (text: string) => Promise<void>;
-}) {
-  const recorded = createRecordingLog();
-  const opened: { path: string; line?: number }[] = [];
-  const diffs: { title: string; oldText: string | null; newText: string }[] = [];
-  const copies: string[] = [];
-  const openLocation =
-    opts && "openLocation" in opts
-      ? opts.openLocation
-      : async (path: string, line?: number) => {
-          opened.push({ path, line });
-        };
-  const openDiff =
-    opts && "openDiff" in opts
-      ? opts.openDiff
-      : async (title: string, oldText: string | null, newText: string) => {
-          diffs.push({ title, oldText, newText });
-        };
-  const copyText =
-    opts && "copyText" in opts
-      ? opts.copyText
-      : async (text: string) => {
-          copies.push(text);
-        };
-  const actions = createToolActions({
-    resolvePath:
-      opts?.resolvePath ??
-      ((path: string) => (path.trim() === "" ? undefined : path)),
-    openLocation,
-    openDiff,
-    copyText,
-    log: recorded.log,
-  });
-  return { actions, recorded, opened, diffs, copies };
-}
+import { toolActionsPorts, toolItemFixture } from "./support/toolFixtures.js";
 
 describe("06.2-23 R02/R07 toolActions — openLocation", () => {
   it("opens the host-resolved path from the captured location", async () => {
-    const t = makePorts();
+    const t = toolActionsPorts();
     const out = await t.actions.openLocation({
       chatId: "c1",
       key: "tc1",
@@ -62,7 +21,7 @@ describe("06.2-23 R02/R07 toolActions — openLocation", () => {
   });
 
   it("a missing stored location fails with an explicit notice, never a throw", async () => {
-    const t = makePorts();
+    const t = toolActionsPorts();
     const out = await t.actions.openLocation({
       chatId: "c1",
       key: "tc1",
@@ -79,7 +38,7 @@ describe("06.2-23 R02/R07 toolActions — openLocation", () => {
   });
 
   it("a session without cwd cannot resolve relative agent paths", async () => {
-    const t = makePorts();
+    const t = toolActionsPorts();
     const out = await t.actions.openLocation({
       chatId: "c1",
       key: "tc1",
@@ -95,7 +54,7 @@ describe("06.2-23 R02/R07 toolActions — openLocation", () => {
   });
 
   it("an unusable path fails with the resolved-unusable reason", async () => {
-    const t = makePorts({
+    const t = toolActionsPorts({
       resolvePath: () => undefined,
     });
     const out = await t.actions.openLocation({
@@ -109,7 +68,7 @@ describe("06.2-23 R02/R07 toolActions — openLocation", () => {
   });
 
   it("a missing adapter is an explicit failure, not a silent no-op", async () => {
-    const t = makePorts({ openLocation: undefined });
+    const t = toolActionsPorts({ openLocation: undefined });
     const out = await t.actions.openLocation({
       chatId: "c1",
       key: "tc1",
@@ -123,7 +82,7 @@ describe("06.2-23 R02/R07 toolActions — openLocation", () => {
   });
 
   it("opener failures surface the error message", async () => {
-    const t = makePorts({
+    const t = toolActionsPorts({
       openLocation: async () => {
         throw new Error("editor exploded");
       },
@@ -140,30 +99,29 @@ describe("06.2-23 R02/R07 toolActions — openLocation", () => {
 });
 
 describe("06.2-23 R02/R07 toolActions — reviewDiff / copyRaw", () => {
-  const item: ToolItem = {
-    type: "tool",
+  const item: ToolItem = toolItemFixture({
     toolCallId: "tc1",
     diffs: [
-      { path: "a.ts", oldText: "x", newText: "y" },
-      { path: "b.ts", oldTruncated: true, oldText: "xx", newText: "y" },
+      { path: "a.ts", oldText: "x", newText: "y", oldTruncated: false, newTruncated: false, oldHtml: "x", newHtml: "y", previewHtml: "" },
+      { path: "b.ts", oldTruncated: true, oldText: "xx", newText: "y", newTruncated: false, oldHtml: "xx", newHtml: "y", previewHtml: "" },
     ],
     rawInput: "in",
     rawOutput: "out",
-  } as unknown as ToolItem;
+  });
 
   it("uses the file basename and provenance as the diff tab title", async () => {
-    const t = makePorts();
-    const nested = {
+    const t = toolActionsPorts();
+    const nested: ToolItem = {
       ...item,
-      diffs: [{ path: "/x/y/client.ts", oldText: "old", newText: "new" }],
-    } as unknown as ToolItem;
+      diffs: [{ path: "/x/y/client.ts", oldText: "old", newText: "new", oldTruncated: false, newTruncated: false, oldHtml: "old", newHtml: "new", previewHtml: "" }],
+    };
     const out = await t.actions.reviewDiff(nested, 0);
     assert.equal(out.status, "opened");
     assert.deepEqual(t.diffs, [{ title: "client.ts (agent edit)", oldText: "old", newText: "new" }]);
   });
 
   it("truncated or missing diffs are ignored with a log line", async () => {
-    const t = makePorts();
+    const t = toolActionsPorts();
     assert.equal((await t.actions.reviewDiff(item, 1)).status, "ignored");
     assert.equal((await t.actions.reviewDiff(item, 9)).status, "ignored");
     assert.equal(t.diffs.length, 0);
@@ -174,14 +132,14 @@ describe("06.2-23 R02/R07 toolActions — reviewDiff / copyRaw", () => {
   });
 
   it("copy raw serves the captured (already-capped) content", async () => {
-    const t = makePorts();
+    const t = toolActionsPorts();
     assert.equal((await t.actions.copyRaw(item, "input")).status, "copied");
     assert.equal((await t.actions.copyRaw(item, "output")).status, "copied");
     assert.deepEqual(t.copies, ["in", "out"]);
   });
 
   it("refuses a truncated raw field without copying its partial text", async () => {
-    const t = makePorts();
+    const t = toolActionsPorts();
     const truncatedInput = { ...item, rawInputTruncated: true } as ToolItem;
     const truncatedOutput = { ...item, rawOutput: undefined, rawOutputTruncated: true } as ToolItem;
     assert.equal((await t.actions.copyRaw(truncatedInput, "input")).status, "ignored");
@@ -191,15 +149,15 @@ describe("06.2-23 R02/R07 toolActions — reviewDiff / copyRaw", () => {
   });
 
   it("missing raw text and missing adapters are explicit no-ops", async () => {
-    const t = makePorts({ copyText: undefined, openDiff: undefined });
-    const bare = { type: "tool", toolCallId: "tc2" } as unknown as ToolItem;
+    const t = toolActionsPorts({ copyText: undefined, openDiff: undefined });
+    const bare = toolItemFixture({ toolCallId: "tc2" });
     assert.equal((await t.actions.copyRaw(bare, "input")).status, "missing");
     assert.equal((await t.actions.copyRaw(item, "input")).status, "no-adapter");
     assert.equal((await t.actions.reviewDiff(item, 0)).status, "no-adapter");
   });
 
   it("adapter rejections become explicit failed outcomes", async () => {
-    const t = makePorts({
+    const t = toolActionsPorts({
       openDiff: () => Promise.reject(new Error("diff exploded")),
       copyText: () => Promise.reject(new Error("clipboard locked")),
     });

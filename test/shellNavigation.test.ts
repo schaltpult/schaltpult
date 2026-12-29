@@ -13,7 +13,7 @@ import {
   withLauncherCatalog,
 } from "../src/webapp/launcherState.js";
 import { createNavigation } from "../src/client/navigation.js";
-import { minimalContext, type Element } from "./support/fakeDom.js";
+import { byId, minimalContext, type Element } from "./support/fakeDom.js";
 import { createShellFixture } from "./support/shellFixture.js";
 
 type ShellLike = {
@@ -39,7 +39,6 @@ type ShellLike = {
 
 const createShell = (): { ctx: ReturnType<typeof minimalContext>; shell: ShellLike } => createShellFixture<ShellLike>();
 
-const byId = (root: Element, id: string): Element | undefined => root.find((node) => node.id === id);
 
 describe("navigation guard", () => {
   it("honours the host's initial focus when nothing was requested", () => {

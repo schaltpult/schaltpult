@@ -6,11 +6,15 @@
 // observing readiness and signalling.
 import { expect } from "@playwright/test";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
-import { test } from "./support/serverHarness";
+import { within } from "../../support/async.js";
+import { test, tempDir } from "./support/serverHarness";
+import { MEDIUM } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: MEDIUM });
 
 const DISCOVERY_PROBE = join(process.cwd(), "test/browser/webapp/support/discoveryProbeServer.ts");
 const SHIPPED_SERVER = join(process.cwd(), "dist/server/main.js");
@@ -22,21 +26,11 @@ const STDERR_DRAIN_MS = 1_000;
 type Exit = { code: number | null; signal: NodeJS.Signals | null };
 type Observation = { child: ChildProcess; url: string; exit: Exit | undefined; stderrLines: string[] };
 
-/** Bounded await; `undefined` means the bound won. */
-async function within<T>(promise: Promise<T>, ms: number): Promise<T | undefined> {
-  let timer: NodeJS.Timeout | undefined;
-  const expired = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), ms); });
-  try {
-    return await Promise.race([promise, expired]);
-  } finally {
-    if (timer !== undefined) clearTimeout(timer);
-  }
-}
-
 /**
  * Spawn a server, resolve on its first stdout line and let the caller signal it
  * inside that same line callback. A reader drains stderr; `stderrClosed`
- * resolves when the child's stream closes.
+ * resolves when the child's stream closes. A failed readiness wait kills the
+ * child before rethrowing, so no spawned server leaks.
  */
 async function spawnAtReadiness(
   argv: string[],
@@ -63,6 +57,9 @@ async function spawnAtReadiness(
       child.once("exit", () => reject(new Error("server exited before readiness")));
     });
     return { child, url, exit, stderrLines, stderrClosed };
+  } catch (error) {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    throw error;
   } finally {
     stdoutReader.close();
   }
@@ -102,39 +99,47 @@ async function expectGracefulAtReadiness(argv: string[], env: Record<string, str
   }
 }
 
-test("the discovery seam shuts down gracefully when SIGTERM arrives at readiness", async () => {
-  test.setTimeout(120_000);
-  const probeDir = await mkdtemp(join(tmpdir(), "acp-readiness-discovery-"));
-  // WR-09: own state root, like the sibling cases — the seam must never resolve
-  // (or write into) the developer's real catalog.
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-readiness-discovery-state-"));
-  try {
-    await expectGracefulAtReadiness([DISCOVERY_PROBE, "--port", "0"], { ACP_PROBE_DIR: probeDir, SCHALTPULT_STATE_DIR: stateDir });
-  } finally {
-    await rm(stateDir, { recursive: true, force: true });
-    await rm(probeDir, { recursive: true, force: true });
-  }
-});
+type EntryPoint = {
+  title: string;
+  /** Temp-dir prefixes in creation order; `env` receives the created roots. */
+  dirs: readonly string[];
+  argv: string[];
+  env: (dirs: string[]) => Record<string, string>;
+};
 
-test("the shipped entry point shuts down gracefully when SIGTERM arrives at readiness", async () => {
-  test.setTimeout(120_000);
-  // Owned state root: the shipped server resolves its catalog from this env and
-  // must never write into the developer's home.
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-readiness-shipped-"));
-  try {
-    // No IPC stdio entry: this exercises the non-IPC path the extension uses.
-    await expectGracefulAtReadiness([SHIPPED_SERVER, "--port", "0"], { SCHALTPULT_STATE_DIR: stateDir });
-  } finally {
-    await rm(stateDir, { recursive: true, force: true });
-  }
-});
+const ENTRY_POINTS: readonly EntryPoint[] = [
+  {
+    title: "the discovery seam shuts down gracefully when SIGTERM arrives at readiness",
+    // WR-09: own state root, like the sibling cases — the seam must never resolve
+    // (or write into) the developer's real catalog.
+    dirs: ["acp-readiness-discovery-", "acp-readiness-discovery-state-"],
+    argv: [DISCOVERY_PROBE, "--port", "0"],
+    env: ([probeDir, stateDir]) => ({ ACP_PROBE_DIR: probeDir, SCHALTPULT_STATE_DIR: stateDir }),
+  },
+  {
+    title: "the shipped entry point shuts down gracefully when SIGTERM arrives at readiness",
+    // Owned state root: the shipped server resolves its catalog from this env and
+    // must never write into the developer's home. No IPC stdio entry: this
+    // exercises the non-IPC path the extension uses.
+    dirs: ["acp-readiness-shipped-"],
+    argv: [SHIPPED_SERVER, "--port", "0"],
+    env: ([stateDir]) => ({ SCHALTPULT_STATE_DIR: stateDir }),
+  },
+  {
+    title: "the short-ticket seam shuts down gracefully when SIGTERM arrives at readiness",
+    dirs: ["acp-readiness-ticket-"],
+    argv: [SHORT_TICKET_SERVER, "--port", "0"],
+    env: ([stateDir]) => ({ SCHALTPULT_STATE_DIR: stateDir }),
+  },
+];
 
-test("the short-ticket seam shuts down gracefully when SIGTERM arrives at readiness", async () => {
-  test.setTimeout(120_000);
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-readiness-ticket-"));
-  try {
-    await expectGracefulAtReadiness([SHORT_TICKET_SERVER, "--port", "0"], { SCHALTPULT_STATE_DIR: stateDir });
-  } finally {
-    await rm(stateDir, { recursive: true, force: true });
-  }
-});
+for (const entry of ENTRY_POINTS) {
+  test(entry.title, async () => {
+    const dirs = await Promise.all(entry.dirs.map(prefix => tempDir(prefix)));
+    try {
+      await expectGracefulAtReadiness(entry.argv, entry.env(dirs));
+    } finally {
+      for (const dir of dirs) await rm(dir, { recursive: true, force: true });
+    }
+  });
+}

@@ -13,7 +13,6 @@
 // a read fault keeps the last good projection answerable. No DOM, vscode or
 // webview imports.
 
-import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   CAPABILITY_CACHE_STORAGE_KEY,
@@ -37,8 +36,8 @@ import { createPromptHistory, PROMPT_HISTORY_STORAGE_KEY, type PromptHistory } f
 import { createUnsentStore, UNSENT_STORAGE_KEY, type UnsentStore } from "../chat/unsentStore.js";
 import { getOwnValue, setOwnValue } from "../storage/dictionary.js";
 import { omitKeys, readJsonDocument, serializeKnownFirst } from "../storage/jsonDocumentCodec.js";
-import type { StateDirInput } from "./agentDefinitionStoreSupport.js";
-import * as storeSupport from "./agentDefinitionStoreSupport.js";
+import { normalizeStateDir, type StateDirInput } from "../storage/atomicDocumentFile.js";
+import { createDurableDocument } from "../storage/durableDocument.js";
 import { errorMessage } from "../util/errorMessage.js";
 import { noopLog, type Log } from "../util/log.js";
 import { isPlainObject } from "../util/guards.js";
@@ -80,7 +79,7 @@ export type ProjectHistoryStores = {
 
 type DocumentState = { kind: "ready" } | { kind: "error"; fault: "content" | "path" | "state-dir"; detail: string };
 
-export type HistoryDocumentsState = {
+type HistoryDocumentsState = {
   history: DocumentState;
   capabilities: DocumentState;
   options: DocumentState;
@@ -89,8 +88,10 @@ export type HistoryDocumentsState = {
   unsent: DocumentState;
 };
 
+type DocumentKey = keyof HistoryDocumentsState;
+
 /** `failed` lists the document files whose drop write was rejected. */
-export type DropProjectResult = { ok: boolean; failed: string[] };
+type DropProjectResult = { ok: boolean; failed: string[] };
 
 export type HistoryDocuments = {
   /** Reads the documents once; resolves even for an error state. */
@@ -108,7 +109,7 @@ export type HistoryDocuments = {
   state(): HistoryDocumentsState;
 };
 
-export type HistoryDocumentsOptions = {
+type HistoryDocumentsOptions = {
   stateDir: StateDirInput;
   log: Log;
   /** History debounce window; defaults to the shipped 1000 ms. */
@@ -146,24 +147,17 @@ function serialize(projects: Record<string, unknown>, extras: Record<string, unk
 
 function createDocument(options: {
   fileName: string;
-  resolved: storeSupport.ResolvedStateDir;
+  resolved: { ok: true; stateDir: string } | { ok: false; detail: string };
   log: Log;
   /** An outdated copy is worse than none: remove the file when a write fails. */
   removeOnFailure?: boolean;
 }): Document {
-  const enqueue = storeSupport.createMutationQueue();
-  let loading: Promise<void> | undefined;
   let projects: Record<string, unknown> = {};
   let extras: Record<string, unknown> = {};
   let publicState: DocumentState = { kind: "ready" };
-  let tail: Promise<unknown> = Promise.resolve();
 
   function reportWarn(detail: string): void {
     options.log.warn(`historyDocuments: ${options.fileName}: ${detail}`);
-  }
-
-  function reportError(detail: string): void {
-    options.log.error(`historyDocuments: ${options.fileName}: ${detail}`);
   }
 
   async function readState(): Promise<ReadResult> {
@@ -191,44 +185,34 @@ function createDocument(options: {
     return { kind: "ready", projects: nextProjects, extras: omitKeys(read.document, ["version", "projects"]) };
   }
 
-  function load(): Promise<void> {
-    if (loading === undefined) {
-      loading = readState().then((read) => {
-        if (read.kind === "ready") {
-          projects = read.projects;
-          extras = read.extras;
-          publicState = { kind: "ready" };
-          return;
-        }
-        publicState = { kind: "error", fault: read.fault, detail: read.detail };
-        reportWarn(read.detail);
-        // A path fault says nothing about the document itself, so the last known
-        // projection stays answerable; a content defect cannot be trusted at all.
-        if (read.fault !== "path") projects = {};
-      });
-    }
-    return loading;
-  }
+  const document = createDurableDocument<ReadResult>({
+    log: options.log,
+    read: readState,
+    adopt(read) {
+      if (read.kind === "ready") {
+        projects = read.projects;
+        extras = read.extras;
+        publicState = { kind: "ready" };
+        return;
+      }
+      publicState = { kind: "error", fault: read.fault, detail: read.detail };
+      reportWarn(read.detail);
+      // A path fault says nothing about the document itself, so the last known
+      // projection stays answerable; a content defect cannot be trusted at all.
+      if (read.fault !== "path") projects = {};
+    },
+  });
 
   function enqueueWrite(): Promise<void> | undefined {
     if (publicState.kind !== "ready" || !options.resolved.ok) return undefined;
     // Capture the whole document at the update's instant — never at write time.
     const payload = serialize(projects, extras);
-    const stateDir = options.resolved.stateDir;
-    const fileName = options.fileName;
-    const run = enqueue(async () => {
-      try {
-        await storeSupport.writeAtomicFile(stateDir, fileName, payload);
-      } catch (error) {
-        if (options.removeOnFailure === true) await rm(join(stateDir, fileName), { force: true }).catch(() => {});
-        throw error;
-      }
-    }).catch((error: unknown) => {
-      reportError(`write failed: ${errorMessage(error)}`);
-      throw error;
+    return document.enqueueWrite(payload, {
+      stateDir: options.resolved.stateDir,
+      fileName: options.fileName,
+      failureLabel: `historyDocuments: ${options.fileName}: write failed`,
+      ...(options.removeOnFailure === true ? { removeOnFailure: true } : {}),
     });
-    tail = run.then(() => undefined, () => undefined);
-    return run;
   }
 
   return {
@@ -252,16 +236,28 @@ function createDocument(options: {
       return enqueueWrite();
     },
     state: () => publicState,
-    load,
-    async flush() {
-      await tail;
-    },
+    load: () => document.trackedLoad().then(() => undefined),
+    flush: () => document.flush(),
   };
 }
 
 // --- history slice conversion (projectId -> agentName -> entry list) --------
 
 type EntryWithoutAgent = Omit<HistoryEntry, "agentName">;
+
+const KNOWN_ENTRY_KEYS = ["cwd", "sessionId", "title", "firstPrompt", "createdAt", "lastActiveAt", "pinned"] as const;
+
+/** Valid entry shape (the shipped historyStore filter, minus the keyed agentName). */
+function isEntryShape(raw: unknown): raw is Record<string, unknown> {
+  return isPlainObject(raw)
+    && typeof raw.cwd === "string"
+    && typeof raw.sessionId === "string"
+    && (raw.title === undefined || typeof raw.title === "string")
+    && (raw.firstPrompt === undefined || typeof raw.firstPrompt === "string")
+    && (raw.pinned === undefined || raw.pinned === true)
+    && typeof raw.createdAt === "number"
+    && typeof raw.lastActiveAt === "number";
+}
 
 /** Flatten the persisted `agents` dictionary back into the shipped entries array. */
 function flattenHistory(slice: unknown): { version: 1; entries: HistoryEntry[] } {
@@ -275,7 +271,7 @@ function flattenHistory(slice: unknown): { version: 1; entries: HistoryEntry[] }
       const list = getOwnValue(slice.agents, agentName);
       if (!Array.isArray(list)) continue;
       for (const raw of list) {
-        if (!isPlainObject(raw)) continue;
+        if (!isEntryShape(raw)) continue;
         entries.push({ ...(raw as EntryWithoutAgent), agentName });
       }
     }
@@ -283,28 +279,75 @@ function flattenHistory(slice: unknown): { version: 1; entries: HistoryEntry[] }
   return { version: 1, entries };
 }
 
-/** Regroup the shipped entries array by agentName (agentName is the key). */
-function regroupHistory(value: unknown): { version: 1; agents: Record<string, EntryWithoutAgent[]> } {
-  const agents: Record<string, EntryWithoutAgent[]> = {};
+/** Known fields in their canonical order, then the entry's unknown keys. */
+function storedEntry(raw: Record<string, unknown>): EntryWithoutAgent {
+  const out: Record<string, unknown> = {
+    cwd: raw.cwd,
+    sessionId: raw.sessionId,
+    ...(typeof raw.title === "string" ? { title: raw.title } : {}),
+    ...(typeof raw.firstPrompt === "string" ? { firstPrompt: raw.firstPrompt } : {}),
+    createdAt: raw.createdAt,
+    lastActiveAt: raw.lastActiveAt,
+    ...(raw.pinned === true ? { pinned: true as const } : {}),
+  };
+  for (const key of Object.keys(raw)) {
+    if (key === "agentName" || (KNOWN_ENTRY_KEYS as readonly string[]).includes(key)) continue;
+    setOwnValue(out, key, getOwnValue(raw, key));
+  }
+  return out as unknown as EntryWithoutAgent;
+}
+
+/** Regroup the shipped entries array by agentName (agentName is the key).
+ * Unknown entry fields survive, and malformed entries from the previous slice
+ * are re-emitted verbatim instead of being silently dropped. */
+function regroupHistory(value: unknown, previousSlice: unknown): { version: 1; agents: Record<string, unknown[]> } {
+  const currentByAgent = new Map<string, Array<Record<string, unknown>>>();
   const entries = isPlainObject(value) && Array.isArray(value.entries) ? value.entries : [];
   for (const raw of entries) {
     if (!isPlainObject(raw)) continue;
     const agentName = raw.agentName;
     if (typeof agentName !== "string") continue;
-    if (typeof raw.cwd !== "string" || typeof raw.sessionId !== "string") continue;
-    if (typeof raw.createdAt !== "number" || typeof raw.lastActiveAt !== "number") continue;
-    const entry: EntryWithoutAgent = {
-      cwd: raw.cwd,
-      sessionId: raw.sessionId,
-      ...(typeof raw.title === "string" ? { title: raw.title } : {}),
-      ...(typeof raw.firstPrompt === "string" ? { firstPrompt: raw.firstPrompt } : {}),
-      createdAt: raw.createdAt,
-      lastActiveAt: raw.lastActiveAt,
-      ...(raw.pinned === true ? { pinned: true as const } : {}),
-    };
-    const list = getOwnValue(agents, agentName) ?? [];
-    list.push(entry);
-    setOwnValue(agents, agentName, list);
+    if (!isEntryShape(raw)) continue;
+    const list = currentByAgent.get(agentName) ?? [];
+    list.push(raw);
+    currentByAgent.set(agentName, list);
+  }
+  const previousByAgent = new Map<string, unknown[]>();
+  if (isPlainObject(previousSlice) && previousSlice.version === 1 && isPlainObject(previousSlice.agents)) {
+    for (const agentName of Object.keys(previousSlice.agents)) {
+      const list = getOwnValue(previousSlice.agents, agentName);
+      if (Array.isArray(list)) previousByAgent.set(agentName, list);
+    }
+  }
+  const agents: Record<string, unknown[]> = {};
+  const handled = new Set<string>();
+  for (const agentName of [...previousByAgent.keys(), ...currentByAgent.keys()]) {
+    if (handled.has(agentName)) continue;
+    handled.add(agentName);
+    const current = currentByAgent.get(agentName) ?? [];
+    const previous = previousByAgent.get(agentName) ?? [];
+    const currentByKey = new Map<string, Record<string, unknown>>();
+    for (const entry of current) {
+      const key = JSON.stringify([entry.cwd, entry.sessionId]);
+      if (!currentByKey.has(key)) currentByKey.set(key, entry);
+    }
+    const used = new Set<Record<string, unknown>>();
+    const out: unknown[] = [];
+    for (const raw of previous) {
+      if (!isPlainObject(raw) || !isEntryShape(raw)) {
+        out.push(raw); // malformed entry: preserved verbatim
+        continue;
+      }
+      const replacement = currentByKey.get(JSON.stringify([raw.cwd, raw.sessionId]));
+      if (replacement === undefined || used.has(replacement)) continue; // removed by the store
+      used.add(replacement);
+      out.push(storedEntry(replacement));
+    }
+    for (const raw of current) {
+      if (used.has(raw)) continue;
+      out.push(storedEntry(raw));
+    }
+    if (out.length > 0) setOwnValue(agents, agentName, out);
   }
   return { version: 1, agents };
 }
@@ -320,10 +363,24 @@ function identityView(store: Map<string, unknown>, key: string): WorkspaceStateL
   };
 }
 
-function documentView(document: Document, projectId: string, key: string, convert: {
+type DocumentConverter = {
   read(slice: unknown): unknown;
-  write(value: unknown): unknown;
-}, current: () => boolean, onStale: () => void): WorkspaceStateLike {
+  write(value: unknown, previousSlice: unknown): unknown;
+};
+
+const identityConverter: DocumentConverter = {
+  read: (slice) => slice,
+  write: (value) => value,
+};
+
+function documentView(
+  document: Document,
+  projectId: string,
+  key: string,
+  current: () => boolean,
+  onStale: () => void,
+  convert: DocumentConverter = identityConverter,
+): WorkspaceStateLike {
   return {
     get(requested) {
       if (requested !== key) return undefined;
@@ -333,21 +390,14 @@ function documentView(document: Document, projectId: string, key: string, conver
     update(requested, value) {
       if (requested !== key) return undefined;
       if (!current()) { onStale(); return undefined; }
-      return document.writeProject(projectId, convert.write(value));
+      return document.writeProject(projectId, convert.write(value, document.readProject(projectId)));
     },
   };
 }
 
 function buildStores(
   projectId: string,
-  views: {
-    history: WorkspaceStateLike;
-    capabilities: WorkspaceStateLike;
-    options: WorkspaceStateLike;
-    commands: WorkspaceStateLike;
-    prompts: WorkspaceStateLike;
-    unsent: WorkspaceStateLike;
-  },
+  views: Record<DocumentKey, WorkspaceStateLike>,
   log: Log,
   options: {
     flushMs?: number;
@@ -491,15 +541,37 @@ export function createMemoryHistoryStores(projectId: string): ProjectHistoryStor
   );
 }
 
+type DocumentDef = {
+  key: DocumentKey;
+  fileName: string;
+  storageKey: string;
+  removeOnFailure?: boolean;
+  convert?: DocumentConverter;
+};
+
+/** Single table for the six project-keyed documents: store binding, file name,
+ * view converter and flush/state wiring all derive from it. */
+const DOCUMENT_DEFS: readonly DocumentDef[] = [
+  { key: "history", fileName: HISTORY_FILE, storageKey: HISTORY_STORAGE_KEY, convert: { read: flattenHistory, write: regroupHistory } },
+  { key: "capabilities", fileName: SESSION_CAPABILITIES_FILE, storageKey: CAPABILITY_CACHE_STORAGE_KEY },
+  { key: "options", fileName: SESSION_OPTIONS_FILE, storageKey: OPTIONS_CACHE_STORAGE_KEY },
+  { key: "commands", fileName: SESSION_COMMANDS_FILE, storageKey: COMMANDS_CACHE_STORAGE_KEY },
+  { key: "prompts", fileName: PROMPT_HISTORY_FILE, storageKey: PROMPT_HISTORY_STORAGE_KEY },
+  { key: "unsent", fileName: UNSENT_FILE, storageKey: UNSENT_STORAGE_KEY, removeOnFailure: true },
+];
+
 export function createHistoryDocuments(options: HistoryDocumentsOptions): HistoryDocuments {
-  const resolved = storeSupport.normalizeStateDir(options.stateDir);
-  const historyDoc = createDocument({ fileName: HISTORY_FILE, resolved, log: options.log });
-  const capabilitiesDoc = createDocument({ fileName: SESSION_CAPABILITIES_FILE, resolved, log: options.log });
-  const optionsDoc = createDocument({ fileName: SESSION_OPTIONS_FILE, resolved, log: options.log });
-  const commandsDoc = createDocument({ fileName: SESSION_COMMANDS_FILE, resolved, log: options.log });
-  const promptsDoc = createDocument({ fileName: PROMPT_HISTORY_FILE, resolved, log: options.log });
-  const unsentDoc = createDocument({ fileName: UNSENT_FILE, resolved, log: options.log, removeOnFailure: true });
-  const documents = [historyDoc, capabilitiesDoc, optionsDoc, commandsDoc, promptsDoc, unsentDoc];
+  const resolved = normalizeStateDir(options.stateDir);
+  const documentMap = new Map<DocumentKey, Document>();
+  for (const def of DOCUMENT_DEFS) {
+    documentMap.set(def.key, createDocument({
+      fileName: def.fileName,
+      resolved,
+      log: options.log,
+      ...(def.removeOnFailure === true ? { removeOnFailure: true } : {}),
+    }));
+  }
+  const documents = DOCUMENT_DEFS.map((def) => documentMap.get(def.key)!);
   const stores = new Map<string, ProjectHistoryStores>();
   // A dropped project's slice must not be resurrected by a stale store's
   // pending debounced write: each store set is bound to the epoch it was minted
@@ -532,34 +604,20 @@ export function createHistoryDocuments(options: HistoryDocumentsOptions): Histor
       staleLogged.add(projectId);
       options.log.warn(`historyDocuments: ignored a write from a dropped project ${projectId}`);
     };
+    const views = Object.fromEntries(DOCUMENT_DEFS.map((def) => [
+      def.key,
+      documentView(
+        documentMap.get(def.key)!,
+        projectId,
+        def.storageKey,
+        current,
+        onStale,
+        def.convert ?? identityConverter,
+      ),
+    ])) as Record<DocumentKey, WorkspaceStateLike>;
     const built = buildStores(
       projectId,
-      {
-        history: documentView(historyDoc, projectId, HISTORY_STORAGE_KEY, {
-          read: flattenHistory,
-          write: regroupHistory,
-        }, current, onStale),
-        capabilities: documentView(capabilitiesDoc, projectId, CAPABILITY_CACHE_STORAGE_KEY, {
-          read: (slice) => slice,
-          write: (value) => value,
-        }, current, onStale),
-        options: documentView(optionsDoc, projectId, OPTIONS_CACHE_STORAGE_KEY, {
-          read: (slice) => slice,
-          write: (value) => value,
-        }, current, onStale),
-        commands: documentView(commandsDoc, projectId, COMMANDS_CACHE_STORAGE_KEY, {
-          read: (slice) => slice,
-          write: (value) => value,
-        }, current, onStale),
-        prompts: documentView(promptsDoc, projectId, PROMPT_HISTORY_STORAGE_KEY, {
-          read: (slice) => slice,
-          write: (value) => value,
-        }, current, onStale),
-        unsent: documentView(unsentDoc, projectId, UNSENT_STORAGE_KEY, {
-          read: (slice) => slice,
-          write: (value) => value,
-        }, current, onStale),
-      },
+      views,
       options.log,
       {
         ...(options.flushMs === undefined ? {} : { flushMs: options.flushMs }),
@@ -605,6 +663,8 @@ export function createHistoryDocuments(options: HistoryDocumentsOptions): Histor
         store.prompts.settingChanged();
         store.unsent.settingChanged();
       }
+      const promptsDoc = documentMap.get("prompts")!;
+      const unsentDoc = documentMap.get("unsent")!;
       for (const [document, saves] of [[promptsDoc, options.savesPrompts], [unsentDoc, options.keepsUnsent]] as const) {
         for (const projectId of document.projectIds()) {
           if (stores.has(projectId) || saves?.(projectId) !== false) continue;
@@ -617,15 +677,9 @@ export function createHistoryDocuments(options: HistoryDocumentsOptions): Histor
       await flushDocuments();
     },
     state() {
-      return {
-        history: historyDoc.state(),
-        capabilities: capabilitiesDoc.state(),
-        options: optionsDoc.state(),
-        commands: commandsDoc.state(),
-        prompts: promptsDoc.state(),
-        unsent: unsentDoc.state(),
-      };
+      const states = {} as HistoryDocumentsState;
+      for (const def of DOCUMENT_DEFS) states[def.key] = documentMap.get(def.key)!.state();
+      return states;
     },
   };
 }
-

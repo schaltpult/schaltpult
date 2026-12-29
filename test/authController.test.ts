@@ -11,9 +11,7 @@ import {
 } from "../src/connection/authController.js";
 import type { AuthTerminal, TerminalLaunch } from "../src/connection/authFlow.js";
 import type { AuthMethodView } from "../src/connection/initializeTypes.js";
-import type { AgentDefinition } from "../src/connection/spawnTypes.js";
-import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 type FakeTerminal = AuthTerminal & {
   launch: TerminalLaunch;
@@ -28,7 +26,7 @@ function makeDeps() {
   const throwers: { createTerminal?: Error; captureShellEnv?: Error; onFlowChangeStates?: string[] } = {};
   const deps = {
     isAuthIntent: (e: unknown) => e instanceof RequestError && e.code === -32000,
-    log: collectLog((l) => lines.push(l)),
+    log: sinkLog((l) => lines.push(l)),
     captureShellEnv: () => ({ SHELL_ENV: "1", PATH: "/usr/bin" }),
     createTerminal(launch: TerminalLaunch): AuthTerminal {
       if (throwers.createTerminal) throw throwers.createTerminal;
@@ -72,8 +70,6 @@ function makeDeps() {
     },
   };
 }
-
-type ChatState = "waiting-pick" | "agent-running" | "terminal-waiting";
 
 function makeChat(overrides: Partial<AuthChatHandle> = {}) {
   const events: string[] = [];

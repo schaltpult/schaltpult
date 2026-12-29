@@ -4,8 +4,7 @@
 // global writer and per-entry compare-and-commit.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createConfigurationStore } from "../src/server/configurationStore.js";
 import { createAgentDefinitionFile } from "../src/server/config.js";
@@ -14,13 +13,17 @@ import { configurationSnapshotRevision, toConfigurationSnapshot } from "../src/s
 import { settingsEntryRevision } from "../src/server/settings.js";
 import { noopLog } from "../src/util/log.js";
 import { createRecordingLog } from "./support/recordingLog.js";
+import { tempDirs } from "./support/tempDir.js";
+import { tempConfigurationStore } from "./support/configFixtures.js";
+
+const dirs = tempDirs();
+afterEach(() => dirs.cleanup());
 
 const sampleAgentDefinition = { command: "/usr/bin/agent", args: ["--a", ""], env: { K: "V" }, displayName: "Smoke" };
 
 describe("project configuration store", () => {
   it("saves a project override durably as a versioned record with a reserved settings section", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const store = createConfigurationStore({ stateDir, log: noopLog });
+    const { stateDir, store } = await tempConfigurationStore(dirs);
     const saved = await store.saveAgentDefinition({ projectId: "p1", name: "smoke", agentDefinition: sampleAgentDefinition, expectedRevision: null });
     assert.equal(saved.ok, true);
     if (!saved.ok) return;
@@ -35,9 +38,7 @@ describe("project configuration store", () => {
   });
 
   it("keeps every project's agents and settings when the file is damaged later, and goes on once it is repaired", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const path = join(stateDir, "configuration.json");
-    const store = createConfigurationStore({ stateDir, log: noopLog });
+    const { stateDir, path, store } = await tempConfigurationStore(dirs);
     await store.saveAgentDefinition({ projectId: "p1", name: "smoke", agentDefinition: sampleAgentDefinition, expectedRevision: null });
     await store.saveSetting({ projectId: "p2", key: "autoApprovePermissions", value: "ask", expectedRevision: null });
     const good = await readFile(path, "utf8");
@@ -54,8 +55,7 @@ describe("project configuration store", () => {
   });
 
   it("the same save submitted twice with the current revision is idempotent", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const store = createConfigurationStore({ stateDir, log: noopLog });
+    const { stateDir, store } = await tempConfigurationStore(dirs);
     const first = await store.saveAgentDefinition({ projectId: "p1", name: "smoke", agentDefinition: sampleAgentDefinition, expectedRevision: null });
     assert.equal(first.ok, true);
     if (!first.ok) return;
@@ -68,8 +68,7 @@ describe("project configuration store", () => {
   });
 
   it("settings survive an agent definition write byte-for-byte", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const store = createConfigurationStore({ stateDir, log: noopLog });
+    const { stateDir, store } = await tempConfigurationStore(dirs);
     const first = await store.saveAgentDefinition({ projectId: "p1", name: "smoke", agentDefinition: sampleAgentDefinition, expectedRevision: null });
     assert.equal(first.ok, true);
     const raw = JSON.parse(await readFile(join(stateDir, "configuration.json"), "utf8"));
@@ -86,7 +85,7 @@ describe("project configuration store", () => {
 
 describe("raw-preserving global writer", () => {
   it("refuses to replace an invalid entry of the same name", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
+    const dir = await dirs.dir("acp-config-home-");
     const path = join(dir, "agents.json");
     const text = JSON.stringify({ mine: { command: 5, note: "keep me" } });
     await writeFile(path, text, "utf8");
@@ -99,7 +98,7 @@ describe("raw-preserving global writer", () => {
   });
 
   it("re-reads the file inside the mutation FIFO so a hand edit survives a UI save", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
+    const dir = await dirs.dir("acp-config-home-");
     const path = join(dir, "agents.json");
     await writeFile(path, JSON.stringify({ first: { command: "/bin/first" } }, null, 2), "utf8");
     const file = createAgentDefinitionFile({ path, log: noopLog });
@@ -114,7 +113,7 @@ describe("raw-preserving global writer", () => {
   });
 
   it("a later load/diagnostics read never reverts the committed view", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
+    const dir = await dirs.dir("acp-config-home-");
     const path = join(dir, "agents.json");
     await writeFile(path, JSON.stringify({ first: { command: "/bin/first" } }, null, 2), "utf8");
     const file = createAgentDefinitionFile({ path, log: noopLog });
@@ -125,7 +124,7 @@ describe("raw-preserving global writer", () => {
   });
 
   it("an edit preserves a hand-edited invalid sibling verbatim and never materializes demo-agent", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
+    const dir = await dirs.dir("acp-config-home-");
     const path = join(dir, "agents.json");
     await writeFile(path, JSON.stringify({ good: { command: "/bin/good" }, broken: { args: [1] } }, null, 2), "utf8");
     const file = createAgentDefinitionFile({ path, log: noopLog });
@@ -139,7 +138,7 @@ describe("raw-preserving global writer", () => {
   });
 
   it("round-trips an own __proto__ env key through the durable writer", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
+    const dir = await dirs.dir("acp-config-home-");
     const path = join(dir, "agents.json");
     const env = JSON.parse('{"__proto__":"kept"}') as Record<string, string>;
     const file = createAgentDefinitionFile({ path, log: noopLog });
@@ -152,7 +151,7 @@ describe("raw-preserving global writer", () => {
   });
 
   it("a stale expectedRevision writes nothing and returns the current entry with scope and revision", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
+    const dir = await dirs.dir("acp-config-home-");
     const path = join(dir, "agents.json");
     const original = `${JSON.stringify({ smoke: { command: "/bin/smoke" } }, null, 2)}\n`;
     await writeFile(path, original, "utf8");
@@ -169,7 +168,7 @@ describe("raw-preserving global writer", () => {
   });
 
   it("expectedRevision null on an existing entry refuses and writes nothing", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
+    const dir = await dirs.dir("acp-config-home-");
     const path = join(dir, "agents.json");
     const original = `${JSON.stringify({ smoke: { command: "/bin/smoke" } }, null, 2)}\n`;
     await writeFile(path, original, "utf8");
@@ -182,7 +181,7 @@ describe("raw-preserving global writer", () => {
   });
 
   it("two concurrent saves to different entries both land (FIFO, no lost update)", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
+    const dir = await dirs.dir("acp-config-home-");
     const path = join(dir, "agents.json");
     const file = createAgentDefinitionFile({ path, log: noopLog });
     const [a, b] = await Promise.all([
@@ -196,7 +195,7 @@ describe("raw-preserving global writer", () => {
   });
 
   it("a stale remove refuses and deletes nothing", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
+    const dir = await dirs.dir("acp-config-home-");
     const path = join(dir, "agents.json");
     const original = `${JSON.stringify({ smoke: { command: "/bin/smoke" } }, null, 2)}\n`;
     await writeFile(path, original, "utf8");
@@ -212,7 +211,7 @@ describe("raw-preserving global writer", () => {
   });
 
   it("a corrupt global file is an explicit error state: writes refuse and the file is untouched", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "acp-config-home-"));
+    const dir = await dirs.dir("acp-config-home-");
     const path = join(dir, "agents.json");
     await writeFile(path, "{ not json", "utf8");
     const file = createAgentDefinitionFile({ path, log: noopLog });
@@ -226,8 +225,7 @@ describe("raw-preserving global writer", () => {
 
 describe("project configuration compare-and-commit", () => {
   it("re-reads configuration.json inside the FIFO so a hand-edited agent definition survives a UI save", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const store = createConfigurationStore({ stateDir, log: noopLog });
+    const { stateDir, store } = await tempConfigurationStore(dirs);
     await store.saveAgentDefinition({ projectId: "p1", name: "first", agentDefinition: { command: "/bin/first" }, expectedRevision: null });
     await store.load();
     const path = join(stateDir, "configuration.json");
@@ -242,8 +240,7 @@ describe("project configuration compare-and-commit", () => {
   });
 
   it("a stale project save writes nothing and returns the current entry with scope, entryRevision and document revision", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const store = createConfigurationStore({ stateDir, log: noopLog });
+    const { stateDir, store } = await tempConfigurationStore(dirs);
     const first = await store.saveAgentDefinition({ projectId: "p1", name: "smoke", agentDefinition: sampleAgentDefinition, expectedRevision: null });
     assert.equal(first.ok, true);
     const raw = await readFile(join(stateDir, "configuration.json"), "utf8");
@@ -259,8 +256,7 @@ describe("project configuration compare-and-commit", () => {
   });
 
   it("two concurrent project saves to different entries both land", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const store = createConfigurationStore({ stateDir, log: noopLog });
+    const { stateDir, store } = await tempConfigurationStore(dirs);
     const [a, b] = await Promise.all([
       store.saveAgentDefinition({ projectId: "p1", name: "a", agentDefinition: { command: "/bin/a" }, expectedRevision: null }),
       store.saveAgentDefinition({ projectId: "p1", name: "b", agentDefinition: { command: "/bin/b" }, expectedRevision: null }),
@@ -272,8 +268,7 @@ describe("project configuration compare-and-commit", () => {
   });
 
   it("a stale or absent project remove refuses and preserves every other entry", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const store = createConfigurationStore({ stateDir, log: noopLog });
+    const { stateDir, store } = await tempConfigurationStore(dirs);
     await store.saveAgentDefinition({ projectId: "p1", name: "a", agentDefinition: { command: "/bin/a" }, expectedRevision: null });
     const b = await store.saveAgentDefinition({ projectId: "p1", name: "b", agentDefinition: { command: "/bin/b" }, expectedRevision: null });
     assert.equal(b.ok, true);
@@ -288,7 +283,7 @@ describe("project configuration compare-and-commit", () => {
   });
 
   it("a future configuration version is an explicit error state: writes refuse and the file is untouched", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
+    const stateDir = await dirs.dir("acp-config-state-");
     const path = join(stateDir, "configuration.json");
     await writeFile(path, JSON.stringify({ version: 3, records: [] }), "utf8");
     const store = createConfigurationStore({ stateDir, log: noopLog });
@@ -300,7 +295,7 @@ describe("project configuration compare-and-commit", () => {
   });
 
   it("refuses an agent definition save against a raw project record without appending a duplicate", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
+    const stateDir = await dirs.dir("acp-config-state-");
     const path = join(stateDir, "configuration.json");
     const raw = { version: 1, records: [{ projectId: "p1", recipes: { broken: { args: [1] } }, settings: {} }] };
     await writeFile(path, JSON.stringify(raw, null, 2), "utf8");
@@ -322,7 +317,7 @@ describe("project configuration compare-and-commit", () => {
   });
 
   it("reads a v1 recipes file and rewrites it as v2 agentDefinitions", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
+    const stateDir = await dirs.dir("acp-config-state-");
     const path = join(stateDir, "configuration.json");
     await writeFile(path, JSON.stringify({
       version: 1,
@@ -344,7 +339,7 @@ describe("project configuration compare-and-commit", () => {
   });
 
   it("lets v2 agentDefinitions win over a legacy recipes key in one record", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
+    const stateDir = await dirs.dir("acp-config-state-");
     const path = join(stateDir, "configuration.json");
     await writeFile(path, JSON.stringify({
       version: 2,
@@ -418,8 +413,7 @@ describe("configuration broadcast projection", () => {
 
 describe("project settings overrides", () => {
   it("creates a project record with an empty agent definitions map and per-key content revisions", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const store = createConfigurationStore({ stateDir, log: noopLog });
+    const { stateDir, store } = await tempConfigurationStore(dirs);
     const saved = await store.saveSetting({ projectId: "p1", key: "autoApprovePermissions", value: "allowAll", expectedRevision: null });
     assert.equal(saved.ok, true);
     if (!saved.ok) return;
@@ -431,8 +425,7 @@ describe("project settings overrides", () => {
   });
 
   it("updates and removes one key without touching sibling agent definitions", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const store = createConfigurationStore({ stateDir, log: noopLog });
+    const { stateDir, store } = await tempConfigurationStore(dirs);
     await store.saveAgentDefinition({ projectId: "p1", name: "smoke", agentDefinition: sampleAgentDefinition, expectedRevision: null });
     const created = await store.saveSetting({ projectId: "p1", key: "inactivityWarningSeconds", value: 0, expectedRevision: null });
     assert.equal(created.ok, true);
@@ -448,8 +441,7 @@ describe("project settings overrides", () => {
   });
 
   it("a stale settings write changes nothing and returns the current value and revision", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const store = createConfigurationStore({ stateDir, log: noopLog });
+    const { stateDir, store } = await tempConfigurationStore(dirs);
     await store.saveSetting({ projectId: "p1", key: "autoApprovePermissions", value: "ask", expectedRevision: null });
     const before = await readFile(join(stateDir, "configuration.json"), "utf8");
     const rejected = await store.saveSetting({ projectId: "p1", key: "autoApprovePermissions", value: "allowAll", expectedRevision: "wrong" });
@@ -466,7 +458,7 @@ describe("project settings overrides", () => {
   });
 
   it("refuses a settings mutation against a raw project record and preserves it", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
+    const stateDir = await dirs.dir("acp-config-state-");
     const path = join(stateDir, "configuration.json");
     const raw = { version: 1, records: [{ projectId: "p1", recipes: { broken: { args: [1] } }, settings: { future: true } }] };
     await writeFile(path, JSON.stringify(raw, null, 2), "utf8");
@@ -480,7 +472,7 @@ describe("project settings overrides", () => {
   });
 
   it("preserves a non-object settings section verbatim instead of dropping it", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
+    const stateDir = await dirs.dir("acp-config-state-");
     const path = join(stateDir, "configuration.json");
     const raw = { version: 1, records: [{ projectId: "p1", recipes: {}, settings: ["not", "an", "object"] }] };
     await writeFile(path, JSON.stringify(raw, null, 2), "utf8");
@@ -494,8 +486,7 @@ describe("project settings overrides", () => {
   });
 
   it("rejects an invalid settings value before persistence", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const store = createConfigurationStore({ stateDir, log: noopLog });
+    const { stateDir, store } = await tempConfigurationStore(dirs);
     const rejected = await store.saveSetting({ projectId: "p1", key: "inactivityWarningSeconds", value: -1, expectedRevision: null });
     assert.equal(rejected.ok, false);
     if (rejected.ok) return;
@@ -504,8 +495,7 @@ describe("project settings overrides", () => {
   });
 
   it("an agent definition save after a settings save on the same project still succeeds (F6)", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-config-state-"));
-    const store = createConfigurationStore({ stateDir, log: noopLog });
+    const { stateDir, store } = await tempConfigurationStore(dirs);
     const setting = await store.saveSetting({ projectId: "p1", key: "autoApprovePermissions", value: "allowAll", expectedRevision: null });
     assert.equal(setting.ok, true);
     const agentDefinition = await store.saveAgentDefinition({ projectId: "p1", name: "smoke", agentDefinition: sampleAgentDefinition, expectedRevision: null });
@@ -520,7 +510,7 @@ describe("project settings overrides", () => {
 
 describe("rewrites keep unrecognised keys", () => {
   it("keeps unknown global agent definition keys on both the edited and the untouched entries", async () => {
-    const path = join(await mkdtemp(join(tmpdir(), "acp-keys-")), "agents.json");
+    const path = join(await dirs.dir("acp-keys-"), "agents.json");
     await writeFile(path, JSON.stringify({
       kept: { command: "a", description: "mine" },
       edited: { command: "b", cwd: "/x", displayName: "Old" },
@@ -540,7 +530,7 @@ describe("rewrites keep unrecognised keys", () => {
   });
 
   it("keeps unknown project record and agent definition keys across an agent definition save", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-keys-"));
+    const stateDir = await dirs.dir("acp-keys-");
     const path = join(stateDir, "configuration.json");
     await writeFile(path, JSON.stringify({
       version: 1,

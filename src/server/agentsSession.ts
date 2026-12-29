@@ -12,8 +12,9 @@
 // chat, a consent surface or an auth frame.
 
 import type { AgentsIntent, AgentsRowAnnotation, AgentsRowView, AgentsSnapshot } from "../agentsView/contract.js";
+import { setOwnValue } from "../storage/dictionary.js";
 import type { AgentsValidatorState, AgentsSessionRowFacts } from "../agentsView/intentValidator.js";
-import type { CatalogEntry } from "../discovery/catalog.js";
+import { entryFor, type CatalogEntry } from "../discovery/catalog.js";
 import type { SessionCapabilityRecord } from "../discovery/capabilityCache.js";
 import type { HistoryEntry } from "../chat/historyStore.js";
 import type { DiscoveryOperationState } from "./discoveryOperations.js";
@@ -39,7 +40,7 @@ import {
 } from "./agentsListing.js";
 import type { ListingSlot } from "../host/historyDiscoveryCoordinator.js";
 
-export type AgentsSessionDeps = {
+type AgentsSessionDeps = {
   /** The connection's bound project, undefined until its first bind. */
   projectId(): string | undefined;
   /** The bound project's runtime, undefined when unbound or unknown. */
@@ -51,6 +52,8 @@ export type AgentsSessionDeps = {
   /** Ask the channel to re-project and post this connection's snapshot.
    * `force` posts even when the projection is byte-equal (a refusal answer). */
   requestSnapshot(force?: boolean): void;
+  /** The runtime-shared set of sessions being deleted (absent on hand-built sessions). */
+  deletingSessions?(runtime: ProjectRuntime): Set<OpenSessionRef> | undefined;
 };
 
 type RowStatus = { tone: "info" | "error"; text: string; rowId?: string };
@@ -113,11 +116,14 @@ function authMethodsOf(state: DiscoveryOperationState | undefined): readonly Ses
   return state === undefined ? undefined : toSessionTreeAuthMethods(state.authMethods);
 }
 
-/** The sessions being deleted, for every tab of the project. Not asked of
- * `runtime.discovery`: that is created only when an agent is first used. */
-const deletingIn = new WeakMap<ProjectRuntime, Set<OpenSessionRef>>();
-const deletingOf = (runtime: ProjectRuntime | undefined): readonly OpenSessionRef[] =>
-  runtime === undefined ? [] : [...deletingIn.get(runtime) ?? []];
+/** Answer the status of a refused agents command. */
+function statusForRefusal(command: string, claimed: string | undefined, bound: string | undefined): string {
+  if (claimed === undefined && bound === undefined) return AGENTS_STATUS_TEXT.noProject;
+  if (claimed !== undefined && claimed !== bound) return AGENTS_STATUS_TEXT.projectNotConnected;
+  if (command === "agents/copy-result") return AGENTS_STATUS_TEXT.sessionStale;
+  if (command === "agents/forget-session") return AGENTS_STATUS_TEXT.forgetStale;
+  return AGENTS_STATUS_TEXT.listingUnavailable;
+}
 
 export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
   const expanded = new Set<string>();
@@ -130,6 +136,15 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
    * the dispose must not spawn for the connection that no longer exists. */
   let epoch = 0;
   let lastRows: readonly AgentsRowView[] | undefined;
+  /** Used by hand-built sessions whose runtime supplies no shared set. */
+  const localDeleting = new Set<OpenSessionRef>();
+  const deletingSetOf = (runtime: ProjectRuntime | undefined): Set<OpenSessionRef> =>
+    runtime === undefined ? localDeleting : deps.deletingSessions?.(runtime) ?? localDeleting;
+
+  function fail(agentName: string, text: string, rowId?: string): void {
+    statuses.set(agentName, { tone: "error", text, ...(rowId !== undefined ? { rowId } : {}) });
+    deps.requestSnapshot(true);
+  }
 
   /** An untrusted name (a refused envelope, an open of a row that left)
    * is only worth retaining state for when it is a current catalog row. */
@@ -151,7 +166,7 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
   function liveStateOf(agentName: string): { runtime: ProjectRuntime; entry: CatalogEntry; live: boolean } | undefined {
     const runtime = runtimeOf();
     if (runtime === undefined) return undefined;
-    const entry = runtime.catalog().find(candidate => candidate.name === agentName);
+    const entry = entryFor(runtime.catalog(), agentName);
     if (entry === undefined) return undefined;
     const stores = runtime.stores();
     const caps: SessionCapabilityRecord | undefined = stores.capabilities.get(agentName);
@@ -166,7 +181,7 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     return { runtime, entry, live: probe || selectTier2Source(caps, consented, hasLocal) === "live" };
   }
 
-  function snapshotInput(statusesApplied: Record<string, AgentsRowAnnotation> | undefined): BuildAgentsSnapshotInput {
+  function snapshotInput(): BuildAgentsSnapshotInput {
     const projectId = deps.projectId();
     const runtime = runtimeOf();
     const catalog = deps.catalogFor(projectId);
@@ -175,7 +190,7 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     const entries: HistoryEntry[] = stores?.history.snapshot() ?? [];
     const consented: Record<string, boolean> = {};
     for (const entry of catalog) {
-      consented[entry.name] = runtime?.consent.has(entry.name, entry.agentDefinition) === true;
+      setOwnValue(consented, entry.name, runtime?.consent.has(entry.name, entry.agentDefinition) === true);
     }
     const listings: Record<string, ListingSlot> = {};
     const refreshing: Record<string, boolean> = {};
@@ -187,7 +202,7 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     for (const [agentName, slot] of slots) {
       const state = slot.state;
       if (state !== undefined && state.listing !== undefined && state.cwd === canonical) {
-        listings[agentName] = {
+        setOwnValue(listings, agentName, {
           cwd: state.cwd,
           generation: state.generation,
           launchIdentity: slot.launchIdentity,
@@ -195,11 +210,11 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
             ...state.listing,
             rows: runtime.discovery.withoutDeleted(agentName, state.generation, state.listing.rows),
           },
-        };
+        });
       }
-      if (slot.refreshing) refreshing[agentName] = true;
+      if (slot.refreshing) setOwnValue(refreshing, agentName, true);
       const methods = authMethodsOf(state);
-      if (methods !== undefined) authMethods[agentName] = methods;
+      if (methods !== undefined) setOwnValue(authMethods, agentName, methods);
     }
     return {
       catalog,
@@ -210,24 +225,23 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
       consented,
       listings,
       refreshing,
-      deleting: deletingOf(runtime),
+      deleting: [...deletingSetOf(runtime)],
       ...(Object.keys(authMethods).length > 0 ? { authMethods } : {}),
       refreshable,
       expanded,
       focusedRowId: null,
       permittedActions: BROWSER_AGENTS_ACTIONS,
       now: deps.now(),
-      ...(statusesApplied !== undefined ? { annotations: statusesApplied } : {}),
     };
   }
 
   /** Apply every one-shot status to its explicit row when that row exists,
    * else the load-more leaf, else the agent row (never a silent
    * drop). */
-  function annotateStatuses(base: Omit<AgentsSnapshot, "rev">): Record<string, AgentsRowAnnotation> | undefined {
+  function statusAnnotationsOf(rows: readonly AgentsRowView[]): Record<string, AgentsRowAnnotation> | undefined {
     if (statuses.size === 0) return undefined;
     const annotations: Record<string, AgentsRowAnnotation> = {};
-    const ids = new Set(base.rows.map(row => row.id));
+    const ids = new Set(rows.map(row => row.id));
     for (const [agentName, status] of statuses) {
       const loadMoreId = `agent:${agentName}:load-more`;
       const targetId = status.rowId !== undefined && ids.has(status.rowId)
@@ -241,9 +255,7 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
   }
 
   function snapshot(): Omit<AgentsSnapshot, "rev"> {
-    const base = buildAgentsSnapshot(snapshotInput(undefined));
-    const annotations = annotateStatuses(base);
-    return annotations === undefined ? base : buildAgentsSnapshot(snapshotInput(annotations));
+    return buildAgentsSnapshot({ ...snapshotInput(), statusAnnotations: statusAnnotationsOf });
   }
 
   function onOperation(agentName: string, token: number, state: DiscoveryOperationState): void {
@@ -260,14 +272,21 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     deps.requestSnapshot();
   }
 
-  /** The last posted row carrying this exact triple, if it is still current. */
-  function currentSessionRow(agentName: string, cwd: string, sessionId: string): AgentsRowView | undefined {
-    const rows = lastRows ?? snapshot().rows;
+  /** The row carrying this exact (agentName, cwd, sessionId) triple, if any. */
+  function sessionRowOf(
+    rows: readonly AgentsRowView[],
+    ref: { agentName: string; cwd: string; sessionId: string },
+  ): AgentsRowView | undefined {
     return rows.find(row =>
       row.type === "session"
-      && row.agentName === agentName
-      && row.cwd === cwd
-      && row.sessionId === sessionId);
+      && row.agentName === ref.agentName
+      && row.cwd === ref.cwd
+      && row.sessionId === ref.sessionId);
+  }
+
+  /** The last posted row carrying this exact triple, if it is still current. */
+  function currentSessionRow(agentName: string, cwd: string, sessionId: string): AgentsRowView | undefined {
+    return sessionRowOf(lastRows ?? snapshot().rows, { agentName, cwd, sessionId });
   }
 
   function copyResult(intent: Extract<AgentsIntent, { command: "agents/copy-result" }>): void {
@@ -275,14 +294,14 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     if (row === undefined) {
       // The host's own row disappeared between click and answer: say so on the
       // agent row instead of claiming a row that is no longer shown.
-      statuses.set(intent.agentName, { tone: "error", text: AGENTS_STATUS_TEXT.sessionStale });
-    } else {
-      statuses.set(intent.agentName, {
-        tone: intent.outcome === "copied" ? "info" : "error",
-        text: intent.outcome === "copied" ? AGENTS_STATUS_TEXT.copySuccess : AGENTS_STATUS_TEXT.copyFailure,
-        rowId: row.id,
-      });
+      fail(intent.agentName, AGENTS_STATUS_TEXT.sessionStale);
+      return;
     }
+    statuses.set(intent.agentName, {
+      tone: intent.outcome === "copied" ? "info" : "error",
+      text: intent.outcome === "copied" ? AGENTS_STATUS_TEXT.copySuccess : AGENTS_STATUS_TEXT.copyFailure,
+      rowId: row.id,
+    });
     deps.requestSnapshot(true);
   }
 
@@ -300,8 +319,7 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     const runtime = runtimeOf();
     const entry = runtime?.stores().history.entryFor(agentName, cwd, sessionId);
     if (runtime === undefined || row === undefined || row.source !== "local" || entry === undefined) {
-      statuses.set(agentName, { tone: "error", text: AGENTS_STATUS_TEXT.forgetStale });
-      deps.requestSnapshot(true);
+      fail(agentName, AGENTS_STATUS_TEXT.forgetStale);
       return;
     }
     // Local metadata only: no chat, operation, process or ACP request. The
@@ -319,15 +337,12 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     const runtime = runtimeOf();
     const projectId = deps.projectId();
     // The current facts, not the posted row: a chat may have opened it since.
-    const row = snapshot().rows.find(candidate =>
-      candidate.type === "session"
-      && candidate.agentName === agentName && candidate.cwd === cwd && candidate.sessionId === sessionId);
+    const row = sessionRowOf(snapshot().rows, { agentName, cwd, sessionId });
     if (runtime === undefined || projectId === undefined || row === undefined) return tell("error", AGENTS_STATUS_TEXT.sessionStale);
     statuses.delete(agentName);
     const startEpoch = epoch;
     const stores = runtime.stores();
-    const deleting = deletingIn.get(runtime) ?? new Set<OpenSessionRef>();
-    deletingIn.set(runtime, deleting);
+    const deleting = deletingSetOf(runtime);
     // Runs to its end when this tab is gone: the other tabs show the same history.
     const result = await runSessionDeletion({
       ref: { agentName, cwd, sessionId },
@@ -431,8 +446,7 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
         return;
       }
       // Every other tier can never list live, so nothing is re-issued.
-      statuses.set(agentName, { tone: "error", text: AGENTS_STATUS_TEXT.listingUnavailable });
-      deps.requestSnapshot(true);
+      fail(agentName, AGENTS_STATUS_TEXT.listingUnavailable);
       return;
     }
     const refreshEpoch = epoch;
@@ -468,8 +482,7 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     if (slots.get(agentName) === undefined) {
       // Retry is only meaningful for a listing that already started (an
       // errored one); after a collapse the operation is gone.
-      statuses.set(agentName, { tone: "error", text: AGENTS_STATUS_TEXT.listingUnavailable });
-      deps.requestSnapshot(true);
+      fail(agentName, AGENTS_STATUS_TEXT.listingUnavailable);
       return;
     }
     if (runtime === undefined) {
@@ -498,16 +511,14 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     statuses.delete(agentName);
     const live = liveStateOf(agentName);
     if (live === undefined) {
-      statuses.set(agentName, { tone: "error", text: AGENTS_STATUS_TEXT.openUnknownAgent });
-      deps.requestSnapshot(true);
+      fail(agentName, AGENTS_STATUS_TEXT.openUnknownAgent);
       return;
     }
     const { runtime, entry } = live;
     if (revision !== agentsConsentRevision(agentName, entry.agentDefinition)) {
       // The command changed between display and click: grant nothing and
       // re-post the block carrying the current facts and revision.
-      statuses.set(agentName, { tone: "error", text: AGENTS_STATUS_TEXT.consentSuperseded });
-      deps.requestSnapshot(true);
+      fail(agentName, AGENTS_STATUS_TEXT.consentSuperseded);
       return;
     }
     if (runtime.consent.has(agentName, entry.agentDefinition)) {
@@ -539,8 +550,7 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
         // releaseSlot drops the slot synchronously; do not make the failure
         // notice wait for the (possibly slow) release itself.
         const release = releaseSlot(agentName).catch(() => undefined);
-        statuses.set(agentName, { tone: "error", text: AGENTS_STATUS_TEXT.consentFailed });
-        deps.requestSnapshot(true);
+        fail(agentName, AGENTS_STATUS_TEXT.consentFailed);
         await release;
       }
       return;
@@ -564,8 +574,7 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     const slot = slots.get(agentName);
     const methodRowId = `agent:${agentName}:auth-method:${methodId}`;
     if (runtime === undefined || slot === undefined || slot.operationId === undefined) {
-      statuses.set(agentName, { tone: "error", text: AGENTS_STATUS_TEXT.listingUnavailable });
-      deps.requestSnapshot(true);
+      fail(agentName, AGENTS_STATUS_TEXT.listingUnavailable);
       return;
     }
     if (slot.authenticating) {
@@ -618,18 +627,13 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
     },
 
     openTarget(agentName, cwd, sessionId) {
-      const rows = lastRows ?? snapshot().rows;
-      const row = rows.find(candidate =>
-        candidate.type === "session"
-        && candidate.agentName === agentName
-        && candidate.cwd === cwd
-        && candidate.sessionId === sessionId);
+      const row = sessionRowOf(lastRows ?? snapshot().rows, { agentName, cwd, sessionId });
       if (row === undefined) return undefined;
       const runtime = deps.runtime();
-      if (deletingOf(runtime).some(ref => ref.agentName === agentName && ref.sessionId === sessionId)) return undefined;
+      if ([...deletingSetOf(runtime)].some(ref => ref.agentName === agentName && ref.sessionId === sessionId)) return undefined;
       const caps = runtime?.stores().capabilities.get(agentName);
       const historyEntry = runtime?.stores().history.entryFor(agentName, cwd, sessionId);
-      const entry = runtime?.catalog().find(candidate => candidate.name === agentName);
+      const entry = runtime === undefined ? undefined : entryFor(runtime.catalog(), agentName);
       const alreadyOpen = runtime?.application()?.registry.findBySession(agentName, cwd, sessionId) !== undefined;
       return planOpenSession({
         ref: { agentName, cwd, sessionId },
@@ -713,19 +717,11 @@ export function createAgentsSession(deps: AgentsSessionDeps): AgentsSession {
           ? envelope.projectId
           : undefined;
         // A binding refusal says so: no listing went stale.
-        const text = claimed === undefined && bound === undefined
-          ? AGENTS_STATUS_TEXT.noProject
-          : claimed !== undefined && claimed !== bound
-          ? AGENTS_STATUS_TEXT.projectNotConnected
-          : command === "agents/copy-result"
-          ? AGENTS_STATUS_TEXT.sessionStale
-          : command === "agents/forget-session"
-            ? AGENTS_STATUS_TEXT.forgetStale
-          : AGENTS_STATUS_TEXT.listingUnavailable;
-        statuses.set(agentName, { tone: "error", text });
+        fail(agentName, statusForRefusal(command, claimed, bound));
+      } else {
+        // A refusal is always answered — never deduped away.
+        deps.requestSnapshot(true);
       }
-      // A refusal is always answered — never deduped away.
-      deps.requestSnapshot(true);
     },
 
     onFactsChanged() {

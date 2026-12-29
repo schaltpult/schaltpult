@@ -15,6 +15,8 @@ import {
   FILES_TREE_HEIGHT_KEY, FILES_TREE_MIN, isProjectRelativePath, lineSlice, sortEntries,
   stepTreeHeight, toggleExpanded, treeHeightMax, visibleEntries, type FilesHint,
 } from "./filesState.js";
+import { safeGet, safeSet } from "./safeStorage.js";
+import { bindSplitter, type SplitterBinding } from "./splitterBinding.js";
 
 export type FilesFrame = Extract<HostMessage, { t: "files/listing" | "files/content" | "files/refused" | "files/open" }>;
 
@@ -33,7 +35,7 @@ type FilesHintStorage = {
   setItem(key: string, value: string): void;
 };
 
-export type FilesViewOptions = {
+type FilesViewOptions = {
   root: HTMLElement;
   on: FilesViewHandlers;
   projectId?: string | null;
@@ -56,7 +58,7 @@ export type FilesView = {
   dispose(): void;
   focus(): void;
   /** Clamp and remember a new width preference (the separator gesture). */
-  setWidth(pref: number, viewportWidth: number, railWidth: number): number;
+  setWidth(pref: number, viewportWidth: number, railWidth: number, persistNow?: boolean): number;
   /** Open a project-relative file at an optional line (expands ancestors,
    * requests listings and the read, scrolls the line into view). */
   openFile(path: string, line?: number): void;
@@ -243,9 +245,10 @@ export function createFilesView(options: FilesViewOptions): FilesView {
   let opened = false;
   let disposed = false;
   let filesWidth = FILES_DEFAULT_WIDTH;
+  let treeBinding: SplitterBinding | undefined;
   let changedFiles: ReadonlySet<string> = new Set();
   let changedDirs: ReadonlySet<string> = new Set();
-  let treeHeightPref = decodeTreeHeight(storage?.getItem(FILES_TREE_HEIGHT_KEY) ?? null);
+  let treeHeightPref = decodeTreeHeight(safeGet(storage, FILES_TREE_HEIGHT_KEY));
 
   function applyRootLabel(): void {
     const label = projectLabel ?? projectId;
@@ -256,6 +259,11 @@ export function createFilesView(options: FilesViewOptions): FilesView {
 
   function announce(text: string): void {
     announcer.textContent = text;
+  }
+
+  function scrollHintValue(live: number, pending: number | null): number {
+    const current = Math.max(0, live || 0);
+    return current === 0 && pending !== null ? Math.max(0, pending) : current;
   }
 
   function persist(): void {
@@ -270,9 +278,11 @@ export function createFilesView(options: FilesViewOptions): FilesView {
       wrap,
       hidden: showHidden,
       scroll: {
-        treeTop: Math.max(0, tree.scrollTop || 0),
-        contentTop: Math.max(0, contentScroll.scrollTop || 0),
-        contentLeft: Math.max(0, contentScroll.scrollLeft || 0),
+        // A restored offset still waiting for its first render wins over the
+        // empty DOM that would otherwise overwrite it with zero.
+        treeTop: scrollHintValue(tree.scrollTop, pendingTreeScroll),
+        contentTop: scrollHintValue(contentScroll.scrollTop, pendingContentScroll?.top ?? null),
+        contentLeft: scrollHintValue(contentScroll.scrollLeft, pendingContentScroll?.left ?? null),
       },
       filesWidth,
     };
@@ -285,11 +295,7 @@ export function createFilesView(options: FilesViewOptions): FilesView {
 
   function persistTreeHeight(): void {
     if (storage === null || disposed) return;
-    try {
-      storage.setItem(FILES_TREE_HEIGHT_KEY, String(Math.round(treeHeightPref)));
-    } catch {
-      // storage is a hint only
-    }
+    safeSet(storage, FILES_TREE_HEIGHT_KEY, String(Math.round(treeHeightPref)));
   }
 
   function regionHeight(): number {
@@ -299,18 +305,8 @@ export function createFilesView(options: FilesViewOptions): FilesView {
 
   function applyTreeHeight(): void {
     const height = clampTreeHeight(treeHeightPref, regionHeight());
-    const maximum = treeHeightMax(regionHeight());
     treePane.style.height = `${Math.round(height)}px`;
-    treeSplit.setAttribute("aria-valuemax", String(Math.round(maximum)));
-    treeSplit.setAttribute("aria-valuenow", String(Math.round(height)));
-    treeSplit.setAttribute("aria-valuetext", `${Math.round(height)} pixels`);
-  }
-
-  function setTreeHeightPreference(next: number): void {
-    const height = clampTreeHeight(next, regionHeight());
-    treeHeightPref = height;
-    applyTreeHeight();
-    persistTreeHeight();
+    treeBinding?.sync();
   }
 
   function renderContentPath(path: string): void {
@@ -720,10 +716,12 @@ export function createFilesView(options: FilesViewOptions): FilesView {
       ? { before: state.text, mark: null, after: "", lineCount: state.text.split("\n").length }
       : lineSlice(state.text, state.line);
     const gutter = make("div", undefined, "files-gutter");
+    gutter.dataset.role = "files-gutter";
     gutter.setAttribute("aria-hidden", "true");
     gutter.style.userSelect = "none";
     gutter.textContent = Array.from({ length: slice.lineCount }, (_, index) => String(index + 1)).join("\n");
     const body = make("div", undefined, "files-body");
+    body.dataset.role = "files-body";
     let mark: HTMLElement | null = null;
     if (slice.mark === null) {
       body.textContent = state.text;
@@ -777,46 +775,28 @@ export function createFilesView(options: FilesViewOptions): FilesView {
     handlers.onClose();
     persist();
   });
-  content.addEventListener("scrollend", () => persist());
+  contentScroll.addEventListener("scrollend", () => persist());
   tree.addEventListener("scrollend", () => persist());
 
   // Tree/preview horizontal splitter: arrows resize, reset keys restore the
   // default, dragging tracks the pointer; the height is a tab-local hint.
-  treeSplit.addEventListener("keydown", (event: KeyboardEvent) => {
-    const key = event.key;
-    if (key !== "ArrowDown" && key !== "ArrowUp" && key !== "Home" && key !== "End" && key !== "Enter" && key !== " ") return;
-    event.preventDefault();
-    event.stopPropagation();
-    const current = clampTreeHeight(treeHeightPref, regionHeight());
-    setTreeHeightPreference(stepTreeHeight(current, key, event.shiftKey === true, regionHeight()));
+  treeBinding = bindSplitter({
+    separator: treeSplit,
+    axis: "y",
+    dragSign: 1,
+    keys: ["ArrowDown", "ArrowUp", "Home", "End", "Enter", " "],
+    min: FILES_TREE_MIN,
+    stopPropagation: true,
+    get: () => clampTreeHeight(treeHeightPref, regionHeight()),
+    max: () => treeHeightMax(regionHeight()),
+    step: (current, key, shift) => stepTreeHeight(current, key, shift, regionHeight()),
+    clamp: value => clampTreeHeight(value, regionHeight()),
+    set: value => {
+      treeHeightPref = clampTreeHeight(value, regionHeight());
+      applyTreeHeight();
+    },
+    persist: persistTreeHeight,
   });
-  let treeDrag: { startY: number; startHeight: number } | null = null;
-  treeSplit.addEventListener("pointerdown", (event: Event) => {
-    const pointer = event as unknown as { clientY?: number; pointerId?: number };
-    treeDrag = {
-      startY: pointer.clientY ?? 0,
-      startHeight: clampTreeHeight(treeHeightPref, regionHeight()),
-    };
-    treeSplit.setPointerCapture?.(pointer.pointerId ?? 1);
-  });
-  treeSplit.addEventListener("pointermove", (event: Event) => {
-    if (treeDrag === null) return;
-    const pointer = event as unknown as { clientY?: number };
-    treeHeightPref = clampTreeHeight(
-      treeDrag.startHeight + ((pointer.clientY ?? 0) - treeDrag.startY),
-      regionHeight(),
-    );
-    applyTreeHeight();
-  });
-  const endTreeDrag = (event: Event): void => {
-    if (treeDrag === null) return;
-    const pointer = event as unknown as { pointerId?: number };
-    treeSplit.releasePointerCapture?.(pointer.pointerId ?? 1);
-    treeDrag = null;
-    persistTreeHeight();
-  };
-  treeSplit.addEventListener("pointerup", endTreeDrag);
-  treeSplit.addEventListener("pointercancel", endTreeDrag);
   const onViewportResize = (): void => {
     if (!root.hidden) applyTreeHeight();
   };
@@ -918,6 +898,9 @@ export function createFilesView(options: FilesViewOptions): FilesView {
     nav.restoredExpansion = new Set(hint.expandedDirs);
     // Seed the selection while closed; the first open re-reads it.
     nav.selectedPath = hint.selectedPath;
+    tree.scrollTop = 0;
+    contentScroll.scrollTop = 0;
+    contentScroll.scrollLeft = 0;
     pendingTreeScroll = hint.scroll.treeTop;
     pendingContentScroll = { top: hint.scroll.contentTop, left: hint.scroll.contentLeft };
     filesWidth = clampFilesWidth(hint.filesWidth, options.viewportWidth ?? 1440, options.railWidth ?? 300);
@@ -1013,9 +996,9 @@ export function createFilesView(options: FilesViewOptions): FilesView {
       if (target !== undefined) focusRow(target.path);
       else refresh.focus();
     },
-    setWidth(pref: number, viewportWidth: number, railWidth: number): number {
+    setWidth(pref: number, viewportWidth: number, railWidth: number, persistNow = true): number {
       filesWidth = clampFilesWidth(pref, viewportWidth, railWidth);
-      persist();
+      if (persistNow) persist();
       return filesWidth;
     },
     openFile(path: string, line?: number): void {

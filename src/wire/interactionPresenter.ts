@@ -12,10 +12,10 @@ import type {
   SettledElicitationCard,
   ToolItemGate,
 } from "./protocol.js";
-import type { AnsweredElicitation, AnsweredPermission, PendingInteraction } from "./interactionTypes.js";
+import { ownerInScope, type AnsweredElicitation, type AnsweredPermission, type PendingInteraction } from "./interactionTypes.js";
 
 /** Pending cards → wire DTOs (display data only). */
-export type InteractionDisplayTarget = { childId?: string };
+type InteractionDisplayTarget = { childId?: string };
 
 export function projectPendingInteractions(
   cards: readonly PendingInteraction[] | undefined,
@@ -25,11 +25,7 @@ export function projectPendingInteractions(
   target?: InteractionDisplayTarget,
 ): PendingInteractionCard[] {
   return (cards ?? [])
-    .filter((card) =>
-      target === undefined ? true
-      : target.childId !== undefined ? card.child?.childId === target.childId
-      : card.child === undefined,
-    )
+    .filter((card) => target === undefined || ownerInScope(card, target.childId))
     .map((card) =>
     card.kind === "permission"
       ? {
@@ -82,12 +78,18 @@ export function projectPendingInteractions(
   );
 }
 
-/** Settled audit cards are already host-frozen DTO records; the projection
- * copies them so later host mutation cannot alias into a posted message. */
+/** Settled audit cards are copied through their nested arrays/objects too, so
+ * later host mutation of the source record cannot alias into a posted
+ * message. */
 export function projectSettledPermissions(
   cards: readonly AnsweredPermission[] | undefined,
 ): AnsweredPermission[] {
-  return (cards ?? []).map((c) => ({ ...c }));
+  return (cards ?? []).map((c) => ({
+    ...c,
+    ...(c.options !== undefined ? { options: c.options.map((option) => ({ ...option })) } : {}),
+    ...(c.locations !== undefined ? { locations: c.locations.map((location) => ({ ...location })) } : {}),
+    ...(c.child !== undefined ? { child: { ...c.child } } : {}),
+  }));
 }
 
 export function projectSettledElicitations(
@@ -95,6 +97,7 @@ export function projectSettledElicitations(
 ): SettledElicitationCard[] {
   return (cards ?? []).map((c) => ({
     ...c,
+    ...(c.child !== undefined ? { child: { ...c.child } } : {}),
     messageHtml: renderMarkdown(c.message),
   }));
 }

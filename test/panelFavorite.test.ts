@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import type { NewSessionResponse } from "@agentclientprotocol/sdk/unstable";
 import type { ModelFavoritesStore } from "../src/chat/modelFavorites.js";
-import { activateChat, loadHostPanel, startChatted, waitFor, type HostHarness } from "./support/panelHostHarness.js";
+import { activateChat, loadHostPanel, startChatted, type HostHarness, waitForValue } from "./support/panelHostHarness.js";
 
 const MODEL_OPTION = {
   id: "model", name: "Model", category: "model", type: "select" as const, currentValue: "x",
@@ -129,7 +129,7 @@ describe("panel model favorites (39-02)", () => {
       const before = favoritePosts(h).length;
 
       await h.receive({ command: "chat/option-favorite", chatId, configId: "model", value: "m3", favorite: true });
-      await waitFor(() => h.panel.messages.get(`favorite-not-saved:${chatId}`));
+      await waitForValue(() => h.panel.messages.get(`favorite-not-saved:${chatId}`));
 
       const failure = h.panel.messages.get(`favorite-not-saved:${chatId}`);
       assert.equal(failure?.code, "favorite.not-saved");

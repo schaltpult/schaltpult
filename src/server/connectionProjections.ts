@@ -3,11 +3,18 @@
 // connection state stays in `ConnectionState` (`ctx.conn`).
 
 import type { ServerFrame } from "../wire/standaloneFrames.js";
-import { hiddenOptionsForAgent } from "../discovery/catalog.js";
-import { accountFactsOf, forkFactOf } from "../presentation/chatSemantics.js";
+import { agentDisplayName, hiddenOptionsForAgent } from "../discovery/catalog.js";
+import {
+  accountFactsOf,
+  forkFactOf,
+  sessionMetaFactsOf,
+  sessionMetaFrame,
+  type SessionMetaFacts,
+} from "../presentation/chatSemantics.js";
+import { recoveryFrame, restartFrame } from "../presentation/recoveryFrames.js";
 import { backgroundFactOf } from "../presentation/backgroundText.js";
 import { projectPanelHostState, rowChildIdsByChat } from "../application/panelHostState.js";
-import { parentKeyOf, projectChildRows } from "../agentOverview/childRows.js";
+import { idleGroupIdsOf, projectChildRows } from "../agentOverview/childRows.js";
 import { flattenSubagentRows } from "../agentOverview/treeProjection.js";
 import { shortCwd } from "../sessionTree/model.js";
 import { recoveryKindOf } from "../host/recoveryProjection.js";
@@ -18,6 +25,7 @@ import type { PanelHostState } from "../wire/intentValidator.js";
 import type { ChatHeaderView, HostMessage } from "../wire/protocol.js";
 import type { ChildRowSummary } from "../agentOverview/contract.js";
 import type { ChatRegistryEntry } from "../chat/chatRegistry.js";
+import type { ChatApplication } from "../application/chatApplication.js";
 import type { createConversationRecovery } from "../host/conversationRecovery.js";
 import type { createExpansionState, createIdleGroupExpansionState } from "../agentOverview/expansion.js";
 import type { ViewChannelDeps } from "./channelDeps.js";
@@ -26,7 +34,9 @@ import type { ConnectionAccess } from "./connectionAccess.js";
 import type { ProjectRuntime } from "./projectTypes.js";
 import type { ConsentPending } from "./handlers/launchConsent.js";
 
-export type ConnectionProjectionsCtx = {
+export type ServerSessionMetaFacts = SessionMetaFacts & { modelFavorites: Record<string, readonly string[]> };
+
+type ConnectionProjectionsCtx = {
   readonly conn: ConnectionState;
   readonly deps: Pick<ViewChannelDeps, "projects" | "catalogFor" | "modelFavorites" | "messages">;
   readonly tabId: string;
@@ -51,6 +61,36 @@ export function createConnectionProjections(ctx: ConnectionProjectionsCtx) {
    * stored set is projected: the shared picker intersects advertised values. */
   function favoritesFor(runtime: ProjectRuntime, entry: ChatRegistryEntry): Record<string, readonly string[]> {
     return deps.modelFavorites === undefined ? {} : deps.modelFavorites.forAgent(runtime.projectId, entry.agentName);
+  }
+
+  /** One chat's session-meta facts; the show-chat tail and the session-meta
+   * frame both read this one object. */
+  function sessionMetaFacts(
+    runtime: ProjectRuntime | undefined,
+    chatId: string,
+    entry: ChatRegistryEntry | undefined,
+  ): ServerSessionMetaFacts {
+    return {
+      ...sessionMetaFactsOf(
+        entry?.chat,
+        conn.rootsPresentation?.titleOf(chatId) ?? "",
+        headerOf(chatId),
+        cachedOptionsFor(runtime, chatId),
+        cachedCommandsFor(runtime, chatId),
+        hiddenOptionsOf(runtime, chatId),
+      ),
+      modelFavorites: entry === undefined || runtime === undefined ? {} : favoritesFor(runtime, entry),
+    };
+  }
+
+  /** The session-meta frame of one chat, from the same facts show-chat carries. */
+  function sessionMetaOf(
+    runtime: ProjectRuntime | undefined,
+    chatId: string,
+    application: ChatApplication | undefined = runtime?.application(),
+  ) {
+    const entry = application?.registry.get(chatId);
+    return sessionMetaFrame(chatId, sessionMetaFacts(runtime, chatId, entry));
   }
 
   /** Parity with the native panel: a provisional chat pre-fills from
@@ -119,11 +159,7 @@ export function createConnectionProjections(ctx: ConnectionProjectionsCtx) {
       const tree = entry.chat.subagentTree();
       if (tree === undefined) return [entry.chatId, []];
       const rows = flattenSubagentRows(tree);
-      const childIdBySessionId = new Map(rows.map(row => [row.sessionId, row.childId]));
-      const groupIds = tree.groups
-        .filter(group => group.idleRows !== undefined && group.idleRows.length > 0)
-        .map(group => `ig:${parentKeyOf(tree, childIdBySessionId, group.parentSessionId)}`);
-      return [entry.chatId, [...rows.map(row => row.childId), ...groupIds]];
+      return [entry.chatId, [...rows.map(row => row.childId), ...idleGroupIdsOf(tree)]];
     }));
   }
 
@@ -131,34 +167,27 @@ export function createConnectionProjections(ctx: ConnectionProjectionsCtx) {
    * only — the renderer supplies wording from these fields. */
   function postRestart(chatId: string): void {
     const entry = entryOf(chatId);
-    post({
-      t: "restart",
+    post(restartFrame({
       chatId,
       agentName: entry?.agentName ?? "",
-      agentDisplayName: entry === undefined ? "" : displayNameOf(entry.agentName),
+      agentDisplayName: entry === undefined ? "" : agentDisplayName(deps.catalogFor(pendingRuntime()?.projectId), entry.agentName),
       cwd: entry?.cwd ?? "",
-      ...(recoveryCtl.pendingRestart()?.chatId === chatId ? { confirmRestart: true } : {}),
-    });
+      confirmRestart: recoveryCtl.pendingRestart()?.chatId === chatId,
+    }));
   }
 
   /** The live recovery card projection ("none" dismisses). */
   function postRecovery(chatId: string): void {
     const entry = entryOf(chatId);
     const kind = recoveryKindOf(entry?.chat.state().binding);
-    post({
-      t: "recovery",
+    post(recoveryFrame({
       chatId,
       kind,
       agentName: entry?.agentName ?? "",
-      agentDisplayName: entry === undefined ? "" : displayNameOf(entry.agentName),
+      agentDisplayName: entry === undefined ? "" : agentDisplayName(deps.catalogFor(pendingRuntime()?.projectId), entry.agentName),
       cwd: entry?.cwd ?? "",
-      ...(kind !== "none" && newSessionChatIdOf(conn.recoveryConfirmations) === chatId ? { confirmNewSession: true } : {}),
-    });
-  }
-
-  /** The current effective catalog's display name for one agent. */
-  function displayNameOf(agentName: string): string {
-    return deps.catalogFor(pendingRuntime()?.projectId).find(entry => entry.name === agentName)?.agentDefinition.displayName ?? agentName;
+      confirmNewSession: kind !== "none" && newSessionChatIdOf(conn.recoveryConfirmations) === chatId,
+    }));
   }
 
   /** The state every command is validated against: this connection's facts, projected once by the shared function. */
@@ -244,7 +273,8 @@ export function createConnectionProjections(ctx: ConnectionProjectionsCtx) {
   }
 
   return {
-    favoritesFor, cachedOptionsFor, hiddenOptionsOf, cachedCommandsFor, postWelcome, childRowsOf,
+    favoritesFor, cachedOptionsFor, hiddenOptionsOf, cachedCommandsFor, sessionMetaFacts, sessionMetaOf,
+    postWelcome, childRowsOf,
     childIdsByChatOf, postRestart, postRecovery, hostState, openInFlight, openLabelOf, backgroundOf,
     headerOf, postMessagesSnapshot,
   };

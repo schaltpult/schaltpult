@@ -1,8 +1,7 @@
 // Deleting a session at its agent: against a real child, the outcome says what
 // is known; every client asks twice before anything is sent.
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { projectAgentsSnapshot } from "../src/agentsView/projection.js";
@@ -20,9 +19,12 @@ import { historyPage } from "../src/tui/agentRows.js";
 import { createTheme } from "../src/tui/theme.js";
 import { isAuthIntent } from "../src/util/errors.js";
 import { noopLog } from "../src/util/log.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
+import { withTempDir } from "./support/tempDir.js";
 import type { ClientCommand } from "../src/wire/clientCommands.js";
+import { waitForAsync } from "./support/waitFor.js";
 
-const AGENT = join(process.cwd(), "test/support/historyAgent.ts");
+import { HISTORY_AGENT as AGENT } from "./support/smokeAgents.js";
 const REQUEST = { agentName: "demo", cwd: process.cwd(), sessionId: "s-1" };
 
 async function withAgent(
@@ -30,39 +32,39 @@ async function withAgent(
   use: (tools: { deletion: ReturnType<typeof createSessionDeletion>; run(): Promise<SessionDeletionOutcome>; marks(): Promise<string[]>; spawned: SpawnedAgent[] }) => Promise<void>,
   overrides: Partial<SessionDeletionDeps> = {},
 ): Promise<void> {
-  const root = await mkdtemp(join(tmpdir(), "acp-delete-"));
-  const marker = join(root, "marker.log");
-  const spawned: SpawnedAgent[] = [];
-  const definition = { command: process.execPath, args: [AGENT], env: { HISTORY_MARKER: marker, HISTORY_CAPS: "delete", ...env } };
-  const deletion = createSessionDeletion({
-    isTrusted: () => true,
-    hasConsent: () => true,
-    spawnAgent: (candidate, cwd) => {
-      const process = spawnAgent(candidate, cwd);
-      spawned.push(process);
-      return process;
-    },
-    connect: createDiscoveryConnector({
-      channels: { bindDiscoveryTraffic: () => undefined } as never,
-      clientVersion: "0",
+  await withTempDir("acp-delete-", async (root) => {
+    const marker = join(root, "marker.log");
+    const spawned: SpawnedAgent[] = [];
+    const definition = { command: process.execPath, args: [AGENT], env: { HISTORY_MARKER: marker, HISTORY_CAPS: "delete", ...env } };
+    const deletion = createSessionDeletion({
+      isTrusted: () => true,
+      hasConsent: () => true,
+      spawnAgent: (candidate, cwd) => {
+        const process = spawnAgent(candidate, cwd);
+        spawned.push(process);
+        return process;
+      },
+      connect: createDiscoveryConnector({
+        channels: { bindDiscoveryTraffic: () => undefined } as never,
+        clientVersion: "0",
+        log: noopLog,
+        logLine: () => {},
+      }),
+      initialize: (_name, peer) => peer.initialize(),
+      isAuthIntent,
       log: noopLog,
-      logLine: () => {},
-    }),
-    initialize: (_name, peer) => peer.initialize(),
-    isAuthIntent,
-    log: noopLog,
-    ...overrides,
-  });
-  try {
-    await use({
-      deletion, spawned,
-      run: () => deletion.run(REQUEST, definition),
-      marks: async () => (await readFile(marker, "utf8").catch(() => "")).split("\n").filter(line => line.startsWith("session-delete")),
+      ...overrides,
     });
-  } finally {
-    await deletion.dispose();
-    await rm(root, { recursive: true, force: true });
-  }
+    try {
+      await use({
+        deletion, spawned,
+        run: () => deletion.run(REQUEST, definition),
+        marks: async () => (await readFile(marker, "utf8").catch(() => "")).split("\n").filter(line => line.startsWith("session-delete")),
+      });
+    } finally {
+      await deletion.dispose();
+    }
+  });
 }
 
 describe("sessionDeletion against a real agent", function () {
@@ -121,7 +123,7 @@ describe("sessionDeletion against a real agent", function () {
   it("ends a running deletion when the host shuts down", async () => {
     await withAgent({ HISTORY_DELETE: "hang" }, async ({ run, deletion, marks }) => {
       const running = run();
-      while ((await marks()).length === 0) await new Promise(resolve => setTimeout(resolve, 20));
+      await waitForAsync(async () => (await marks()).length > 0, "the delete marker", 10_000);
       await deletion.dispose();
       assert.equal((await running).status, "unconfirmed");
       assert.deepEqual(await run(), { status: "not-allowed" });
@@ -134,11 +136,7 @@ describe("sessionDeletion: what the agent's error proves", () => {
     const deletion = createSessionDeletion({
       isTrusted: () => true,
       hasConsent: () => true,
-      spawnAgent: () => {
-        let exit!: () => void;
-        const exited = new Promise<void>(resolve => { exit = resolve; });
-        return { child: {}, mechanism: "posix", exited, kill: async () => exit(), forceKill: () => exit(), onStderrLine: () => {}, onCrash: () => {} } as never;
-      },
+      spawnAgent: () => fakeSpawned({ exitOnKill: true }) as never,
       connect: () => ({ peer: { deleteSession: async () => { throw error; } }, close: () => {} }) as never,
       initialize: async () => ({ protocolVersion: 1, capabilities: { sessionDelete: true } }) as never,
       isAuthIntent,

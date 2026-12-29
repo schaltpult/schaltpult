@@ -10,6 +10,7 @@ import {
   consentIdentity, encodeConsentRecord, parseTrustedIdentity, sameConsentIdentity,
   type ConsentIdentity, type ConsentLaunchTuple,
 } from "../storage/consentIdentity.js";
+import { createSerializedDocumentStore } from "../storage/serializedDocument.js";
 import { errorMessage } from "../util/errorMessage.js";
 import { isPlainObject } from "../util/guards.js";
 import { literalText } from "../util/literalText.js";
@@ -18,7 +19,7 @@ import type { PermissionRulesAnswer, PermissionRuleView } from "../wire/protocol
 import { describeScope, parseScope, permissionScope, scopeKey, type PermissionScope, type ScopeRequest } from "./permissionScope.js";
 
 export const PERMISSION_RULES_VERSION = 1;
-export const MAX_PERMISSION_RULES = 500;
+const MAX_PERMISSION_RULES = 500;
 
 /** A rule that is not saved: what the card offers. */
 export type PermissionRuleDraft = { readonly agent: ConsentIdentity; readonly scope: PermissionScope };
@@ -84,8 +85,6 @@ export function describeDraft(draft: PermissionRuleDraft): { title: string; line
 }
 
 export function createPermissionRules(storage: PermissionRulesStorage, log: Log): PermissionRules {
-  let tail: Promise<unknown> = Promise.resolve();
-  let latched = false;
   /** Removed here and not written yet, whatever the stored list still says. */
   const removed = new Set<string>();
   let reported: string | undefined;
@@ -112,29 +111,39 @@ export function createPermissionRules(storage: PermissionRulesStorage, log: Log)
     };
   }
 
-  function change(project: string, edit: (rules: PermissionRule[]) => PermissionRule[] | string): Promise<PermissionRulesAnswer> {
-    const work = tail.then(async () => {
-      const { rules, problem } = read();
-      // A list that cannot be read is never replaced.
-      if (problem !== undefined) return list(project, problem);
-      const next = edit(rules);
-      if (typeof next === "string") return list(project, next);
-      if (latched) return list(project, "The application is being reset.");
+  const document = createSerializedDocumentStore<PermissionRule[]>({
+    load: () => storage.load(),
+    save: async rules => {
       const written = [...removed];
-      try {
-        await storage.save({ version: PERMISSION_RULES_VERSION, rules: next });
-      } catch (error) {
-        const failure = `The permission rules could not be saved: ${errorMessage(error)}`;
-        log.error(`permission rules: ${failure}`);
-        return list(project, failure);
-      }
+      await storage.save({ version: PERMISSION_RULES_VERSION, rules });
       // `next` is without them. From here on the stored list decides, so that a
       // rule saved again in another window counts.
       for (const id of written) removed.delete(id);
-      return list(project);
-    });
-    tail = work;
-    return work;
+    },
+    version: PERMISSION_RULES_VERSION,
+    parse: stored => {
+      const rules = parseRules(stored);
+      reported = undefined;
+      return rules.filter(rule => !removed.has(idOf(rule)));
+    },
+    latchable: true,
+    readProblem: error => {
+      const problem = `The permission rules could not be read, so none applies: ${errorMessage(error)}`;
+      if (problem !== reported) log.error(`permission rules: ${problem}`);
+      reported = problem;
+      return problem;
+    },
+    saveProblem: error => {
+      const failure = `The permission rules could not be saved: ${errorMessage(error)}`;
+      log.error(`permission rules: ${failure}`);
+      return failure;
+    },
+  });
+
+  async function change(project: string, edit: (rules: PermissionRule[]) => PermissionRule[] | string): Promise<PermissionRulesAnswer> {
+    const outcome = await document.change(edit);
+    // Every outcome ends in the same fresh list read, so another window's rule counts.
+    return outcome.ok ? list(project) : list(project, outcome.problem);
   }
 
   return {
@@ -160,7 +169,7 @@ export function createPermissionRules(storage: PermissionRulesStorage, log: Log)
       removed.add(id);
       return change(project, rules => rules.filter(rule => rule.project !== project || idOf(rule) !== id));
     },
-    flush: async () => { await tail; },
-    latch: () => { latched = true; },
+    flush: () => document.flush(),
+    latch: () => document.latch(),
   };
 }

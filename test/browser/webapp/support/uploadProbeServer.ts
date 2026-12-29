@@ -4,7 +4,6 @@
 // test/browser is excluded from webpack and tsconfig.test.json: this never
 // ships. Graceful SIGTERM shutdown follows shortTicketServer.ts.
 import { createRequire } from "node:module";
-import { join } from "node:path";
 
 const require = createRequire(import.meta.url);
 const token = process.env.ACP_FS_PROBE_TOKEN ?? "";
@@ -28,28 +27,7 @@ if (token !== "") {
   }
 }
 
-const { startStandalone } = await import("../../../../dist-test/src/server/server.js");
-const { resolveStandaloneClientVersion } = await import("../../../../dist-test/src/server/standalonePorts.js");
-
-const runtime = await startStandalone({
-  port: 0,
-  config: process.env.SCHALTPULT_CONFIG ? { kind: "path", path: process.env.SCHALTPULT_CONFIG } : { kind: "default" },
-  clientVersion: await resolveStandaloneClientVersion(),
-  webappMainPath: join(process.cwd(), "dist/webapp/main.js"),
-});
-
-let stopping = false;
-const stop = async (): Promise<void> => {
-  if (stopping) return;
-  stopping = true;
-  const result = await runtime.server.shutdown();
-  console.error(`shutdown: ${JSON.stringify(result)}`);
-  try { await runtime.dispose(); } catch (error) { console.error(`shutdown: ${String(error)}`); process.exitCode = 1; }
-};
-process.on("SIGINT", () => { void stop(); });
-process.on("SIGTERM", () => { void stop(); });
-if (process.send !== undefined) {
-  process.channel?.unref();
-  process.on("disconnect", () => { void stop(); });
-}
+const { installGracefulStop, startProbeServer } = await import("./probeServer.ts");
+const runtime = await startProbeServer();
+installGracefulStop(runtime);
 console.log(runtime.url);

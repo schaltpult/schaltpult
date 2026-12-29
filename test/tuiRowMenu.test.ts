@@ -3,44 +3,31 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { joinTui, startTuiServer, type RunningTui, type TuiServer } from "./support/tuiHarness.js";
+import { openTui, pastGuard, startChatFromMenu, startTuiServer, type RunningTui, type TuiServer, CONNECTED, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
 import { KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
 
 const ALT_M = "\x1bm";
-/** A question ignores answers this long after it appears. */
-const pastGuard = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 450));
-
 describe("terminal client: context menus", function () {
   this.timeout(40_000);
   let server: TuiServer;
   let tui: RunningTui | undefined;
 
   afterEach(async () => {
-    await tui?.quit();
+    await disposeTui(server, tui);
     tui = undefined;
-    await server.dispose();
   });
 
   async function open(): Promise<VirtualTerminal> {
     server = await startTuiServer();
-    tui = joinTui(server, { rows: 40, columns: 130 });
+    tui = await openTui(server, { rows: 40, columns: 130 });
     const { terminal } = tui;
-    await terminal.waitForText("Connected");
     await start(terminal, 1);
     return terminal;
   }
 
   async function start(terminal: VirtualTerminal, at: number): Promise<void> {
-    await terminal.click("F4 new");
-    await terminal.waitForText(/Start a new chat with[\s\S]*Scripted/);
-    await terminal.click("Scripted");
-    if (at === 1) {
-      await terminal.waitForText("Allow and start");
-      await pastGuard();
-      await terminal.click("Allow and start");
-    }
+    await startChatFromMenu(terminal, "Scripted", { consent: at === 1 ? "click" : "none" });
     await terminal.waitForText(new RegExp(`> [* ]*Conversation ${at}`));
-    await terminal.waitForText(/Ready \|/);
   }
 
   it("pins, renames and stops a chat that is not the open one", async () => {
@@ -78,6 +65,19 @@ describe("terminal client: context menus", function () {
     terminal.press(KEYS.enter);
     await terminal.waitForNoText("Conversation 1!");
     await terminal.waitForText(/> [* ]*Conversation 2/);
+  });
+
+  it("marks all chats as read, offered only while one is unread", async () => {
+    const terminal = await open();
+    await start(terminal, 2);
+    await terminal.rightClick("Conversation 1");
+    assert.doesNotMatch(await terminal.waitForText("Mark as unread"), /Mark all read/);
+    await terminal.click("Mark as unread");
+    await terminal.waitForText("* Conversation 1");
+    await terminal.rightClick("Conversation 2");
+    await terminal.waitForText("Mark all read");
+    await terminal.click("Mark all read");
+    await terminal.waitForNoText("* Conversation 1");
   });
 
   /** Conversation 1 works and has a queued message; its close needs an answer. */
@@ -130,7 +130,7 @@ describe("terminal client: context menus", function () {
     await terminal.waitForNoText("Rename conversation");
     await terminal.rightClick("Conversation 1");
     await terminal.waitForText("Rename conversation");
-    await terminal.click("Connected");
+    await terminal.click(CONNECTED);
     await terminal.waitForNoText("Rename conversation");
     terminal.press(ALT_M);
     await terminal.waitForText("Rename conversation");

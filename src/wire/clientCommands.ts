@@ -13,7 +13,7 @@ export type ClientCommand =
   | OverviewIntent
   | AgentsIntent
   | { [C in BrowserCommand]: { command: C } & BrowserCommandFields[C] }[BrowserCommand];
-export type ClientCommandName = ClientCommand["command"];
+type ClientCommandName = ClientCommand["command"];
 
 type WithoutName<T> = T extends unknown ? Omit<T, "command"> : never;
 /** What one command carries besides its name. */

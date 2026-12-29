@@ -3,13 +3,15 @@
 
 import { h } from "../dom.js";
 import { JOINED_TEXT } from "../../presentation/queueText.js";
-import type { Item, RowHandle, TimelineEnv } from "../timelineView.js";
+import type { Item, RowActionEnv, RowHandle } from "../timelineTypes.js";
+import { rowId } from "../timelineTypes.js";
 import { appendRowActions } from "./rowActions.js";
 
 /** A user message row: plain text, an attachment summary and validated image previews. */
-export function buildUserRow(item: Item, env: Pick<TimelineEnv, "chatId" | "emit">): RowHandle {
-  const id = typeof item.id === "string" ? item.id : "";
+export function buildUserRow(item: Item, env: RowActionEnv): RowHandle {
+  const id = rowId(item);
   const row = h("div", "row user");
+  row.dataset.role = "row-user";
   row.dataset.id = id;
   row.textContent = String(item.text ?? ""); // user content: plain text only
   if ((item as { joined?: unknown }).joined === true) {

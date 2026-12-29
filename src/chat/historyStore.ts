@@ -5,7 +5,8 @@
 // persistence. vscode-free: everything routes through WorkspaceStateLike.
 
 import type { WorkspaceStateLike } from "../discovery/consent.js";
-import { createVersionedWriter, type Latchable, type VersionedWriter } from "../storage/versionedWriter.js";
+import type { Latchable } from "../storage/versionedWriter.js";
+import { createDebouncedPersister, createWorkspaceWriter, readVersionedPayload } from "../storage/workspaceDocuments.js";
 import { isObjectLike } from "../util/guards.js";
 import { noopLog, type Log } from "../util/log.js";
 
@@ -30,7 +31,7 @@ export type HistoryEntry = {
   pinned?: true;
 };
 
-export type UpsertInput = {
+type UpsertInput = {
   agentName: string;
   cwd: string;
   sessionId: string;
@@ -56,12 +57,8 @@ export type HistoryTimer = {
   start(callback: () => void, ms: number): NodeJS.Timeout;
   clear(timer: NodeJS.Timeout): void;
 };
-const defaultTimer: HistoryTimer = {
-  start: (cb, ms) => setTimeout(cb, ms),
-  clear: (t) => clearTimeout(t),
-};
 
-export type HistoryStoreDeps = {
+type HistoryStoreDeps = {
   flushMs: number;
   now?(): number;
   timerFactory?(): HistoryTimer;
@@ -115,14 +112,15 @@ function isEntry(v: unknown): v is HistoryEntry {
 
 /** Defensive read: unknown version or garbage shape → []. */
 function readEntries(state: WorkspaceStateLike): HistoryEntry[] {
-  const raw = state.get(HISTORY_STORAGE_KEY);
-  if (!isObjectLike(raw)) return [];
-  const shape = raw;
-  if (shape.version !== HISTORY_VERSION || !Array.isArray(shape.entries)) return [];
+  const entries = readVersionedPayload<unknown[]>(
+    state, HISTORY_STORAGE_KEY, HISTORY_VERSION, "entries",
+    (value): value is unknown[] => Array.isArray(value),
+  );
+  if (entries === undefined) return [];
   // Belt-and-braces re-cap at the read boundary: upsert caps on the
   // write path, but a tampered or legacy blob can hold over-length strings —
   // bound every read surface (entryFor/entriesFor/snapshot) here.
-  return shape.entries.filter(isEntry).map((e) => ({
+  return entries.filter(isEntry).map((e) => ({
     ...e,
     ...(e.title !== undefined ? { title: capUnits(e.title, FIRST_PROMPT_CAP) } : {}),
     ...(e.firstPrompt !== undefined ? { firstPrompt: capUnits(e.firstPrompt, FIRST_PROMPT_CAP) } : {}),
@@ -131,35 +129,24 @@ function readEntries(state: WorkspaceStateLike): HistoryEntry[] {
 
 export function createHistoryStore(state: WorkspaceStateLike, deps: HistoryStoreDeps): HistoryStore & Latchable {
   const now = deps.now ?? (() => Date.now());
-  const timer = deps.timerFactory ? deps.timerFactory() : defaultTimer;
-  const writer: VersionedWriter = createVersionedWriter({
-    update: (key, value) => state.update(key, value),
-    log: deps.log ?? noopLog,
-  });
+  const writer = createWorkspaceWriter(state, deps.log ?? noopLog);
   let entries: HistoryEntry[] = readEntries(state);
-  let flushTimer: NodeJS.Timeout | undefined;
-  let dirty = false;
 
   const indexOf = (agentName: string, cwd: string, sessionId: string): number =>
     entries.findIndex(
       (e) => e.agentName === agentName && e.cwd === cwd && e.sessionId === sessionId,
     );
 
-  function persist(): void {
-    dirty = false;
-    writer.write(HISTORY_STORAGE_KEY, { version: HISTORY_VERSION, entries });
-  }
-
   /** Trailing-edge debounce: one state.update per flushMs window, never one
    * per event. The timer is unref'd so it never holds the host open. */
+  const persister = createDebouncedPersister(
+    () => { writer.write(HISTORY_STORAGE_KEY, { version: HISTORY_VERSION, entries }); },
+    deps.flushMs,
+    deps.timerFactory === undefined ? {} : { timerFactory: deps.timerFactory },
+  );
+
   function schedule(): void {
-    dirty = true;
-    if (flushTimer !== undefined) return;
-    flushTimer = timer.start(() => {
-      flushTimer = undefined;
-      if (dirty) persist();
-    }, deps.flushMs);
-    flushTimer.unref?.();
+    persister.schedule();
   }
 
   return {
@@ -250,19 +237,11 @@ export function createHistoryStore(state: WorkspaceStateLike, deps: HistoryStore
       return entries.map((e) => ({ ...e }));
     },
     latch() {
-      if (flushTimer !== undefined) {
-        timer.clear(flushTimer);
-        flushTimer = undefined;
-      }
-      dirty = false;
+      persister.cancel();
       writer.latch();
     },
     async dispose() {
-      if (flushTimer !== undefined) {
-        timer.clear(flushTimer);
-        flushTimer = undefined;
-      }
-      if (dirty) persist();
+      persister.flush();
       await writer.flush();
     },
   };

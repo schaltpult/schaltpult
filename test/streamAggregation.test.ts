@@ -3,12 +3,8 @@ import { createV1TimelineReducer } from "./support/v1Updates.js";
 import { TOOL_TEXT_CAP } from "../src/timeline/toolContent";
 import type { Envelope, TimelineItem } from "../src/timeline/types";
 import { renderMarkdown } from "../src/timeline/markdown";
-import { type Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
-
-const variants = { agent: "agent_message_chunk", thought: "agent_thought_chunk", user: "user_message_chunk" } as const;
-const chunk = (kind: keyof typeof variants, text: string, messageId?: string | null) =>
-  ({ sessionUpdate: variants[kind], ...(messageId === undefined ? {} : { messageId }), content: { type: "text", text } });
+import { createRecordingLog } from "./support/recordingLog.js";
+import { chunk, messageChunkVariants as variants } from "./support/streamChunks.js";
 const copy = <T>(value: T): T => structuredClone(value);
 const texts = (items: TimelineItem[]) => items.map(item => "text" in item ? item.text : "label" in item ? item.label : ("title" in item ? item.title : ""));
 const blocks = [
@@ -18,30 +14,28 @@ const blocks = [
 
 describe("stream aggregation", () => {
   for (const kind of Object.keys(variants) as Array<keyof typeof variants>) {
-    for (const id of ["stable"]) {
-      for (const deltas of [["", "ha", "ha", " ", "!", " you", "'d", "\n", "next"]]) {
-        it(`${kind} preserves exact deltas ${JSON.stringify(deltas)} with ID ${String(id)}`, () => {
-          const r = createV1TimelineReducer("c");
-          const ops = deltas.map(delta => copy(r.apply(chunk(kind, delta, id))!));
-          assert.equal(r.snapshot().length, deltas.length === 0 ? 0 : 1);
-          assert.deepEqual(texts(r.snapshot()), deltas.length === 0 ? [] : [deltas.join("")]);
-          ops.forEach((env, i) => {
-            assert.equal(env.rev, i + 1);
-            const item = r.snapshot()[0]!;
-            // 25-01 (FIX-04): the accept-time stamp rides the item; derive it
-            // from the snapshot rather than pinning a wall-clock literal.
-            const expected = {
-              type: kind, id: item.id, text: deltas.slice(0, i + 1).join(""),
-              createdAt: item.createdAt, createdAtLabel: item.createdAtLabel,
-              ...(typeof id === "string" ? { messageId: id } : {}),
-            };
-            const full = kind === "user" ? expected : { ...expected, html: renderMarkdown(expected.text) };
-            if (i === 0) assert.deepEqual(env.op, { kind: "append", item: full });
-            else assert.deepEqual(env.op, { kind: "patch", id: item.id, patch: full });
-          });
-        });
-      }
-    }
+    const id = "stable";
+    const deltas = ["", "ha", "ha", " ", "!", " you", "'d", "\n", "next"];
+    it(`${kind} preserves exact deltas ${JSON.stringify(deltas)} with ID ${id}`, () => {
+      const r = createV1TimelineReducer("c");
+      const ops = deltas.map(delta => copy(r.apply(chunk(kind, delta, id))!));
+      assert.equal(r.snapshot().length, deltas.length === 0 ? 0 : 1);
+      assert.deepEqual(texts(r.snapshot()), deltas.length === 0 ? [] : [deltas.join("")]);
+      ops.forEach((env, i) => {
+        assert.equal(env.rev, i + 1);
+        const item = r.snapshot()[0]!;
+        // 25-01 (FIX-04): the accept-time stamp rides the item; derive it
+        // from the snapshot rather than pinning a wall-clock literal.
+        const expected = {
+          type: kind, id: item.id, text: deltas.slice(0, i + 1).join(""),
+          createdAt: item.createdAt, createdAtLabel: item.createdAtLabel,
+          messageId: id,
+        };
+        const full = kind === "user" ? expected : { ...expected, html: renderMarkdown(expected.text) };
+        if (i === 0) assert.deepEqual(env.op, { kind: "append", item: full });
+        else assert.deepEqual(env.op, { kind: "patch", id: item.id, patch: full });
+      });
+    });
   }
 
   it("does not reopen A after B, or infer equivalence across identity presence changes", () => {
@@ -59,21 +53,20 @@ describe("stream aggregation", () => {
     assert.deepEqual(texts(r.snapshot()), ["thought", "agent", "user", "agent", "thought"]);
   });
 
-  for (const id of ["same"]) {
-    for (const block of blocks) {
-      it(`keeps repeated ${block.type} in place between text with ${String(id)} ID`, () => {
-        const r = createV1TimelineReducer("c");
-        r.apply(chunk("agent", "before", id));
-        r.apply({ sessionUpdate: "agent_message_chunk", messageId: id, content: block });
-        r.apply({ sessionUpdate: "agent_message_chunk", messageId: id, content: block });
-        r.apply(chunk("agent", "after", id));
-        // 14-01: empty image data is a labeled reject (never `[image]`); the
-        // other block kinds keep the generic label.
-        const imageLabel = block.type === "image" ? "Image not shown — invalid base64 encoding" : `[${block.type}]`;
-        assert.deepEqual(texts(r.snapshot()), ["before", imageLabel, imageLabel, "after"]);
-        assert.deepEqual(r.snapshot().map(item => item.type), ["agent", "placeholder", "placeholder", "agent"]);
-      });
-    }
+  for (const block of blocks) {
+    const id = "same";
+    it(`keeps repeated ${block.type} in place between text with ${id} ID`, () => {
+      const r = createV1TimelineReducer("c");
+      r.apply(chunk("agent", "before", id));
+      r.apply({ sessionUpdate: "agent_message_chunk", messageId: id, content: block });
+      r.apply({ sessionUpdate: "agent_message_chunk", messageId: id, content: block });
+      r.apply(chunk("agent", "after", id));
+      // 14-01: empty image data is a labeled reject (never `[image]`); the
+      // other block kinds keep the generic label.
+      const imageLabel = block.type === "image" ? "Image not shown — invalid base64 encoding" : `[${block.type}]`;
+      assert.deepEqual(texts(r.snapshot()), ["before", imageLabel, imageLabel, "after"]);
+      assert.deepEqual(r.snapshot().map(item => item.type), ["agent", "placeholder", "placeholder", "agent"]);
+    });
   }
 
   for (const boundary of [
@@ -105,26 +98,24 @@ describe("stream aggregation", () => {
   });
 
   it("metadata closes the anonymous run and unknown variants are visible diagnostics", () => {
-    const logs: string[] = [];
-    const r = createV1TimelineReducer("c", { log: collectLog(line => logs.push(line)) });
-    try {
-      r.apply(chunk("agent", "before"));
-      for (const sessionUpdate of ["available_commands_update", "current_mode_update", "config_option_update", "session_info_update", "usage_update"]) {
-        assert.equal(r.apply({ sessionUpdate }), null);
-      }
-      // 25-02 (FIX-05): the five metadata variants split the anonymous run.
-      const diagnostic = r.apply({ sessionUpdate: "future_variant" });
-      assert.ok(diagnostic?.op.kind === "append");
-      assert.equal(diagnostic.op.item.type, "notice");
-      assert.equal((diagnostic.op.item as { text: string }).text, "Unsupported update: future_variant");
-      assert.deepEqual((diagnostic.op.item as { tone?: string }).tone, "warning");
-      const env = r.apply(chunk("agent", "after"));
-      // Meta envelopes consume revs even when they emit no op — never pin a literal.
-      assert.ok(env !== null && env.op.kind === "append" && env.rev > diagnostic.rev);
-      assert.deepEqual(texts(r.snapshot()), ["before", "Unsupported update: future_variant", "after"]);
-      assert.deepEqual(r.snapshot().map((item) => item.type), ["agent", "notice", "agent"]);
-      assert.ok(logs.some(line => line.includes("future_variant")));
-    } finally { /* nothing to restore — log is injected */ }
+    const recorded = createRecordingLog();
+    const r = createV1TimelineReducer("c", { log: recorded.log });
+    r.apply(chunk("agent", "before"));
+    for (const sessionUpdate of ["available_commands_update", "current_mode_update", "config_option_update", "session_info_update", "usage_update"]) {
+      assert.equal(r.apply({ sessionUpdate }), null);
+    }
+    // 25-02 (FIX-05): the five metadata variants split the anonymous run.
+    const diagnostic = r.apply({ sessionUpdate: "future_variant" });
+    assert.ok(diagnostic?.op.kind === "append");
+    assert.equal(diagnostic.op.item.type, "notice");
+    assert.equal((diagnostic.op.item as { text: string }).text, "Unsupported update: future_variant");
+    assert.deepEqual((diagnostic.op.item as { tone?: string }).tone, "warning");
+    const env = r.apply(chunk("agent", "after"));
+    // Meta envelopes consume revs even when they emit no op — never pin a literal.
+    assert.ok(env !== null && env.op.kind === "append" && env.rev > diagnostic.rev);
+    assert.deepEqual(texts(r.snapshot()), ["before", "Unsupported update: future_variant", "after"]);
+    assert.deepEqual(r.snapshot().map((item) => item.type), ["agent", "notice", "agent"]);
+    assert.ok(recorded.lines().some(line => line.includes("future_variant")));
   });
 
   it("malformed chunks neither mutate text nor infer boundaries", () => {

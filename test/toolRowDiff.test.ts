@@ -3,48 +3,10 @@
 // construction (INV-4). The shared fake DOM is the only DOM.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { findAll, loadWebviewModule, minimalContext, textOf, type Element } from "./support/fakeDom.js";
+import { byTag, findAll, minimalContext, plain, textOf, type Element } from "./support/fakeDom.js";
+import { loadToolRow, rowEnv } from "./support/webviewHarness.js";
 
 type Ctx = ReturnType<typeof minimalContext>;
-
-interface RowHandleShape {
-  root: Element;
-  update(item: Record<string, unknown>): void;
-  dispose(): void;
-}
-
-interface EnvShape {
-  chatId(): string;
-  scope(): string;
-  prefs: unknown;
-  emit(intent: Record<string, unknown>): void;
-  hostDiffReview?: boolean;
-}
-
-function prefsFor(ctx: Ctx): unknown {
-  const mod = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/viewPreferences.js")) as {
-    ViewPreferences: new () => unknown;
-  };
-  return new mod.ViewPreferences();
-}
-
-function rowEnv(ctx: Ctx, overrides: Partial<EnvShape> = {}): EnvShape {
-  return {
-    chatId: () => "c1",
-    scope: () => "root",
-    prefs: prefsFor(ctx),
-    emit: () => undefined,
-    ...overrides,
-  };
-}
-
-function loadRow(ctx: Ctx): (item: Record<string, unknown>, env: EnvShape) => RowHandleShape {
-  const mod = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/toolRow.js")) as {
-    mountToolRow: (item: Record<string, unknown>, env: EnvShape) => RowHandleShape;
-  };
-  return mod.mountToolRow;
-}
 
 function diff(path: string, oldText: string | null, newText: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -79,26 +41,10 @@ function item(overrides: Record<string, unknown> = {}): Record<string, unknown> 
   };
 }
 
-function byTag(el: Element, tag: string): Element[] {
-  const out: Element[] = [];
-  const walk = (n: Element): void => {
-    if (n.tag === tag) out.push(n);
-    for (const c of n.children) walk(c);
-  };
-  walk(el);
-  return out;
-}
-
 function diffRow(root: Element): Element {
   const row = findAll(root, "diff-row")[0];
   assert.ok(row, "the diff row exists");
   return row;
-}
-
-function plainOf<T>(v: T): T { return JSON.parse(JSON.stringify(v)) as T; }
-
-function newTextLine(): string {
-  return DEMO_NEW.split("\n")[0]!;
 }
 
 function lineTexts(pre: Element): string[] {
@@ -109,7 +55,7 @@ describe("tool row diff (UI refresh stage 3c)", () => {
 
   it("rows render the unified view with old/new numbers and op chars", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx, {}));
+    const handle = loadToolRow(ctx)(item(), rowEnv(ctx, {}));
     const wrap = diffRow(handle.root);
     const pre = findAll(wrap, "diff-unified")[0];
     assert.ok(pre, "the inline diff carries the data-role");
@@ -129,7 +75,7 @@ describe("tool row diff (UI refresh stage 3c)", () => {
   it("hostile diff text stays literal inside the unified lines", () => {
     const ctx = minimalContext();
     const hostile = "<script>alert(1)</script><svg onload=\"alert(2)\"></svg>";
-    const handle = loadRow(ctx)(
+    const handle = loadToolRow(ctx)(
       item({ diffs: [diff("evil.txt", null, hostile)] }),
       rowEnv(ctx, {}),
     );
@@ -143,7 +89,7 @@ describe("tool row diff (UI refresh stage 3c)", () => {
 
   it("the row stat shows +2 and −2 for the demo edit before the chip", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx, {}));
+    const handle = loadToolRow(ctx)(item(), rowEnv(ctx, {}));
     const toggle = findAll(handle.root, "tool-toggle")[0]!;
     const stat = findAll(toggle, "tool-diffstat")[0]!;
     assert.equal(stat.hidden, false);
@@ -159,7 +105,7 @@ describe("tool row diff (UI refresh stage 3c)", () => {
 
   it("the stat hides when the item has no diff and updates in place", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx, {}));
+    const handle = loadToolRow(ctx)(item(), rowEnv(ctx, {}));
     const stat = findAll(handle.root, "tool-diffstat")[0]!;
     handle.update(item({ diffs: [], blocks: [] }));
     assert.equal(stat.hidden, true, "nothing to report");
@@ -172,7 +118,7 @@ describe("tool row diff (UI refresh stage 3c)", () => {
 
   it("a streaming update with the same diffs keeps the diff row and the inline viewer", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx, {}));
+    const handle = loadToolRow(ctx)(item(), rowEnv(ctx, {}));
     const wrap = diffRow(handle.root);
     const viewer = findAll(wrap, "diff-viewer")[0]!;
     handle.update({ ...item(), status: "running", html: "<p>streaming</p>" });
@@ -191,7 +137,7 @@ describe("tool row diff (UI refresh stage 3c)", () => {
     const preview = { previewHtml: `<pre>${head.slice(0, 2000)}</pre>` };
     const first = item({ diffs: [diff("big.txt", "old\n", `${head}\nTAIL-A\n`, preview)] });
     const second = item({ diffs: [diff("big.txt", "old\n", `${head}\nTAIL-B\n`, preview)] });
-    const handle = loadRow(ctx)(first, rowEnv(ctx, {}));
+    const handle = loadToolRow(ctx)(first, rowEnv(ctx, {}));
     const before = () => lineTexts(findAll(diffRow(handle.root), "diff-unified")[0]!);
     assert.ok(before().includes("TAIL-A"));
     handle.update(second);
@@ -203,7 +149,7 @@ describe("tool row diff (UI refresh stage 3c)", () => {
 
   it("a truncated entry keeps the preview and no inline view", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(
+    const handle = loadToolRow(ctx)(
       item({ diffs: [diff("big.txt", "a\n", "b\n", { oldTruncated: true })] }),
       rowEnv(ctx, {}),
     );
@@ -222,7 +168,7 @@ describe("tool row diff (UI refresh stage 3c)", () => {
     const ctx = minimalContext();
     const oldText = Array.from({ length: 2001 }, (_, i) => `old ${i}`).join("\n");
     const newText = Array.from({ length: 2001 }, (_, i) => `new ${i}`).join("\n");
-    const handle = loadRow(ctx)(
+    const handle = loadToolRow(ctx)(
       item({ diffs: [diff("huge.txt", oldText, newText)] }),
       rowEnv(ctx, {}),
     );
@@ -243,13 +189,13 @@ describe("tool row diff (UI refresh stage 3c)", () => {
       patchText: "@@ -1 +1 @@\n-a\n+b\n",
       ...extra,
     });
-    const reviewEnv = (ctx: Ctx, sent: Record<string, unknown>[], hostDiffReview = true): EnvShape =>
-      rowEnv(ctx, { hostDiffReview, emit: (i) => { sent.push(i); } });
+    const reviewEnv = (ctx: Ctx, sent: Record<string, unknown>[], hostDiffReview = true) =>
+      rowEnv(ctx, { hostDiffReview, sent });
 
     it("a v1 diff offers Review diff after the inline view and emits the bounded intent", () => {
       const ctx = minimalContext();
       const sent: Record<string, unknown>[] = [];
-      const handle = loadRow(ctx)(item(), reviewEnv(ctx, sent));
+      const handle = loadToolRow(ctx)(item(), reviewEnv(ctx, sent));
       const wrap = diffRow(handle.root);
       const buttons = findAll(wrap, "review-diff");
       assert.equal(buttons.length, 1);
@@ -257,14 +203,14 @@ describe("tool row diff (UI refresh stage 3c)", () => {
       assert.equal(findAll(wrap, "diff-viewer").length, 1, "the inline view stays");
       assert.equal(wrap.children[wrap.children.length - 1], buttons[0], "the button follows the inline view");
       buttons[0]!.click();
-      assert.deepEqual(plainOf(sent), [{ t: "review-diff", toolCallId: "call_1", diffIndex: 0 }]);
+      assert.deepEqual(plain(sent), [{ t: "review-diff", toolCallId: "call_1", diffIndex: 0 }]);
       handle.dispose();
     });
 
     it("a truncated v1 diff shows the disabled unavailable button and emits nothing", () => {
       const ctx = minimalContext();
       const sent: Record<string, unknown>[] = [];
-      const handle = loadRow(ctx)(item({ diffs: [diff("big.txt", "a\n", "b\n", { newTruncated: true })] }), reviewEnv(ctx, sent));
+      const handle = loadToolRow(ctx)(item({ diffs: [diff("big.txt", "a\n", "b\n", { newTruncated: true })] }), reviewEnv(ctx, sent));
       const button = findAll(diffRow(handle.root), "review-diff")[0]!;
       assert.equal(button.textContent, "Review diff — unavailable (content missing or truncated)");
       assert.equal(button.disabled, true);
@@ -277,7 +223,7 @@ describe("tool row diff (UI refresh stage 3c)", () => {
       const ctx = minimalContext();
       const count = (d: Record<string, unknown>): { n: number; sent: Record<string, unknown>[]; btn?: Element } => {
         const sent: Record<string, unknown>[] = [];
-        const handle = loadRow(ctx)(item({ diffs: [d] }), reviewEnv(ctx, sent));
+        const handle = loadToolRow(ctx)(item({ diffs: [d] }), reviewEnv(ctx, sent));
         const found = findAll(diffRow(handle.root), "review-diff");
         found[0]?.click();
         handle.dispose();
@@ -285,7 +231,7 @@ describe("tool row diff (UI refresh stage 3c)", () => {
       };
       const ok = count(v2());
       assert.equal(ok.n, 1);
-      assert.deepEqual(plainOf(ok.sent), [{ t: "review-diff", toolCallId: "call_1", diffIndex: 0 }]);
+      assert.deepEqual(plain(ok.sent), [{ t: "review-diff", toolCallId: "call_1", diffIndex: 0 }]);
       assert.equal(count(v2({ patchTruncated: true })).n, 0);
       assert.equal(count(v2({ changes: [{ operation: "create", path: "src/a.ts" }] })).n, 0);
     });
@@ -293,7 +239,7 @@ describe("tool row diff (UI refresh stage 3c)", () => {
     it("browser capabilities (no flag) show no Review diff in v1 or v2", () => {
       const ctx = minimalContext();
       for (const d of [diff("src/a.ts", "a\n", "b\n"), v2(), diff("big.txt", "a\n", "b\n", { newTruncated: true })]) {
-        const handle = loadRow(ctx)(item({ diffs: [d] }), reviewEnv(ctx, [], false));
+        const handle = loadToolRow(ctx)(item({ diffs: [d] }), reviewEnv(ctx, [], false));
         assert.equal(findAll(handle.root, "review-diff").length, 0);
         handle.dispose();
       }
@@ -301,7 +247,7 @@ describe("tool row diff (UI refresh stage 3c)", () => {
 
     it("the Review diff button keeps its node across a streaming update", () => {
       const ctx = minimalContext();
-      const handle = loadRow(ctx)(item(), reviewEnv(ctx, []));
+      const handle = loadToolRow(ctx)(item(), reviewEnv(ctx, []));
       const before = findAll(handle.root, "review-diff")[0]!;
       handle.update({ ...item(), status: "running", html: "<p>streaming</p>" });
       assert.equal(findAll(handle.root, "review-diff")[0], before);
@@ -311,7 +257,7 @@ describe("tool row diff (UI refresh stage 3c)", () => {
 
   it("the inline viewer's mode toggle names the view it switches to and swaps panes in place", () => {
     const ctx = minimalContext();
-    const handle = loadRow(ctx)(item(), rowEnv(ctx, {}));
+    const handle = loadToolRow(ctx)(item(), rowEnv(ctx, {}));
     const wrap = diffRow(handle.root);
     const viewer = findAll(wrap, "diff-viewer")[0]!;
     const button = findAll(wrap, "diff-view-mode")[0]!;

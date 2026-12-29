@@ -8,6 +8,7 @@
 import { createChatAggregate } from "./chatAggregate.js";
 import type { OutEnvelope, ChatAggregate, ChatAggregateArgs } from "./chatTypes.js";
 import { createEmitter } from "../util/emitter.js";
+import { chatChildKey } from "../util/chatChildKey.js";
 
 export type ChatRegistryEntry = {
   chatId: string;
@@ -22,9 +23,9 @@ export type ChatRegistryChange = {
 };
 
 /** Bounded numeric wait (stand-alone callers) or production await-retirement. */
-export type ShutdownPolicy = number | { kind: "await-retirement" };
+type ShutdownPolicy = number | { kind: "await-retirement" };
 
-export type RegisterChatArgs = Omit<ChatAggregateArgs, "chatId"> & {
+type RegisterChatArgs = Omit<ChatAggregateArgs, "chatId"> & {
   /** Caller-supplied identity (consent flows pre-issue one); issued when omitted. */
   chatId?: string;
   /** Display name for open-chats rows. */
@@ -244,8 +245,6 @@ export type ChatOpRouter = {
  * than the replayed snapshot (rev <= snapshotRev was already rendered — the
  * switch race never duplicates an op). Unfocused ops stay host-side only. */
 export function createChatOpRouter(focusedChatId: () => string | undefined): ChatOpRouter {
-  const CHILD_SEP = "\u0000";
-  const childKey = (chatId: string, childId: string): string => `${chatId}${CHILD_SEP}${childId}`;
   const snapshotRevs = new Map<string, number>();
   // One rev space per (chatId, childId) owner — a single map with the
   // composite key, so sibling children never share a bound.
@@ -260,10 +259,10 @@ export function createChatOpRouter(focusedChatId: () => string | undefined): Cha
     },
     deliverChild(env) {
       if (env.chatId !== focusedChatId()) return false;
-      return env.rev > (childSnapshotRevs.get(childKey(env.chatId, env.childId)) ?? 0);
+      return env.rev > (childSnapshotRevs.get(chatChildKey(env.chatId, env.childId)) ?? 0);
     },
     snapshottedChild(chatId, childId, rev) {
-      childSnapshotRevs.set(childKey(chatId, childId), rev);
+      childSnapshotRevs.set(chatChildKey(chatId, childId), rev);
     },
     revOf(chatId) {
       return snapshotRevs.get(chatId) ?? 0;
@@ -271,7 +270,7 @@ export function createChatOpRouter(focusedChatId: () => string | undefined): Cha
     forget(chatId) {
       snapshotRevs.delete(chatId);
       // Map has no prefix delete — iterate the composite keys.
-      const prefix = `${chatId}${CHILD_SEP}`;
+      const prefix = chatChildKey(chatId, "");
       for (const key of childSnapshotRevs.keys()) {
         if (key.startsWith(prefix)) childSnapshotRevs.delete(key);
       }

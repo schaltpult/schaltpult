@@ -4,28 +4,13 @@
 // 57-04 adds the pagination/auth/slow-page/list-error modes used by the
 // retained-operation tests; existing modes stay byte-compatible.
 import { Readable, Writable } from 'node:stream';
-import { appendFileSync, existsSync, writeFileSync } from 'node:fs';
+import { existsSync, writeFileSync } from 'node:fs';
 import { agent, methods, ndJsonStream, RequestError } from '@agentclientprotocol/sdk/unstable';
+import { installTransportLifetime } from './fixtureLifetime.ts';
+import { markerPath, markerWriter } from './markerFile.ts';
 
-/** `%n` in the path: the first number no earlier process has taken. */
-function markerPath(): string | undefined {
-  const path = process.env.DISCOVERY_MARKER;
-  if (path?.includes('%n') !== true) return path;
-  for (let ordinal = 1; ; ordinal++) {
-    const own = path.replace('%n', String(ordinal));
-    try {
-      writeFileSync(own, '', { flag: 'wx' });
-      return own;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return undefined;
-    }
-  }
-}
-const marker = markerPath();
-const mark = (line: string): void => {
-  if (!marker) return;
-  try { appendFileSync(marker, `${line}\n`); } catch { /* markers are best-effort */ }
-};
+const mark = markerWriter(markerPath('DISCOVERY_MARKER'));
+const transportClosed = installTransportLifetime(mark);
 
 const mode = process.env.DISCOVERY_MODE ?? 'session-list';
 
@@ -37,11 +22,12 @@ mark(`mode:${mode}`);
 const delay = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 
 /** Slow-page releases only when the host creates the named file. */
-async function waitForRelease(): Promise<void> {
+async function waitForRelease(signal: AbortSignal = transportClosed): Promise<void> {
   const path = process.env.DISCOVERY_RELEASE;
   if (!path) return;
   const deadline = Date.now() + 30_000;
   while (!existsSync(path)) {
+    if (signal.aborted) return;
     if (Date.now() > deadline) throw new Error('slow-page release never appeared');
     await delay(5);
   }
@@ -146,7 +132,7 @@ if (mode === 'stderr') {
         if (page === 1) {
           return { sessions: pageRows(1, cwdValue, 'slow-session'), nextCursor: 'cursor-2' };
         }
-        await waitForRelease();
+        await waitForRelease(transportClosed);
         return { sessions: pageRows(2, cwdValue, 'slow-session'), nextCursor: null };
       }
       if (mode === 'list-error-second-page') {

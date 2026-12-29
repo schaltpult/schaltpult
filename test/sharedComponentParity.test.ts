@@ -8,23 +8,8 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import type { AgentsRowView, AgentsSnapshot } from "../src/agentsView/contract.js";
 import type { CardSummary, OverviewSnapshot } from "../src/agentOverview/contract.js";
+import { workingCard as card } from "./support/overviewFixtures.js";
 import { agentsRenderer, loadWebviewModule, minimalContext, overviewRenderer, serializeTree, type Element } from "./support/fakeDom.js";
-
-function card(chatId: string, extra: Partial<CardSummary> = {}): CardSummary {
-  return {
-    chatId,
-    title: `Conversation ${chatId}`,
-    agentDisplayName: "demo-agent",
-    agentKey: "demo-agent",
-    directoryLabel: "ws",
-    directoryFull: "/home/buz/code/ws",
-    primary: "working",
-    unread: false,
-    draft: false,
-    permittedActions: ["rename", "cancel-turn", "stop-and-close"],
-    ...extra,
-  };
-}
 
 const overviewSnapshot: OverviewSnapshot = {
   overviewRev: 3,

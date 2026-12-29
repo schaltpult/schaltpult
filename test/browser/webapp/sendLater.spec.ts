@@ -6,6 +6,11 @@ import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
 import { openChat } from "./support/openChat";
 import { test } from "./support/serverHarness";
+import { composer, userRows } from "./support/composer";
+import { SHORT } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SHORT });
 
 const server = () => agentServer({
   configPrefix: "acp-later-config-",
@@ -17,15 +22,10 @@ const server = () => agentServer({
   }],
 });
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 const row = (page: Page) => page.locator("[data-role='queue-preview'] .queue-item[data-state='scheduled']");
-const userRows = (page: Page) => page.locator("#app .row.user");
 
 test("a message is scheduled, edited and sent now, by keyboard and at 600 px", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await server();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChat(page, ctx.server.url, ctx.project, "v2");
     await expect(composer(page)).toBeEnabled();
@@ -58,14 +58,12 @@ test("a message is scheduled, edited and sent now, by keyboard and at 600 px", a
     await row(page).getByRole("button", { name: /^Send now/ }).click();
     await expect(userRows(page)).toHaveText(["write the long summary"]);
     await expect(row(page)).toHaveCount(0);
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("after a usage limit the chat goes on later, or now, at 600 px", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await server();
   try {
     await openChat(page, ctx.server.url, ctx.project, "v2");

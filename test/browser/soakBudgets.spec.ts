@@ -13,21 +13,18 @@
 //                    per burst (append-only)
 //   heap          — no monotonic heap growth across soak cycles after warmup
 
-import { test, expect } from "@playwright/test";
+import { expect, test } from "./support/fixtures.js";
 import { execFileSync } from "node:child_process";
 import { existsSync, rmSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { openRenderer, type Renderer } from "./support/rendererHarness.js";
 import {
   SOAK_IMAGE_GIF_BASE64,
   SOAK_IMAGE_PNG_BASE64,
   soakHeavyImageBase64,
 } from "../mocks/soakFixtures.js";
 import {
-  openOverviewRenderer,
   makeCard,
   makeSnapshot,
-  type OverviewRenderer,
 } from "./support/overviewHarness.js";
 
 const ROOT = resolve(__dirname, "../..");
@@ -212,7 +209,7 @@ async function measureBurstRatio(
 
 async function measureHeap(
   p: Probe,
-  cycle: () => Array<Record<string, unknown>>,
+  cycle: (index: number) => Array<Record<string, unknown>>,
   label: string,
 ): Promise<number[]> {
   const heaps: number[] = [];
@@ -269,10 +266,7 @@ test.beforeAll(() => {
 
 for (const mode of MODES) {
   test.describe(`mode: ${mode}`, () => {
-    test(`chat bridge: switch paint p95 and burst budgets at 500 items`, async ({ browser }) => {
-      const ctx = await browser.newContext();
-      const r: Renderer = await openRenderer(ctx);
-      try {
+    test(`chat bridge: switch paint p95 and burst budgets at 500 items`, async ({ renderer: r }) => {
         if (mode === "forced-high-contrast") await r.page.emulateMedia({ forcedColors: "active" });
         await r.showChat({ chatId: "c1" });
         await installSoakProbe(r.page, "[data-role='timeline']");
@@ -287,15 +281,9 @@ for (const mode of MODES) {
           nextRev,
         );
         expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
-      } finally {
-        await ctx.close();
-      }
     });
 
-    test(`chat bridge: heap across soak cycles`, async ({ browser }) => {
-      const ctx = await browser.newContext();
-      const r: Renderer = await openRenderer(ctx);
-      try {
+    test(`chat bridge: heap across soak cycles`, async ({ renderer: r }) => {
         if (mode === "forced-high-contrast") await r.page.emulateMedia({ forcedColors: "active" });
         await r.showChat({ chatId: "c1" });
         await installSoakProbe(r.page, "[data-role='timeline']");
@@ -311,15 +299,9 @@ for (const mode of MODES) {
           `chat/${mode}`,
         );
         expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
-      } finally {
-        await ctx.close();
-      }
     });
 
-    test(`chat bridge: image-heavy switch paint p95 (IMG-10 row)`, async ({ browser }) => {
-      const ctx = await browser.newContext();
-      const r: Renderer = await openRenderer(ctx);
-      try {
+    test(`chat bridge: image-heavy switch paint p95 (IMG-10 row)`, async ({ renderer: r }) => {
         if (mode === "forced-high-contrast") await r.page.emulateMedia({ forcedColors: "active" });
         await r.showChat({ chatId: "c1" });
         await installSoakProbe(r.page, "[data-role='timeline']");
@@ -349,15 +331,9 @@ for (const mode of MODES) {
           `chat-imageheavy/${mode}: switch paint p95 ≤ ${IMAGE_SWITCH_P95_MS} ms at 500 items (owner revision 2026-11-01)`,
         ).toBeLessThanOrEqual(IMAGE_SWITCH_P95_MS);
         expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
-      } finally {
-        await ctx.close();
-      }
     });
 
-    test(`overview bridge: switch paint p95 and burst budgets at 500 cards`, async ({ browser }) => {
-      const ctx = await browser.newContext();
-      const r: OverviewRenderer = await openOverviewRenderer(ctx);
-      try {
+    test(`overview bridge: switch paint p95 and burst budgets at 500 cards`, async ({ overview: r }) => {
         if (mode === "forced-high-contrast") await r.page.emulateMedia({ forcedColors: "active" });
         await installSoakProbe(r.page, "[data-role='overview-list']");
         const p = probe(r.page);
@@ -371,15 +347,9 @@ for (const mode of MODES) {
           nextRev,
         );
         expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
-      } finally {
-        await ctx.close();
-      }
     });
 
-    test(`overview bridge: heap across soak cycles`, async ({ browser }) => {
-      const ctx = await browser.newContext();
-      const r: OverviewRenderer = await openOverviewRenderer(ctx);
-      try {
+    test(`overview bridge: heap across soak cycles`, async ({ overview: r }) => {
         if (mode === "forced-high-contrast") await r.page.emulateMedia({ forcedColors: "active" });
         await installSoakProbe(r.page, "[data-role='overview-list']");
         const p = probe(r.page);
@@ -394,9 +364,6 @@ for (const mode of MODES) {
           `overview/${mode}`,
         );
         expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
-      } finally {
-        await ctx.close();
-      }
     });
   });
 }

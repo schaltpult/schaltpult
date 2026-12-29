@@ -4,7 +4,7 @@
 // focus restoration only for user activation, and strip-free switching (06.3-09).
 
 import assert from "node:assert/strict";
-import { renderer, type Element as FakeElement } from "./support/fakeDom.js";
+import { renderer, requireByRole, type Element as FakeElement } from "./support/fakeDom.js";
 
 function showChat(r: ReturnType<typeof renderer>, chatId: string, extra: Record<string, unknown> = {}): void {
   r.receive({ t: "view", view: "show-chat", chatId, cwd: "/ws", bannerTitle: "demo-agent", availableCommands: null, ...extra });
@@ -12,9 +12,7 @@ function showChat(r: ReturnType<typeof renderer>, chatId: string, extra: Record<
 
 
 function input(r: ReturnType<typeof renderer>): FakeElement {
-  const el = r.root.find((e) => e.dataset.role === "composer-input");
-  assert.ok(el, "composer input mounted");
-  return el!;
+  return requireByRole(r.root, "composer-input", "composer input mounted");
 }
 
 describe("R03/A06: switch-safe composer/slash lifecycle (06.2-24)", () => {
@@ -82,7 +80,7 @@ describe("R03/A06: switch-safe composer/slash lifecycle (06.2-24)", () => {
     showChat(r, "a");
     const el = input(r);
     el.focus();
-    r.receive({ t: "session-meta", chatId: "a", bannerTitle: "renamed", usage: { used: 1, size: 10 } } as never);
+    r.receiveFrame({ t: "session-meta", chatId: "a", bannerTitle: "renamed", usage: { used: 1, size: 10 } });
     assert.strictEqual(input(r), el, "the logical control is updated in place");
     assert.equal(r.document.activeElement, el, "focus survives the metadata push");
   });

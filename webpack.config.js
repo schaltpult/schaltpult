@@ -5,6 +5,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const webpack = require("webpack");
 const { builtinModules } = require("node:module");
+const { WEBAPP_FONTS } = require("./scripts/lib/fonts.mjs");
 
 class WindowsBridgeAsset {
   apply(compiler) {
@@ -24,13 +25,10 @@ class WindowsBridgeAsset {
 class WebappFontAssets {
   apply(compiler) {
     compiler.hooks.thisCompilation.tap("WebappFontAssets", (compilation) => {
-      const fonts = [
-        ["@fontsource-variable/inter/files/inter-latin-wght-normal.woff2", "fonts/inter.woff2"],
-        ["@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2", "fonts/mono.woff2"],
-      ].map(([request, name]) => {
+      const fonts = WEBAPP_FONTS.map(({ request, asset }) => {
         const source = require.resolve(request);
         compilation.fileDependencies.add(source);
-        return [name, source];
+        return [asset, source];
       });
       compilation.hooks.processAssets.tap({
         name: "WebappFontAssets",
@@ -90,91 +88,101 @@ const HOST_ONLY_RESOURCES = [
 const NODE_BUILTINS = new Set(builtinModules.map(name => name.replace(/^node:/, "")));
 const isNodeBuiltin = request => request.startsWith("node:") || NODE_BUILTINS.has(request) || NODE_BUILTINS.has(request.split("/")[0]);
 
-class WebviewBoundaryGate {
-  apply(compiler) {
-    compiler.hooks.thisCompilation.tap("WebviewBoundaryGate", (compilation) => {
-      compilation.hooks.finishModules.tap("WebviewBoundaryGate", () => {
-        for (const m of compilation.modules) {
-          const resource = m.resource || "";
-          for (const banned of HOST_ONLY_RESOURCES) {
-            if (banned.test(resource)) {
-              throw new Error(`WebviewBoundary: host-only module entered the webview graph: ${resource}`);
-            }
-          }
-          const request = m.rawRequest || "";
-          if (isNodeBuiltin(request)) {
-            throw new Error(`WebviewBoundary: node-only runtime import in the webview graph: ${request}`);
-          }
-          if (request === "vscode") {
-            throw new Error("WebviewBoundary: vscode import in the webview graph");
-          }
-        }
+/** Build a plugin that rejects a module when `check(module)` throws. */
+function makeBoundaryGate(name, check) {
+  return {
+    apply(compiler) {
+      compiler.hooks.thisCompilation.tap(name, (compilation) => {
+        compilation.hooks.finishModules.tap(name, () => {
+          for (const m of compilation.modules) check(m, compilation);
+        });
       });
-    });
-  }
+    },
+  };
 }
 
+const makeWebviewBoundaryGate = () => makeBoundaryGate("WebviewBoundaryGate", (m) => {
+  const resource = m.resource || "";
+  for (const banned of HOST_ONLY_RESOURCES) {
+    if (banned.test(resource)) {
+      throw new Error(`WebviewBoundary: host-only module entered the webview graph: ${resource}`);
+    }
+  }
+  const request = m.rawRequest || "";
+  if (isNodeBuiltin(request)) {
+    throw new Error(`WebviewBoundary: node-only runtime import in the webview graph: ${request}`);
+  }
+  if (request === "vscode") {
+    throw new Error("WebviewBoundary: vscode import in the webview graph");
+  }
+});
+
+const resolveTs = {
+  extensions: [".ts", ".js"],
+  // TS sources import each other with ESM-style ".js" specifiers.
+  extensionAlias: { ".js": [".ts", ".js"] },
+};
+
+const tsRule = {
+  test: /\.ts$/,
+  exclude: /node_modules/,
+  use: [{ loader: "ts-loader" }],
+};
+
+// Stylesheets are imported as text: the hosts inline or serve the composed sheet.
+const cssRule = { test: /\.css$/, type: "asset/source" };
+
+/**
+ * Base target config: mode, resolve and ts-loader rule are shared by every
+ * bundle; only target, entry, output, externals and plugins differ.
+ * @param {string} name
+ * @param {{ target: string, entry: Record<string, string>, output?: object, plugins?: object[], externals?: object, libraryTarget?: string }} options
+ */
+function targetConfig(name, { target, entry, output, plugins = [], externals, libraryTarget }) {
+  return {
+    name,
+    target,
+    mode: "none",
+    entry,
+    output: {
+      path: __dirname + "/dist",
+      filename: "[name].js",
+      ...(libraryTarget ? { libraryTarget } : {}),
+      ...output,
+    },
+    ...(externals ? { externals } : {}),
+    resolve: resolveTs,
+    module: { rules: [tsRule, cssRule] },
+    plugins,
+  };
+}
+
+const nodeOutput = {
+  libraryTarget: "commonjs2",
+  devtoolModuleFilenameTemplate: "../[resource-path]",
+};
+
 /** @type {import('webpack').Configuration} */
-const extensionConfig = {
-  name: "extension",
-  plugins: [new WindowsBridgeAsset()],
+const extensionConfig = targetConfig("extension", {
   target: "node",
-  mode: "none",
   entry: {
     extension: "./src/extension.ts",
   },
-  output: {
-    path: __dirname + "/dist",
-    filename: "[name].js",
-    libraryTarget: "commonjs2",
-    devtoolModuleFilenameTemplate: "../[resource-path]",
-  },
+  output: nodeOutput,
   externals: {
     vscode: "commonjs vscode",
   },
-  resolve: {
-    extensions: [".ts", ".js"],
-    // TS sources import each other with ESM-style ".js" specifiers.
-    extensionAlias: { ".js": [".ts", ".js"] },
-  },
-  module: {
-    rules: [
-      {
-        test: /\.ts$/,
-        exclude: /node_modules/,
-        use: [{ loader: "ts-loader" }],
-      },
-    ],
-  },
-};
+  plugins: [new WindowsBridgeAsset()],
+});
 
 /** @type {import('webpack').Configuration} */
-const webviewConfig = {
-  name: "webview",
+const webviewConfig = targetConfig("webview", {
   target: "web",
-  plugins: [new WebviewBoundaryGate()],
-  mode: "none",
   entry: {
     webview: "./src/vscode/main.ts",
   },
-  output: {
-    path: __dirname + "/dist",
-    filename: "[name].js",
-  },
-  resolve: {
-    extensions: [".ts", ".js"],
-    extensionAlias: { ".js": [".ts", ".js"] },
-  },
-  module: {
-    rules: [
-      {
-        test: /\.ts$/,
-        exclude: /node_modules/,
-        use: [{ loader: "ts-loader" }],
-      },
-    ],
-  },
-};
+  plugins: [makeWebviewBoundaryGate()],
+});
 
 // 06.3-04 (§11.2): the overview lives in its own webview document — an
 // independent entry/bundle under the same WebviewBoundaryGate. Emitted at
@@ -212,17 +220,9 @@ const agentsViewConfig = {
   },
 };
 
-class ServerBoundaryGate {
-  apply(compiler) {
-    compiler.hooks.thisCompilation.tap("ServerBoundaryGate", compilation => {
-      compilation.hooks.finishModules.tap("ServerBoundaryGate", () => {
-        for (const m of compilation.modules) {
-          if (m.rawRequest === "vscode") throw new Error("ServerBoundary: vscode import in server graph");
-        }
-      });
-    });
-  }
-}
+const makeServerBoundaryGate = () => makeBoundaryGate("ServerBoundaryGate", (m) => {
+  if (m.rawRequest === "vscode") throw new Error("ServerBoundary: vscode import in server graph");
+});
 
 // ws probes these optional native addons inside try/catch and falls back to JS.
 // As externals the probe still throws at runtime, and webpack stops warning.
@@ -231,54 +231,45 @@ const WS_OPTIONAL_ADDONS = {
   "utf-8-validate": "commonjs utf-8-validate",
 };
 
-const serverConfig = {
-  ...extensionConfig,
-  name: "server",
+const serverConfig = targetConfig("server", {
+  target: "node",
   entry: { main: "./src/server/main.ts" },
-  output: { ...extensionConfig.output, path: path.join(__dirname, "dist/server") },
+  output: { ...nodeOutput, path: path.join(__dirname, "dist/server") },
   externals: WS_OPTIONAL_ADDONS,
-  plugins: [new WindowsBridgeAsset(), new ServerBoundaryGate()],
-};
-const webappConfig = {
-  ...webviewConfig,
-  name: "webapp",
-  plugins: [...webviewConfig.plugins, new WebappFontAssets(), new WebappFaviconAsset()],
+  plugins: [new WindowsBridgeAsset(), makeServerBoundaryGate()],
+});
+const webappConfig = targetConfig("webapp", {
+  target: "web",
   entry: { main: "./src/webapp/entry.ts" },
-  output: { ...webviewConfig.output, path: path.join(__dirname, "dist/webapp") },
-};
+  output: { path: path.join(__dirname, "dist/webapp") },
+  plugins: [makeWebviewBoundaryGate(), new WebappFontAssets(), new WebappFaviconAsset()],
+});
 
-class TuiBoundaryGate {
-  apply(compiler) {
-    compiler.hooks.thisCompilation.tap("TuiBoundaryGate", compilation => {
-      compilation.hooks.finishModules.tap("TuiBoundaryGate", () => {
-        for (const m of compilation.modules) {
-          // The terminal client talks to a server process; it never becomes one.
-          if (m.rawRequest === "vscode" || /[\\/]src[\\/](?:server|vscode|webview|webapp)[\\/]/.test(m.resource || "")) {
-            throw new Error(`TuiBoundary: ${m.resource || m.rawRequest} entered the terminal graph`);
-          }
-        }
-      });
-    });
+const makeTuiBoundaryGate = () => makeBoundaryGate("TuiBoundaryGate", (m) => {
+  // The terminal client talks to a server process; it never becomes one.
+  if (m.rawRequest === "vscode" || /[\\/]src[\\/](?:server|vscode|webview|webapp)[\\/]/.test(m.resource || "")) {
+    throw new Error(`TuiBoundary: ${m.resource || m.rawRequest} entered the terminal graph`);
   }
-}
+});
 
 /** @type {import('webpack').Configuration} */
 const tuiConfig = {
-  ...extensionConfig,
-  name: "tui",
-  entry: { main: "./src/tui/main.ts" },
-  output: { ...extensionConfig.output, path: path.join(__dirname, "dist/tui") },
-  externals: WS_OPTIONAL_ADDONS,
+  ...targetConfig("tui", {
+    target: "node",
+    entry: { main: "./src/tui/main.ts" },
+    output: { ...nodeOutput, path: path.join(__dirname, "dist/tui") },
+    externals: WS_OPTIONAL_ADDONS,
+    plugins: [
+      // pi-tui is ESM and looks for its optional clipboard helper beside its own
+      // file. In this CommonJS bundle that is the bundle, not the build machine.
+      new webpack.DefinePlugin({ "import.meta.url": "require('node:url').pathToFileURL(__filename).href" }),
+      makeTuiBoundaryGate(),
+    ],
+  }),
   node: { __dirname: false, __filename: false },
   // pi-tui builds its own `require` for optional native helpers, which are not
   // shipped; webpack must leave that call alone instead of trying to follow it.
-  module: { ...extensionConfig.module, parser: { javascript: { createRequire: false } } },
-  plugins: [
-    // pi-tui is ESM and looks for its optional clipboard helper beside its own
-    // file. In this CommonJS bundle that is the bundle, not the build machine.
-    new webpack.DefinePlugin({ "import.meta.url": "require('node:url').pathToFileURL(__filename).href" }),
-    new TuiBoundaryGate(),
-  ],
+  module: { rules: [tsRule, cssRule], parser: { javascript: { createRequire: false } } },
 };
 
 /**

@@ -5,60 +5,39 @@
 import { expect, type BrowserContext, type Page, type WebSocketRoute } from "@playwright/test";
 import { sentFrames, type WireFrame } from "./support/frames";
 import { recordErrors } from "./support/pageErrors";
-import { dismissLauncher, openChat as openChatShared, openProject } from "./support/openChat";
+import { joinChatTab, openChat as openChatShared } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { expectStatusNot, statusGlyph, statusLine } from "../support/messageBar";
 import { uploadServer as sharedUploadServer } from "./support/uploadAgentServer";
+import { composer } from "./support/composer";
+import { attach, chips, pick, sendBlocks } from "./support/uploadKit";
+import { MEDIUM } from "./support/timeouts";
+import { flushPageTasks } from "../support/waits.js";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: MEDIUM });
 
 const BODY = "reconnect bytes";
 const DRAFT = "draft survives the refresh";
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
-const attach = (page: Page) => page.locator("[data-role='composer-attach']");
-const fileInput = (page: Page) => page.locator("[data-role='composer-file-input']");
-const chips = (page: Page) => page.locator("[data-role='attachment-row'] .attachment-chip");
 const status = (page: Page) => statusLine(page);
 const RESTART_SENTENCE = "Attachment bytes are unavailable after the server restarted. Re-add the file to send it.";
-const cards = (page: Page) => page.locator("#running-region .card");
 
 const uploadServer = () => sharedUploadServer({ configPrefix: "acp-reconnect-", projectPrefix: "acp-reconnect-project-" });
 
-type Ctx = Awaited<ReturnType<typeof uploadServer>>;
-
-async function pick(page: Page): Promise<void> {
-  await fileInput(page).setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from(BODY) });
-  await expect(chips(page)).toHaveCount(1);
-}
-
-const blocksOf = (lines: string[]): Array<Record<string, unknown>> | undefined => {
-  const line = lines.find(candidate => candidate.startsWith("prompt-blocks "));
-  return line === undefined ? undefined : JSON.parse(line.slice("prompt-blocks ".length)) as Array<Record<string, unknown>>;
-};
-
 /** A second tab that presents the SAME running chat through its own card. */
-async function secondTabPresenting(context: BrowserContext, url: string, dir: string, errors: string[]): Promise<Page> {
-  const second = await context.newPage();
-  second.on("pageerror", error => errors.push(error.message));
-  await second.goto(new URL(url).origin);
-  await openProject(second, url, dir);
-  if (await second.locator("#shell-drawer").isVisible()) await second.locator("#shell-drawer-close").click();
-  await second.locator("#new-conversation").click();
-  await expect(cards(second)).toHaveCount(1);
-  await cards(second).first().locator(".card-main").click();
-  await dismissLauncher(second);
-  await expect(composer(second)).toBeVisible({ timeout: 30_000 });
-  return second;
+async function secondTabPresenting(context: BrowserContext, url: string, dir: string): Promise<Page> {
+  return joinChatTab(context, { server: { url }, project: dir }, { closeDrawer: true });
 }
 
 test("a refresh restores the chip row and the draft, and the handle still sends", async ({ page, context }) => {
-  test.setTimeout(120_000);
   const ctx = await uploadServer();
   const frames = sentFrames<WireFrame>(page);
   const errors = recordErrors(page);
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
     await expect(attach(page)).toBeVisible({ timeout: 30_000 });
-    await pick(page);
+    await pick(page, { body: BODY });
     const chip = chips(page).first();
     await expect(chip.locator(".attach-name")).toHaveText("notes.txt");
     await expect(chip.locator(".attach-size")).toHaveText("15 B");
@@ -75,7 +54,7 @@ test("a refresh restores the chip row and the draft, and the handle still sends"
     await expect(restored.locator(".attach-size")).toHaveText("15 B");
 
     // A second tab of the same context presents the same chat with no chips.
-    const second = await secondTabPresenting(context, ctx.server.url, ctx.project, errors);
+    const second = await secondTabPresenting(context, ctx.server.url, ctx.project);
     await expect(chips(second)).toHaveCount(0);
     await expectStatusNot(second, /unavailable/i);
 
@@ -86,11 +65,11 @@ test("a refresh restores the chip row and the draft, and the handle still sends"
     await expect.poll(() => frames.slice(sendFrom).some(frame => frame.command === "chat/send"), { timeout: 10_000 }).toBe(true);
     await expect.poll(async () => {
       const lines = (await ctx.markerLines()).slice(markerFrom);
-      return blocksOf(lines)?.map(block => block.type).join(",");
+      return sendBlocks(lines)?.map(block => block.type).join(",");
     }, { timeout: 30_000 }).toBe("text,resource");
     await expect(chips(page)).toHaveCount(0, { timeout: 30_000 });
 
-    expect(errors).toEqual([]);
+  expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -149,7 +128,6 @@ async function proxyForeignHandles(page: Page, received: WireFrame[], forwarded:
 }
 
 test("an old-runtime handle is marked unavailable with one sentence and removes cleanly", async ({ page }) => {
-  test.setTimeout(120_000);
   const ctx = await uploadServer();
   const frames = sentFrames<WireFrame>(page);
   const received: WireFrame[] = [];
@@ -159,13 +137,12 @@ test("an old-runtime handle is marked unavailable with one sentence and removes 
     await proxyForeignHandles(page, received, forwarded);
     await openChatShared(page, ctx.server.url, ctx.project);
     await expect(attach(page)).toBeVisible({ timeout: 30_000 });
-    await pick(page);
+    await pick(page, { body: BODY });
     const chip = chips(page).first();
     await expect(chip).toHaveAttribute("aria-label", /^notes\.txt, 15 B$/);
 
     await composer(page).fill("keep this text");
     const markerFrom = (await ctx.markerLines()).length;
-    const sendFrom = frames.length;
     await composer(page).press("Enter");
     await expect.poll(() => forwarded.some(frame => frame.command === "chat/send"), { timeout: 10_000 }).toBe(true);
     const wire = forwarded.find(frame => frame.command === "chat/send")!;
@@ -186,7 +163,7 @@ test("an old-runtime handle is marked unavailable with one sentence and removes 
 
     // Nothing was accepted and the agent received nothing.
     expect(received.filter(frame => frame.t === "receipt")).toEqual([]);
-    await page.waitForTimeout(300);
+    await flushPageTasks(page);
     expect(await ctx.markerLines().then(lines => lines.slice(markerFrom).filter(line => line.startsWith("prompt-blocks ")))).toEqual([]);
 
     // Removing the unavailable chip sends only the remove and empties the list.
@@ -196,6 +173,6 @@ test("an old-runtime handle is marked unavailable with one sentence and removes 
     const commands = frames.slice(removeFrom).map(frame => frame.command).filter(command => typeof command === "string");
     expect(commands).toEqual(["chat/attach-remove"]);
 
-    expect(errors).toEqual([]);
+  expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

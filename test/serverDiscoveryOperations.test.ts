@@ -5,7 +5,7 @@
 // initialize — only the agent definition is hostile (AGENTS.md: no shared-seam stubs).
 import assert from "node:assert/strict";
 import { describe, it } from "mocha";
-import { readFileSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -19,6 +19,9 @@ import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import { TEST_CLIENT_VERSION } from "./support/testInitialize.js";
 import { createRecordingLog, type RecordingLog } from "./support/recordingLog.js";
 import { noopLog } from "../src/util/log.js";
+import { waitFor } from "./support/waitFor.js";
+import { pidsOfFileSync } from "./support/serverWaits.js";
+import { alive } from "./support/pids.js";
 
 const AGENT = "discovery-fixture";
 const PROJECT = "project-discovery";
@@ -90,7 +93,7 @@ function makeFixture(
       await ops.shutdown().catch(() => {});
       // AGENTS.md leak guard: whatever the registry missed still dies here.
       for (let ordinal = 1; ordinal <= starts; ordinal++) {
-        for (const pid of pids(marker(ordinal))) {
+        for (const pid of pidsOfFileSync(marker(ordinal))) {
           try { process.kill(pid, "SIGKILL"); } catch { /* already gone */ }
         }
       }
@@ -99,39 +102,6 @@ function makeFixture(
     },
   };
 }
-
-function markerLines(path: string): string[] {
-  try {
-    return readFileSync(path, "utf8").split("\n").filter(line => line.length > 0);
-  } catch {
-    return [];
-  }
-}
-
-function pids(path: string): number[] {
-  return markerLines(path)
-    .filter(line => line.startsWith("pid:"))
-    .map(line => Number(line.slice(4)))
-    .filter(pid => Number.isInteger(pid) && pid > 0);
-}
-
-async function waitFor(predicate: () => boolean, timeoutMs = 4000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (predicate()) return;
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  assert.fail("timed out waiting for the expected state");
-}
-
-const alive = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-};
 
 const entries = (f: Fixture): DiagnosticEntry[] => f.diagnostics.read(PROJECT)?.entries ?? [];
 const ofKind = <K extends DiagnosticEntry["kind"]>(f: Fixture, kind: K): Extract<DiagnosticEntry, { kind: K }>[] =>
@@ -144,7 +114,7 @@ describe("discovery operations (45-02, AM-13)", () => {
       const result = await f.ops.start(AGENT);
       assert.equal(result.outcome.status, "consent-required");
       assert.equal(f.ops.operations().length, 0, "a refused operation is never registered");
-      assert.deepEqual(pids(f.marker(1)), [], "no child may be spawned without the AM-02 tuple");
+      assert.deepEqual(pidsOfFileSync(f.marker(1)), [], "no child may be spawned without the AM-02 tuple");
 
       const setup = ofKind(f, "discovery-setup");
       assert.equal(setup.length, 1);
@@ -342,7 +312,7 @@ describe("discovery operations (45-02, AM-13)", () => {
       assert.equal(launch[0].operationId, operation.operationId);
       assert.equal(launch[0].agentName, AGENT);
 
-      const [pid] = pids(f.marker(1));
+      const [pid] = pidsOfFileSync(f.marker(1));
       assert.ok(pid !== undefined && alive(pid));
       await f.ops.release(operation.operationId);
       await waitFor(() => !alive(pid));
@@ -358,13 +328,13 @@ describe("discovery operations (45-02, AM-13)", () => {
     try {
       const pendingA = f.ops.start(AGENT).catch(() => undefined);
       const pendingB = f.ops.start(AGENT).catch(() => undefined);
-      await waitFor(() => f.ops.operations().length === 2 && pids(f.marker(1)).length === 1 && pids(f.marker(2)).length === 1);
+      await waitFor(() => f.ops.operations().length === 2 && pidsOfFileSync(f.marker(1)).length === 1 && pidsOfFileSync(f.marker(2)).length === 1);
       const [opA, opB] = f.ops.operations();
       assert.ok(opA && opB);
       assert.notEqual(opA.operationId, opB.operationId);
       assert.notEqual(opA.generation, opB.generation);
-      const [pidA] = pids(f.marker(1));
-      const [pidB] = pids(f.marker(2));
+      const [pidA] = pidsOfFileSync(f.marker(1));
+      const [pidB] = pidsOfFileSync(f.marker(2));
       assert.ok(pidA !== undefined && pidB !== undefined && pidA !== pidB);
       assert.ok(alive(pidA) && alive(pidB));
 

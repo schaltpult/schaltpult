@@ -6,6 +6,7 @@ description: Install and add Claude Code, Codex, OpenCode 2, Antigravity, Cursor
 import { Aside } from '@astrojs/starlight/components';
 import HostBadge from '../../../components/HostBadge.astro';
 import Kbd from '../../../components/Kbd.astro';
+import { AGENTS } from '../../../lib/agents';
 
 Schaltpult runs any agent that speaks the Agent Client Protocol (ACP) over stdio. This page shows how to add popular coding agents: **Claude Code**, **Codex**, **OpenCode 2**, **Google Antigravity**, **Cursor**, **GitHub Copilot**, **Cline**, **Kilo** and **Pi**. For all definition fields and storage locations, see [Configuration](/reference/configuration/).
 
@@ -13,17 +14,21 @@ Schaltpult runs any agent that speaks the Agent Client Protocol (ACP) over stdio
 Schaltpult only launches the command you configure. It does not install an agent or complete its sign-in. Install each agent and finish its provider or account setup before you add it here.
 </Aside>
 
-| Agent | Install | `command` | `args` |
-|---|---|---|---|
-| Claude Code | `npm install -g @agentclientprotocol/claude-agent-acp` | `claude-agent-acp` | none |
-| Cline | `npm install -g cline` | `cline` | `["--acp"]` |
-| Codex | `npm install -g @agentclientprotocol/codex-acp` | `codex-acp` | none |
-| Cursor | `curl https://cursor.com/install -fsS \| bash` | `cursor-agent` | `["acp"]` |
-| GitHub Copilot | `npm install -g @github/copilot` | `copilot` | `["--acp"]` |
-| Google Antigravity | `curl -fsSL https://antigravity.google/cli/install.sh \| bash` | `agy` | `["acp", "--process-per-session"]` |
-| Kilo | `npm install -g @kilocode/cli` | `kilo` | `["acp"]` |
-| OpenCode 2 | `npm install -g @opencode/cli` | `opencode2` | `["acp"]` |
-| Pi | `curl -fsSL https://pi.dev/install.sh \| sh && npm install -g pi-acp` | `pi-acp` | none |
+<table>
+  <thead>
+    <tr><th>Agent</th><th>Install</th><th><code>command</code></th><th><code>args</code></th></tr>
+  </thead>
+  <tbody>
+    {[...AGENTS].sort((a, b) => a.name.localeCompare(b.name)).map((agent) => (
+      <tr>
+        <td>{agent.name}</td>
+        <td><code>{agent.install}</code></td>
+        <td><code>{agent.command}</code></td>
+        <td>{agent.args.length > 0 ? <code>{`[${agent.args.map((arg) => JSON.stringify(arg)).join(', ')}]`}</code> : 'none'}</td>
+      </tr>
+    ))}
+  </tbody>
+</table>
 
 The command and arguments are passed to the agent as a literal argv array; no shell interprets them. Like any agent, these run under your user account and credentials. See [Security and sandboxing](/security/).
 

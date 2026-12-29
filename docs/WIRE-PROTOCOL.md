@@ -723,7 +723,8 @@ browser shell consumes them locally or translates them before sending
 | `overview/select-child` | chat (overview child) | Present a child (`chatId`, `childId`). |
 | `overview/toggle-expand`, `overview/toggle-idle-group` | chat (overview child) | Per-connection disclosure state. |
 | `overview/rename`, `overview/pin` | chat (overview child) | Rename/pin a root (shared fact). |
-| `overview/mark-unread` | chat (overview child) | Keep a root unread until it is opened or written in; acks do not clear it. |
+| `overview/mark-unread` | chat (overview child) | Keep a root unread until it is opened, written in or marked read with all others; acks do not clear it. |
+| `overview/mark-all-read` | project (overview child) | Clear every unread root and child of this connection up to now; an `unseen` frame with `firstUnseen: null` follows for each root that had a marker. |
 | `overview/close-request`, `overview/close-confirm`, `overview/close-cancel` | chat (overview child) | Card-local close confirmation. |
 | `overview/start`, `overview/next-input` | connection (overview child) | Project-optional launcher / jump to the next chat needing input. |
 | `overview/restart-request`, `overview/cancel-turn` | chat (overview child) | Overview variants routed into the recovery/stop families. |

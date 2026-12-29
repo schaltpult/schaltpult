@@ -3,14 +3,15 @@
 // failures. Reads the live favorites/background lets through port getters.
 
 import type { EmitCommand } from "../wire/clientCommands.js";
-import { buildPanelLite, buildStatusBar, updateStatusBarControls, updateStatusBarStats, type StatusBarState } from "./statusBar.js";
+import { buildStatusBar, updateStatusBarControls, updateStatusBarStats, type StatusBarState } from "./statusBar.js";
+import { buildOptionsPanel } from "../presentation/sessionOptions.js";
 import type { FieldRef } from "../messages/model.js";
 import type { InteractionCapabilities } from "./capabilities.js";
 import type { createChatViewState } from "./chatViewState.js";
 import type { MessageBarHandle } from "./messageView.js";
 import type { ChatHeaderHandle } from "./chatHeader.js";
 
-export type ChatOptionsControllerPort = {
+type ChatOptionsControllerPort = {
   readonly viewState: ReturnType<typeof createChatViewState>;
   readonly capabilities: InteractionCapabilities;
   readonly messages: MessageBarHandle;
@@ -96,7 +97,7 @@ function refreshStatusBarStats(): void {
 
 function openOptionsPanel(): void {
   if (capabilities.sessionOptions === false) return; // no session-controls surface
-  if (buildPanelLite(viewState.session.sessionOptions).blocks.length === 0) return;
+  if (buildOptionsPanel(viewState.session.sessionOptions).blocks.length === 0) return;
   viewState.session.optionsPanelOpen = true;
   emit("chat/popup-state", { chatId: viewState.session.currentChatId, open: true });
   composerUpdate(); // the composer's Escape ladder must see the open panel

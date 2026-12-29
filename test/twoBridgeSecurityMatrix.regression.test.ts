@@ -7,79 +7,16 @@
 
 import assert from "node:assert/strict";
 import { loadHostPanel } from "./support/panelHostHarness.js";
-import { overviewRenderer, serializeTree } from "./support/fakeDom.js";
-import { loadProviderModule } from "./support/providerModule.js";
+import { allElements, overviewRenderer, serializeTree } from "./support/fakeDom.js";
+import { loadOverviewProvider, resolveOverviewView } from "./support/overviewProviderHarness.js";
 import type { CardSummary, OverviewSnapshot } from "../src/agentOverview/contract.js";
-import { noopLog } from "../src/util/log.js";
 
-// --- Overview provider loading (agentOverviewProvider.test.ts pattern) --------
-
-type ProviderModule = {
-  createOverviewProvider: (deps: Record<string, unknown>) => {
-    provider: { resolveWebviewView(view: unknown, ctx: unknown, token: unknown): void };
-  };
-};
-
-
-function makeFakeOverviewView() {
-  let html = "";
-  const posts: Record<string, unknown>[] = [];
-  let receive: (raw: unknown) => void = () => {};
-  const webview = {
-    options: {},
-    get html() { return html; },
-    set html(v: string) { html = v; },
-    cspSource: "",
-    asWebviewUri: (u: unknown) => ({ toString: () => `vscode-webview://${String(u)}` }),
-    postMessage: async (m: Record<string, unknown>) => { posts.push(m); return true; },
-    onDidReceiveMessage: (cb: (raw: unknown) => void) => {
-      receive = cb;
-      return { dispose: () => undefined };
-    },
-  };
-  const view = {
-    webview,
-    visible: true,
-    show: () => undefined,
-    onDidDispose: () => ({ dispose: () => undefined }),
-    onDidChangeVisibility: () => ({ dispose: () => undefined }),
-  };
-  return {
-    view,
-    posts,
-    receive: (raw: unknown) => receive(raw),
-    html: () => html,
-  };
-}
+// --- Overview provider loading (shared harness) -------------------------------
 
 /** Resolve the real overview provider once; returns its CSP document. */
 function overviewHtml(): string {
-  const providerModule = loadProviderModule<ProviderModule>(require.resolve("../src/agentOverview/provider.js"));
-  const handle = providerModule.createOverviewProvider({
-    extensionUri: { toString: () => "file:///ext" },
-    subscribe: () => () => undefined,
-    snapshot: () => ({
-      overviewRev: 0,
-      selection: { t: "none" },
-      cards: [],
-      counts: { open: 0 },
-    }),
-    openChatIds: () => [],
-    restartOfferedChatIds: () => [],
-    activate: () => undefined,
-    actions: {
-      start: () => undefined, find: () => undefined, nextInput: () => undefined,
-      rename: () => undefined, cancelTurn: () => undefined, restartRequest: () => undefined,
-      closeRequest: () => undefined, closeConfirm: () => undefined, closeCancel: () => undefined,
-    },
-    setLocalUiOpen: () => undefined,
-    log: noopLog,
-  });
-  const fake = makeFakeOverviewView();
-  handle.provider.resolveWebviewView(fake.view, { state: {} }, {
-    isCancellationRequested: false,
-    onCancellationRequested: () => ({ dispose: () => undefined }),
-  });
+  const handle = loadOverviewProvider();
+  const fake = resolveOverviewView(handle);
   return fake.html();
 }
 
@@ -168,7 +105,7 @@ describe("two-bridge security matrix (10-01) — §4.5 agent text rows", () => {
     // …and never became markup: no script/img elements, no innerHTML payload.
     assert.doesNotMatch(tree, /"script"/, "no script element may be constructed from agent text");
     assert.doesNotMatch(tree, /"img"/, "no img element may be constructed from agent text");
-    for (const e of collect(r.root)) {
+    for (const e of allElements(r.root)) {
       assert.deepEqual(
         Object.keys(e.attrs).filter((k) => k.startsWith("on")),
         [],
@@ -176,13 +113,9 @@ describe("two-bridge security matrix (10-01) — §4.5 agent text rows", () => {
       );
     }
     const title = r.root.find((e) => e.classList?.contains?.("card-title")) ??
-      collect(r.root).find((e) => e.textContent === hostile);
+      allElements(r.root).find((e) => e.textContent === hostile);
     assert.ok(title, "card title text node mounted");
     assert.equal(title.textContent, hostile, "title content survives verbatim as text");
     assert.equal(title.children.length, 0, "textContent assignment replaces children — no element constructed from agent text");
   });
 });
-
-function collect(el: import("./support/fakeDom.js").Element): import("./support/fakeDom.js").Element[] {
-  return [el, ...el.children.flatMap(collect)];
-}

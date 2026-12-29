@@ -10,7 +10,7 @@
 // signature unchanged.
 
 /** The child whose outstanding requests settle. */
-export type SettleTarget = {
+type SettleTarget = {
   childId: string;
   childSessionId: string;
 };
@@ -26,7 +26,7 @@ export type SettleCard = {
 /** Ports the wiring site (chatAggregate) provides. `settleCard` performs the
  * actual exactly-once resolution through the owning generation's tracker +
  * freeze machinery — one call per projected card, never a second freeze path. */
-export type SettlePorts = {
+type SettlePorts = {
   /** The pending cards currently owned by one child (scoped projection —
    * sibling/root cards are never returned). */
   childCards(childId: string): SettleCard[];

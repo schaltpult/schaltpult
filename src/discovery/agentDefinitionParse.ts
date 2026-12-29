@@ -25,7 +25,7 @@ export function dedupeHiddenOptions(values: readonly string[]): string[] {
   return out;
 }
 
-export type HiddenOptionsFault = "not-string-array" | "invalid-entry" | "too-many";
+type HiddenOptionsFault = "not-string-array" | "invalid-entry" | "too-many";
 
 /** The canonical hidden-options check: undefined = absent is valid. Entries
  * are deduplicated before the count bound; callers keep their own sentence. */
@@ -40,7 +40,7 @@ export function checkHiddenOptions(raw: unknown): HiddenOptionsFault | undefined
   return dedupeHiddenOptions(raw as string[]).length > MAX_HIDDEN_OPTIONS ? "too-many" : undefined;
 }
 
-type AgentDefinitionFault =
+export type AgentDefinitionFault =
   | { field: "entry"; kind: "not-object" }
   | { field: "command"; kind: "missing" }
   | { field: "args"; kind: "not-string-array" }
@@ -49,7 +49,7 @@ type AgentDefinitionFault =
   | { field: "protocol"; kind: "invalid" }
   | { field: "hiddenOptions"; kind: "not-string-array" | "invalid-entry" | "too-many" };
 
-export type ParseAgentDefinitionOptions = {
+type ParseAgentDefinitionOptions = {
   /** Fields to fault-check; the first fault in this order wins. Only listed
    * fields are projected, so a caller that never reads a field never touches it.
    * Defaults to command, args, env, displayName, protocol, hiddenOptions. */
@@ -61,7 +61,7 @@ export type ParseAgentDefinitionOptions = {
   lenientOptional?: boolean;
 };
 
-export type ParseAgentDefinitionResult =
+type ParseAgentDefinitionResult =
   | { ok: true; value: AgentDefinition }
   | { ok: false; fault: AgentDefinitionFault };
 

@@ -3,10 +3,16 @@
 // disclosures must not leak executable/args/cwd/env/copyText into the DOM.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { Element, loadWebviewModule, minimalContext, textOf } from "./support/fakeDom.js";
+import { Element, textOf } from "./support/fakeDom.js";
+import { disposeChatMounts, mountChatViewHarness } from "./support/chatMountHarness.js";
 import type { InteractionCapabilities } from "../src/webview/capabilities.js";
 import type { AuthCardMessage, AuthManualMethodView } from "../src/wire/protocol.js";
+import { flushMicrotasks } from "./support/ticks.js";
+import {
+  AUTH_STATUS_COPIED,
+  AUTH_STATUS_COPY_FAILED,
+  AUTH_STATUS_COPY_UNAVAILABLE,
+} from "../src/webview/authCard.js";
 
 interface Mounted {
   sent: Record<string, unknown>[];
@@ -16,25 +22,9 @@ interface Mounted {
 }
 
 const mountChat = (capabilities?: InteractionCapabilities): Mounted => {
-  const env = minimalContext();
-  const module = loadWebviewModule(env.context, join(__dirname, "..", "src", "webview", "chatMount.js"));
-  const mount = module.mountChatView as (options: {
-    root: HTMLElement;
-    bridge: { post(message: Record<string, unknown>): void; subscribe(listener: (message: unknown) => void): () => void; ready(): void };
-    capabilities?: InteractionCapabilities;
-  }) => { update(message: unknown): void; dispose(): void };
-  const sent: Record<string, unknown>[] = [];
-  const view = mount({
-    root: env.root as unknown as HTMLElement,
-    bridge: {
-      post: (message) => sent.push(JSON.parse(JSON.stringify(message)) as Record<string, unknown>),
-      subscribe: () => () => undefined,
-      ready: () => undefined,
-    },
-    capabilities,
-  });
-  view.update({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws" });
-  return { sent, root: env.root, document: env.document, update: (message) => view.update(message) };
+  const harness = mountChatViewHarness({ capabilities });
+  harness.update({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws" });
+  return { sent: harness.sent, root: harness.root, document: harness.document, update: harness.update };
 };
 
 const AGENT_METHODS: AuthCardMessage["methods"] = [
@@ -75,12 +65,9 @@ const statusOf = (root: Element): Element => {
 
 const expand = (button: Element): void => { button.click(); };
 
-const settle = async (): Promise<void> => {
-  await Promise.resolve();
-  await Promise.resolve();
-};
-
 describe("auth card rendering (46-05)", () => {
+  afterEach(() => { disposeChatMounts(); });
+
   it("keeps a permission card that arrives during sign-in above the auth card", () => {
     const view = mountChat();
     view.update({ t: "auth", chatId: "c", state: "waiting-pick", methods: AGENT_METHODS });
@@ -147,11 +134,11 @@ describe("auth card rendering (46-05)", () => {
     const copy = buttonOf(region!, "Copy instructions");
     assert.ok(copy);
     copy!.click();
-    await settle();
+    await flushMicrotasks();
     assert.deepEqual(copied, [MANUAL_METHOD.copyText], "copy uses the one capability bridge with the exact text");
     const status = statusOf(card);
     assert.ok(!status.hasAttribute("hidden"));
-    assert.equal(status.textContent, "Instructions copied.");
+    assert.equal(status.textContent, AUTH_STATUS_COPIED);
     assert.equal(status.getAttribute("data-result"), "copied");
   });
 
@@ -164,14 +151,14 @@ describe("auth card rendering (46-05)", () => {
     const copy = buttonOf(card, "Copy instructions")!;
     copy.click();
     resolve("copy-failed");
-    await settle();
+    await flushMicrotasks();
     const status = statusOf(card);
-    assert.equal(status.textContent, "Copy failed — select the instructions and copy them manually.");
+    assert.equal(status.textContent, AUTH_STATUS_COPY_FAILED);
     assert.equal(status.getAttribute("data-result"), "failed");
     copy.click();
     resolve("copied");
-    await settle();
-    assert.equal(status.textContent, "Instructions copied.");
+    await flushMicrotasks();
+    assert.equal(status.textContent, AUTH_STATUS_COPIED);
     assert.equal(status.querySelectorAll("[data-role='auth-status']").length, 0);
   });
 
@@ -184,7 +171,7 @@ describe("auth card rendering (46-05)", () => {
     assert.ok(card.querySelector("[data-role='auth-manual-block']"), "the block still renders");
     const status = statusOf(card);
     assert.ok(!status.hasAttribute("hidden"));
-    assert.equal(status.textContent, "Copy is unavailable in this host — select the instructions and copy them manually.");
+    assert.equal(status.textContent, AUTH_STATUS_COPY_UNAVAILABLE);
   });
 
   it("omits the block and copy action when the host has no copyText", () => {
@@ -269,7 +256,7 @@ describe("auth card rendering (46-05)", () => {
     const card = cardOf(view.root);
     expand(buttonOf(card, "Show instructions — Terminal sign-in")!);
     buttonOf(card, "Copy instructions")!.click();
-    await settle();
+    await flushMicrotasks();
     assert.ok(!statusOf(card).hasAttribute("hidden"));
     view.update({ t: "auth", chatId: "c", state: "manual-waiting", methods: [], manualMethods: [MANUAL_METHOD], retainedEstablishment: true });
     const fresh = statusOf(cardOf(view.root));

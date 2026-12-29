@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 
@@ -14,7 +15,10 @@ import assert from "node:assert/strict";
  */
 
 const ROOT = join(__dirname, "..", "..", "..");
-const BUILD_COUNTER = ".vsix-version";
+const packageVersion = createRequire(__filename)(join(ROOT, "scripts", "package-version.mjs")) as {
+  readBuildVersion(root: string): string;
+  vsixArtifactPath(root: string, version: string): string;
+};
 
 /**
  * The archive version follows the per-build counter written by
@@ -22,19 +26,11 @@ const BUILD_COUNTER = ".vsix-version";
  * before the first package run.
  */
 export function vsixVersion(): string {
-  const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  try {
-    const counter = readFileSync(join(ROOT, BUILD_COUNTER), "utf8").trim();
-    if (/^\d+\.\d+\.\d+$/.test(counter)) return counter;
-  } catch {
-    // no per-build counter yet
-  }
-  return manifest.version;
+  return packageVersion.readBuildVersion(ROOT);
 }
 
 export function vsixPath(): string {
-  const manifest = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
-  return join(ROOT, "artifacts", `${manifest.name}-${vsixVersion()}.vsix`);
+  return packageVersion.vsixArtifactPath(ROOT, vsixVersion());
 }
 
 function powerShell(script: string, args: string[]): string {

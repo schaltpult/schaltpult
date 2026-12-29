@@ -1,5 +1,12 @@
 // Which slash commands match what the user typed, for every client.
 
+/** The slash popup's fixed copy. */
+export const SLASH_COPY = {
+  ariaLabel: "Slash commands",
+  noMatches: "No matching commands",
+  noCommands: "This agent has no slash commands — '/' is sent as a regular message",
+} as const;
+
 export interface SlashCommandLite {
   name: string;
   description: string;

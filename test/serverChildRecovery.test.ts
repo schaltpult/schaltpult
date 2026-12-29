@@ -10,23 +10,24 @@
 // while the first connection keeps the child displayed throughout.
 import assert from "node:assert/strict";
 import { HISTORICAL_BANNER_COPY } from "../src/host/childFactsView.js";
+import { composeChildRecovery } from "../src/host/childRecoveryCopy.js";
 import {
-  startChildServer,
+  latestInteractions,
+  promptAndAwaitMarker,
+  overviewRows,
+  selectChildIn,
+  selectRootIn,
+  useChildSession,
+  waitForCards,
+  waitForOverviewRow,
   type ChildClient,
   type ChildFrame,
-  type ChildServer,
-  overviewRows as sharedOverviewRows,
-  waitForOverviewRow,
+  type InteractionCard,
 } from "./support/childServerHarness.js";
-import { delay } from "./support/ticks.js";
-
+import { waitForValue } from "./support/waitFor.js";
 
 const RESEARCHER_SESSION = "smoke-child-researcher";
 
-const REQUEST_ONLY_COPY =
-  "This request is still available, but this subagent's earlier work was not restored. Answer it here or open an ancestor.";
-const UNAVAILABLE_COPY = "This subagent's transcript is unavailable.";
-const STAGING_COPY = "Restoring this conversation. This subagent's current work is not confirmed.";
 
 type FactsFrame = ChildFrame & {
   t: "child-facts" | "view";
@@ -49,19 +50,7 @@ type RecoveryFrame = ChildFrame & {
   text?: string;
 };
 
-type Card = {
-  kind: "permission" | "elicitation";
-  interactionId: string;
-  childId?: string;
-  requestId?: string | number;
-};
-
-type InteractionsFrame = ChildFrame & {
-  t: "interactions";
-  chatId?: string;
-  interactions?: Card[];
-  generation?: number;
-};
+type Card = InteractionCard;
 
 type Row = {
   childId: string;
@@ -81,7 +70,7 @@ function factsFrames(client: ChildClient, childId: string, from = 0): FactsFrame
 
 /** Any facts frame in the range matching the predicate — a fast restore can
  * post staging and the terminal presentation inside one poll interval. */
-async function waitForAnyFacts(
+function waitForAnyFacts(
   client: ChildClient,
   childId: string,
   predicate: (facts: FactsFrame) => boolean,
@@ -89,16 +78,14 @@ async function waitForAnyFacts(
   from = 0,
   timeoutMs = 40_000,
 ): Promise<FactsFrame> {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const found = factsFrames(client, childId, from).find(predicate);
-    if (found !== undefined) return found;
-    await delay(25);
-  }
-  throw new Error(`timed out waiting for ${label} (frames: ${JSON.stringify(factsFrames(client, childId, from))})`);
+  return waitForValue(
+    () => factsFrames(client, childId, from).find(predicate),
+    () => `${label} (frames: ${JSON.stringify(factsFrames(client, childId, from))})`,
+    { timeoutMs, intervalMs: 25 },
+  );
 }
 
-async function waitForFacts(
+function waitForFacts(
   client: ChildClient,
   childId: string,
   predicate: (facts: FactsFrame) => boolean,
@@ -106,13 +93,14 @@ async function waitForFacts(
   from = 0,
   timeoutMs = 40_000,
 ): Promise<FactsFrame> {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const latest = factsFrames(client, childId, from).at(-1);
-    if (latest !== undefined && predicate(latest)) return latest;
-    await delay(25);
-  }
-  throw new Error(`timed out waiting for ${label} (last: ${JSON.stringify(factsFrames(client, childId, from).at(-1))})`);
+  return waitForValue(
+    () => {
+      const latest = factsFrames(client, childId, from).at(-1);
+      return latest !== undefined && predicate(latest) ? latest : undefined;
+    },
+    () => `${label} (last: ${JSON.stringify(factsFrames(client, childId, from).at(-1))})`,
+    { timeoutMs, intervalMs: 25 },
+  );
 }
 
 function recoveryFrames(client: ChildClient, childId: string, from = 0): RecoveryFrame[] {
@@ -121,7 +109,7 @@ function recoveryFrames(client: ChildClient, childId: string, from = 0): Recover
   ) as RecoveryFrame[];
 }
 
-async function waitForRecovery(
+function waitForRecovery(
   client: ChildClient,
   childId: string,
   kind: string,
@@ -129,37 +117,11 @@ async function waitForRecovery(
   from = 0,
   timeoutMs = 40_000,
 ): Promise<RecoveryFrame> {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const found = recoveryFrames(client, childId, from).find(frame => frame.kind === kind);
-    if (found !== undefined) return found;
-    await delay(25);
-  }
-  throw new Error(`timed out waiting for ${label} (kinds: ${JSON.stringify(recoveryFrames(client, childId, from).map(f => f.kind))})`);
-}
-
-function latestInteractions(client: ChildClient, chatId: string, from = 0): InteractionsFrame | undefined {
-  return client.frames
-    .filter((frame, index): frame is InteractionsFrame =>
-      index >= from && frame.t === "interactions" && frame.chatId === chatId)
-    .at(-1);
-}
-
-async function waitForCards(
-  client: ChildClient,
-  chatId: string,
-  from: number,
-  predicate: (cards: readonly Card[]) => boolean,
-  label: string,
-  timeoutMs = 40_000,
-): Promise<InteractionsFrame> {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    const frame = latestInteractions(client, chatId, from);
-    if (frame !== undefined && predicate(frame.interactions ?? [])) return frame;
-    await delay(25);
-  }
-  throw new Error(`timed out waiting for ${label} (cards: ${JSON.stringify(latestInteractions(client, chatId, from)?.interactions ?? [])})`);
+  return waitForValue(
+    () => recoveryFrames(client, childId, from).find(frame => frame.kind === kind),
+    () => `${label} (kinds: ${JSON.stringify(recoveryFrames(client, childId, from).map(f => f.kind))})`,
+    { timeoutMs, intervalMs: 25 },
+  );
 }
 
 function showChildFrames(client: ChildClient, chatId: string, from = 0): ChildFrame[] {
@@ -186,75 +148,54 @@ function childOps(client: ChildClient, childId: string, from = 0): ChildFrame[] 
   );
 }
 
-const overviewRows = (client: ChildClient, chatId: string, from = 0): Row[] => sharedOverviewRows<Row>(client, chatId, from);
-
-const waitForRow = (
-  client: ChildClient,
-  chatId: string,
-  title: string,
-  predicate: (row: Row) => boolean,
-  label: string,
-  from = 0,
-  timeoutMs = 40_000,
-): Promise<Row> => waitForOverviewRow<Row>(client, chatId, title, predicate, label, from, timeoutMs);
-
 describe("phase 56 child recovery (real server, real agent)", () => {
-  let server: ChildServer | undefined;
-  let client: ChildClient | undefined;
+  const session = useChildSession({ timeoutMs: 240_000, autoStart: false });
   let observer: ChildClient | undefined;
-  let chatId = "";
+
+  beforeEach(() => {
+    observer = undefined;
+  });
+
+  const requireObserver = (): ChildClient => {
+    if (observer === undefined) throw new Error("root observer not opened");
+    return observer;
+  };
 
   const projectId = (): string => {
-    assert.ok(server !== undefined);
-    return server.project.projectId;
+    assert.equal(typeof session.server.project.projectId, "string", "the fixture selected a project");
+    return session.server.project.projectId;
   };
 
   const send = (command: string, extra: Record<string, unknown> = {}): void => {
-    assert.ok(client !== undefined);
-    client.send({ command, projectId: projectId(), chatId, ...extra });
+    assert.equal(session.client.ws.readyState, session.client.ws.OPEN, "the client socket is open");
+    session.client.send({ command, projectId: projectId(), chatId: session.chatId, ...extra });
   };
 
   const markers = async (): Promise<string[]> => {
-    assert.ok(server !== undefined);
-    return server.childMarkerLines();
+    assert.equal(typeof session.server.project.projectId, "string", "the fixture selected a project");
+    return session.server.childMarkerLines();
   };
 
   const promptRoot = async (text: string, marker: string): Promise<number> => {
-    assert.ok(server !== undefined && client !== undefined);
-    const before = (await markers()).length;
-    send("chat/send", { text });
-    await server.waitForChildMarker(
-      lines => lines.length > before && lines.slice(before).includes(marker),
-      marker,
-      40_000,
-    );
-    return before;
+    assert.ok(session.client.ws.readyState === session.client.ws.OPEN && typeof session.server.project.projectId === "string", "the fixture connection and server are live");
+    return promptAndAwaitMarker(session.server, session.client, send, text, marker, false, 40_000);
   };
 
   const selectChild = async (childId: string): Promise<void> => {
-    assert.ok(client !== undefined);
-    const from = client.frames.length;
-    send("child/select", { childId });
-    await client.waitFor(
-      frame => frame.t === "view" && frame.view === "show-child" && frame.childId === childId,
-      "the child view",
-      from,
-      20_000,
-    );
+    assert.equal(session.client.ws.readyState, session.client.ws.OPEN, "the client socket is open");
+    await selectChildIn(session.client, projectId(), session.chatId, childId, 20_000);
   };
 
   const selectRoot = async (): Promise<void> => {
-    assert.ok(client !== undefined);
-    const from = client.frames.length;
-    send("child/select");
-    await client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "the root view", from, 20_000);
+    assert.equal(session.client.ws.readyState, session.client.ws.OPEN, "the client socket is open");
+    await selectRootIn(session.client, projectId(), session.chatId, 20_000);
   };
 
   /** Announce the three recovery children and display the named one. */
   const displayRecoveryChild = async (title: string): Promise<string> => {
     await promptRoot("child:recovery", "child-recovery:ready");
-    assert.ok(client !== undefined);
-    const row = await waitForRow(client, chatId, title, () => true, `the ${title} row`);
+    assert.equal(session.client.ws.readyState, session.client.ws.OPEN, "the client socket is open");
+    const row = await waitForOverviewRow<Row>(session.client, session.chatId, title, () => true, `the ${title} row`);
     await selectChild(row.childId);
     return row.childId;
   };
@@ -263,25 +204,26 @@ describe("phase 56 child recovery (real server, real agent)", () => {
    * crash fact has arrived. Returns the frame index after the retirement, so
    * a test measures the restore from a quiescent baseline. */
   const crashWhileDisplayed = async (childId: string): Promise<number> => {
-    assert.ok(server !== undefined && client !== undefined);
+    assert.ok(session.client.ws.readyState === session.client.ws.OPEN && typeof session.server.project.projectId === "string", "the fixture connection and server are live");
     await selectRoot();
     send("chat/send", { text: "child:crash" });
-    await server.waitForChildMarker(lines => lines.includes("child-crash"), "the crash trigger", 20_000);
+    await session.server.waitForChildMarker(lines => lines.includes("child-crash"), "the crash trigger", 20_000);
     await selectChild(childId);
-    await waitForFacts(client, childId, facts => facts.historical === true, "the retired generation's historical facts", 0, 20_000);
-    await delay(200);
-    return client.frames.length;
+    await waitForFacts(session.client, childId, facts => facts.historical === true, "the retired generation's historical facts", 0, 20_000);
+    await session.client.sync();
+    return session.client.frames.length;
   };
 
   /** A second tab presenting the owning root: the explicit restore is a root
    * action and is never forged from the child view. */
   const openRootObserver = async (): Promise<void> => {
-    assert.ok(server !== undefined);
-    observer = await server.connect();
-    const from = observer.frames.length;
-    observer.send({ command: "overview/activate", projectId: projectId(), chatId });
-    await observer.waitFor(
-      frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === chatId,
+    assert.equal(typeof session.server.project.projectId, "string", "the fixture selected a project");
+    const connected = await session.connect();
+    observer = connected;
+    const from = connected.frames.length;
+    connected.send({ command: "overview/activate", projectId: projectId(), chatId: session.chatId });
+    await connected.waitFor(
+      frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === session.chatId,
       "the root tab",
       from,
       20_000,
@@ -289,16 +231,17 @@ describe("phase 56 child recovery (real server, real agent)", () => {
   };
 
   const reconnectRoot = async (): Promise<void> => {
-    assert.ok(observer !== undefined);
-    observer.send({ command: "chat/reconnect", projectId: projectId(), chatId });
+    const active = requireObserver();
+    assert.equal(active.ws.readyState, active.ws.OPEN, "the observer socket is open");
+    active.send({ command: "chat/reconnect", projectId: projectId(), chatId: session.chatId });
   };
 
   const answerCard = (card: Card, generation: number, childId: string): void => {
-    assert.ok(client !== undefined);
-    client.send({
+    assert.equal(session.client.ws.readyState, session.client.ws.OPEN, "the client socket is open");
+    session.client.send({
       command: "chat/permission-answer",
       projectId: projectId(),
-      chatId,
+      chatId: session.chatId,
       childId,
       interactionId: card.interactionId,
       requestId: card.requestId,
@@ -307,46 +250,15 @@ describe("phase 56 child recovery (real server, real agent)", () => {
     });
   };
 
-  beforeEach(() => {
-    server = undefined;
-    client = undefined;
-    observer = undefined;
-    chatId = "";
-  });
-
-  afterEach(async () => {
-    const activeClient = client;
-    const activeObserver = observer;
-    const activeServer = server;
-    client = undefined;
-    observer = undefined;
-    server = undefined;
-    activeObserver?.ws.close();
-    activeClient?.ws.close();
-    await activeServer?.dispose();
-  });
-
-  const start = async (env: Record<string, string>): Promise<void> => {
-    server = await startChildServer({ env });
-    try {
-      client = await server.connect();
-      const launched = await server.launch(client, "subagent");
-      chatId = launched.chatId;
-      await client.waitFor(frame => frame.t === "turn" && frame.ready === true, "chat ready");
-    } catch (error) {
-      client?.ws.close();
-      client = undefined;
-      const started = server;
-      server = undefined;
-      await started.dispose();
-      throw error;
-    }
-  };
+  const start = (env: Record<string, string>): Promise<void> => session.start({ env });
 
   it("stages the displayed child during a root resume and re-presents it once from host facts at success", async function () {
     this.timeout(240_000);
     await start({ SUB_RESUME: "1", SUB_RESTORE: "ok" });
-    assert.ok(client !== undefined && server !== undefined);
+    const server = session.server;
+    const client = session.client;
+    const chatId = session.chatId;
+    assert.ok(client.ws.readyState === client.ws.OPEN && typeof server.project.projectId === "string", "the fixture connection and server are live");
     const childId = await displayRecoveryChild("Researcher");
 
     const from = await crashWhileDisplayed(childId);
@@ -391,7 +303,7 @@ describe("phase 56 child recovery (real server, real agent)", () => {
 
     // The staging banner preceded the clear; the final kind claims no success.
     const staging = await waitForRecovery(client, childId, "staging", "the staging banner", from);
-    assert.equal(staging.text, STAGING_COPY);
+    assert.equal(staging.text, composeChildRecovery({ kind: "staging" }));
     const kinds = recoveryFrames(client, childId, from).map(frame => frame.kind);
     assert.ok(kinds.includes("none"), "a successful restore clears the banner with none");
     assert.equal(baseline.breadcrumb?.length, terminal.breadcrumb?.length, "the ancestor chain stays navigable");
@@ -400,7 +312,10 @@ describe("phase 56 child recovery (real server, real agent)", () => {
   it("rolls a failed load back, keeps the request-only context and answers it exactly once", async function () {
     this.timeout(240_000);
     await start({ SUB_LOAD: "1", SUB_RESTORE: "fail" });
-    assert.ok(client !== undefined && server !== undefined);
+    const server = session.server;
+    const client = session.client;
+    const chatId = session.chatId;
+    assert.ok(client.ws.readyState === client.ws.OPEN && typeof server.project.projectId === "string", "the fixture connection and server are live");
     const childId = await displayRecoveryChild("Researcher");
 
     const baseline = factsFrames(client, childId, 0).at(-1)!;
@@ -430,7 +345,7 @@ describe("phase 56 child recovery (real server, real agent)", () => {
     assert.deepEqual(showChatFrames(client, chatId, from), [], "a failed restore never redirects to the root");
 
     const banner = await waitForRecovery(client, childId, "request-only", "the request-only banner", from);
-    assert.equal(banner.text, REQUEST_ONLY_COPY);
+    assert.equal(banner.text, composeChildRecovery({ kind: "request-only" }));
 
     // The fresh request announced during the restore stays answerable once.
     const cardsFrom = client.frames.length;
@@ -451,7 +366,7 @@ describe("phase 56 child recovery (real server, real agent)", () => {
     await waitForCards(client, chatId, cardsFrom, cards => !cards.some(entry => entry.interactionId === card.interactionId), "the settled card");
     // A repeat is inert: still exactly one answer line.
     answerCard(card, withCard.generation ?? 0, childId);
-    await delay(400);
+    await session.client.sync();
     assert.equal(
       (await markers()).filter(line => line === "restore-request-outcome:selected").length,
       1,
@@ -462,7 +377,10 @@ describe("phase 56 child recovery (real server, real agent)", () => {
   it("keeps an un-replayed retained child historical with content and unavailable without it after a successful load", async function () {
     this.timeout(240_000);
     await start({ SUB_LOAD: "1", SUB_RESTORE: "empty" });
-    assert.ok(client !== undefined && server !== undefined);
+    const server = session.server;
+    const client = session.client;
+    const chatId = session.chatId;
+    assert.ok(client.ws.readyState === client.ws.OPEN && typeof server.project.projectId === "string", "the fixture connection and server are live");
     const readerId = await displayRecoveryChild("Reader");
 
     const from = await crashWhileDisplayed(readerId);
@@ -483,7 +401,7 @@ describe("phase 56 child recovery (real server, real agent)", () => {
       "no card is actionable on a historical child");
 
     // A retained child with no content shows the unavailable empty state.
-    const silentRow = await waitForRow(client, chatId, "Silent", () => true, "the Silent row", from);
+    const silentRow = await waitForOverviewRow<Row>(client, chatId, "Silent", () => true, "the Silent row", from);
     const silentFrom = client.frames.length;
     await selectChild(silentRow.childId);
     const silent = await client.waitFor(
@@ -495,7 +413,7 @@ describe("phase 56 child recovery (real server, real agent)", () => {
     assert.equal(silent.childId, silentRow.childId, "the connection stays on the child view");
     assert.deepEqual(showChatFrames(client, chatId, silentFrom), [], "no root redirect");
     const unavailable = await waitForRecovery(client, silentRow.childId, "unavailable", "the unavailable banner", silentFrom);
-    assert.equal(unavailable.text, UNAVAILABLE_COPY);
+    assert.equal(unavailable.text, composeChildRecovery({ kind: "unavailable" }));
     assert.equal(recoveryFrames(client, readerId, from).some(frame => frame.kind === "unavailable"), false,
       "retained content is not claimed unavailable");
   });
@@ -503,7 +421,10 @@ describe("phase 56 child recovery (real server, real agent)", () => {
   it("demotes a displayed child that was not replayed in place with the unavailable banner", async function () {
     this.timeout(240_000);
     await start({ SUB_RESUME: "1", SUB_RESTORE: "ok" });
-    assert.ok(client !== undefined && server !== undefined);
+    const server = session.server;
+    const client = session.client;
+    const chatId = session.chatId;
+    assert.ok(client.ws.readyState === client.ws.OPEN && typeof server.project.projectId === "string", "the fixture connection and server are live");
     const silentId = await displayRecoveryChild("Silent");
 
     const from = await crashWhileDisplayed(silentId);
@@ -521,7 +442,7 @@ describe("phase 56 child recovery (real server, real agent)", () => {
     );
     assert.equal(demoted.childId, silentId, "the displayed child is demoted in place");
     const banner = await waitForRecovery(client, silentId, "unavailable", "the unavailable banner", from);
-    assert.equal(banner.text, UNAVAILABLE_COPY);
+    assert.equal(banner.text, composeChildRecovery({ kind: "unavailable" }));
     await waitForCards(client, chatId, from, cards => cards.length === 0, "the empty interaction set after demotion");
     assert.deepEqual(showChatFrames(client, chatId, from), [], "a demoted child stays on the child view");
   });
@@ -529,7 +450,10 @@ describe("phase 56 child recovery (real server, real agent)", () => {
   it("never merges, clears or revives a request-only context when a coincident child id is re-announced under another parent", async function () {
     this.timeout(300_000);
     await start({ SUB_LOAD: "1", SUB_RESTORE: "children" });
-    assert.ok(client !== undefined && server !== undefined);
+    const server = session.server;
+    const client = session.client;
+    const chatId = session.chatId;
+    assert.ok(client.ws.readyState === client.ws.OPEN && typeof server.project.projectId === "string", "the fixture connection and server are live");
     const oldChildId = await displayRecoveryChild("Researcher");
 
     await crashWhileDisplayed(oldChildId);
@@ -550,12 +474,13 @@ describe("phase 56 child recovery (real server, real agent)", () => {
     // The second attempt succeeds and re-announces the SAME child session id
     // under a different parent. T-56-25: the shipped association guard refuses
     // the reparent, so the retained child keeps its identity — no merge.
-    assert.ok(observer !== undefined && client !== undefined);
+    const activeObserver = requireObserver();
+    assert.equal(activeObserver.ws.readyState, activeObserver.ws.OPEN, "the observer socket is open");
     const rowFrom = client.frames.length;
-    observer.send({ command: "recovery/retry", projectId: projectId(), chatId });
+    activeObserver.send({ command: "recovery/retry", projectId: projectId(), chatId });
     await server.waitForChildMarker(lines => lines.includes("restore:children:2"), "the coincident-id restore", 40_000);
-    const parentRow = await waitForRow(client, chatId, "Restored parent", () => true, "the different parent row", rowFrom);
-    const researchers = overviewRows(client, chatId, rowFrom).filter(row => row.title === "Researcher");
+    const parentRow = await waitForOverviewRow<Row>(client, chatId, "Restored parent", () => true, "the different parent row", rowFrom);
+    const researchers = overviewRows<Row>(client, chatId, rowFrom).filter(row => row.title === "Researcher");
     assert.equal(researchers.length, 1, "a coincident child id never produces a second row");
     assert.equal(researchers[0]?.childId, oldChildId, "the retained child keeps its original identity");
     assert.notEqual(parentRow.childId, oldChildId, "the different parent is its own distinct child row");
@@ -574,7 +499,7 @@ describe("phase 56 child recovery (real server, real agent)", () => {
       "no card is revived onto the differently-parented child",
     );
     answerCard(pinned, afterRetry.generation ?? 0, parentRow.childId);
-    await delay(600);
+    await session.client.sync();
     assert.deepEqual(
       (await markers()).filter(line => line.startsWith("restore-answer:")),
       [],
@@ -590,7 +515,10 @@ describe("phase 56 child recovery (real server, real agent)", () => {
   it("settles the pinned request once as cancelled when the root closes after a failed load", async function () {
     this.timeout(300_000);
     await start({ SUB_LOAD: "1", SUB_RESTORE: "fail" });
-    assert.ok(client !== undefined && server !== undefined);
+    const server = session.server;
+    const client = session.client;
+    const chatId = session.chatId;
+    assert.ok(client.ws.readyState === client.ws.OPEN && typeof server.project.projectId === "string", "the fixture connection and server are live");
     const childId = await displayRecoveryChild("Researcher");
 
     const from = await crashWhileDisplayed(childId);
@@ -609,17 +537,18 @@ describe("phase 56 child recovery (real server, real agent)", () => {
 
     // True retirement: the root is closed while the request-only child is
     // displayed. Settlement is once, and no recovery frame ever claims success.
-    assert.ok(observer !== undefined && client !== undefined);
+    const activeObserver = requireObserver();
+    assert.equal(activeObserver.ws.readyState, activeObserver.ws.OPEN, "the observer socket is open");
     const closeFrom = client.frames.length;
-    observer.send({ command: "overview/close-request", projectId: projectId(), chatId });
-    const decision = await observer.waitFor(
+    activeObserver.send({ command: "overview/close-request", projectId: projectId(), chatId });
+    const decision = await activeObserver.waitFor(
       frame => frame.t === "stop/decision" || (frame.t === "stop/stopped" && frame.chatId === chatId),
       "the stop decision",
       0,
       30_000,
     );
-    if (decision.t === "stop/decision") observer.send({ command: "overview/close-confirm", projectId: projectId(), chatId });
-    await observer.waitFor(frame => frame.t === "stop/stopped" && frame.chatId === chatId, "the closed root", 0, 30_000);
+    if (decision.t === "stop/decision") activeObserver.send({ command: "overview/close-confirm", projectId: projectId(), chatId });
+    await activeObserver.waitFor(frame => frame.t === "stop/stopped" && frame.chatId === chatId, "the closed root", 0, 30_000);
 
     // A failed load unbinds the session id (CR-03), so the retirement cannot
     // wait for a graceful session/close and the agent is killed before it can
@@ -643,14 +572,14 @@ describe("phase 56 child recovery (real server, real agent)", () => {
       0,
       "no recovery frame claims success at retirement",
     );
-    await delay(400);
+    await session.client.sync();
     assert.ok(
       (await markers()).filter(line => line.startsWith("restore-request-outcome:")).length <= 1,
       "a second settlement never reaches the agent",
     );
 
     // The other root in the project stays usable.
-    assert.ok(client !== undefined);
+    assert.equal(client.ws.readyState, client.ws.OPEN, "the client socket stays open");
     const launchFrom = client.frames.length;
     client.send({ command: "welcome/click", projectId: projectId(), name: "subagent" });
     await client.waitFor(

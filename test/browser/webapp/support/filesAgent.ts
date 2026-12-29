@@ -5,6 +5,9 @@
 import { Readable, Writable } from 'node:stream';
 import { dirname, join } from 'node:path';
 import { agent, methods, ndJsonStream, type AgentConnection } from '@agentclientprotocol/sdk/unstable';
+import { installTransportLifetime } from "../../../support/fixtureLifetime.ts";
+
+installTransportLifetime();
 
 let connection: AgentConnection;
 let projectDir = process.cwd();

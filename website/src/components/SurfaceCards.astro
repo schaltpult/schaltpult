@@ -1,20 +1,16 @@
 ---
 // One large card per surface, linking to its gallery.
+import { SURFACES, SURFACE_CARD_ORDER } from '../../../scripts/lib/siteMedia.mjs';
 import ThemedShot from './ThemedShot.astro';
 
-const cards = [
-  { surface: 'webapp', id: '05-diff', title: 'Web app', text: 'Projects, chats, diffs and settings' },
-  { surface: 'vscode', id: '01-chat', title: 'VS Code', text: 'Sidebar, editor tab and native diffs' },
-  { surface: 'mobile', id: '07-permission', title: 'Mobile', text: 'The web app at phone size' },
-  { surface: 'tui', id: '01-chat', title: 'Terminal client', text: 'The same chats, drawn in a terminal' },
-] as const;
+const cards = SURFACE_CARD_ORDER.map((id) => SURFACES.find((surface) => surface.id === id)!);
 ---
 
 <div class="surfaces not-content">
-  {cards.map(({ surface, id, title, text }) => (
-    <a href={`/gallery/${surface}/`} data-surface={surface}>
-      <ThemedShot surface={surface} id={id} alt="" sizes="(min-width: 72rem) 33rem, 95vw" />
-      <span class="label"><strong>{title}</strong><span>{text}</span></span>
+  {cards.map((surface) => (
+    <a href={surface.route} data-surface={surface.id}>
+      <ThemedShot surface={surface.id} id={surface.card.shot} alt="" sizes="(min-width: 72rem) 33rem, 95vw" />
+      <span class="label"><strong>{surface.label}</strong><span>{surface.card.text}</span></span>
     </a>
   ))}
 </div>

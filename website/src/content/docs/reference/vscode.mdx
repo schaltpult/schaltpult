@@ -6,6 +6,7 @@ description: Every setting and command the extension contributes.
 import Gallery from '../../../components/Gallery.astro';
 import HostBadge from '../../../components/HostBadge.astro';
 import Kbd from '../../../components/Kbd.astro';
+import BusySendNote from '../../../components/docs/BusySendNote.astro';
 
 <HostBadge host="vscode" />
 
@@ -18,13 +19,14 @@ import Kbd from '../../../components/Kbd.astro';
 | `schaltpult.defaultChatLocation` | `sidebar` | Where the chat opens in a workspace with no remembered location: `sidebar` shows the Chat view in the side bar; `editor` opens an editor tab. **Open Chat in Editor**, **Move Chat to Sidebar** and closing the tab remember the location for that workspace. Changing the setting applies immediately without taking focus and replaces the workspace's remembered location. |
 | `schaltpult.logTraffic` | `false` | Log every JSON-RPC frame in both directions to the **Schaltpult Traffic** output channel. Frames can include sensitive content. |
 | `schaltpult.autoApprovePermissions` | `ask` | `ask` shows a permission card per request. `allowAll` auto-answers with the agent's first allow option and renders an audit card. A per-chat toggle can override it for one chat. |
-| `schaltpult.busySendMode` | `queue` | Busy-send mode when an agent connected with ACP v2 is working. `queue` holds the message until the turn ends; `sendNow` sends it at once and the agent decides whether to insert it into the current work or hold it. The `Send now` / `Queue` send-action button (and Alt+Enter) sends the current draft with the other mode. Applies only where the control is shown (ACP v2 while busy); on ACP v1 messages always queue. |
+| `schaltpult.busySendMode` | `queue` | <BusySendNote variant="brief" /> |
 | `schaltpult.promptHistory` | `save` | Whether sent messages are kept for **Search earlier messages**. They can contain secrets. `off` also removes the saved ones. |
 | `schaltpult.keepUnsent` | `save` | Whether drafts and waiting messages are kept, so that they survive a restart. Nothing is sent by itself. They can contain secrets. `off` also removes the saved ones. |
 | `schaltpult.notifyWhenFinished` | `false` | Notify when an agent finishes or stops with an error while its chat is not in view. |
 | `schaltpult.inactivityWarningSeconds` | `300` | Seconds without meaningful agent activity before the Chat shows a warning with Cancel and Restart. Not an ACP deadline. `0` disables it; malformed values fall back to 300. |
 | `schaltpult.responseReasoningDisplay` | `auto` | Starting display mode of reasoning in each conversation: `auto`, `collapsed`, `show` or `hide`. The banner toggle still wins for that conversation, and your last toggle is remembered. |
 | `schaltpult.responseToolCallDisplay` | `auto` | Same modes, for tool calls. With `hide`, a failed call keeps its notice. |
+| `schaltpult.logLevel` | `info` | Least severe level written to the **Schaltpult** output channel: `error`, `warn`, `info` or `debug`. The **Schaltpult Traffic** channel is controlled separately by `schaltpult.logTraffic`. Global only (window scope); applies immediately. |
 
 ## Views
 
@@ -44,6 +46,7 @@ All commands are prefixed `Schaltpult:` in the Command Palette.
 |---|---|
 | `schaltpult.showLog` | Show Log |
 | `schaltpult.showTraffic` | Show Protocol Traffic |
+| `schaltpult.resetAll` | Reset Settings and State... |
 | `schaltpult.about` | About |
 | `schaltpult.openSettings` | Settings |
 | `schaltpult.permissionRules` | Always Allowed Requests... |

@@ -13,12 +13,11 @@ import {
 import type { ToolItem } from "../src/timeline/types.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import { renderMarkdown } from "../src/timeline/markdown.js";
-import type { AnsweredElicitation, PendingInteraction } from "../src/wire/interactionTypes.js";
+import { elicitationCard, permissionCard, settledElicitation } from "./support/interactionCards.js";
 
 describe("06.2-23 R02 interactionPresenter — pending card projection", () => {
   it("projects permission cards verbatim (options/locations/raw input)", () => {
-    const card: PendingInteraction = {
-      kind: "permission",
+    const card = permissionCard({
       interactionId: "i1",
       title: "Run command",
       toolKind: "edit",
@@ -28,7 +27,7 @@ describe("06.2-23 R02 interactionPresenter — pending card projection", () => {
         { optionId: "allow", name: "Allow", kind: "allow_once" },
         { optionId: "reject", name: "Reject", kind: "reject_once" },
       ],
-    } as unknown as PendingInteraction;
+    });
     const [out] = projectPendingInteractions([card]);
     assert.equal(out.kind, "permission");
     assert.equal(out.interactionId, "i1");
@@ -43,16 +42,8 @@ describe("06.2-23 R02 interactionPresenter — pending card projection", () => {
   });
 
   it("projects form and url elicitation cards with only display data", () => {
-    const form: PendingInteraction = {
-      kind: "elicitation",
-      interactionId: "e1",
-      mode: "form",
-      message: "hi",
-      fields: [],
-      required: ["a"],
-    } as unknown as PendingInteraction;
-    const url: PendingInteraction = {
-      kind: "elicitation",
+    const form = elicitationCard({ interactionId: "e1", mode: "form", message: "hi", fields: [], required: ["a"] });
+    const url = elicitationCard({
       interactionId: "e2",
       mode: "url",
       message: "open",
@@ -60,7 +51,7 @@ describe("06.2-23 R02 interactionPresenter — pending card projection", () => {
       urlHost: "x.test",
       urlOpenable: true,
       elicitationId: "el-1",
-    } as unknown as PendingInteraction;
+    });
     const out = projectPendingInteractions([form, url]);
     assert.equal(out[0].kind, "elicitation");
     if (out[0].kind === "elicitation") {
@@ -75,15 +66,14 @@ describe("06.2-23 R02 interactionPresenter — pending card projection", () => {
   });
 
   it("leaves permission projections without messageHtml", () => {
-    const card: PendingInteraction = {
-      kind: "permission",
+    const card = permissionCard({
       interactionId: "i1",
       title: "Run command",
       toolKind: "edit",
       rawInput: "{}",
       locations: [],
       options: [],
-    } as unknown as PendingInteraction;
+    });
     const [out] = projectPendingInteractions([card]);
     assert.equal(out.kind, "permission");
     assert.equal("messageHtml" in out, false);
@@ -93,14 +83,7 @@ describe("06.2-23 R02 interactionPresenter — pending card projection", () => {
 describe("34-01 question body markdown — projection sanitizer matrix", () => {
   const pendingBody = (message: string): { message: string; messageHtml?: string } => {
     const [out] = projectPendingInteractions([
-      {
-        kind: "elicitation",
-        interactionId: "e1",
-        mode: "form",
-        message,
-        fields: [],
-        required: [],
-      } as unknown as PendingInteraction,
+      elicitationCard({ interactionId: "e1", mode: "form", message, fields: [], required: [] }),
     ]);
     assert.equal(out.kind, "elicitation");
     return out as { message: string; messageHtml?: string };
@@ -108,14 +91,7 @@ describe("34-01 question body markdown — projection sanitizer matrix", () => {
 
   const settledBody = (message: string): { message: string; messageHtml?: string } =>
     projectSettledElicitations([
-      {
-        kind: "elicitation",
-        interactionId: "e2",
-        mode: "form",
-        message,
-        outcome: "accept",
-        finished: true,
-      } as unknown as AnsweredElicitation,
+      settledElicitation({ interactionId: "e2", mode: "form", message, outcome: "accept", finished: true }),
     ])[0];
 
   const projections = [
@@ -150,8 +126,7 @@ describe("34-01 question body markdown — projection sanitizer matrix", () => {
 
   it("preserves every settled field on the spread copy", () => {
     const [out] = projectSettledElicitations([
-      {
-        kind: "elicitation",
+      settledElicitation({
         interactionId: "e3",
         mode: "url",
         message: "open",
@@ -160,7 +135,7 @@ describe("34-01 question body markdown — projection sanitizer matrix", () => {
         urlOpenable: true,
         outcome: "decline",
         finished: false,
-      } as unknown as AnsweredElicitation,
+      }),
     ]);
     assert.equal(out.interactionId, "e3");
     assert.equal(out.outcome, "decline");
@@ -174,15 +149,14 @@ describe("34-01 question body markdown — projection sanitizer matrix", () => {
 
 describe("06.2-23 R02 interactionPresenter — validator gate projection", () => {
   it("interaction gates carry option ids, mode and location count", () => {
-    const card: PendingInteraction = {
-      kind: "permission",
+    const card = permissionCard({
       interactionId: "i1",
       title: "t",
       toolKind: "edit",
       rawInput: "",
       locations: [{ path: "a" }, { path: "b" }],
       options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-    } as unknown as PendingInteraction;
+    });
     const [gate] = projectInteractionGates([card]);
     assert.equal(gate.kind, "permission");
     assert.deepEqual(gate.options, ["allow"]);
@@ -194,18 +168,18 @@ describe("06.2-23 R02 interactionPresenter — tool item gates", () => {
   it("availability flags mirror truncation and raw-text presence", () => {
     const items: ToolItem[] = [
       {
-        type: "tool",
-        toolCallId: "tc1",
+        type: "tool", id: "tool-tc1", toolCallId: "tc1", title: "Read", kind: "read", status: "done", content: "", html: "",
         locations: [{ path: "a" }],
         diffs: [
-          { path: "a.ts", oldText: "x", newText: "y" },
-          { path: "b.ts", oldTruncated: true, oldText: "x", newText: "y" },
-          { path: "c.ts", oldText: "x", newText: undefined as never },
+          { path: "a.ts", oldText: "x", newText: "y", oldTruncated: false, newTruncated: false, oldHtml: "x", newHtml: "y", previewHtml: "y" },
+          { path: "b.ts", oldText: "x", newText: "y", oldTruncated: true, newTruncated: false, oldHtml: "x", newHtml: "y", previewHtml: "y" },
+          // The presenter guards a malformed row a host could deliver despite the type.
+          { path: "c.ts", oldText: "x", newText: undefined as unknown as string, oldTruncated: false, newTruncated: false, oldHtml: "x", newHtml: "", previewHtml: "" },
         ],
         rawInput: "in",
       },
-      { type: "tool", toolCallId: "tc2", rawOutput: "out" },
-    ] as unknown as ToolItem[];
+      { type: "tool", id: "tool-tc2", toolCallId: "tc2", title: "Read", kind: "read", status: "done", content: "", html: "", rawOutput: "out" },
+    ];
     const gates = projectToolItemGates(items);
     assert.deepEqual(gates[0].diffs, [
       { available: true },

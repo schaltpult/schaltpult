@@ -15,7 +15,7 @@ export function urlWarningText(code: UrlWarning): string {
 }
 
 /** Review summary shows labels; the wire value alone can be an opaque index. */
-export function optionLabelOf(f: ElicitationFieldView, v: unknown): string {
+function optionLabelOf(f: ElicitationFieldView, v: unknown): string {
   const hit = f.options?.find((o) => o.value === v);
   return hit !== undefined ? hit.label : String(v);
 }
@@ -28,4 +28,11 @@ export function reviewLine(field: ElicitationFieldView, value: unknown): string 
 /** Why a form with a required field no client can draw has no Send. */
 export function unsupportedFieldsText(names: readonly string[]): string {
   return `This question needs fields this client cannot display: ${names.join(", ")}. Decline or cancel instead.`;
+}
+
+/** How many of the choices the agent takes. */
+export function chooseText({ minItems: min = 0, maxItems: max }: ElicitationFieldView): string {
+  if (max === undefined) return min === 0 ? "Choose any." : `Choose at least ${min}.`;
+  if (min === max) return `Choose ${max}.`;
+  return min === 0 ? `Choose up to ${max}.` : `Choose ${min} to ${max}.`;
 }

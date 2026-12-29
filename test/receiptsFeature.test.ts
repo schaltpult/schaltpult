@@ -3,8 +3,10 @@
 // failed keeps the draft; uncertain settles the pending state).
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { Element, loadWebviewModule, minimalContext } from "./support/fakeDom.js";
+import { createNavigation } from "../src/client/navigation.js";
+import type { ReceiptsFeatureCtx } from "../src/client/receipts.js";
+import { Element, loadSourceModule, minimalContext } from "./support/fakeDom.js";
+import { receiptsFeatureCtx } from "./support/receiptsFeatureFixture.js";
 
 type ReceiptsFeature = {
   mount(): void;
@@ -21,6 +23,7 @@ function setup(options: {
   snapshot?: unknown;
   requestRootActivation?: (chatId: string) => boolean;
 } = {}) {
+  const navigation = createNavigation();
   const env = minimalContext();
   const input = new Element("textarea");
   const regions = {
@@ -39,36 +42,30 @@ function setup(options: {
     selection: { kind: "present" as const, projectId: "p" },
     currentChatId: "c" as string | undefined,
   };
-  const module = loadWebviewModule(
-    env.context,
-    join(__dirname, "..", "src", "client", "receipts.js"),
-  ) as { createReceiptsFeature(ctx: Record<string, unknown>): ReceiptsFeature };
-  const views = loadWebviewModule(
-    env.context,
-    join(__dirname, "..", "src", "webapp", "receiptViews.js"),
-  ) as { createReceiptViews(opts: Record<string, unknown>): unknown };
-  const feature = module.createReceiptsFeature({
-    messages: { entries: () => [], clear: () => undefined },
-    createViews: (onRestore: unknown) => views.createReceiptViews({
+  const module = loadSourceModule<{ createReceiptsFeature(ctx: Record<string, unknown>): ReceiptsFeature }>(
+    env,
+    "src/client/receipts.js",
+  );
+  const views = loadSourceModule<{ createReceiptViews(opts: Record<string, unknown>): unknown }>(
+    env,
+    "src/webapp/receiptViews.js",
+  );
+  const feature = module.createReceiptsFeature(receiptsFeatureCtx({
+    createViews: (onRestore) => views.createReceiptViews({
       deliveryNotice: regions.deliveryNotice,
       deliveryText: regions.deliveryText,
       rejectedWork: regions.rejectedWork,
       rejectedList: regions.rejectedWorkList,
       rejectedOverflow: regions.rejectedWorkOverflow,
       onRestore,
-    }),
+    }) as unknown as ReturnType<ReceiptsFeatureCtx["createViews"]>,
     composer: { text: () => input.value, focusEnd: () => undefined },
-    showEnded: () => () => undefined,
-    session,
-    lastOverviewSnapshot: () => options.snapshot,
-    setDisplay: () => undefined,
-    setSelectionTitle: () => undefined,
+    session: session as unknown as ReceiptsFeatureCtx["session"],
+    navigation,
+    lastOverviewSnapshot: () => options.snapshot as unknown as ReturnType<ReceiptsFeatureCtx["lastOverviewSnapshot"]>,
     postToHost: (message: Record<string, unknown>) => { posts.push(message); },
     deliverLocal: (message: Record<string, unknown>) => { local.push(message); },
-    requestRootActivation: options.requestRootActivation ?? (() => true),
-    disposeChatView: () => undefined,
-    forgetRevision: () => undefined,
-    bridge: { on: () => () => undefined, emit: () => undefined, size: 0, clear: () => undefined },
+    requestRootActivation: options.requestRootActivation ?? ((chatId: string) => { navigation.request(chatId); return true; }),
     sessionStorage: {
       getItem: (key: string) => stored.get(key) ?? null,
       setItem: (key: string, value: string) => { stored.set(key, value); },
@@ -81,10 +78,10 @@ function setup(options: {
       },
       clear: (key: string) => { clears.push(key); return true; },
     },
-  });
+  }));
   feature.mount();
   feature.noteInstall();
-  return { feature, input, local, posts, raises, clears, regions, session };
+  return { feature, input, local, posts, raises, clears, regions, session, navigation };
 }
 
 
@@ -239,6 +236,47 @@ describe("receipts feature: resume push settles the pending composer send", () =
     const item = f.regions.rejectedWorkList.children[0]!;
     assert.equal(item.getAttribute("aria-busy"), null, "the row is not left busy");
     assert.equal(item.getAttribute("aria-disabled"), null);
+  });
+
+  it("cancels the pending restore and its busy row when another root activation supersedes it", () => {
+    const f = setup({
+      snapshot: { cards: [{ chatId: "other", title: "Other" }] },
+    });
+    f.feature.handleMessage({
+      t: "receipts",
+      receipts: [],
+      rejected: [{ chatId: "other", actionId: "a1", sequence: 1, count: 1 }],
+    });
+    const restore = f.regions.rejectedWorkList.find((el: { classList: { contains(c: string): boolean } }) => el.classList.contains("rejected-work-restore"));
+    assert.ok(restore, "the rejected row renders its Restore control");
+    restore!.click();
+    const item = f.regions.rejectedWorkList.children[0]!;
+    assert.equal(item.getAttribute("aria-busy"), "true", "the requested activation marks the row");
+    assert.equal(f.navigation.requestedChatId(), "other");
+    f.navigation.request("another");
+    assert.equal(item.getAttribute("aria-busy"), null, "a superseding activation releases the row");
+    assert.equal(item.getAttribute("aria-disabled"), null);
+  });
+
+  it("uncertain clears the stale unconfirmed-acceptance sentence", () => {
+    const f = lostSend();
+    f.feature.resetForConnection();
+    f.feature.noteInstall();
+    f.feature.handleMessage({
+      t: "receipts",
+      receipts: [{ chatId: "c", actionId: "a1", outcome: "uncertain" }],
+      rejected: [],
+    });
+    assert.deepEqual(states(f), ["accepted"]);
+    assert.ok(f.clears.includes("delivery:local:unconfirmed:c"), "the lost-round-trip sentence is cleared");
+    assert.ok(f.clears.includes("delivery:local:c"), "the local delivery sentence is cleared");
+  });
+
+  it("a live failed-work uncertain receipt also clears the stale unconfirmed sentence", () => {
+    const f = lostSend();
+    f.feature.handleMessage({ t: "receipt", chatId: "c", actionId: "a1", outcome: "uncertain", failedWork: true });
+    assert.deepEqual(states(f), ["accepted"]);
+    assert.ok(f.clears.includes("delivery:local:unconfirmed:c"));
   });
 
   it("live accepted also clears only an unchanged draft and stays silent when not unconfirmed", () => {

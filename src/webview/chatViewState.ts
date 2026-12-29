@@ -30,11 +30,11 @@ import { COMPOSER_DEFAULT_PX, type Composer } from "./composer.js";
 import type { InteractionForms } from "./interactionForms.js";
 import type { createQuestionTimeline } from "./questionTimeline.js";
 import type { OptionsView } from "./optionsView.js";
-import type { TimelineView } from "./timelineView.js";
+import type { TimelineView } from "./timelineTypes.js";
 import type { JumpToLatest } from "./jumpToLatest.js";
 import type { AnchorReporter, AnchorValue } from "./anchorReporter.js";
 
-export type SessionState = ChatSessionFacts & {
+type SessionState = ChatSessionFacts & {
   /** Panel open is renderer view state. */
   optionsPanelOpen: boolean;
   /** The mounted options-view component owns the panel's native
@@ -42,7 +42,7 @@ export type SessionState = ChatSessionFacts & {
   optionsView: OptionsView | null;
 };
 
-export type InteractionState = InteractionFacts & {
+type InteractionState = InteractionFacts & {
   questionTimeline: ReturnType<typeof createQuestionTimeline> | undefined;
   /** The mounted interaction-forms component owns the keyed card
    * lifecycle in #interaction-slot; intents are chat-scoped. */
@@ -50,7 +50,7 @@ export type InteractionState = InteractionFacts & {
 };
 
 /** The composer and everything displayed around it. */
-export type ComposeState = ComposeFacts & {
+type ComposeState = ComposeFacts & {
   /** The mounted composer component (null outside the chat view). */
   handle: Composer | null;
   /** Preferred height in px — host-mirrored, applied to every mount. */

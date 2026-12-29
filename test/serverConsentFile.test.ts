@@ -5,21 +5,25 @@
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import WebSocket from "ws";
 import { createConsentFile } from "../src/server/consentFile.js";
 import { parseTrustedIdentity } from "../src/storage/consentIdentity.js";
 import { startStandalone } from "../src/server/server.js";
 import { noopLog } from "../src/util/log.js";
+import { connectClient } from "./support/wsClient.js";
+import { loginCookie, selectProjectId } from "./support/standaloneApi.js";
+import { tempDirs } from "./support/tempDir.js";
+
+const dirs = tempDirs();
+afterEach(() => dirs.cleanup());
 
 const demoAgent = { command: "demo-agent", args: ["--acp"] };
 const other = { command: "demo-agent", args: ["--other"] };
 const EMPTY_ENV_DIGEST = createHash("sha256").update("[]").digest("hex");
 
 async function stateDir(): Promise<string> {
-  return mkdtemp(join(tmpdir(), "acp-consent-"));
+  return dirs.dir("acp-consent-");
 }
 
 async function readDocument(dir: string): Promise<{ version: unknown; records: Array<{ projectId: string; grants: unknown[] }> }> {
@@ -228,7 +232,7 @@ describe("consent.json durability", () => {
 describe("consent durability through the standalone server", () => {
   it("loads persisted grants before listen and hands them to the runtime", async () => {
     const dir = await stateDir();
-    const projectDir = await mkdtemp(join(tmpdir(), "acp-consent-project-"));
+    const projectDir = await dirs.dir("acp-consent-project-");
     const configPath = join(dir, "agents.json");
 
     const first = await startStandalone({ port: 0, config: { kind: "path", path: configPath }, stateDir: dir });
@@ -260,55 +264,28 @@ describe("consent durability through the standalone server", () => {
     const dir = await stateDir();
     // A directory at the document path makes every read/write fail explicitly.
     await mkdir(join(dir, "consent.json"));
-    const projectDir = await mkdtemp(join(tmpdir(), "acp-consent-project-"));
+    const projectDir = await dirs.dir("acp-consent-project-");
     const configPath = join(dir, "agents.json");
     await writeFile(configPath, JSON.stringify({ "demo-agent": demoAgent }), "utf8");
     const runtime = await startStandalone({ port: 0, config: { kind: "path", path: configPath }, stateDir: dir });
     try {
-      const url = new URL(runtime.url);
-      const origin = url.origin;
-      const session = await fetch(`${origin}/api/session`, {
-        method: "POST",
-        headers: { origin, "content-type": "application/json" },
-        body: JSON.stringify({ token: url.hash.slice(1) }),
-      });
-      const cookie = session.headers.get("set-cookie")!.split(";")[0];
-      const selected = await fetch(`${origin}/api/projects/select`, {
-        method: "POST",
-        headers: { origin, cookie, "content-type": "application/json" },
-        body: JSON.stringify({ directory: projectDir }),
-      });
-      const selection = await selected.json() as { projectId: string };
+      const origin = new URL(runtime.url).origin;
+      const cookie = await loginCookie(origin, runtime.url);
+      const projectId = await selectProjectId(origin, cookie, projectDir);
 
-      const ws = new WebSocket(`${origin.replace("http:", "ws:")}/api/stream`, { headers: { origin, cookie } });
-      const frames: Array<Record<string, unknown>> = [];
-      const waitFor = (predicate: (frame: Record<string, unknown>) => boolean): Promise<Record<string, unknown>> =>
-        new Promise((resolve, reject) => {
-          const timer = setTimeout(() => reject(new Error(`timed out waiting for frame; saw ${JSON.stringify(frames)}`)), 5000);
-          const check = (frame: Record<string, unknown>): void => {
-            if (!predicate(frame)) return;
-            clearTimeout(timer);
-            ws.off("message", onMessage);
-            resolve(frame);
-          };
-          const onMessage = (data: WebSocket.RawData): void => { check(JSON.parse(data.toString()) as Record<string, unknown>); };
-          for (const frame of frames) check(frame);
-          ws.on("message", onMessage);
-        });
-      ws.on("message", (data) => { frames.push(JSON.parse(data.toString()) as Record<string, unknown>); });
+      const client = await connectClient(origin, cookie);
       try {
-        await waitFor(frame => frame.type === "session/status");
-        ws.send(JSON.stringify({ command: "welcome/click", projectId: selection.projectId, name: "demo-agent" }));
+        client.send({ command: "welcome/click", projectId, name: "demo-agent" });
         // Consent identity changes are irrelevant here; the card carries the tuple.
-        const card = await waitFor(frame => frame.t === "view" && frame.view === "consent");
-        ws.send(JSON.stringify({ command: "consent/accept", projectId: selection.projectId, chatId: card.chatId }));
-        const notice = await waitFor(frame => frame.t === "notice");
+        const card = await client.waitFor(frame => frame.t === "view" && frame.view === "consent", "consent card");
+        client.send({ command: "consent/accept", projectId, chatId: card.chatId });
+        const notice = await client.waitFor(frame => frame.t === "notice", "notice");
         assert.match(String(notice.text), /Consent could not be saved/);
         assert.match(String(notice.text), /launch was refused/);
-        assert.equal(runtime.server.projects.get(selection.projectId)?.application(), undefined, "no chat was constructed");
-        assert.equal(runtime.server.projects.get(selection.projectId)?.consent.has("demo-agent", demoAgent), false, "the consent is withdrawn");
+        assert.equal(runtime.server.projects.get(projectId)?.application(), undefined, "no chat was constructed");
+        assert.equal(runtime.server.projects.get(projectId)?.consent.has("demo-agent", demoAgent), false, "the consent is withdrawn");
       } finally {
-        ws.terminate();
+        client.ws.terminate();
       }
     } finally {
       await runtime.dispose();

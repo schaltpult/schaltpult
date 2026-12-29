@@ -9,6 +9,11 @@ import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
 import { openChat as openChatShared } from "./support/openChat";
 import { test } from "./support/serverHarness";
+import { composer, queueItems } from "./support/composer";
+import { SHORT } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SHORT });
 
 const V2_AGENT = join(process.cwd(), "test/support/v2Agent.ts");
 
@@ -26,9 +31,7 @@ const v2Server = (settings?: Record<string, unknown>) => agentServer({
   }],
 });
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 const sendNow = (page: Page) => page.locator("[data-role='composer-send-now']");
-const queueItems = (page: Page) => page.locator("[data-role='queue-preview'] .queue-item");
 const chip = (page: Page) => page.locator(".composer-pending-chip");
 
 async function type(page: Page, text: string): Promise<void> {
@@ -37,16 +40,13 @@ async function type(page: Page, text: string): Promise<void> {
 }
 
 test("Send now while a turn runs sends the draft at once as a handoff row and leaves the chip unchanged", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await v2Server();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await openChatShared(page, ctx.server.url, ctx.project, "v2");
     await expect(composer(page)).toBeEnabled();
     await expect(sendNow(page)).toHaveCount(0, { timeout: 2_000 });
     await type(page, "slow first");
-    await expect(page.locator("#app .row.md", { hasText: "working on the first turn" })).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "working on the first turn" })).toHaveCount(1);
 
     await type(page, "queued one");
     await expect(queueItems(page).filter({ hasText: "queued one" })).toHaveCount(1, { timeout: 5_000 });
@@ -71,22 +71,18 @@ test("Send now while a turn runs sends the draft at once as a handoff row and le
     await expect(queueItems(page)).toHaveCount(2);
     await expect(queueItems(page).nth(0)).toContainText("send now one");
     await expect(queueItems(page).nth(1)).toContainText("queued one");
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("with busySendMode sendNow, Enter sends immediately and the Queue action queues", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await v2Server({ busySendMode: "sendNow" });
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await openChatShared(page, ctx.server.url, ctx.project, "v2");
     await expect(composer(page)).toBeEnabled();
     await type(page, "slow first");
-    await expect(page.locator("#app .row.md", { hasText: "working on the first turn" })).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "working on the first turn" })).toHaveCount(1);
     await expect(sendNow(page)).toBeVisible();
     await expect(sendNow(page)).toHaveText("Queue");
     await expect(sendNow(page)).toHaveAttribute("aria-label", "Add to queue");
@@ -109,7 +105,6 @@ test("with busySendMode sendNow, Enter sends immediately and the Queue action qu
     await expect(queuedRow).toHaveCount(1, { timeout: 5_000 });
     await expect(queuedRow).not.toHaveAttribute("data-state", "sent");
     await expect(chip(page)).toHaveText("1 queued", { timeout: 2_000 });
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }

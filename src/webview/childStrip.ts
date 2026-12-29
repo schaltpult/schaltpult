@@ -99,6 +99,7 @@ function syncBreadcrumb(r: StripRefs, view: ChildFactsView): void {
       r.breadcrumb.appendChild(sep);
     }
     const link = h("button", "crumb");
+    link.dataset.role = "crumb";
     link.type = "button";
     setText(link, crumb.label);
     setTitle(link, crumb.label);
@@ -292,10 +293,14 @@ function buildChildStrip(
   // supplies the additive browser copy. Every string is assigned from that
   // fact; the stock native payload never attaches this box.
   const confirm = h("div", "child-cancel-confirm");
+  confirm.dataset.role = "child-cancel-confirm";
   const confirmText = h("span", "child-cancel-confirm-text");
+  confirmText.dataset.role = "child-cancel-confirm-text";
   const confirmStop = h("button", "child-cancel-confirm-stop btn-secondary");
+  confirmStop.dataset.role = "child-cancel-confirm-stop";
   confirmStop.type = "button";
   const confirmKeep = h("button", "child-cancel-confirm-keep btn-secondary");
+  confirmKeep.dataset.role = "child-cancel-confirm-keep";
   confirmKeep.type = "button";
   confirm.append(confirmText, confirmStop, confirmKeep);
 

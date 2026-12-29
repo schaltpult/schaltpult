@@ -89,7 +89,7 @@ export type ChildSnapshot = {
 export type EffectiveDirs = { cwd?: string; additionalDirectories?: string[] };
 
 /** The directory context frozen onto a tool call at receipt. */
-export type ReceiptContext = Readonly<EffectiveDirs>;
+type ReceiptContext = Readonly<EffectiveDirs>;
 
 /** The request-only restore context —
  * pinned when a live child-scoped request arrives on still-usable transport
@@ -165,13 +165,23 @@ export type ChildNode = {
    * wire noise (running/unknown/metadata frames) can never reset it. */
   setCancelPending(pending: boolean): void;
   cancelPending(): boolean;
-  /** The last association work-state seen for this
-   * child — retained through markHistorical so a stored idle outcome still
-   * satisfies idle-group grouping evidence after invalidation (groups never
-   * dissolve on connection loss). Undefined = never observed. */
+  /** The last association work-state seen for this child — the single owner
+   * of retained grouping/label evidence, kept through markHistorical so a
+   * stored idle outcome still groups after invalidation (groups never
+   * dissolve on connection loss). `childRowJoins.retainedWorkStateOf` is the
+   * one reader; restoreSnapshot intentionally leaves this value intact.
+   * Undefined = never observed. */
   setWorkState(view: WorkStateView): void;
   lastWorkState(): WorkStateView | undefined;
 };
+
+/** The live child node of one chat by its host-minted id. */
+export function childNodeOf<T extends { childId: string }>(
+  owner: { childNodes(): readonly T[] } | undefined,
+  childId: string,
+): T | undefined {
+  return owner?.childNodes().find((node) => node.childId === childId);
+}
 
 export function createChildNode(args: {
   rootChatId: string;

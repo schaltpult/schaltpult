@@ -12,6 +12,7 @@ import { PRIMARY_STATE_LABELS, disambiguateDirectories, projectCard, projectCoun
 import type { PendingRequest } from "./projection.js";
 import type {
   CardConfirmation,
+  CardPrimaryState,
   CardSummary,
   ChildRowSummary,
   OverviewPermittedAction,
@@ -21,6 +22,7 @@ import type {
 } from "./contract.js";
 import type { TurnState } from "../domain/turn.js";
 import { nextPromptIds, waitingPromptIds } from "../chat/promptQueue.js";
+import { projectionInputOf } from "./rootFacts.js";
 
 /** Browser capability hint: the full shipped
  * card action set. A hint only — the host revalidates every intent, and the
@@ -82,7 +84,7 @@ export type RootFacts = {
   descendants?: readonly DescendantAttention[];
 };
 
-export type RootSnapshotInput = {
+type RootSnapshotInput = {
   /** Stable creation order, already filtered to members. */
   roots: readonly RootFacts[];
   selection: OverviewSelection;
@@ -96,14 +98,7 @@ export type RootSnapshotInput = {
 };
 
 function projectedCard(root: RootFacts): { primary: CardSummary["primary"]; detail?: string } {
-  return projectCard({
-    lifecycle: root.lifecycle,
-    turn: root.turn,
-    binding: root.binding,
-    creatingSession: root.creatingSession,
-    stopping: root.stopping,
-    pendingRequests: root.pendingRequests,
-  });
+  return projectCard(projectionInputOf(root));
 }
 
 /** Assemble the wire snapshot from roots facts. Mirrors the coordinator's
@@ -182,16 +177,14 @@ export function buildRootSnapshot(given: RootSnapshotInput): Omit<OverviewSnapsh
   };
 }
 
-/** Rows with a time of their own; not part of the ordinary queue. */
-export function scheduledPromptCount(chat: Pick<ChatAggregate, "queuedProjection">): number {
-  return chat.queuedProjection().items.filter(item => item.state === "scheduled").length;
-}
+export { scheduledPromptCount } from "./rootFacts.js";
 
 /** What stopping this chat would lose, for its card's confirmation. */
 export function cardConfirmationOf(
   chatId: string,
   hasDraft: boolean,
   chat: Pick<ChatAggregate, "state" | "queuedProjection"> | undefined,
+  question?: number,
 ): CardConfirmation {
   const background = chat?.state().background.length ?? 0;
   const items = chat?.queuedProjection().items ?? [];
@@ -200,6 +193,7 @@ export function cardConfirmationOf(
   return {
     chatId,
     hasDraft,
+    ...(question !== undefined ? { question } : {}),
     ...(background > 0 ? { background } : {}),
     ...(queued > 0 ? { queued } : {}),
     ...(queueNext > 0 ? { queueNext } : {}),
@@ -211,16 +205,58 @@ function wantsInput(node: DescendantAttention): boolean {
   return node.pendingRequests > 0 || (node.children ?? []).some(wantsInput);
 }
 
+export type RootAttentionSource = {
+  chatId: string;
+  lifecycle: LifecycleState;
+  turn: TurnState;
+  binding?: SessionBinding;
+  pendingRequests: readonly PendingRequest[];
+  unread: boolean;
+  descendants?: readonly DescendantAttention[];
+};
+
+export type RootAttentionOptions = {
+  generation: number;
+  creatingSession: boolean;
+  stopping: boolean;
+  /** Override the derived card primary (an already-projected card). */
+  ownPrimary?: CardPrimaryState;
+  /** Override the default unsettled-request count. */
+  ownPendingRequests?: number;
+};
+
+/** The one root attention input assembly shared by the coordinator, the
+ * browser roots presentation and the panel attention channel. */
+export function rootAttentionInputOf(
+  source: RootAttentionSource,
+  options: RootAttentionOptions,
+): RootAttentionInput {
+  const ownPrimary = options.ownPrimary ?? projectCard(projectionInputOf({
+    lifecycle: source.lifecycle,
+    turn: source.turn,
+    ...(source.binding !== undefined ? { binding: source.binding } : {}),
+    creatingSession: options.creatingSession,
+    stopping: options.stopping,
+    pendingRequests: source.pendingRequests,
+  })).primary;
+  return {
+    chatId: source.chatId,
+    generation: options.generation,
+    ownPrimary,
+    ownPendingRequests: options.ownPendingRequests
+      ?? source.pendingRequests.filter((request) => request.settled !== true).length,
+    ownUnread: source.unread,
+    descendants: source.descendants ?? [],
+  };
+}
+
 /** Attention inputs for next-input traversal — the same root-scoped records
  * the native coordinator feeds `nextInputOwner`. */
 export function attentionInputsOf(input: RootSnapshotInput): RootAttentionInput[] {
-  return input.roots.map((root) => ({
-    chatId: root.chatId,
+  return input.roots.map((root) => rootAttentionInputOf(root, {
     generation: root.generation ?? 0,
-    ownPrimary: projectedCard(root).primary,
-    ownPendingRequests: root.pendingRequests.filter((request) => request.settled !== true).length,
-    ownUnread: root.unread,
-    descendants: root.descendants ?? [],
+    creatingSession: root.creatingSession,
+    stopping: root.stopping,
   }));
 }
 

@@ -4,82 +4,30 @@
 
 import assert from "node:assert/strict";
 import { FILES_TREE_HEIGHT_KEY } from "../src/webapp/filesState.js";
+import { textOf } from "./support/fakeDom.js";
 import {
-  createFilesView, type FilesFrame, type FilesView, type FilesViewHandlers,
-} from "../src/webapp/filesView.js";
-import { minimalContext, textOf, type Element as FakeElement } from "./support/fakeDom.js";
-
-type Storage = { getItem(key: string): string | null; setItem(key: string, value: string): void };
-
-const byId = (root: FakeElement, id: string): FakeElement | undefined => root.find((node) => node.id === id);
-const rowsOf = (root: FakeElement): FakeElement[] => (byId(root, "files-tree")?.querySelectorAll('[role="treeitem"]') ?? []);
-const rowNamed = (root: FakeElement, name: string): FakeElement | undefined =>
-  rowsOf(root).find((row) => row.querySelector(".files-row-name")?.textContent === name);
-const rowAt = (root: FakeElement, path: string): FakeElement | undefined =>
-  rowsOf(root).find((row) => row.dataset.path === path);
-
-const GLOBAL = globalThis as { document?: unknown };
-const ORIGINAL_DOCUMENT = GLOBAL.document;
-afterEach(() => { GLOBAL.document = ORIGINAL_DOCUMENT; });
-
-function mount(options: {
-  projectId?: string | null;
-  storage?: Map<string, string>;
-  viewportWidth?: number;
-  railWidth?: number;
-} = {}) {
-  const ctx = minimalContext();
-  const doc = ctx.context.document as unknown as { activeElement: FakeElement | null; createElement(tag: string): FakeElement };
-  GLOBAL.document = doc;
-  const root = doc.createElement("section");
-  ctx.root.append(root);
-  const calls = { lists: [] as string[], reads: [] as Array<[string, number | undefined]> };
-  const storage = options.storage ?? new Map<string, string>();
-  const store: Storage = {
-    getItem: (key) => storage.get(key) ?? null,
-    setItem: (key, value) => { storage.set(key, value); },
-  };
-  const handlers: FilesViewHandlers = {
-    onList: (path) => calls.lists.push(path),
-    onRead: (path, line) => calls.reads.push([path, line]),
-    onToggleHidden: () => undefined,
-    onToggleWrap: () => undefined,
-    onRefresh: () => undefined,
-    onClose: () => undefined,
-  };
-  const view: FilesView = createFilesView({
-    root: root as unknown as HTMLElement,
-    on: handlers,
-    projectId: options.projectId === undefined ? "project-1" : options.projectId,
-    storage: store,
-    viewportWidth: options.viewportWidth ?? 1440,
-    railWidth: options.railWidth ?? 300,
-  });
-  return { root, view, storage, calls, doc };
-}
-
-function listing(entries: Array<{ name: string; kind: "dir" | "file" }>, path = ""): FilesFrame {
-  return {
-    t: "files/listing", projectId: "project-1", path,
-    entries: entries.map((entry) => ({ ...entry, symlink: false })),
-  };
-}
-
-function content(path: string, text: string): FilesFrame {
-  return { t: "files/content", projectId: "project-1", path, text, lineCount: text.split("\n").length };
-}
+  byId,
+  filesContent,
+  filesListing,
+  mountFilesView,
+  restoreFilesDocuments,
+  rowAt,
+  rowNamed,
+  rowsOf,
+} from "./support/filesViewHarness.js";
 
 describe("files panel tree structure (item 16)", () => {
+  afterEach(restoreFilesDocuments);
 
   it("renders the preview path as a breadcrumb with muted directory segments and a normal file name", () => {
-    const h = mount();
-    h.view.update(listing([{ name: "src", kind: "dir" }]));
+    const h = mountFilesView();
+    h.view.update(filesListing([{ name: "src", kind: "dir" }]));
     rowNamed(h.root, "src")!.click();
-    h.view.update(listing([{ name: "http", kind: "dir" }], "src"));
+    h.view.update(filesListing([{ name: "http", kind: "dir" }], "src"));
     rowNamed(h.root, "http")!.click();
-    h.view.update(listing([{ name: "client.ts", kind: "file" }], "src/http"));
+    h.view.update(filesListing([{ name: "client.ts", kind: "file" }], "src/http"));
     rowNamed(h.root, "client.ts")!.click();
-    h.view.update(content("src/http/client.ts", "export const x = 1;\n"));
+    h.view.update(filesContent("export const x = 1;\n", "src/http/client.ts"));
 
     const path = byId(h.root, "files-content-path")!;
     assert.equal(textOf(path), "src/http/client.ts");
@@ -100,8 +48,10 @@ describe("files panel tree structure (item 16)", () => {
 });
 
 describe("files tree/preview splitter (item 16)", () => {
+  afterEach(restoreFilesDocuments);
+
   it("exposes a horizontal role=separator and resizes with arrows, reset keys and persistence", () => {
-    const h = mount();
+    const h = mountFilesView();
     const split = byId(h.root, "files-tree-split")!;
     const pane = byId(h.root, "files-tree-pane")!;
     assert.equal(split.getAttribute("role"), "separator");
@@ -120,7 +70,7 @@ describe("files tree/preview splitter (item 16)", () => {
     assert.equal(split.getAttribute("aria-valuenow"), "220");
     split.dispatch("keydown", { key: "ArrowUp" });
     assert.equal(split.getAttribute("aria-valuenow"), "212");
-    const restored = mount({ storage: h.storage });
+    const restored = mountFilesView({ storage: h.storage });
     assert.equal(byId(restored.root, "files-tree-pane")!.style.height, "212px", "the persisted height restores on mount");
 
     split.dispatch("keydown", { key: "Home" });
@@ -129,7 +79,7 @@ describe("files tree/preview splitter (item 16)", () => {
   });
 
   it("drags the splitter with pointer events and persists on release", () => {
-    const h = mount();
+    const h = mountFilesView();
     const split = byId(h.root, "files-tree-split")!;
     const pane = byId(h.root, "files-tree-pane")!;
     split.dispatch("pointerdown", { clientY: 100, pointerId: 3 });
@@ -143,9 +93,11 @@ describe("files tree/preview splitter (item 16)", () => {
 });
 
 describe("files panel changed marks (item 16)", () => {
+  afterEach(restoreFilesDocuments);
+
   it("marks changed files with an M badge and their parent directories with a dot", () => {
-    const h = mount();
-    h.view.update(listing([
+    const h = mountFilesView();
+    h.view.update(filesListing([
       { name: "src", kind: "dir" },
       { name: "README.md", kind: "file" },
     ]));
@@ -163,10 +115,10 @@ describe("files panel changed marks (item 16)", () => {
     assert.equal(readme.getAttribute("aria-label")!.includes("changed in this conversation"), true);
 
     rowAt(h.root, "src")!.click();
-    h.view.update(listing([{ name: "http", kind: "dir" }], "src"));
+    h.view.update(filesListing([{ name: "http", kind: "dir" }], "src"));
     assert.equal(rowAt(h.root, "src/http")!.querySelector(".files-row-dot") !== undefined, true, "nested parent gets a dot");
     rowAt(h.root, "src/http")!.click();
-    h.view.update(listing([{ name: "client.ts", kind: "file" }], "src/http"));
+    h.view.update(filesListing([{ name: "client.ts", kind: "file" }], "src/http"));
     const file = rowAt(h.root, "src/http/client.ts")!;
     assert.equal(file.querySelector(".files-row-badge")!.textContent, "M");
     assert.equal(rowAt(h.root, "README.md")!.querySelector(".files-row-badge")!.title, "Changed in this conversation");
@@ -182,8 +134,10 @@ describe("files panel changed marks (item 16)", () => {
 });
 
 describe("files view openFile (item 16)", () => {
+  afterEach(restoreFilesDocuments);
+
   it("opens the region, expands ancestors, requests the listings and scrolls the requested line", () => {
-    const h = mount();
+    const h = mountFilesView();
     h.view.setOpen(false);
     h.view.openFile("src/http/client.ts", 2);
     assert.equal(h.root.hidden, false, "opening a location shows the region");
@@ -191,12 +145,12 @@ describe("files view openFile (item 16)", () => {
     assert.deepEqual(h.calls.reads, [["src/http/client.ts", 2]]);
     assert.equal(byId(h.root, "files-content-path")!.textContent, "");
 
-    h.view.update(listing([{ name: "src", kind: "dir" }]));
-    h.view.update(listing([{ name: "http", kind: "dir" }], "src"));
-    h.view.update(listing([{ name: "client.ts", kind: "file" }], "src/http"));
+    h.view.update(filesListing([{ name: "src", kind: "dir" }]));
+    h.view.update(filesListing([{ name: "http", kind: "dir" }], "src"));
+    h.view.update(filesListing([{ name: "client.ts", kind: "file" }], "src/http"));
     assert.equal(rowAt(h.root, "src")!.getAttribute("aria-expanded"), "true");
     assert.equal(rowAt(h.root, "src/http/client.ts")!.getAttribute("aria-selected"), "true");
-    h.view.update(content("src/http/client.ts", "a\nb\nc\n"));
+    h.view.update(filesContent("a\nb\nc\n", "src/http/client.ts"));
     const marker = byId(h.root, "files-content")!.querySelectorAll(".files-line")
       .filter((node) => node.dataset.requested === "true");
     assert.equal(marker.length, 1);
@@ -207,7 +161,7 @@ describe("files view openFile (item 16)", () => {
   });
 
   it("ignores a traversing or absolute path", () => {
-    const h = mount();
+    const h = mountFilesView();
     h.view.openFile("../escape.ts", 1);
     h.view.openFile("/etc/passwd", 1);
     assert.deepEqual(h.calls.reads, []);

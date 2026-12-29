@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
 import { client as v2Client, type ClientApp as V2ClientApp } from "@agentclientprotocol/sdk/experimental/v2/unstable";
-import { RequestError } from "@agentclientprotocol/sdk/unstable";
+import { RequestError, type PromptResponse } from "@agentclientprotocol/sdk/unstable";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatAggregate, ChatConnection, ChatHooks, OutEnvelope } from "../src/chat/chatTypes.js";
 import type { ChatMessagePort } from "../src/messages/chatPort.js";
@@ -228,7 +228,8 @@ describe("aggregate messages (4A)", () => {
     it("a known reason keeps its sentence and gets a record; an unknown one says so", async () => {
       let call = 0;
       const reasons = ["refusal", "max_tokens", "quota_exhausted"];
-      const f = v1Fixture(createMockAgent({ prompt: () => ({ stopReason: reasons[call++] as never }) }));
+      // quota_exhausted is deliberately outside the SDK StopReason union (the unknown-reason path).
+      const f = v1Fixture(createMockAgent({ prompt: () => ({ stopReason: reasons[call++] as PromptResponse["stopReason"] }) }));
       await f.chat.start();
       for (const reason of reasons) {
         await f.chat.prompt(`go ${reason}`);
@@ -282,11 +283,11 @@ describe("aggregate messages (4A)", () => {
 
     it("a queued item the agent rejected is a classified record too", async () => {
       let call = 0;
-      const responses: Array<(r: { stopReason: "end_turn" }) => void> = [];
+      const responses: Array<(r: PromptResponse) => void> = [];
       const f = v1Fixture(createMockAgent({
         prompt: () => {
           call += 1;
-          if (call === 1) return new Promise((resolve) => { responses.push(resolve as never); });
+          if (call === 1) return new Promise<PromptResponse>((resolve) => { responses.push(resolve); });
           throw new RequestError(-32602, "agent exploded");
         },
       }));

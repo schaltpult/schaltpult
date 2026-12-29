@@ -2,6 +2,8 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { codeHeaderPlugin } from './src/lib/codeHeader.mjs';
+import { SOURCE } from './src/lib/urls.mjs';
+import { GALLERY_NAV_ORDER, surfaceById } from '../scripts/lib/siteMedia.mjs';
 
 // https://astro.build/config
 export default defineConfig({
@@ -20,15 +22,17 @@ export default defineConfig({
       },
       favicon: '/favicon.svg',
       social: [
-        { icon: 'github', label: 'GitHub', href: 'https://github.com/schaltpult/schaltpult' },
+        { icon: 'github', label: 'GitHub', href: SOURCE },
       ],
       routeMiddleware: './src/starlightRouteData.ts',
       components: {
         Hero: './src/components/Hero.astro',
         Head: './src/components/Head.astro',
         PageTitle: './src/components/PageTitle.astro',
+        SocialIcons: './src/components/SocialIcons.astro',
       },
       customCss: [
+        '@fontsource-variable/familjen-grotesk/index.css',
         '@fontsource-variable/inter/index.css',
         '@fontsource-variable/jetbrains-mono/index.css',
         './src/styles/custom.css',
@@ -96,16 +100,17 @@ export default defineConfig({
             { slug: 'reference/configuration' },
             { label: 'VS Code settings', slug: 'reference/vscode' },
             { slug: 'reference/acp-support' },
+            { slug: 'reference/changelog' },
           ],
         },
         {
           label: 'Gallery',
           items: [
             { label: 'Overview', slug: 'gallery' },
-            { label: 'VS Code', slug: 'gallery/vscode' },
-            { label: 'Web app', slug: 'gallery/webapp' },
-            { label: 'Mobile', slug: 'gallery/mobile' },
-            { label: 'Terminal client', slug: 'gallery/tui' },
+            ...GALLERY_NAV_ORDER.map((id) => {
+              const surface = surfaceById(id);
+              return { label: surface.label, slug: surface.gallery };
+            }),
           ],
         },
       ],

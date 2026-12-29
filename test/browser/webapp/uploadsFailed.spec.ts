@@ -8,12 +8,16 @@ import { expect, type Page } from "@playwright/test";
 import { sentFrames, type WireFrame } from "./support/frames";
 import { recordErrors } from "./support/pageErrors";
 import { openChat as openChatShared } from "./support/openChat";
-import { mkdtemp, writeFile, readFile, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
 import { expectStatusNot, statusLine } from "../support/messageBar";
-import { createMarkerReader } from "../../support/serverWaits.js";
+import { composer, typePrompt, composerButton } from "./support/composer";
+import { chips, pick, promptBlocks } from "./support/uploadKit";
+import { EXTENDED } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: EXTENDED });
 
 const UPLOAD_AGENT = join(process.cwd(), "test/browser/webapp/support/uploadSmokeAgent.ts");
 const BODY = "failed bytes";
@@ -23,53 +27,22 @@ const REFUSED_TEXT = "reject once";
 const UNAVAILABLE_SENTENCE =
   "This attachment's bytes are unavailable. The message is still in Failed to send; re-add the file before sending.";
 
-async function uploadServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-upload-failed-"));
-  const configPath = join(configDir, "agents.json");
-  const markerPath = join(configDir, "upload-marker.log");
-  const releasePath = join(configDir, "upload-release");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [UPLOAD_AGENT],
-      displayName: "Upload Agent",
-      env: {
-        UPLOAD_MARKER: markerPath,
-        UPLOAD_RELEASE: releasePath,
-        UPLOAD_CAPS: "image,audio,embedded",
-        UPLOAD_REFUSE_ONCE: REFUSED_TEXT,
-      },
-    },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  const markerLines = createMarkerReader(markerPath);
-  return { server, project, markerLines, dispose: () => server.dispose() };
-}
+const uploadServer = () => agentServer({
+  configPrefix: "acp-upload-failed-",
+  projectPrefix: "acp-project-",
+  marker: { fileName: "upload-marker.log", envName: "UPLOAD_MARKER" },
+  gate: { fileName: "upload-release", envName: "UPLOAD_RELEASE" },
+  agents: [{
+    key: "smoke",
+    displayName: "Upload Agent",
+    args: [UPLOAD_AGENT],
+    env: { UPLOAD_CAPS: "image,audio,embedded", UPLOAD_REFUSE_ONCE: REFUSED_TEXT },
+  }],
+});
 
-type Ctx = Awaited<ReturnType<typeof uploadServer>>;
-
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
-const fileInput = (page: Page) => page.locator("[data-role='composer-file-input']");
-const chips = (page: Page) => page.locator("[data-role='attachment-row'] .attachment-chip");
 const failed = (page: Page) => page.locator("#failed-work");
 const failedRows = (page: Page) => page.locator("#failed-work .failed-work-row");
 const failedStatus = (page: Page) => page.locator("#failed-work-status");
-
-async function pick(page: Page): Promise<void> {
-  await fileInput(page).setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from(BODY) });
-  await expect(chips(page)).toHaveCount(1, { timeout: 30_000 });
-}
-
-async function send(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
-
-const blocksOf = async (ctx: Ctx): Promise<Array<Array<Record<string, unknown>>>> =>
-  (await ctx.markerLines())
-    .filter(line => line.startsWith("prompt-blocks "))
-    .map(line => JSON.parse(line.slice("prompt-blocks ".length)) as Array<Record<string, unknown>>);
 
 async function stopChat(page: Page): Promise<void> {
   await page.locator("#stop-chat").click();
@@ -80,17 +53,16 @@ async function stopChat(page: Page): Promise<void> {
 }
 
 test("a failed attachment send keeps its bytes and Recover returns text and a usable chip", async ({ page }) => {
-  test.setTimeout(150_000);
   const ctx = await uploadServer();
   const frames = sentFrames<WireFrame>(page);
   const errors = recordErrors(page);
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    await pick(page);
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
+    await pick(page, { body: BODY });
 
     const from = frames.length;
-    await send(page, REFUSED_TEXT);
+    await typePrompt(page, REFUSED_TEXT);
     await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
     const row = failedRows(page).first();
     await expect(row.locator(".failed-work-outcome")).toHaveText("Not delivered");
@@ -110,27 +82,25 @@ test("a failed attachment send keeps its bytes and Recover returns text and a us
     expect((await ctx.markerLines()).filter(line => line.startsWith("prompt-blocks ")).length).toBe(promptsBefore);
 
     // The resent draft delivers the same embedded block.
-    await send(page, REFUSED_TEXT);
+    await typePrompt(page, REFUSED_TEXT);
     await expect(chips(page)).toHaveCount(0, { timeout: 30_000 });
     await expect.poll(async () => {
-      const blocks = await blocksOf(ctx);
-      const last = blocks[blocks.length - 1] ?? [];
+      const last = promptBlocks(await ctx.markerLines()).at(-1) ?? [];
       return last.map(block => block.type).join(",");
     }, { timeout: 30_000 }).toBe("text,resource");
     await expect.poll(() => frames.slice(from).filter(frame => frame.command === "chat/send").length).toBe(2);
-    expect(errors).toEqual([]);
+  expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("after a stop the row keeps its bytes, Recover announces the unavailable sentence once, Discard removes it", async ({ page }) => {
-  test.setTimeout(150_000);
   const ctx = await uploadServer();
   const errors = recordErrors(page);
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    await pick(page);
-    await send(page, REFUSED_TEXT);
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
+    await pick(page, { body: BODY });
+    await typePrompt(page, REFUSED_TEXT);
     await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
 
     await stopChat(page);
@@ -155,6 +125,6 @@ test("after a stop the row keeps its bytes, Recover announces the unavailable se
     await failedRows(page).first().locator(".failed-work-confirm .failed-work-discard").click();
     await expect(failedRows(page)).toHaveCount(0, { timeout: 30_000 });
     await expect(failedStatus(page)).toHaveText("Discarded the failed message.");
-    expect(errors).toEqual([]);
+  expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

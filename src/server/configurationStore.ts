@@ -7,48 +7,49 @@
 
 import { agentDefinitionEntryRevision, cloneAgentDefinition } from "../discovery/catalog.js";
 import { readVersionedRecordsState, serializeKnownFirst, type VersionedRecordValidation } from "../storage/jsonDocumentCodec.js";
-import { settingsEntryRevision, validateSettingValue } from "./settings.js";
+import { settingsEntryRevision } from "./settings.js";
 import { isSettingsKey, settingAllowsScope, type SettingsKey } from "../domain/settingsCatalog.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
 import {
   casDecision,
-  commitAtomicWrite,
-  createMutationQueue,
   createMutationRejection,
   documentRevision,
   mergeAgentDefinitionSource,
-  normalizeStateDir,
   preserveStoredProtocol,
-  settingsMutationRejected,
-  storedSetting,
   validateAgentDefinitionEntry,
-  writeAtomicFile,
   type MutationResult,
-  type StateDirInput,
 } from "./agentDefinitionStoreSupport.js";
+import {
+  mutateSetting,
+  settingsMutationRejected,
+  type SettingsMutationResult,
+} from "./settingsMutation.js";
+import { normalizeStateDir, writeAtomicFile, type StateDirInput } from "../storage/atomicDocumentFile.js";
+import { createDurableDocument } from "../storage/durableDocument.js";
+import { cloneOwnKeys } from "../storage/dictionary.js";
 import type { Log } from "../util/log.js";
 import { fieldsOf, isPlainObject } from "../util/guards.js";
 
-export type ProjectOverrideRecord = {
+type ProjectOverrideRecord = {
   projectId: string;
   agentDefinitions: Record<string, AgentDefinition>;
   /** Reserved for behavioral settings; preserved byte-for-byte. */
   settings: Record<string, unknown>;
 };
 
-export type ConfigurationErrorKind = "malformed" | "unreadable" | "unsupported-version" | "state-dir";
-export type ConfigurationError = { kind: ConfigurationErrorKind; detail: string };
+type ConfigurationErrorKind = "malformed" | "unreadable" | "unsupported-version" | "state-dir";
+type ConfigurationError = { kind: ConfigurationErrorKind; detail: string };
 
-export type ConfigurationSnapshot =
+type ConfigurationSnapshot =
   | { state: "ready"; version: 2; records: ProjectOverrideRecord[]; diagnostics: string[] }
   | { state: "error"; error: ConfigurationError; diagnostics: string[] };
 
-export type ConfigurationStoreOptions = {
+type ConfigurationStoreOptions = {
   stateDir: StateDirInput;
   log: Log;
 };
 
-export type SaveAgentDefinitionInput = {
+type SaveAgentDefinitionInput = {
   projectId: string;
   name: string;
   agentDefinition: AgentDefinition;
@@ -56,13 +57,13 @@ export type SaveAgentDefinitionInput = {
   expectedRevision: string | null;
 };
 
-export type RemoveAgentDefinitionInput = {
+type RemoveAgentDefinitionInput = {
   projectId: string;
   name: string;
   expectedRevision: string | null;
 };
 
-export type SaveSettingInput = {
+type SaveSettingInput = {
   projectId: string;
   key: SettingsKey;
   value: unknown;
@@ -70,31 +71,13 @@ export type SaveSettingInput = {
   expectedRevision: string | null;
 };
 
-export type RemoveSettingInput = {
+type RemoveSettingInput = {
   projectId: string;
   key: SettingsKey;
   expectedRevision: string | null;
 };
 
-export type SettingsMutationAccepted = {
-  ok: true;
-  entryRevision: string | null;
-  /** Whole-document revision after the committed write. */
-  revision: string;
-  created: boolean;
-};
-
-export type SettingsMutationRejected = {
-  ok: false;
-  reason: "stale" | "not-found" | "invalid" | "write-failed" | "config-error";
-  entryRevision: string | null;
-  revision: string | null;
-  /** The current stored raw value; null when the key is absent. */
-  current: unknown;
-  diagnostic?: string;
-};
-
-export type SettingsMutationResult = SettingsMutationAccepted | SettingsMutationRejected;
+export type { SettingsMutationAccepted, SettingsMutationRejected, SettingsMutationResult } from "./settingsMutation.js";
 
 export type ConfigurationStore = {
   /** The committed snapshot; loads once. Never creates a file or directory. */
@@ -182,8 +165,6 @@ function recordValues(entries: readonly Entry[]): unknown[] {
 
 export function createConfigurationStore(options: ConfigurationStoreOptions): ConfigurationStore {
   const resolved = normalizeStateDir(options.stateDir);
-  let loading: Promise<LoadedState> | undefined;
-  const enqueue = createMutationQueue();
   const reportedSettingDiagnostics = new Set<string>();
 
   /** Project layers accept only catalog-allowed scopes. A hand-written
@@ -226,11 +207,6 @@ export function createConfigurationStore(options: ConfigurationStoreOptions): Co
     });
   }
 
-  function loaded(): Promise<LoadedState> {
-    if (loading === undefined) loading = readState();
-    return loading;
-  }
-
   function publicSnapshot(state: LoadedState): ConfigurationSnapshot {
     if (state.state === "error") return { state: "error", error: state.error, diagnostics: [...state.diagnostics] };
     return {
@@ -247,40 +223,24 @@ export function createConfigurationStore(options: ConfigurationStoreOptions): Co
     return out;
   }
 
-  function mapSettings(settings: Record<string, unknown>): Record<string, unknown> {
-    const out: Record<string, unknown> = {};
-    for (const [key, value] of Object.entries(settings)) {
-      Object.defineProperty(out, key, { value, enumerable: true, writable: true, configurable: true });
-    }
-    return out;
-  }
-
   const currentState = (): ReadyState | undefined => {
-    // `loaded()` is async; the sync view only exists after it resolved.
+    // `load()` is async; the sync view only exists after it resolved.
     return inUse;
   };
-  let resolvedState: LoadedState | undefined;
   /** The records in use: those of the last readable file. A file damaged later
    * takes no project's agents or settings away, or "ask" could become "allowAll". */
   let inUse: ReadyState | undefined;
-  function adopt(state: LoadedState): void {
-    resolvedState = state;
-    if (state.state === "ready") inUse = state;
-  }
-  const trackedLoad = (): Promise<LoadedState> => {
-    const pending = loaded();
-    return pending.then(state => {
-      // A mutation may already have replaced the startup snapshot.
-      if (resolvedState === undefined) adopt(state);
-      return state;
-    });
-  };
+  const document = createDurableDocument<LoadedState>({
+    log: options.log,
+    read: readState,
+    adopt(state) {
+      if (state.state === "ready") inUse = state;
+    },
+  });
 
   /** Re-read inside the FIFO so a hand edit is never overwritten. */
-  async function refreshState(): Promise<LoadedState> {
-    const state = await readState();
-    adopt(state);
-    return state;
+  function refreshState(): Promise<LoadedState> {
+    return document.refresh();
   }
 
   const reject = createMutationRejection("project");
@@ -353,13 +313,11 @@ export function createConfigurationStore(options: ConfigurationStoreOptions): Co
     stored: AgentDefinition | undefined,
     created: boolean,
   ): Promise<MutationResult> {
-    const written = await commitAtomicWrite(
+    const written = await document.commitAtomic(
       () => writeAtomicFile(directory, "configuration.json", serialize(state.extras, next)),
-      options.log,
-      "configuration store: write failed",
-      (diagnostic) => reject("write-failed", null, null, null, diagnostic),
+      { stateDir: directory, fileName: "configuration.json", failureLabel: "configuration store: write failed" },
     );
-    if (written !== null) return written;
+    if (!written.ok) return reject("write-failed", null, null, null, written.diagnostic);
     state.entries = next;
     return {
       ok: true,
@@ -391,59 +349,49 @@ export function createConfigurationStore(options: ConfigurationStoreOptions): Co
     }
     if (!resolved.ok) return rejectSettings("config-error", null, null, null, resolved.detail);
     const revision = documentRevision(recordValues(state.entries));
-    if (!isSettingsKey(input.key)) {
-      return rejectSettings("invalid", null, null, revision, `unknown settings key ${JSON.stringify(input.key)}`);
-    }
-    if (kind === "save" && !settingAllowsScope(input.key, "project")) {
-      return rejectSettings("invalid", null, null, revision, `settings.${input.key} is not allowed in the project scope`);
-    }
-    const entry = findProjectEntry(state, input.projectId);
-    if (entry !== undefined && entry.kind === "raw") {
-      // An invalid record is preserved verbatim; never partially rewrite it.
-      options.log.warn(`configuration store: refused settings write — project ${input.projectId} record is invalid`);
-      return rejectSettings("config-error", null, null, revision, `project ${input.projectId} configuration record is invalid`);
-    }
-    const record = entry?.kind === "record" ? entry.record : undefined;
-    const settings = record?.settings ?? {};
-    const { present, current, entryRevision } = storedSetting(settings, input.key);
-    const recordIndex = entry === undefined ? -1 : state.entries.indexOf(entry);
-
-    if (kind === "remove") {
-      const decision = casDecision<unknown>({
-        kind,
-        present,
-        current,
-        entryRevision,
-        expectedRevision: input.expectedRevision,
-        clone: (value) => value,
-      });
-      if (!decision.ok) return rejectSettings(decision.reason, decision.current, decision.entryRevision, revision);
-      const nextSettings = mapSettings(settings);
-      delete nextSettings[input.key];
-      const next = [...state.entries];
-      next[recordIndex] = { ...(next[recordIndex] as RecordEntry), record: { ...record!, settings: nextSettings } };
-      return commitSettings(resolved.stateDir, state, next, input.key, undefined, false);
-    }
-
-    const save = input as SaveSettingInput;
-    const check = validateSettingValue(save.key, save.value);
-    if (!check.ok) return rejectSettings("invalid", current, entryRevision, revision, check.diagnostic);
-    const decision = casDecision<unknown>({
-      kind: "save",
-      present,
-      current,
-      entryRevision,
-      expectedRevision: save.expectedRevision,
-      clone: (value) => value,
+    return mutateSetting({
+      kind,
+      key: input.key,
+      ...(kind === "save" ? { value: (input as SaveSettingInput).value } : {}),
+      expectedRevision: input.expectedRevision,
+      revision,
+      reject: rejectSettings,
+      prepare(key) {
+        if (kind === "save" && !settingAllowsScope(key, "project")) {
+          return {
+            ok: false,
+            result: rejectSettings("invalid", null, null, revision, `settings.${key} is not allowed in the project scope`),
+          };
+        }
+        const entry = findProjectEntry(state, input.projectId);
+        if (entry !== undefined && entry.kind === "raw") {
+          // An invalid record is preserved verbatim; never partially rewrite it.
+          options.log.warn(`configuration store: refused settings write — project ${input.projectId} record is invalid`);
+          return {
+            ok: false,
+            result: rejectSettings("config-error", null, null, revision, `project ${input.projectId} configuration record is invalid`),
+          };
+        }
+        const record = entry?.kind === "record" ? entry.record : undefined;
+        const settings = record?.settings ?? {};
+        const recordIndex = entry === undefined ? -1 : state.entries.indexOf(entry);
+        const recordCreated = record === undefined;
+        return {
+          ok: true,
+          settings,
+          clone: cloneOwnKeys,
+          commit: ({ next: nextSettings, stored, kind: planned }) => {
+            const next = [...state.entries];
+            if (record === undefined) {
+              next.push({ kind: "record", record: { projectId: input.projectId, agentDefinitions: {}, settings: nextSettings } });
+            } else {
+              next[recordIndex] = { ...(next[recordIndex] as RecordEntry), record: { ...record, settings: nextSettings } };
+            }
+            return commitSettings(resolved.stateDir, state, next, input.key, stored, planned === "save" && recordCreated);
+          },
+        };
+      },
     });
-    if (!decision.ok) return rejectSettings(decision.reason, decision.current, decision.entryRevision, revision);
-    const next = [...state.entries];
-    if (record === undefined) {
-      next.push({ kind: "record", record: { projectId: save.projectId, agentDefinitions: {}, settings: { [save.key]: check.value } } });
-    } else {
-      next[recordIndex] = { ...(next[recordIndex] as RecordEntry), record: { ...record, settings: { ...mapSettings(settings), [save.key]: check.value } } };
-    }
-    return commitSettings(resolved.stateDir, state, next, save.key, check.value, record === undefined);
   }
 
   async function commitSettings(
@@ -454,13 +402,11 @@ export function createConfigurationStore(options: ConfigurationStoreOptions): Co
     stored: unknown,
     created: boolean,
   ): Promise<SettingsMutationResult> {
-    const written = await commitAtomicWrite(
+    const written = await document.commitAtomic(
       () => writeAtomicFile(directory, "configuration.json", serialize(state.extras, next)),
-      options.log,
-      "configuration store: settings write failed",
-      (diagnostic) => rejectSettings("write-failed", null, null, null, diagnostic),
+      { stateDir: directory, fileName: "configuration.json", failureLabel: "configuration store: settings write failed" },
     );
-    if (written !== null) return written;
+    if (!written.ok) return rejectSettings("write-failed", null, null, null, written.diagnostic);
     state.entries = next;
     return {
       ok: true,
@@ -483,7 +429,7 @@ export function createConfigurationStore(options: ConfigurationStoreOptions): Co
 
   return {
     async load() {
-      return publicSnapshot(resolvedState ?? await trackedLoad());
+      return publicSnapshot(document.resolved() ?? await document.trackedLoad());
     },
     current() {
       const state = currentState();
@@ -493,19 +439,19 @@ export function createConfigurationStore(options: ConfigurationStoreOptions): Co
       return projectRecord(projectId, record => mapAgentDefinitions(record.agentDefinitions));
     },
     settingsFor(projectId) {
-      return projectRecord(projectId, record => mapSettings(record.settings));
+      return projectRecord(projectId, record => cloneOwnKeys(record.settings));
     },
     saveAgentDefinition(input) {
-      return enqueue(() => mutate(input, "save"));
+      return document.enqueue(() => mutate(input, "save"));
     },
     removeAgentDefinition(input) {
-      return enqueue(() => mutate(input, "remove"));
+      return document.enqueue(() => mutate(input, "remove"));
     },
     saveSetting(input) {
-      return enqueue(() => mutateSettings(input, "save"));
+      return document.enqueue(() => mutateSettings(input, "save"));
     },
     removeSetting(input) {
-      return enqueue(() => mutateSettings(input, "remove"));
+      return document.enqueue(() => mutateSettings(input, "remove"));
     },
   };
 }

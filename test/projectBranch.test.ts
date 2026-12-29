@@ -1,16 +1,18 @@
 // The git branch of a project: what the server reads and when a client asks.
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createProjectBranch } from "../src/client/projectBranch.js";
 import { readGitHead } from "../src/server/gitBranch.js";
+import { settle } from "./support/ticks.js";
+import { tempDirs } from "./support/tempDir.js";
 
 describe("the git branch of a directory", () => {
+  const temp = tempDirs();
   let root: string;
-  beforeEach(async () => { root = await mkdtemp(join(tmpdir(), "branch-")); });
-  afterEach(() => rm(root, { recursive: true, force: true }));
+  beforeEach(async () => { root = await temp.dir("branch-"); });
+  afterEach(temp.afterEachCleanup);
   const put = async (path: string, text: string): Promise<void> => {
     await mkdir(join(root, path, ".."), { recursive: true });
     await writeFile(join(root, path), text);
@@ -52,28 +54,27 @@ describe("the branch in a client", () => {
       projectId: () => projectId,
       changed: () => { changes += 1; },
     });
-    const settled = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
     branch.refresh();
-    await settled();
+    await settle();
     assert.equal(branch.text(), "main");
     timers.shift()!();
-    await settled();
+    await settle();
     assert.deepEqual([changes, timers.length], [1, 1]);
     projectId = "b";
     assert.equal(branch.text(), undefined);
     answer = { status: 200, body: { branch: null } };
     branch.refresh();
-    await settled();
+    await settle();
     assert.equal(asked.at(-1), "/api/projects/b/branch");
     assert.deepEqual([branch.text(), changes, timers.length], [undefined, 2, 1]);
     answer = { status: 404, body: {} };
     timers.shift()!();
-    await settled();
+    await settle();
     assert.equal(timers.length, 0, "a server that does not tell is not asked again");
     answer = { status: 200, body: { branch: "x" } };
     branch.refresh();
     branch.dispose();
-    await settled();
+    await settle();
     assert.deepEqual([changes, timers.length], [2, 0]);
   });
 });

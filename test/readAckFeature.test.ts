@@ -2,8 +2,7 @@
 // (in mount()), never a second time at construction.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { loadWebviewModule, minimalContext } from "./support/fakeDom.js";
+import { loadSourceModule, minimalContext } from "./support/fakeDom.js";
 
 type ReadAckFeature = { mount(): void };
 
@@ -29,10 +28,10 @@ function setup() {
     forgetChildFrame: () => undefined,
     forgetChildResync: () => undefined,
   };
-  const module = loadWebviewModule(
-    env.context,
-    join(__dirname, "..", "src", "webapp", "features", "readAckFeature.js"),
-  ) as { createReadAckFeature(input: Record<string, unknown>): ReadAckFeature };
+  const module = loadSourceModule<{ createReadAckFeature(input: Record<string, unknown>): ReadAckFeature }>(
+    env,
+    "src/webapp/features/readAckFeature.js",
+  );
   const feature = module.createReadAckFeature(ctx);
   return { env, feature, visibilityChanges: () => visibilityChanges };
 }

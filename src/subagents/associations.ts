@@ -14,7 +14,7 @@ import type {
   StateView,
   SubagentUpdateOps,
 } from "../protocol/subagentWire.js";
-import type { Patch } from "../protocol/normalized.js";
+import { applyPatch, type Patch } from "../protocol/normalized.js";
 import { interpretWorkState, UNCONFIRMED, type WorkStateView } from "./workState.js";
 
 export type DiagnosticKind =
@@ -38,7 +38,10 @@ export type ChildRecord = {
   description?: string;
   /** Whole-field replacement — the raw adapter StateView. */
   stateView: StateView | undefined;
-  /** Truthful interpretation of the state patch stream. */
+  /** Truthful interpretation of the state patch stream — the association
+   * snapshot. The live ChildNode's retained `lastWorkState()` owns grouping/
+   * label evidence once a node exists; this snapshot is the fallback only
+   * while none does (`childRowJoins.retainedWorkStateOf`). */
   workState: WorkStateView;
   capabilities?: Record<string, unknown>;
   /** Last reported directory patch ops (whole-field; effective materialization is separate). */
@@ -53,7 +56,7 @@ export type ChildRecord = {
 
 /** A retired generation's child, keyed by its complete ancestor session-id
  * chain — a continuation candidate for the next generation. */
-export type RetainedChild = {
+type RetainedChild = {
   childId: string;
   lifetime: number;
   chain: string[]; // [child sessionId, parent, …, root sessionId]
@@ -71,7 +74,7 @@ export type TreeState = {
   retained: RetainedChild[];
 };
 
-export type AssociationCtx = {
+type AssociationCtx = {
   rootChatId: string;
   rootSessionId: string;
   generation: number;
@@ -88,7 +91,7 @@ type AssociationRejection =
   | "unknown-parent"
   | "conflicting-ancestor-chain";
 
-export type AssociationResult =
+type AssociationResult =
   | { kind: "created"; child: ChildRecord }
   | { kind: "patched"; child: ChildRecord }
   | { kind: "retained-candidate"; child: ChildRecord }
@@ -137,12 +140,6 @@ export function ancestorChain(state: TreeState, childSessionId: string, rootSess
   }
   if (current !== undefined) chain.push(current);
   return chain;
-}
-
-function applyPatch<T>(current: T | undefined, patch: Patch<T>): T | undefined {
-  if (patch.kind === "keep") return current;
-  if (patch.kind === "clear") return undefined;
-  return patch.value;
 }
 
 export function applyAssociation(

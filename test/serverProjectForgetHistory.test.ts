@@ -8,15 +8,22 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startUploadServer, type UploadClient, type UploadFrame, type UploadServer, type UploadProject } from "./support/uploadServerHarness.js";
+import {
+  killLeftovers,
+  rowsOf,
+  startUploadServer,
+  type UploadClient,
+  type UploadFrame,
+  type UploadServer,
+  type UploadProject,
+} from "./support/uploadServerHarness.js";
 import { pidsOf } from "./support/serverWaits.js";
 import { delay } from "./support/ticks.js";
 import { alive, waitGone } from "./support/pids.js";
 
-const HISTORY_AGENT = join(process.cwd(), "test/support/historyAgent.ts");
+import { HISTORY_AGENT, smokeAgentDefinition } from "./support/smokeAgents.js";
 const AGENT = "smoke";
 const PROMPT = "forget history prompt";
-
 
 type Docs = {
   history: Record<string, unknown>;
@@ -26,21 +33,6 @@ type Docs = {
 };
 
 type ForgetReply = { status: number; body: Record<string, unknown> };
-
-function killLeftovers(pids: number[]): void {
-  for (const pid of pids) {
-    try {
-      if (alive(pid)) process.kill(pid, "SIGKILL");
-    } catch {
-      // already gone
-    }
-  }
-}
-
-function rowsOf(frame: UploadFrame): Array<Record<string, unknown>> {
-  const snapshot = frame.snapshot as { rows?: unknown } | undefined;
-  return Array.isArray(snapshot?.rows) ? snapshot!.rows as Array<Record<string, unknown>> : [];
-}
 
 async function readDocs(root: string): Promise<Docs> {
   const stateDir = join(root, "state");
@@ -260,18 +252,16 @@ describe("serverProjectForgetHistory: forget drops the history namespace (57-09 
       server = await startUploadServer({
         root,
         agentDefinitions: {
-          live: {
-            command: process.execPath,
-            args: [HISTORY_AGENT],
+          live: smokeAgentDefinition({
+            script: HISTORY_AGENT,
             displayName: "Live Agent",
             env: { HISTORY_MARKER: marker, HISTORY_CAPS: "list,load,resume", HISTORY_SESSIONS: "3", HISTORY_PAGE: "2" },
-          },
-          parked: {
-            command: process.execPath,
-            args: [HISTORY_AGENT],
+          }),
+          parked: smokeAgentDefinition({
+            script: HISTORY_AGENT,
             displayName: "Parked Agent",
             env: { HISTORY_MARKER: marker, HISTORY_CAPS: "list,load,resume", HISTORY_SESSIONS: "3", HISTORY_PAGE: "2", HISTORY_AUTH: "required" },
-          },
+          }),
         },
       });
       const a = await launchProject(server, dirA, "live");

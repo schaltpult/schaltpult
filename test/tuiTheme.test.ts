@@ -7,14 +7,19 @@ import { join } from "node:path";
 import { LATTE, MOCHA } from "../src/presentation/themes.js";
 import { SearchingTui } from "../src/tui/searchingTui.js";
 import { createTheme, nearest256 } from "../src/tui/theme.js";
-import { joinTui, startTuiServer, type RunningTui, type TuiServer } from "./support/tuiHarness.js";
+import { joinTui, openTui, pastGuard, startChatFromMenu, startTuiServer, type RunningTui, type TuiServer, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
 import { createVirtualTerminal, KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
+import { waitForAsync } from "./support/waitFor.js";
+import { delay } from "./support/ticks.js";
+
+/** Reaches the protected restore suffix without a cast. */
+class SuffixTui extends SearchingTui {
+  exitRestoreSuffix(): string { return this.getExitRestoreSuffix(); }
+}
 
 const PROFILE = { text: "rgb:cc/cc/cc", background: "rgb:00/00/00" };
 const LATTE_COLORS = { text: "rgb:4c/4f/69", background: "rgb:ef/f1/f5" };
 const MOCHA_COLORS = { text: "rgb:cd/d6/f4", background: "rgb:1e/1e/2e" };
-const pastGuard = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 450));
-
 describe("the colours of a terminal theme", () => {
   it("take the web app's values, in 24 bits or the nearest of 256", () => {
     const exact = createTheme({}, {}, true);
@@ -59,8 +64,8 @@ describe("the colours of a terminal theme", () => {
   });
 
   it("are taken back even when the process ends without stopping the screen", () => {
-    const tui = new SearchingTui(createVirtualTerminal());
-    const last = (): string => (tui as unknown as { getExitRestoreSuffix(): string }).getExitRestoreSuffix();
+    const tui = new SuffixTui(createVirtualTerminal());
+    const last = (): string => tui.exitRestoreSuffix();
     tui.setScreenColors({ text: LATTE.text, background: LATTE.surface });
     assert.doesNotMatch(last(), /\x1b\]11/, "it does not have the terminal yet");
     tui.start();
@@ -87,15 +92,13 @@ describe("terminal client: themes", function () {
     server = await startTuiServer();
   });
   afterEach(async () => {
-    await tui?.quit();
+    await disposeTui(server, tui);
     tui = undefined;
-    await server.dispose();
     await rm(directory, { recursive: true, force: true });
   });
 
   async function open(options: Parameters<typeof joinTui>[1] = {}): Promise<VirtualTerminal> {
-    tui = joinTui(server, { rows: 40, columns: 130, viewSettingsPath: join(directory, "tui-view.json"), ...options });
-    await tui.terminal.waitForText("Connected");
+    tui = await openTui(server, { rows: 40, columns: 130, viewSettingsPath: join(directory, "tui-view.json"), ...options });
     return tui.terminal;
   }
   async function themes(terminal: VirtualTerminal): Promise<void> {
@@ -106,7 +109,8 @@ describe("terminal client: themes", function () {
     await terminal.waitForText("Catppuccin Latte");
   }
   async function until(terminal: VirtualTerminal, wanted: typeof PROFILE): Promise<void> {
-    for (let tries = 0; tries < 200 && (await terminal.colors()).background !== wanted.background; tries++) await new Promise(resolve => setTimeout(resolve, 20));
+    await waitForAsync(async () => (await terminal.colors()).background === wanted.background,
+      `the background ${wanted.background}`, { timeoutMs: 4_000, intervalMs: 20 });
     assert.deepEqual(await terminal.colors(), wanted);
   }
 
@@ -115,13 +119,7 @@ describe("terminal client: themes", function () {
     const editFile = async (): Promise<void> => { during = await tui!.terminal.colors(); };
     const terminal = await open({ editFile });
     assert.deepEqual(await terminal.colors(), PROFILE);
-    await terminal.click("F4 new");
-    await terminal.waitForText(/Start a new chat with[\s\S]*Scripted/);
-    await terminal.click("Scripted");
-    await terminal.waitForText("Allow and start");
-    await pastGuard();
-    await terminal.click("Allow and start");
-    await terminal.waitForText(/Ready \|/);
+    await startChatFromMenu(terminal, "Scripted", { consent: "click" });
     terminal.type("hello");
     terminal.press(KEYS.enter);
     await terminal.waitForText("Answer to: hello");
@@ -140,7 +138,7 @@ describe("terminal client: themes", function () {
 
     terminal.press("\x1be"); // Alt+E
     await until(terminal, MOCHA_COLORS);
-    for (let tries = 0; tries < 200 && during === undefined; tries++) await new Promise(resolve => setTimeout(resolve, 20));
+    await waitForAsync(() => during !== undefined, "the editor to read the theme", { timeoutMs: 4_000, intervalMs: 20 });
     assert.deepEqual(during, PROFILE, "the editor has the usual colours");
     await until(terminal, MOCHA_COLORS);
 

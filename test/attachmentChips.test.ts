@@ -10,6 +10,7 @@ import {
   RESTART_UNAVAILABLE_SENTENCE,
   SNAPSHOT_UNAVAILABLE_SENTENCE,
 } from "../src/webview/attachmentChips.js";
+import { ATTACH_UNSUPPORTED_NOTE, IMAGE_UNSUPPORTED_NOTE } from "../src/presentation/composerCopy.js";
 
 type Dto = { id: string; name: string; size?: number; pending?: boolean; error?: string; image?: boolean; state?: "pending" | "unavailable"; reason?: string };
 
@@ -194,7 +195,7 @@ describe("ATT-01 renderer: capability view, busy gating (09-02 T2)", () => {
     assert.equal(attach!.disabled, false);
     const note = byId(r, "composer-attach-note");
     assert.ok(note, "sr-only note mounted near the composer");
-    assert.equal(note!.textContent, "This agent does not support file attachments.");
+    assert.equal(note!.textContent, ATTACH_UNSUPPORTED_NOTE);
     // Supported again → note clears, button appears.
     push(r, FILES, "c", true);
     assert.equal(attachButton(r)!.hasAttribute("hidden"), false);
@@ -265,7 +266,7 @@ describe("ATT-01-PI renderer: pasted-image chips (09.1-02)", () => {
     assert.ok(note, "sr-only unsupported-image note mounted near the composer");
     assert.equal(
       note!.textContent,
-      "This agent does not support image attachments — remove the image to send your message.",
+      IMAGE_UNSUPPORTED_NOTE,
     );
     const err = chips(r)[0].children.find((c) => c.classList.contains("attach-error"));
     assert.ok(err, "image chip carries its per-attachment send error");

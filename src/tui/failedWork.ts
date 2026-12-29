@@ -11,7 +11,7 @@ import { OFFLINE_COMMAND_NOTICE } from "./offlineNotice.js";
 
 type Frame = Extract<HostMessage, { t: "failed-work" | "failed-work-outcome" }>;
 
-export type FailedMessage = {
+type FailedMessage = {
   readonly row: FailedWorkRowView;
   readonly count: number;
   readonly canRetry: boolean;

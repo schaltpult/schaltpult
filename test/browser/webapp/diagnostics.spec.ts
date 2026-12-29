@@ -2,14 +2,17 @@
 // authorized browser diagnostics drawer — including before any successful
 // chat. Diagnostics are project-scoped, render inertly under CSP and never
 // carry argv/env credential values.
+import { READY } from "../support/copy.js";
 import { expect } from "@playwright/test";
-import { launchAgent, openProject } from "./support/openChat";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { launchAgent, openProject, openProjectTab } from "./support/openChat";
+import { agentServer } from "./support/agentServer";
+import { realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { startServerWith, test } from "./support/serverHarness";
+import { test, tempDir } from "./support/serverHarness";
 import { probeAction } from "./support/discoveryProbe";
 import { clickHeaderMenu } from "./support/headerMenu";
+import { typePrompt } from "./support/composer";
+import { nextFrames } from "../support/waits.js";
 
 const DIAG_AGENT = join(process.cwd(), "test/support/diagnosticsAgent.ts");
 const BROKEN_COMMAND = "/nonexistent/acp-agent-40-15";
@@ -18,29 +21,19 @@ const ENV_SENTINEL = "ENV_SECRET_SENTINEL_40_15";
 const DISCOVERY_AGENT = join(process.cwd(), "test/support/discoveryFailureAgent.ts");
 const DISCOVERY_PROBE = join(process.cwd(), "test/browser/webapp/support/discoveryProbeServer.ts");
 
-async function diagServer(opts: { crash?: boolean } = {}) {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-diag-"));
-  const configPath = join(configDir, "agents.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-diag-project-")));
-  await writeFile(configPath, JSON.stringify({
-    diag: {
-      command: process.execPath,
-      args: [DIAG_AGENT],
+const diagServer = (opts: { crash?: boolean } = {}) => agentServer({
+  configPrefix: "acp-diag-",
+  projectPrefix: "acp-diag-project-",
+  agents: [
+    {
+      key: "diag",
       displayName: "Diagnostics Agent",
-      env: {
-        DIAG_SECRET: ENV_SENTINEL,
-        ...(opts.crash ? { DIAG_CRASH: "1" } : {}),
-      },
+      args: [DIAG_AGENT],
+      env: { DIAG_SECRET: ENV_SENTINEL, ...(opts.crash ? { DIAG_CRASH: "1" } : {}) },
     },
-    broken: {
-      command: BROKEN_COMMAND,
-      args: ["--token", ARGV_SENTINEL],
-      displayName: "Broken Agent",
-    },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  return { server, project, dispose: () => server.dispose() };
-}
+    { key: "broken", displayName: "Broken Agent", command: BROKEN_COMMAND, args: ["--token", ARGV_SENTINEL] },
+  ],
+});
 
 async function startChat(page: import("@playwright/test").Page, ctx: { server: { url: string }; project: string }): Promise<void> {
   await page.goto(ctx.server.url);
@@ -56,38 +49,35 @@ async function startChat(page: import("@playwright/test").Page, ctx: { server: {
 // 45-05: the probe is its own composition entry; it starts the real server and
 // drives ProjectRuntime.discovery from an out-of-process action file.
 async function discoveryServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-discovery-web-"));
-  const configPath = join(configDir, "agents.json");
-  const probeDir = await mkdtemp(join(tmpdir(), "acp-discovery-probe-"));
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-discovery-project-")));
-  await writeFile(configPath, JSON.stringify({
-    "discovery-handshake": {
-      command: process.execPath,
-      args: [DISCOVERY_AGENT],
-      displayName: "Discovery Handshake",
-      env: { DISCOVERY_MODE: "exit-before-init", DISCOVERY_MARKER: join(configDir, "handshake.log") },
-    },
-    "discovery-setup": {
-      command: process.execPath,
-      args: [DISCOVERY_AGENT],
-      displayName: "Discovery Setup",
-      env: { DISCOVERY_MODE: "session-list", DISCOVERY_MARKER: join(configDir, "setup.log") },
-    },
-  }));
-  const server = await startServerWith({
+  const probeDir = await tempDir("acp-discovery-probe-");
+  const ctx = await agentServer({
+    configPrefix: "acp-discovery-web-",
+    projectPrefix: "acp-discovery-project-",
     script: DISCOVERY_PROBE,
     scriptArgs: ["--port", "0"],
-    env: { SCHALTPULT_CONFIG: configPath, ACP_PROBE_DIR: probeDir },
+    env: { ACP_PROBE_DIR: probeDir },
+    rawAgents: (configDir) => ({
+      "discovery-handshake": {
+        command: process.execPath,
+        args: [DISCOVERY_AGENT],
+        displayName: "Discovery Handshake",
+        env: { DISCOVERY_MODE: "exit-before-init", DISCOVERY_MARKER: join(configDir, "handshake.log") },
+      },
+      "discovery-setup": {
+        command: process.execPath,
+        args: [DISCOVERY_AGENT],
+        displayName: "Discovery Setup",
+        env: { DISCOVERY_MODE: "session-list", DISCOVERY_MARKER: join(configDir, "setup.log") },
+      },
+    }),
   });
   return {
-    server,
-    project,
+    server: ctx.server,
+    project: ctx.project,
     probeDir,
     dispose: async () => {
-      await server.dispose();
-      await rm(configDir, { recursive: true, force: true });
+      await ctx.dispose();
       await rm(probeDir, { recursive: true, force: true });
-      await rm(project, { recursive: true, force: true });
     },
   };
 }
@@ -135,8 +125,6 @@ const entries = (page: import("@playwright/test").Page, kind: string) =>
 
 test("missing executable and failed handshake are visible before any successful chat", async ({ page }) => {
   const ctx = await diagServer();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -169,14 +157,11 @@ test("missing executable and failed handshake are visible before any successful 
     await expect(page.locator("#stopped-work")).toBeHidden();
     // Authorized consent preview showed argv; diagnostics never do.
     await expect(page.locator("#diagnostics")).not.toContainText(ARGV_SENTINEL);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("diagnostics remain readable after a refresh (restored project authority)", async ({ page }) => {
   const ctx = await diagServer();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await startChat(page, ctx);
     await page.reload();
@@ -184,21 +169,18 @@ test("diagnostics remain readable after a refresh (restored project authority)",
     // D-02: a launch the reload interrupted resets to the launcher surface;
     // the completed root stays reachable from the Running rail.
     await expect(page.locator("[data-role='chat-empty']")).toBeVisible();
-    const card = page.locator("#running-region .card").first();
-    await expect(card.locator(".card-state")).toHaveText("Ready", { timeout: 20_000 });
-    await card.locator(".card-main").click();
+    const card = page.locator("#running-region [data-role='running-card']").first();
+    await expect(card.locator("[data-role='card-state']")).toHaveText(READY, { timeout: 20_000 });
+    await card.locator("[data-role='card-main']").click();
     await expect(page.locator("#app [data-role='timeline']")).toHaveCount(1);
     await expect(page.locator("#stop-chat")).toBeVisible();
     await openDrawer(page);
     await expect(entries(page, "lifecycle")).not.toHaveCount(0);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("real stderr (fragmented UTF-8, control bytes) and hostile HTML render inertly", async ({ page }) => {
   const ctx = await diagServer();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await startChat(page, ctx);
     await waitReady(page);
@@ -215,13 +197,12 @@ test("real stderr (fragmented UTF-8, control bytes) and hostile HTML render iner
     // Clicking diagnostic content is inert: no navigation, no command intent.
     const before = page.url();
     await hostile.click();
-    await page.waitForTimeout(150);
+    await nextFrames(page, 2);
     expect(page.url()).toBe(before);
     // Control bytes are escaped, never injected as line structure.
     await expect(entries(page, "stderr").filter({ hasText: "control" })).toHaveCount(1);
     // The env credential echoed by the agent to stderr is redacted.
     await expect(page.locator("#diagnostics")).not.toContainText(ENV_SENTINEL);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -229,8 +210,6 @@ test("real stderr (fragmented UTF-8, control bytes) and hostile HTML render iner
 // wrap inside its entry, never truncate and never push the page sideways.
 test("an unbroken long diagnostic token wraps with no truncation or horizontal overflow", async ({ page }) => {
   const ctx = await diagServer();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await page.setViewportSize({ width: 900, height: 320 });
     await startChat(page, ctx);
@@ -254,33 +233,25 @@ test("an unbroken long diagnostic token wraps with no truncation or horizontal o
     expect(metrics.wrap).toBe("anywhere");
     expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("a crash is reported with its real context", async ({ page }) => {
   const ctx = await diagServer({ crash: true });
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await startChat(page, ctx);
-    const composer = page.locator("textarea[data-role='composer-input']");
-    await composer.fill("crash please");
-    await composer.press("Enter");
+    await typePrompt(page, "crash please");
     // The drawer pulls once on open and has no live push, so open it only after
     // the crash was recorded: the timeline's crash row carries the same stderr.
     await expect(page.locator("#app [data-role='timeline']")).toContainText("fatal before reply", { timeout: 30_000 });
     await openDrawer(page);
     await expect(entries(page, "crash")).toHaveCount(1);
     await expect(entries(page, "crash")).toContainText("fatal before reply");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("a different project's diagnostics are never exposed", async ({ page, context }) => {
   const ctx = await diagServer();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -291,17 +262,12 @@ test("a different project's diagnostics are never exposed", async ({ page, conte
     await expect(entries(page, "launch")).toHaveCount(1);
 
     // Same session cookie, second tab, a different project: empty ring.
-    const other = await realpath(await mkdtemp(join(tmpdir(), "acp-diag-other-")));
-    const second = await context.newPage();
-    second.on("pageerror", (error) => errors.push(error.message));
-    await second.goto(new URL(ctx.server.url).origin);
-    await expect(second.locator("#app")).toHaveAttribute("data-state", "authorized");
-    await openProject(second, second.url(), other);
+    const other = await realpath(await tempDir("acp-diag-other-"));
+    const second = await openProjectTab(context, { server: { url: ctx.server.url }, project: other });
     await expect(second.locator("#project-message")).toHaveAttribute("data-result", "selected");
     await clickHeaderMenu(second, "Diagnostics");
     await expect(second.locator("#diagnostics")).toBeVisible();
     await expect(second.locator("#diagnostics [data-role='diagnostic-entry']")).toHaveCount(0);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -322,8 +288,6 @@ test("the drawer is accessible: labelled region, Escape closes and restores focu
 
 test("the drawer is one bounded scroll region at a short viewport", async ({ page }) => {
   const ctx = await diagServer();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await page.setViewportSize({ width: 900, height: 320 });
     await startChat(page, ctx);
@@ -367,7 +331,6 @@ test("the drawer is one bounded scroll region at a short viewport", async ({ pag
     expect(metrics.closeBox.left).toBeGreaterThanOrEqual(0);
     expect(metrics.closeBox.right).toBeLessThanOrEqual(metrics.viewport.width);
     expect(metrics.doc.scrollWidth).toBeLessThanOrEqual(metrics.doc.clientWidth);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -400,8 +363,6 @@ test("the diagnostics drawer exposes exactly one visible close control", async (
 
 test("traffic and report PATH lists keep independent scroll bounds inside the bounded drawer", async ({ page }) => {
   const ctx = await diagServer();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await page.setViewportSize({ width: 900, height: 320 });
     await startChat(page, ctx);
@@ -434,14 +395,11 @@ test("traffic and report PATH lists keep independent scroll bounds inside the bo
     expect(metrics.wraps.length).toBeGreaterThan(0);
     expect(metrics.wraps.every((wrapped) => wrapped === "anywhere")).toBe(true);
     expect(metrics.doc.scrollWidth).toBeLessThanOrEqual(metrics.doc.clientWidth);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("consent-gated discovery setup and handshake failures are attributed (PAR-094)", async ({ page }) => {
   const ctx = await discoveryServer();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -565,6 +523,5 @@ test("consent-gated discovery setup and handshake failures are attributed (PAR-0
     await expect(successHandshake).toBeHidden();
     await expect(successListing).toBeHidden();
 
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

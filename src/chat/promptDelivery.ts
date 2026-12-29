@@ -18,24 +18,23 @@ import {
   PromptTooLargeError,
   promptFrameBytes,
 } from "../attachments/promptBudget.js";
-import type { ChatAggregateDeps, GenerationOwner, PromptSendOptions } from "./chatTypes.js";
+import type { ChatRuntime, GenerationOwner, PromptSendOptions } from "./chatTypes.js";
 import type { DeliveryCancelHandle } from "./chatDeliveryState.js";
 import type { ChatInteractions } from "./chatInteractions.js";
 import type { SessionOptionsCache } from "./sessionOptionsCache.js";
 import { chatDebug, chatLog, chatNow, describeBlocks, redactDetail } from "./chatDebug.js";
 import { classifyPromptFailure, isUserCancellation, markPostRequest, markPromptFailureLogged, quotaExceededOf, type ReachedLimit } from "../util/errors.js";
-import type { LifecycleState } from "../connection/lifecycle.js";
 import type { ProtocolVersion } from "../domain/agentProtocol.js";
+import type { NormalizedUpdate } from "../protocol/normalized.js";
 import type { QueuedPromptItem } from "./promptQueue.js";
-import { createQueueDelivery, PromptCancelledError, PromptHeldError, type QueueDelivery } from "./queueDelivery.js";
-import { establishmentError, mayCreateSession, type SessionBinding } from "../connection/sessionBinding.js";
+import { createQueueDelivery, PromptCancelledError, PromptHeldError, type QueueDeliveryPublic } from "./queueDelivery.js";
+import { establishmentError, type SessionBinding } from "../connection/sessionBinding.js";
+import { SEND_GATE_RULES, sendBlockReason, type SendBlockReason } from "./sendGate.js";
+import type { Submission } from "./submission.js";
 import { type createTimelineReducer } from "../timeline/reducer.js";
-import type { SessionMetaOp, TimelineItem, TimelineOp } from "../timeline/types.js";
-import { type turnEvent } from "./turnState.js";
 import { errorMessage } from "../util/errorMessage.js";
 import { USAGE_LIMIT_COPY } from "../presentation/usageLimit.js";
 import type { RecordSpec } from "./agentMessages.js";
-import type { TurnState } from "../domain/turn.js";
 
 export class PromptAbandonedError extends Error {
   constructor() {
@@ -50,19 +49,28 @@ type PromptTrace = { sent: boolean; refusal?: string };
 
 /** Every non-delivery aggregate fact the moved bodies read. Reassigned closure
  * variables are functions, so the call site reads the live value. */
-export type PromptDeliveryCtx = {
-  readonly chatId: string;
-  readonly cwd: string;
-  readonly deps: ChatAggregateDeps;
-  readonly owns: (owner: GenerationOwner) => boolean;
+export type PromptDeliveryCtx = Pick<
+  ChatRuntime,
+  | "chatId"
+  | "cwd"
+  | "deps"
+  | "owns"
+  | "isDisposed"
+  | "current"
+  | "lifecycle"
+  | "turn"
+  | "binding"
+  | "protocolVersionOf"
+  | "drainPending"
+  | "applyTurn"
+  | "emitOp"
+  | "emitHostRow"
+  | "nextRowId"
+  | "routeAuthError"
+> & {
   readonly reducer: Pick<ReturnType<typeof createTimelineReducer>, "boundary" | "echoUser" | "settleEcho" | "dropEcho" | "snapshot" | "rows">;
   /** `session/rewind` is under way: nothing may be sent until it ends. */
   rewinding(): boolean;
-  isDisposed(): boolean;
-  current(): GenerationOwner | undefined;
-  lifecycle(): LifecycleState;
-  turn(): TurnState;
-  binding(): SessionBinding;
   setBinding(next: SessionBinding): void;
   setCreatingSession(next: boolean): void;
   /** True until a prompt is actually sent in a session this chat created. */
@@ -71,16 +79,9 @@ export type PromptDeliveryCtx = {
   markSessionCreated(): void;
   /** Mark that a prompt reached the wire handover. */
   markPromptSent(): void;
-  protocolVersionOf(owner: GenerationOwner): ProtocolVersion | undefined;
   nextQueueId(): string;
   readonly sessionOptionsCache: Pick<SessionOptionsCache, "initialConfigOptions" | "adoptNewSession">;
-  drainPending(owner: GenerationOwner): void;
   observeActivity(): void;
-  /** `outcome` names how a turn ended when the event itself carries no stop reason (debug log only). */
-  applyTurn(owner: GenerationOwner, event: Parameters<typeof turnEvent>[1], outcome?: string): boolean;
-  emitOp(op: TimelineOp | SessionMetaOp): void;
-  emitHostRow(item: TimelineItem): void;
-  nextRowId(prefix: string): string;
   /** A failure as a record: the timeline row plus the bar entry (messages refactor 4A). */
   emitRecord(record: RecordSpec): void;
   /** The name of a limit the agent reached, when it reported its limits. */
@@ -94,8 +95,7 @@ export type PromptDeliveryCtx = {
     echo: NonNullable<GenerationOwner["pendingEcho"]>,
     messageId: string | undefined,
   ): void;
-  applyUpdate(owner: GenerationOwner, update: unknown): boolean;
-  routeAuthError(owner: GenerationOwner, error: unknown): void;
+  applyUpdate(owner: GenerationOwner, update: NormalizedUpdate): boolean;
   routePromptAuthError(owner: GenerationOwner, error: unknown): void;
   /** Host-lifecycle publication when the operation slot changes. */
   notifyStateChange(): void;
@@ -103,35 +103,7 @@ export type PromptDeliveryCtx = {
   noteV2Insertion(owner: GenerationOwner): void;
 };
 
-type PromptDeliveryMember =
-  | "enqueuePrompt"
-  | "enqueueNextPrompt"
-  | "removeQueued"
-  | "clearQueued"
-  | "queuedPromptText"
-  | "queueProjectionNow"
-  | "waitingCount"
-  | "queuePaused"
-  | "schedulePrompt"
-  | "updateScheduled"
-  | "sendWaiting"
-  | "noteUsageLimit"
-  | "continueAfterLimit"
-  | "dismissLimit"
-  | "setAutoContinue"
-  | "noteTurnDone"
-  | "restoreUnsent"
-  | "unsentRows"
-  | "discardForClose"
-  | "notifyQueuedChange"
-  | "settleDroppedQueued"
-  | "pauseQueueOnStop"
-  | "resumeQueue"
-  | "scheduleQueueDrain"
-  | "settleInFlightDelivery"
-  | "notePromptSent";
-
-export type PromptDelivery = Pick<QueueDelivery, PromptDeliveryMember> & {
+export type PromptDelivery = QueueDeliveryPublic & {
   prompt(
     text: string,
     attachments?: readonly AttachmentDraft[],
@@ -316,18 +288,21 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
     ctx.reanchor(owner, new Set([drop.id]), index > 0 ? items[index - 1]!.id : null, "keep");
   }
 
-  /** v1: the answer to `session/prompt` is the end of the turn. */
-  async function settleV1(sent: SentPrompt): Promise<void> {
-    const { owner, ownsOperation } = sent;
-    const lastRow = (): string | undefined => ctx.reducer.rows().at(-1)?.id;
-    const rowSent = lastRow();
-    try {
-      const response = await sent.peer.prompt({ sessionId: owner.sessionId!, prompt: sent.payload, signal: sent.signal });
-      if (!ownsOperation()) return;
-      // The turn settled: no later user chunk may claim the echo.
-      ctx.reducer.settleEcho();
-      ctx.applyTurn(owner, { type: "promptResponse", ...(response.completion === "response" ? { stopReason: response.stopReason } : {}) });
-    } catch (error) {
+  /** Note a usage limit on the queue when the error reached one. */
+  function noteQuotaIfReached(reached: ReachedLimit | undefined, message: Submission): void {
+    if (reached !== undefined) queueDelivery.noteUsageLimit(reached, message);
+  }
+
+  /** The shared failure tail of both protocols. v1 withdraws a definite-failed
+   * echo and replays nothing; v2 replays the buffered updates that were not
+   * the rejected message and rolls back only the turn it started. */
+  function settlePromptFailure(
+    sent: SentPrompt,
+    error: unknown,
+    { version, startedOutput }: { version: 1 | 2; startedOutput?: boolean },
+  ): void {
+    const { owner, startedTurn, ownsOperation } = sent;
+    if (version === 1) {
       if (!ownsOperation()) return;
       // Mark the original error before deciding what the echo row means.
       markPostRequest(error);
@@ -336,12 +311,11 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
         // One answer for the whole turn: the agent took the message and stopped
         // at the limit. Without any output the work never began, so the same
         // message goes again; after output only a "continue" is safe.
-        const began = lastRow() !== rowSent;
         ctx.reducer.settleEcho();
         ctx.applyTurn(owner, { type: "promptResponse" }, "usage-limit");
         if (!ownsOperation()) return;
         ctx.emitRecord(ctx.promptFailureSpec(error, "", 1));
-        queueDelivery.noteUsageLimit(quota, began ? { text: USAGE_LIMIT_COPY.continueText } : sent.message);
+        noteQuotaIfReached(quota, startedOutput === true ? { text: USAGE_LIMIT_COPY.continueText } : sent.message);
         return;
       }
       const { outcome } = classifyPromptFailure(error);
@@ -355,6 +329,47 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
       }
       ctx.applyTurn(owner, { type: "promptResponse" }, "failed");
       if (reportFailure(sent, error, false)) throw error;
+      return;
+    }
+    markPostRequest(error);
+    // An answer after retirement still says whether the message was inserted
+    // (`-32800` = never), and a lost one is uncertain: the caller settles it.
+    if (!ownsOperation()) throw error;
+    const cancelled = classifyPromptFailure(error).outcome === "cancelled";
+    // An error answer means the message was not inserted, and its bubble never
+    // existed. The buffered updates are then about other messages and still
+    // apply; with no answer they may be this one's own and go with it.
+    const buffered = error instanceof RequestError ? owner.pendingEcho?.buffered ?? [] : [];
+    owner.pendingEcho = undefined;
+    for (const entry of buffered) ctx.applyUpdate(owner, entry.update);
+    // A turn this prompt took from idle goes back only if the agent never
+    // reported work of its own.
+    if (startedTurn && !owner.foregroundSeen && ctx.turn().phase !== "idle") {
+      ctx.applyTurn(
+        owner,
+        { type: "promptResponse", ...(cancelled ? { stopReason: "cancelled" } : {}) },
+        cancelled ? "cancelled" : "failed",
+      );
+    }
+    // Not inserted: the same message goes again.
+    const quota = quotaExceededOf(error);
+    if (ownsOperation()) noteQuotaIfReached(quota, sent.message);
+    if (reportFailure(sent, error, cancelled)) throw error;
+  }
+
+  /** v1: the answer to `session/prompt` is the end of the turn. */
+  async function settleV1(sent: SentPrompt): Promise<void> {
+    const { owner, ownsOperation } = sent;
+    const lastRow = (): string | undefined => ctx.reducer.rows().at(-1)?.id;
+    const rowSent = lastRow();
+    try {
+      const response = await sent.peer.prompt({ sessionId: owner.sessionId!, prompt: sent.payload, signal: sent.signal });
+      if (!ownsOperation()) return;
+      // The turn settled: no later user chunk may claim the echo.
+      ctx.reducer.settleEcho();
+      ctx.applyTurn(owner, { type: "promptResponse", ...(response.completion === "response" ? { stopReason: response.stopReason } : {}) });
+    } catch (error) {
+      settlePromptFailure(sent, error, { version: 1, startedOutput: lastRow() !== rowSent });
     } finally {
       if (ownsOperation()) ctx.reducer.boundary();
     }
@@ -384,26 +399,7 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
         ctx.applyTurn(owner, { type: "promptResponse" });
       }
     } catch (error) {
-      markPostRequest(error);
-      // An answer after retirement still says whether the message was inserted
-      // (`-32800` = never), and a lost one is uncertain: the caller settles it.
-      if (!ownsOperation()) throw error;
-      const cancelled = classifyPromptFailure(error).outcome === "cancelled";
-      // An error answer means the message was not inserted, and its bubble never
-      // existed. The buffered updates are then about other messages and still
-      // apply; with no answer they may be this one's own and go with it.
-      const buffered = error instanceof RequestError ? owner.pendingEcho?.buffered ?? [] : [];
-      owner.pendingEcho = undefined;
-      for (const entry of buffered) ctx.applyUpdate(owner, entry.update);
-      // A turn this prompt took from idle goes back only if the agent never
-      // reported work of its own.
-      if (startedTurn && !owner.foregroundSeen && ctx.turn().phase !== "idle") {
-        ctx.applyTurn(owner, { type: "promptResponse", ...(cancelled ? { stopReason: "cancelled" } : {}) }, cancelled ? "cancelled" : "failed");
-      }
-      // Not inserted: the same message goes again.
-      const quota = quotaExceededOf(error);
-      if (quota !== undefined && ownsOperation()) queueDelivery.noteUsageLimit(quota, sent.message);
-      if (reportFailure(sent, error, cancelled)) throw error;
+      settlePromptFailure(sent, error, { version: 2 });
     } finally {
       // The running turn goes on, and its end closes what is open.
       if (ownsOperation() && ctx.turn().phase === "idle") ctx.reducer.boundary();
@@ -428,6 +424,35 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
     return result;
   }
 
+  /** Map a gate refusal to the exact error and debug trace the direct send keeps. */
+  function promptRefusal(reason: SendBlockReason, trace: PromptTrace, binding: SessionBinding): Error {
+    switch (reason) {
+      case "crashed":
+        trace.refusal = "chat-crashed";
+        return new PromptHeldError("chat is not ready");
+      case "not-started":
+        trace.refusal = "chat-disposed-or-not-started";
+        return new PromptHeldError("chat disposed or not started");
+      case "binding": {
+        trace.refusal = `session-${binding.state}`;
+        const blocked = establishmentError(binding);
+        return blocked === undefined ? new PromptHeldError("chat is not ready") : new Error(blocked);
+      }
+      case "not-ready":
+        trace.refusal = `chat-${ctx.lifecycle().phase}`;
+        return new PromptHeldError("chat is not ready");
+      case "turn-busy":
+        trace.refusal = "turn-in-progress";
+        return new PromptHeldError("a turn is already in progress");
+      case "operation":
+        trace.refusal = "send-in-progress";
+        return new PromptHeldError("a first send is already in progress");
+      case "rewind":
+        trace.refusal = "rewind-in-progress";
+        return new Error("the chat is going back to an earlier message");
+    }
+  }
+
   async function promptInner(
     text: string,
     attachments: readonly AttachmentDraft[] | undefined,
@@ -435,47 +460,27 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
     trace: PromptTrace,
   ): Promise<void> {
     const owner = ctx.current();
-    if (!ctx.isDisposed() && ctx.lifecycle().phase === "crashed") {
-      trace.refusal = "chat-crashed";
-      throw new PromptHeldError("chat is not ready");
-    }
-    if (!owner || !ctx.owns(owner) || !owner.connection) {
-      trace.refusal = "chat-disposed-or-not-started";
-      throw new PromptHeldError("chat disposed or not started");
-    }
-    // Only a provisional binding may lazy-create; a
-    // failed open or pending restoration blocks with explicit recovery,
-    // even when the lifecycle alone would still read "ready"-ish.
-    // An auth-required binding blocks too — its session id
-    // stays intentionally bound for the retained-intent retry.
-    if (
-      (owner.sessionId === undefined && !mayCreateSession(ctx.binding())) ||
-      ctx.binding().state === "auth-required"
-    ) {
-      trace.refusal = `session-${ctx.binding().state}`;
-      const blocked = establishmentError(ctx.binding());
-      throw blocked === undefined ? new PromptHeldError("chat is not ready") : new Error(blocked);
-    }
-    if (ctx.lifecycle().phase !== "ready") {
-      trace.refusal = `chat-${ctx.lifecycle().phase}`;
-      throw new PromptHeldError("chat is not ready");
-    }
-    const peer = owner.connection.peer;
+    const binding = ctx.binding();
+    // Only a provisional binding may lazy-create; a failed open or pending
+    // restoration blocks with explicit recovery, even when the lifecycle alone
+    // would still read "ready"-ish. An auth-required binding blocks too — its
+    // session id stays intentionally bound for the retained-intent retry.
+    // A v2 agent must not reject a prompt only because work is active; the
+    // client drops its own mid-turn gate, v1 stays frozen (SEND_GATE_RULES.prompt).
+    const reason = sendBlockReason({
+      owner,
+      owns: owner !== undefined && ctx.owns(owner),
+      state: ctx.lifecycle().phase,
+      binding,
+      turn: ctx.turn().phase,
+      operation: owner?.operation,
+      rewinding: ctx.rewinding(),
+      disposed: ctx.isDisposed(),
+    }, SEND_GATE_RULES.prompt);
+    if (reason !== undefined) throw promptRefusal(reason, trace, binding);
+    if (owner === undefined) throw new PromptHeldError("chat disposed or not started");
+    const peer = owner.connection!.peer;
     const v2 = peer.protocolVersion === 2;
-    // A v2 agent must not reject a prompt only because work is
-    // active; the client drops its own mid-turn gate. v1 stays frozen.
-    if (!v2 && ctx.turn().phase !== "idle") {
-      trace.refusal = "turn-in-progress";
-      throw new PromptHeldError("a turn is already in progress");
-    }
-    if (owner.operation) {
-      trace.refusal = "send-in-progress";
-      throw new PromptHeldError("a first send is already in progress");
-    }
-    if (ctx.rewinding()) {
-      trace.refusal = "rewind-in-progress";
-      throw new Error("the chat is going back to an earlier message");
-    }
     const op = { controller: new AbortController() }; owner.operation = op;
     const ownsOperation = () => ctx.owns(owner) && owner.operation === op;
     // Per-delivery cancel: only the session/prompt request sees this signal;
@@ -593,9 +598,10 @@ export function createPromptDelivery(ctx: PromptDeliveryCtx): PromptDelivery {
 
 
   const queueDelivery = createQueueDelivery(ctx, {
-    prompt: (text, attachments, options) => prompt(text, attachments, options),
+    // The single recursion edge: queued deliveries call back into this module's prompt().
+    sendPrompt: (text, attachments, options) => prompt(text, attachments, options),
   });
-  const queuePublic: Pick<QueueDelivery, PromptDeliveryMember> = queueDelivery;
+  const queuePublic: QueueDeliveryPublic = queueDelivery;
 
   return { ...queuePublic, prompt };
 }

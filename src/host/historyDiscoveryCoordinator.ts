@@ -18,9 +18,11 @@ import {
   type LiveListingState,
 } from "../discovery/discoveryListing.js";
 import type { Log } from "../util/log.js";
+import { entryFor } from "../discovery/catalog.js";
+import { setOwnValue } from "../storage/dictionary.js";
 
 type HistoryFolderSource = "override" | "setting" | "workspace-folder" | "none";
-export type HistoryFolder = { cwd: string | undefined; source: HistoryFolderSource };
+type HistoryFolder = { cwd: string | undefined; source: HistoryFolderSource };
 
 /** The RPC/process owner (discoveryListing) as seen by the coordinator. */
 type CoordinatorListingApi = {
@@ -33,7 +35,7 @@ type CoordinatorListingApi = {
   authMethods(agentName: string, cwd: string): Array<{ type: "agent" | "terminal"; id: string; name: string; description?: string; args?: string[]; env?: Record<string, string> }>;
 };
 
-export type HistoryDiscoveryDeps = {
+type HistoryDiscoveryDeps = {
   /** schaltpult.defaultWorkingDirectory (empty/undefined = not set). */
   readSetting(): string | undefined;
   /** Current workspace folder paths (single-folder workspaces only count). */
@@ -55,7 +57,7 @@ export type HistoryDiscoveryDeps = {
   refreshTree(): void;
   log: Log;
   /** Membership lookups for action validation (Task 2). */
-  hasLocalEntry?(agentName: string, cwd: string, sessionId: string): boolean;
+  hasLocalEntry(agentName: string, cwd: string, sessionId: string): boolean;
   /** The sessions open in a chat: a listing answered before one began lacks it. */
   openSessionIds(agentName: string, cwd: string): readonly string[];
 };
@@ -116,11 +118,6 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
   let listingSeq = 0;
   const deleted = createDeletedSessions();
   const refreshing = new Set<string>();
-  // The folder the current listings were built under. Host inputs (setting,
-  // workspace folders) may ALREADY have changed when a change event arrives —
-  // prev is remembered, never recomputed from mutated state.
-  let lastKnown: HistoryFolder | undefined;
-
   const computeFolder = (): HistoryFolder => {
     if (override !== undefined) return { cwd: override, source: "override" };
     const setting = deps.readSetting();
@@ -129,10 +126,11 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
     if (folders.length === 1) return { cwd: folders[0], source: "workspace-folder" };
     return { cwd: undefined, source: "none" };
   };
-  const effectiveFolder = (): HistoryFolder => {
-    lastKnown = computeFolder();
-    return lastKnown;
-  };
+  // The folder the current listings were built under. Host inputs (setting,
+  // workspace folders) may ALREADY have changed when a change event arrives —
+  // prev is remembered, never recomputed from mutated state.
+  let lastKnown: HistoryFolder = computeFolder();
+  const effectiveFolder = (): HistoryFolder => computeFolder();
 
   const revokeAgent = (agentName: string, cwd: string | undefined): void => {
     if (cwd === undefined) return;
@@ -145,7 +143,7 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
   /** The discovery target a listing for `agentName` would own right now. */
   const currentTarget = (agentName: string): { entry: { agentDefinition: AgentDefinition }; target: DiscoveryTarget } | undefined => {
     const cwd = effectiveFolder().cwd;
-    const entry = deps.catalog().find((e) => e.name === agentName);
+    const entry = entryFor(deps.catalog(), agentName);
     if (cwd === undefined || entry === undefined) return undefined;
     return {
       entry,
@@ -181,9 +179,10 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
   /** The ONE transition for every effective-folder change (truth 2):
    * revoke old work synchronously BEFORE refresh, then re-list eligible. */
   const transition = (mutate: () => void): HistoryFolder => {
-    const prev = lastKnown ?? effectiveFolder();
+    const prev = lastKnown;
     mutate();
-    const cur = effectiveFolder();
+    const cur = computeFolder();
+    lastKnown = cur;
     if (prev.cwd !== cur.cwd) {
       generation += 1;
       for (const e of deps.catalog()) revokeAgent(e.name, prev.cwd);
@@ -201,6 +200,11 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
     agentName !== undefined
       ? [agentName]
       : deps.catalog().filter((e) => deps.sessionListCapable(e.name)).map((e) => e.name);
+
+  const isCurrentTarget = (agentName: string, cwd: string): boolean => {
+    const slot = listings.get(agentName);
+    return slot !== undefined && slot.target.cwd === cwd && effectiveFolder().cwd === cwd;
+  };
 
   return {
     effectiveFolder,
@@ -302,12 +306,12 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
     snapshotListings() {
       const out: Record<string, ListingSlot> = {};
       for (const [name, slot] of listings) {
-        out[name] = {
+        setOwnValue(out, name, {
           cwd: slot.target.cwd,
           generation: slot.target.generation,
           launchIdentity: slot.target.launchIdentity,
           state: slot.state,
-        };
+        });
       }
       return out;
     },
@@ -315,10 +319,7 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
       return Object.fromEntries([...refreshing].map((n) => [n, true]));
     },
 
-    isCurrentTarget(agentName, cwd) {
-      const slot = listings.get(agentName);
-      return slot !== undefined && slot.target.cwd === cwd && effectiveFolder().cwd === cwd;
-    },
+    isCurrentTarget,
     openSessionAllowed(agentName, cwd, sessionId) {
       if (effectiveFolder().cwd !== cwd) return false;
       const slot = listings.get(agentName);
@@ -326,7 +327,7 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
         && slot.target.cwd === cwd
         && slot.state.rows.some((r) => r.sessionId === sessionId);
       return liveMember
-        || deps.hasLocalEntry?.(agentName, cwd, sessionId) === true
+        || deps.hasLocalEntry(agentName, cwd, sessionId)
         || deps.openSessionIds(agentName, cwd).includes(sessionId);
     },
     /** The live slot's full target for (agentName, cwd). */
@@ -340,19 +341,19 @@ export function createHistoryDiscoveryCoordinator(deps: HistoryDiscoveryDeps): {
       return slot !== undefined && sameDiscoveryTarget(slot.target, target);
     },
     loadMoreAction(agentName, cwd) {
-      if (!this.isCurrentTarget(agentName, cwd)) return;
+      if (!isCurrentTarget(agentName, cwd)) return;
       deps.listing
         .loadMore(agentName, cwd)
         .catch((error) => deps.log.error(`historyDiscovery: loadMore failed: ${String(error)}`));
     },
     async authenticateAction(agentName, cwd) {
-      if (!this.isCurrentTarget(agentName, cwd)) return;
+      if (!isCurrentTarget(agentName, cwd)) return;
       // The caller authenticates on the parked
       // connection; the retry runs THERE — no re-spawn, no fresh initialize.
       await deps.listing.retryAfterAuth(agentName, cwd);
     },
     authMethodsFor(agentName, cwd) {
-      if (!this.isCurrentTarget(agentName, cwd)) return [];
+      if (!isCurrentTarget(agentName, cwd)) return [];
       return deps.listing.authMethods(agentName, cwd);
     },
   };

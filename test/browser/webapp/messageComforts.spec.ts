@@ -9,6 +9,10 @@ import { composer, send } from "./support/composer";
 import { clickHeaderMenu } from "./support/headerMenu";
 import { openChat } from "./support/openChat";
 import { test } from "./support/serverHarness";
+import { SHORT } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SHORT });
 
 const agent = (key: string, file: string, env: Record<string, string>) =>
   ({ key, displayName: key, args: ["--no-warnings", join(process.cwd(), "test/support", file)], protocol: "v2" as const, env });
@@ -19,7 +23,6 @@ async function viewMenu(page: Page, role: string): Promise<void> {
 }
 
 test("completes files, quotes a selection and keeps prompts", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await agentServer({
     configPrefix: "acp-message-config-", projectPrefix: "acp-message-project-", cleanup: true,
     agents: [agent("echo", "echoAgent.ts", { ECHO_AGENT_DELAY_MS: "1" })],
@@ -52,7 +55,7 @@ test("completes files, quotes a selection and keeps prompts", async ({ page }) =
     await expect(prompts).toHaveCount(0);
 
     await send(page, "a quotable thing");
-    const answer = page.locator("#app .row.md").last();
+    const answer = page.locator("#app [data-role='row-md']").last();
     await expect(answer).toContainText("a quotable thing");
     await expect(page.locator("[data-role=composer-btn][data-action=send]")).toBeVisible();
     await answer.getByText("a quotable thing").selectText();
@@ -70,7 +73,6 @@ test("completes files, quotes a selection and keeps prompts", async ({ page }) =
 });
 
 test("comments on lines of the changes go into one message", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await agentServer({
     configPrefix: "acp-comment-config-", projectPrefix: "acp-comment-project-", cleanup: true,
     agents: [agent("v2", "v2Agent.ts", { ACP_V2_AGENT_CHILD: "1" })],
@@ -78,7 +80,7 @@ test("comments on lines of the changes go into one message", async ({ page }) =>
   try {
     await openChat(page, ctx.server.url, ctx.project, "v2");
     await send(page, "please show diffs");
-    await expect(page.locator("#app .row.tool", { hasText: "+1" }).first()).toBeVisible();
+    await expect(page.locator("#app [data-role='row-tool']", { hasText: "+1" }).first()).toBeVisible();
     await viewMenu(page, "review-changes");
     const panel = page.locator("[data-role=review-panel]");
     const line = panel.locator(".diff-line[data-op='+']").first();
@@ -101,7 +103,6 @@ test("comments on lines of the changes go into one message", async ({ page }) =>
 });
 
 test("a comment draft follows the selected lines and another file", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await agentServer({
     configPrefix: "acp-comment-move-config-", projectPrefix: "acp-comment-move-project-", cleanup: true,
     agents: [agent("v2", "v2Agent.ts", { ACP_V2_AGENT_CHILD: "1" })],
@@ -109,7 +110,7 @@ test("a comment draft follows the selected lines and another file", async ({ pag
   try {
     await openChat(page, ctx.server.url, ctx.project, "v2");
     await send(page, "please show diffs");
-    await expect(page.locator("#app .row.tool", { hasText: "+1" }).first()).toBeVisible();
+    await expect(page.locator("#app [data-role='row-tool']", { hasText: "+1" }).first()).toBeVisible();
     await viewMenu(page, "review-changes");
     const panel = page.locator("[data-role=review-panel]");
     const diff = panel.locator(".diff-unified").first();
@@ -150,7 +151,6 @@ test("a comment draft follows the selected lines and another file", async ({ pag
 });
 
 test("a comment draft moves to a line of another file", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await agentServer({
     configPrefix: "acp-comment-file-config-", projectPrefix: "acp-comment-file-project-", cleanup: true,
     agents: [agent("v2", "v2Agent.ts", { ACP_V2_AGENT_CHILD: "1" })],
@@ -158,7 +158,7 @@ test("a comment draft moves to a line of another file", async ({ page }) => {
   try {
     await openChat(page, ctx.server.url, ctx.project, "v2");
     await send(page, "please show diffs in two files");
-    await expect(page.locator("#app .row.tool", { hasText: "+2" }).first()).toBeVisible();
+    await expect(page.locator("#app [data-role='row-tool']", { hasText: "+2" }).first()).toBeVisible();
     await viewMenu(page, "review-changes");
     const panel = page.locator("[data-role=review-panel]");
     await expect(panel.locator(".review-file")).toHaveCount(2);
@@ -177,7 +177,6 @@ test("a comment draft moves to a line of another file", async ({ page }) => {
 });
 
 test("a chat stays unread until it is opened, and the sound follows the switch", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await agentServer({
     configPrefix: "acp-unread-config-", projectPrefix: "acp-unread-project-", cleanup: true,
     agents: [agent("echo", "echoAgent.ts", { ECHO_AGENT_DELAY_MS: "1" })],
@@ -191,11 +190,19 @@ test("a chat stays unread until it is opened, and the sound follows the switch",
     });
     const tones = (): Promise<number> => page.evaluate(() => (window as unknown as { playedTones: number[] }).playedTones.length);
     await openChat(page, ctx.server.url, ctx.project, "echo");
+    await page.evaluate(() => {
+      const button = document.querySelector("[data-role='overview-mark-read']")!;
+      const offered: boolean[] = [];
+      new MutationObserver(() => offered.push(!button.hasAttribute("hidden"))).observe(button, { attributes: true });
+      Object.assign(window, { offered });
+    });
     await send(page, "hello");
     await expect(page.locator("[data-role=composer-btn][data-action=send]")).toBeVisible();
-    const card = page.locator("#running-region .card").first();
+    const card = page.locator("#running-region [data-role='running-card']").first();
     // The rail shows it as a bold title.
-    const unread = card.locator(".card-status > .unread-dot:not([hidden])");
+    const unread = card.locator("[data-role='card-status'] > [data-role='unread-dot']:not([hidden])");
+    // The messages of the open chat were read as they came: the button did not blink.
+    expect(await page.evaluate(() => (window as unknown as { offered: boolean[] }).offered.includes(true))).toBe(false);
     await card.hover();
     await card.locator("button[aria-haspopup='true']").first().click();
     await page.getByRole("menuitem", { name: "Mark as unread" }).click();
@@ -204,6 +211,18 @@ test("a chat stays unread until it is opened, and the sound follows the switch",
     await expect(unread).toHaveCount(1);
     await card.click();
     await expect(unread).toHaveCount(0);
+
+    const markAll = page.getByRole("button", { name: "Mark all read" });
+    await expect(markAll).toBeHidden();
+    await card.hover();
+    await card.locator("button[aria-haspopup='true']").first().click();
+    await page.getByRole("menuitem", { name: "Mark as unread" }).click();
+    await expect(unread).toHaveCount(1);
+    await markAll.focus();
+    await page.keyboard.press("Enter");
+    await expect(unread).toHaveCount(0);
+    await expect(markAll).toBeHidden();
+    await expect(card.locator(".card-main")).toBeFocused();
 
     await clickHeaderMenu(page, "Settings");
     const sound = page.locator("#notifications-sound");

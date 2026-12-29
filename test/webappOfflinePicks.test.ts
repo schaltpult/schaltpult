@@ -2,8 +2,8 @@
 // connection is live, and a pending pick does not survive a connection loss.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { loadWebviewModule, minimalContext, type Element } from "./support/fakeDom.js";
+import { disposeChatMounts, mountChatViewHarness } from "./support/chatMountHarness.js";
+import { type Element } from "./support/fakeDom.js";
 
 const OPTIONS = {
   source: "configOptions",
@@ -15,33 +15,15 @@ const OPTIONS = {
   ],
 };
 
-type Mounted = {
-  update(message: unknown): void;
-  setConnectionLive(live: boolean): void;
-  dispose(): void;
-};
-
 function mount() {
-  const env = minimalContext();
-  const module = loadWebviewModule(env.context, join(__dirname, "..", "src", "webview", "chatMount.js"));
-  const sent: Record<string, unknown>[] = [];
-  const view = (module.mountChatView as (input: {
-    root: HTMLElement;
-    bridge: { post(message: Record<string, unknown>): void; subscribe(listener: (message: unknown) => void): () => void; ready(): void };
-    capabilities?: Record<string, unknown>;
-  }) => Mounted)({
-    root: env.root as unknown as HTMLElement,
-    bridge: {
-      post: message => { sent.push(JSON.parse(JSON.stringify(message)) as Record<string, unknown>); },
-      subscribe: () => () => undefined,
-      ready: () => undefined,
-    },
+  const harness = mountChatViewHarness({
     capabilities: {},
+    prime: {
+      t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "demo-agent",
+      sessionOptions: OPTIONS,
+    },
   });
-  view.update({
-    t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "demo-agent",
-    sessionOptions: OPTIONS,
-  });
+  const { env, sent, view } = harness;
   const input = (): Element => {
     const found = env.root.find(el => el.classList.contains("model-picker-input"));
     assert.ok(found, "status bar picker input");
@@ -57,6 +39,8 @@ function mount() {
   const pickCommands = (): Record<string, unknown>[] => sent.filter(message => message.command === "chat/option-select");
   return { env, view, input, choose, sent, pickCommands };
 }
+
+afterEach(disposeChatMounts);
 
 describe("web app option picks and connection state", () => {
   it("does not emit or show a pending pick while the connection is not live", () => {

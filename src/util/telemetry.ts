@@ -29,7 +29,7 @@ export const TELEMETRY_EVENTS = [
   "traffic_command",
 ] as const;
 
-export type TelemetryEventName = (typeof TELEMETRY_EVENTS)[number];
+type TelemetryEventName = (typeof TELEMETRY_EVENTS)[number];
 
 export type Telemetry = {
   /** One usage event; `data` values are enums/counts/durations only. */

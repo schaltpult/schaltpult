@@ -25,7 +25,7 @@ import { createTabContextStore } from "../src/server/tabContext.js";
 import type { PanelHostState } from "../src/wire/intentValidator.js";
 import { createFakeProject, type FakeProject } from "./support/fakeRootChannel.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 type FailedStopAuthorized = Extract<AuthorizedCommand, {
   command: "failed/recover" | "failed/discard" | "failed/retry" | "failed/recovery-state" | "stop/recover" | "stop/discard";
@@ -111,7 +111,7 @@ function harness(): Harness {
 
   const ctx = {
     send: message => { frames.push(message as { t?: string }); },
-    log: collectLog((line) => { logs.push(line); }),
+    log: sinkLog((line) => { logs.push(line); }),
     runSafely: (_label, promise) => { work.push(promise); },
     authorizedRuntime: () => project.runtime,
     postAttachments: chatId => { attachments.push(chatId); },

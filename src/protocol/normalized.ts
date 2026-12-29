@@ -23,6 +23,29 @@ export const KEEP: Patch<never> = { kind: "keep" };
 export const CLEAR: Patch<never> = { kind: "clear" };
 export const set = <T>(value: T): Patch<T> => ({ kind: "set", value });
 
+/** Fold one tri-state patch onto the current value: keep preserves, clear
+ *  removes, set replaces. */
+export function applyPatch<T>(current: T | undefined, patch: Patch<T>): T | undefined {
+  if (patch.kind === "keep") return current;
+  if (patch.kind === "clear") return undefined;
+  return patch.value;
+}
+
+/** Whether applying the patch changes the field (`keep` never does). */
+export function patchChanged<T>(
+  patch: Patch<T>,
+): patch is { kind: "clear" } | { kind: "set"; value: T } {
+  return patch.kind !== "keep";
+}
+
+/** `applyPatch` plus the `changed` flag consumers report as progress. */
+export function applyPatchDetailed<T>(
+  current: T | undefined,
+  patch: Patch<T>,
+): { value: T | undefined; changed: boolean } {
+  return { value: applyPatch(current, patch), changed: patchChanged(patch) };
+}
+
 export type NormalizedRole = "user" | "agent" | "thought";
 
 /** Content block as the renderer consumes it; extra fields stay verbatim for
@@ -150,7 +173,7 @@ export type NormalizedForegroundState = {
   statePayload?: Record<string, unknown>;
 };
 
-export type NormalizedCommands = {
+type NormalizedCommands = {
   kind: "commands";
   /** `keep`: the reported list was malformed. */
   commands: Patch<SlashCommandView[]>;

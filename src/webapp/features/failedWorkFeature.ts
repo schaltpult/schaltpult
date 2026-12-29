@@ -3,35 +3,45 @@
 // module-scope reads became `ctx.*`. No module-scope mutable state.
 
 import type { RecoveredWork } from "./stopFeature.js";
-import type { ClientCommand } from "../../wire/clientCommands.js";
-import type { OverviewSnapshot } from "../../agentOverview/contract.js";
-import type { EscapeStack } from "../escapeStack.js";
+import type { LocalHostMessage } from "../../client/commandBridge.js";
 import { framesOf, type ShellFrames } from "../../client/frameHandler.js";
 import type { HostMessage } from "../../wire/protocol.js";
-import { DISCARDED_SENTENCE, ORIGIN_GONE, recoveredSentence, refusedSentence, RETRIED_SENTENCE } from "../../presentation/failedWorkCopy.js";
-import { createFailedWorkView, type DiscardTarget, type FailedWorkRow as FailedWorkRowView, type FailedWorkView, type RecoverTarget, type RetryTarget } from "../failedWorkView.js";
+import {
+  DISCARDED_SENTENCE,
+  ORIGIN_GONE,
+  recoveredSentence,
+  refusedSentence,
+  RETRIED_SENTENCE,
+} from "../../presentation/failedWorkCopy.js";
+import {
+  createFailedWorkView,
+  failedWorkViewOutcomeOf,
+  type DiscardTarget,
+  type FailedWorkRow as FailedWorkRowView,
+  type FailedWorkView,
+  type RecoverTarget,
+  type RetryTarget,
+} from "../failedWorkView.js";
 import { createFailedWorkTracker } from "../../client/failedWorkTracker.js";
 import { mintActionId } from "../../client/resumeToken.js";
 import { cardById } from "../../client/overviewLookup.js";
-import type { ShellController } from "../shell.js";
 import { isObjectLike } from "../../util/guards.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
+import type {
+  ViewPort,
+  HostPort,
+  ConnectionPort,
+} from "../featurePorts.js";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. `stoppedChatId` and `renderRecovered` belong to the stop feature;
  * the retained-work section is passed in for the focus fallback. */
-export type FailedWorkFeatureCtx = {
-  readonly shell: ShellController;
-  readonly escapeStack: EscapeStack;
+type FailedWorkFeatureCtx = ViewPort & HostPort
+  & Pick<ConnectionPort, "connectionIsLive" | "lastOverviewSnapshot"> & {
   recoveredText(): HTMLElement | null;
-  readonly session: Pick<ViewSessionState, "currentChatId">;
   stoppedChatId(): string | undefined;
-  lastOverviewSnapshot(): OverviewSnapshot | undefined;
   presentedComposer(): HTMLTextAreaElement | null;
   /** False when the connection could not carry the activation. */
   requestRootActivation(chatId: string): boolean;
-  postToHost(message: ClientCommand): void;
-  deliverLocal(message: Record<string, unknown>): void;
-  connectionIsLive(): boolean;
+  deliverLocal(message: LocalHostMessage): void;
   renderRecovered(work: RecoveredWork): void;
 };
 
@@ -68,7 +78,7 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
   const inlineDecisions: Array<() => boolean> = [];
   function registerInlineDecision(handler: () => boolean): () => void {
     inlineDecisions.push(handler);
-    ctx.escapeStack.open("inline-decision");
+    ctx.escapeStack.open("inline-decision", escapeInlineDecision);
     return () => {
       const index = inlineDecisions.lastIndexOf(handler);
       if (index >= 0) inlineDecisions.splice(index, 1);
@@ -82,16 +92,30 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
   let failedRows: readonly FailedWorkRowView[] = [];
   /** Requests without an answer; shared with the terminal client. */
   const requests = createFailedWorkTracker(message => ctx.postToHost(message));
-  /** Branch 2: an activation is in flight before the re-resolved recovery. */
-  let pendingFailedPresentation: (RecoverTarget & { recoveryId: string }) | undefined;
-  /** Bound on an activation that is never answered. */
+  /** Branch 2: activations in flight before their re-resolved recoveries. */
+  type PendingFailedPresentation = RecoverTarget & {
+    recoveryId: string;
+    timer?: ReturnType<typeof setTimeout>;
+  };
+  let pendingFailedPresentations: PendingFailedPresentation[] = [];
+  /** Bound on activations that are never answered. */
   const FAILED_PRESENTATION_TIMEOUT_MS = 10_000;
-  let failedPresentationTimer: ReturnType<typeof setTimeout> | undefined;
   let failedWorkView: FailedWorkView;
-  function clearFailedPresentationTimer(): void {
-    if (failedPresentationTimer === undefined) return;
-    clearTimeout(failedPresentationTimer);
-    failedPresentationTimer = undefined;
+  function takePendingFailedPresentations(): PendingFailedPresentation[] {
+    const pending = pendingFailedPresentations;
+    pendingFailedPresentations = [];
+    for (const entry of pending) {
+      if (entry.timer !== undefined) clearTimeout(entry.timer);
+    }
+    return pending;
+  }
+  function expireFailedPresentation(entry: PendingFailedPresentation): void {
+    const index = pendingFailedPresentations.indexOf(entry);
+    if (index === -1) return;
+    pendingFailedPresentations.splice(index, 1);
+    requests.forget(entry.recoveryId);
+    failedWorkView.applyOutcome({ kind: "refused", itemId: entry.itemId, recoveryId: entry.recoveryId, reason: "origin-gone" });
+    originGoneSentence();
   }
 
   function failedWorkFocusFallback(): HTMLElement | null {
@@ -130,15 +154,11 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
         failedWorkView.recoveryNotConfirmed(target.itemId);
         return;
       }
-      pendingFailedPresentation = { ...target };
-      // A refused or lost activation produces no frame to correlate,
-      // so the pending state is bounded by a timeout (and by connection loss).
-      clearFailedPresentationTimer();
-      const pendingRecoveryId = target.recoveryId;
-      failedPresentationTimer = setTimeout(() => {
-        failedPresentationTimer = undefined;
-        if (pendingFailedPresentation?.recoveryId === pendingRecoveryId) resolveFailedPresentation(undefined);
-      }, FAILED_PRESENTATION_TIMEOUT_MS);
+      // A refused or lost activation produces no frame to correlate, so each
+      // pending activation has its own timeout.
+      const entry: PendingFailedPresentation = { ...target };
+      entry.timer = setTimeout(() => expireFailedPresentation(entry), FAILED_PRESENTATION_TIMEOUT_MS);
+      pendingFailedPresentations.push(entry);
       return;
     }
     requests.send(target, "recover");
@@ -156,20 +176,22 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
     requests.send(target, "retry");
   }
 
-  /** §7.4 branch 2: re-resolve exactly once on a host-confirmed presentation. */
+  /** §7.4 branch 2: re-resolve every pending activation once on a host-confirmed presentation. */
   function resolveFailedPresentation(chatId: string | undefined): void {
-    const target = pendingFailedPresentation;
-    if (target === undefined) return;
-    pendingFailedPresentation = undefined;
-    clearFailedPresentationTimer();
-    if (chatId === target.chatId) {
-      requests.send(target, "recover");
-      return;
+    if (pendingFailedPresentations.length === 0) return;
+    const pending = takePendingFailedPresentations();
+    let originGone = false;
+    for (const target of pending) {
+      if (chatId === target.chatId) {
+        requests.send(target, "recover");
+        continue;
+      }
+      // A refused or different presentation means the origin is gone.
+      requests.forget(target.recoveryId);
+      failedWorkView.applyOutcome({ kind: "refused", itemId: target.itemId, recoveryId: target.recoveryId, reason: "origin-gone" });
+      originGone = true;
     }
-    // A refused or different presentation means the origin is gone.
-    requests.forget(target.recoveryId);
-    failedWorkView.applyOutcome({ kind: "refused", itemId: target.itemId, recoveryId: target.recoveryId, reason: "origin-gone" });
-    originGoneSentence();
+    if (originGone) originGoneSentence();
   }
 
   function mount(): void {
@@ -191,15 +213,15 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
   /** The `failed-work-outcome` frame. Its checks inspect `kind` (and the pending
    * lookup entry), with `refused` as the fall-through, so it stays ordered code. */
   function handleFailedWorkOutcome(message: Extract<HostMessage, { t: "failed-work-outcome" }>): void {
-    const kind = message.kind;
     const request = requests.settle(message);
     if (request === undefined) return;
     const { itemId, intent, wasLookup } = request;
     const chatId = typeof message.chatId === "string" ? message.chatId : ctx.session.currentChatId ?? "";
     const present = failedRows.some(row => row.itemId === itemId);
-    if (kind === "recovered") {
-      const destination = message.destination === "retained" ? "retained" : "draft";
-      const resolution = typeof message.resolution === "string" ? message.resolution : "direct";
+    const outcome = failedWorkViewOutcomeOf(message, itemId);
+    if (outcome.kind === "recovered") {
+      const destination = outcome.destination ?? "draft";
+      const resolution = outcome.resolution ?? "direct";
       const text = typeof message.text === "string" ? message.text : "";
       if (destination === "draft") {
         // The host already wrote this tab's draft; mirror it, never re-send.
@@ -209,55 +231,48 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
         ctx.recoveredText()?.focus();
       }
       if (present) {
-        failedWorkView.applyOutcome({ kind: "recovered", itemId, destination, resolution: resolution as "direct" | "replace" | "append" });
+        failedWorkView.applyOutcome(outcome);
       } else {
         // The resumed tail already dropped the committed row; announce once.
         failedWorkView.announce(recoveredSentence(destination, resolution));
       }
       return;
     }
-    if (kind === "discarded") {
-      if (present) failedWorkView.applyOutcome({ kind: "discarded", itemId });
+    if (outcome.kind === "discarded") {
+      if (present) failedWorkView.applyOutcome(outcome);
       else failedWorkView.announce(DISCARDED_SENTENCE);
       return;
     }
-    if (kind === "retried") {
-      if (present) failedWorkView.applyOutcome({ kind: "retried", itemId });
+    if (outcome.kind === "retried") {
+      if (present) failedWorkView.applyOutcome(outcome);
       else failedWorkView.announce(RETRIED_SENTENCE);
       return;
     }
-    if (kind === "pending") {
-      if (present) failedWorkView.applyOutcome({ kind: "pending", itemId });
+    if (outcome.kind === "pending") {
+      if (present) failedWorkView.applyOutcome(outcome);
       return;
     }
-    if (kind === "conflict") {
-      failedWorkView.applyOutcome({
-        kind: "conflict",
-        itemId,
-        destination: message.destination === "retained" ? "retained" : "draft",
-        ...(typeof message.destinationRevision === "number" ? { destinationRevision: message.destinationRevision } : {}),
-      });
+    if (outcome.kind === "conflict") {
+      failedWorkView.applyOutcome(outcome);
       return;
     }
-    if (kind === "failed") {
-      const reason = typeof message.reason === "string" ? message.reason : "unknown";
-      if (intent === "retry") failedWorkView.retryFailed(itemId, reason);
-      else failedWorkView.applyOutcome({ kind: "failed", itemId, reason });
+    if (outcome.kind === "failed") {
+      if (intent === "retry") failedWorkView.retryFailed(itemId, outcome.reason);
+      else failedWorkView.applyOutcome(outcome);
       return;
     }
-    if (kind === "unknown") {
+    if (outcome.kind === "unknown") {
       if (wasLookup && present) failedWorkView.recoveryNotConfirmed(itemId);
-      else failedWorkView.applyOutcome({ kind: "unknown", itemId });
+      else failedWorkView.applyOutcome(outcome);
       return;
     }
     // refused: the composition root names the operation and the sentence.
-    const reason = typeof message.reason === "string" && message.reason.length > 0 ? message.reason : "unknown";
     if (intent === "retry") {
-      failedWorkView.retryFailed(itemId, reason);
+      failedWorkView.retryFailed(itemId, outcome.reason);
       return;
     }
-    failedWorkView.applyOutcome({ kind: "refused", itemId, reason });
-    failedWorkView.announce(refusedSentence(intent, reason));
+    failedWorkView.applyOutcome(outcome);
+    failedWorkView.announce(refusedSentence(intent, outcome.reason));
     return;
   }
 
@@ -302,14 +317,14 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
   /** A close releases the pending activation and remembers
    * every recovery still in flight for the resumed tail. */
   function onSocketClosed(): void {
-    // An activation awaiting its presentation died with the socket;
-    // nothing was sent to the host, so release the row instead of leaving it busy.
-    if (pendingFailedPresentation !== undefined) {
-      const lost = pendingFailedPresentation;
-      pendingFailedPresentation = undefined;
-      clearFailedPresentationTimer();
-      requests.forget(lost.recoveryId);
-      failedWorkView.recoveryNotConfirmed(lost.itemId);
+    // Activations awaiting their presentation died with the socket;
+    // nothing was sent to the host, so release every row instead of leaving it busy.
+    if (pendingFailedPresentations.length > 0) {
+      const lost = takePendingFailedPresentations();
+      for (const target of lost) {
+        requests.forget(target.recoveryId);
+        failedWorkView.recoveryNotConfirmed(target.itemId);
+      }
     }
     // Remember every recovery still in flight; the resumed
     // tail is rehydrated first and then each one is looked up exactly once.
@@ -321,7 +336,7 @@ export function createFailedWorkFeature(ctx: FailedWorkFeatureCtx): FailedWorkFe
     inlineDecisions[inlineDecisions.length - 1]?.();
     // A commit in flight is not cancellable, and another row's decision may
     // still be open; either way the surface stays open.
-    if (inlineDecisions.length > 0) ctx.escapeStack.open("inline-decision");
+    if (inlineDecisions.length > 0) ctx.escapeStack.open("inline-decision", escapeInlineDecision);
   }
 
   function announce(text: string): void {

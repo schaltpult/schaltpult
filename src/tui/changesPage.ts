@@ -36,7 +36,7 @@ export function shownFile(client: TuiClient, theme: Theme, path: string, notes: 
   if (file === undefined) return undefined;
   return {
     path: file.shownPath,
-    title: `${at + step + 1}/${files.length} ${cleanLine(file.shownPath)}  ${file.kind}`,
+    title: `${at + step + 1}/${files.length} ${cleanLine(file.shownPath)}  ${cleanLine(file.kind)}`,
     draw: width => drawFile(file, theme, width, notes.list().filter(note => note.path === file.shownPath)),
   };
 }
@@ -64,7 +64,7 @@ export function chosenLines(file: ShownFile, first: number, last: number): reado
   return file.draw(80).rows.slice(first, last + 1).map(row => row.line);
 }
 
-export type ChangesHost = {
+type ChangesHost = {
   notes(): ReviewNotes;
   view(path: string): void;
   /** Put a text into the message box; false when it cannot take it. */

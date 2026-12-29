@@ -9,35 +9,21 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pidsOf } from "./support/serverWaits.js";
-import { startUploadServer, type UploadFrame, type UploadClient, type UploadServer } from "./support/uploadServerHarness.js";
+import { type UploadFrame, type UploadClient, type UploadServer } from "./support/uploadServerHarness.js";
 import { delay } from "./support/ticks.js";
-
-const HISTORY_AGENT = join(process.cwd(), "test/support/historyAgent.ts");
-const AGENT = "smoke";
+import { waitGone } from "./support/pids.js";
+import {
+  AGENTS_AGENT_NAME as AGENT,
+  agentsRows as rowsOf,
+  hintLabels,
+  launchedAgentsTab,
+  statusOf,
+} from "./support/agentsChannelFixture.js";
 
 const STALE_STATUS = "That sign-in method is no longer available. Refresh to try again.";
 const FAILED_STATUS = "Sign-in did not complete. Choose a method to try again.";
 const TERMINAL_SECRET = "terminal-secret-value";
 const TERMINAL_ENV_NAME = "HISTORY_TERMINAL_TOKEN";
-
-
-async function waitForPidExit(pid: number, timeoutMs = 10_000): Promise<void> {
-  const started = Date.now();
-  while (Date.now() - started < timeoutMs) {
-    try {
-      process.kill(pid, 0);
-    } catch {
-      return;
-    }
-    await delay(25);
-  }
-  throw new Error(`pid ${pid} is still alive`);
-}
-
-function rowsOf(frame: UploadFrame): Array<Record<string, unknown>> {
-  const snapshot = frame.snapshot as { rows?: unknown } | undefined;
-  return Array.isArray(snapshot?.rows) ? snapshot!.rows as Array<Record<string, unknown>> : [];
-}
 
 function rowsOfLast(client: UploadClient): Array<Record<string, unknown>> {
   const frames = client.frames.filter(frame => frame.t === "agents");
@@ -49,24 +35,12 @@ function lastAgentsFrame(client: UploadClient): UploadFrame | undefined {
   return frames[frames.length - 1];
 }
 
-function labels(rows: Array<Record<string, unknown>>): string[] {
-  return rows.filter(row => row.type === "hint").map(row => String(row.label));
-}
-
 function methodRow(rows: Array<Record<string, unknown>>, methodId: string): Record<string, unknown> | undefined {
   return rows.find(row => row.id === `agent:${AGENT}:auth-method:${methodId}`);
 }
 
-function statusOf(rows: Array<Record<string, unknown>>): string | undefined {
-  for (const row of rows) {
-    const status = row.status as { text?: unknown } | undefined;
-    if (status !== undefined && typeof status.text === "string") return status.text;
-  }
-  return undefined;
-}
-
 function hasAuthIntro(rows: Array<Record<string, unknown>>): boolean {
-  return labels(rows).includes("Authentication required");
+  return hintLabels(rows).includes("Authentication required");
 }
 
 function hasLiveRows(rows: Array<Record<string, unknown>>): boolean {
@@ -93,11 +67,9 @@ function listMarkers(lines: string[]): string[] {
 type SignInFixture = { server: UploadServer; client: UploadClient };
 
 async function launched(root: string, extraEnv: Record<string, string> = {}): Promise<SignInFixture> {
-  const server = await startUploadServer({
-    agentScript: HISTORY_AGENT,
+  const { server, client } = await launchedAgentsTab({
     root,
     env: {
-      HISTORY_MARKER: join(root, "upload-marker.log"),
       HISTORY_CAPS: "list,load,resume",
       HISTORY_SESSIONS: "3",
       HISTORY_PAGE: "2",
@@ -105,12 +77,6 @@ async function launched(root: string, extraEnv: Record<string, string> = {}): Pr
       ...extraEnv,
     },
   });
-  const chatClient = await server.connect();
-  const { chatId } = await server.launch(chatClient);
-  await server.waitForMarker(lines => lines.includes("initialize"), "chat initialize");
-  await server.waitForChatReady(chatId);
-  const client = await server.connect();
-  await server.bindFresh(client);
   return { server, client };
 }
 
@@ -150,7 +116,7 @@ describe("serverAgentsSignIn: per-operation discovery sign-in (57-06)", function
     await withFixture("rows", async ({ server, client }) => {
       const from = await expandParked(server, client);
       const rows = rowsOfLast(client);
-      assert.deepEqual(labels(rows).slice(0, 3), ["Authentication required", "Agent login", "Terminal login"]);
+      assert.deepEqual(hintLabels(rows).slice(0, 3), ["Authentication required", "Agent login", "Terminal login"]);
 
       const agent = methodRow(rows, "agent-login");
       assert.ok(agent !== undefined);
@@ -175,7 +141,7 @@ describe("serverAgentsSignIn: per-operation discovery sign-in (57-06)", function
     await withFixture("no-methods", async ({ server, client }) => {
       await expandParked(server, client);
       const rows = rowsOfLast(client);
-      assert.deepEqual(labels(rows), ["Authentication required"]);
+      assert.deepEqual(hintLabels(rows), ["Authentication required"]);
       assert.equal(rows.some(row => row.methodId !== undefined), false);
     }, { HISTORY_AUTH_METHODS: "none" });
   });
@@ -301,7 +267,7 @@ describe("serverAgentsSignIn: per-operation discovery sign-in (57-06)", function
         10_000,
       );
       const settled = JSON.stringify(rowsOfLast(client));
-      await waitForPidExit(discoveryPid);
+      await waitGone(discoveryPid);
       await delay(1_500);
       assert.equal(JSON.stringify(rowsOfLast(client)), settled, "no late row or status after the collapse");
       assert.equal(hasLiveRows(rowsOfLast(client)), false);
@@ -324,7 +290,7 @@ describe("serverAgentsSignIn: per-operation discovery sign-in (57-06)", function
         30_000,
       );
       await server.waitForMarker(lines => pidsOf(lines).length >= 3, "a second discovery child");
-      await waitForPidExit(oldPid);
+      await waitGone(oldPid);
       assert.equal(pidsOf(await server.markerLines()).length, 3, "the old child is gone, the new one is parked");
       await delay(1_500);
       assert.equal(hasLiveRows(rowsOfLast(client)), false, "the dropped result never lands");
@@ -386,7 +352,7 @@ describe("serverAgentsSignIn: per-operation discovery sign-in (57-06)", function
         10_000,
       );
       assert.equal(authenticateMarkers(await server.markerLines()).length, 0, "nothing is sent for a stale operation");
-      await waitForPidExit(discoveryPid);
+      await waitGone(discoveryPid);
     });
   });
 

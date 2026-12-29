@@ -4,9 +4,10 @@
 import { allocateDomId } from "../domId.js";
 import { createDisclosureGlyph } from "../disclosureGlyph.js";
 import { icon } from "../icons.js";
-import { type DisclosureKey } from "../viewPreferences.js";
 import { h } from "../dom.js";
-import type { Item, RowHandle, TimelineEnv } from "../timelineView.js";
+import { disclosureKey } from "../viewPreferences.js";
+import type { Item, RowHandle, StderrRowEnv } from "../timelineTypes.js";
+import { rowId } from "../timelineTypes.js";
 
 export const STDERR_CAP = 2000;
 
@@ -27,9 +28,9 @@ function startupStderrLabel(count: number): string {
   return `Agent started · ${count} log line${count === 1 ? "" : "s"}`;
 }
 
-export function buildStderrRow(item: Item, env: TimelineEnv, restyleStderrRunAround: (node: Element | null | undefined) => void): RowHandle {
-  const id = typeof item.id === "string" ? item.id : "";
-  const key = (): DisclosureKey => ({ chatId: env.chatId(), scope: env.scope(), itemId: id, kind: "stderr" });
+export function buildStderrRow(item: Item, env: StderrRowEnv, restyleStderrRunAround: (node: Element | null | undefined) => void): RowHandle {
+  const id = rowId(item);
+  const key = () => disclosureKey(env, id, "stderr");
   const row = h("div", "row stderr");
   row.dataset.id = id;
   const textEl = h("div", "text");

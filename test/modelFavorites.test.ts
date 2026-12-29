@@ -9,27 +9,8 @@ import {
   MODEL_FAVORITES_VERSION,
 } from "../src/chat/modelFavorites.js";
 import type { WorkspaceStateLike } from "../src/discovery/consent.js";
-import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
-
-
-function memoryState(overrides?: {
-  stored?: Map<string, unknown>;
-  update?: (key: string, value: unknown) => void;
-}): WorkspaceStateLike & { writes: { key: string; value: unknown }[] } {
-  const store = overrides?.stored ?? new Map<string, unknown>();
-  const writes: { key: string; value: unknown }[] = [];
-  return {
-    writes,
-    get: (key) => store.get(key),
-    update:
-      overrides?.update ??
-      ((key, value) => {
-        writes.push({ key, value });
-        store.set(key, value);
-      }),
-  };
-}
+import { memoryState } from "./support/memoryState.js";
+import { sinkLog } from "./support/recordingLog.js";
 
 function persistedAgents(state: WorkspaceStateLike): unknown {
   const raw = state.get(MODEL_FAVORITES_STORAGE_KEY) as { agents?: unknown } | undefined;
@@ -141,7 +122,7 @@ describe("modelFavorites (39-02)", () => {
       memoryState({
         update: () => Promise.reject(new Error("disk boom")),
       }),
-      { log: collectLog((message) => logs.push(message)) },
+      { log: sinkLog((message) => logs.push(message)) },
     );
     failing.set("demo-agent", "model", "m3", true);
     await assert.rejects(failing.flush(), /disk boom/);

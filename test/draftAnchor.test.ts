@@ -6,14 +6,10 @@
 import assert from "node:assert/strict";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { validatePanelIntent, type PanelHostState } from "../src/wire/intentValidator.js";
-import { loadHostPanel, startChatted, activateChat, type HostHarness } from "./support/panelHostHarness.js";
+import { loadHostPanel, startChatted, activateChat, type HostHarness, disposeHost } from "./support/panelHostHarness.js";
 import { renderer, type Element } from "./support/fakeDom.js";
 
 const MULTI = "hello wörld ✓ 𝄞🎉 — unsent";
-
-async function disposeAll(h: HostHarness): Promise<void> {
-  await Promise.all(h.registry.all().map((e) => e.chat.dispose()));
-}
 
 async function twoChats(h: HostHarness): Promise<[string, string]> {
   const a = await startChatted(h);
@@ -41,7 +37,7 @@ describe("draft retention (UI-11)", () => {
         await switchFocus(h, b);
         assert.equal(lastViewFor(h, b).draft, MULTI, "byte-identical draft on the switch-back view");
         assert.equal(lastViewFor(h, a).draft ?? null, null, "the other chat never sees b's draft");
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
 
     it("an accepted send clears the draft; a later round-trip posts none", async () => {
@@ -53,7 +49,7 @@ describe("draft retention (UI-11)", () => {
         await switchFocus(h, a);
         await switchFocus(h, b);
         assert.equal(lastViewFor(h, b).draft ?? null, null, "accepted send consumed the draft");
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
 
     it("a rejected send keeps the draft (prompt-error restores it)", async () => {
@@ -70,7 +66,7 @@ describe("draft retention (UI-11)", () => {
         await switchFocus(h, a);
         await switchFocus(h, b);
         assert.equal(lastViewFor(h, b).draft, "will fail", "rejected send keeps the draft");
-      } finally { await disposeAll(h); }
+      } finally { await disposeHost(h); }
     });
   });
 
@@ -269,7 +265,7 @@ describe("draft retention (UI-11)", () => {
             { anchorItemId?: string | null; pinned?: boolean };
           assert.equal(view.anchorItemId, "item-7");
           assert.equal(view.pinned, false);
-        } finally { await disposeAll(h); }
+        } finally { await disposeHost(h); }
       });
     });
   });

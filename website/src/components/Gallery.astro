@@ -1,95 +1,63 @@
 ---
 import { Image, getImage } from 'astro:assets';
-import type { ImageMetadata } from 'astro';
 import { galleryAnchor, type GallerySurface } from '../lib/galleryAnchors';
+import { listShots, manifestFor, focusFor, shotPair, widthsFor } from '../lib/media';
+import ShotDialog from './ShotDialog.astro';
 
 interface Props {
   surface: GallerySurface;
   ids?: string[];
-  limit?: number;
 }
 
-interface Shot {
-  id: string;
-  title?: string;
-  caption?: string;
-}
-interface Manifest {
-  generatedAt?: string;
-  viewport?: { width: number; height: number };
-  shots?: Shot[];
-}
+const { surface, ids } = Astro.props;
 
-const { surface, ids, limit } = Astro.props;
-
-// Tolerant lookups: a missing manifest or image must never fail the build.
-const manifests = import.meta.glob<Manifest>('/src/data/screenshots/*.json', {
-  eager: true,
-  import: 'default',
-});
-const images = import.meta.glob<{ default: ImageMetadata }>(
-  '/src/assets/screenshots/**/*.png',
-  { eager: true },
-);
-
-const manifest = manifests[`/src/data/screenshots/${surface}.json`];
+const manifest = manifestFor(surface);
 // Portrait manifests (phone galleries) render 9:16 frames in a narrower grid.
 const portrait = (manifest?.viewport?.height ?? 0) > (manifest?.viewport?.width ?? 0);
 const orientation = portrait ? 'portrait' : 'landscape';
-const imageFor = (scheme: 'dark' | 'light', id: string) =>
-  images[`/src/assets/screenshots/${surface}/${scheme}/${id}.png`]?.default;
-// Optional cropped thumbnail (`<id>.focus.png`); the full image stays the dialog's source.
-const focusFor = (scheme: 'dark' | 'light', id: string) =>
-  images[`/src/assets/screenshots/${surface}/${scheme}/${id}.focus.png`]?.default;
 
-let shots: Shot[] = Array.isArray(manifest?.shots) ? manifest.shots : [];
+let shots = listShots(surface);
 if (ids) {
   shots = ids
     .map((id) => shots.find((s) => s.id === id))
-    .filter((s): s is Shot => Boolean(s));
+    .filter((s): s is NonNullable<typeof s> => Boolean(s));
 }
 
-const CARD_WIDTHS = portrait ? [360, 540, 720] : [480, 800, 1200];
-const FULL_WIDTH = portrait ? 1080 : 1920;
+const CARD_WIDTHS = widthsFor(surface, orientation, 'card');
+const FULL_WIDTH = widthsFor(surface, orientation, 'full')[0]!;
 const SIZES = portrait
   ? '(min-width: 72rem) 20vw, (min-width: 50rem) 28vw, 45vw'
   : '(min-width: 72rem) 30vw, (min-width: 50rem) 45vw, 95vw';
 
 const cards = [];
 for (const shot of shots) {
-  if (!shot || typeof shot.id !== 'string') continue;
-  const dark = imageFor('dark', shot.id);
-  const light = imageFor('light', shot.id);
-  if (!dark && !light) continue;
-  // If only one variant exists, show it for both themes.
-  const darkImg = dark ?? light!;
-  const lightImg = light ?? dark!;
+  const pair = shotPair(surface, shot.id);
+  if (!pair.dark || !pair.light) continue;
   const [darkFull, lightFull] = await Promise.all([
-    getImage({ src: darkImg, width: FULL_WIDTH, format: 'webp' }),
-    getImage({ src: lightImg, width: FULL_WIDTH, format: 'webp' }),
+    getImage({ src: pair.dark, width: FULL_WIDTH, format: 'webp' }),
+    getImage({ src: pair.light, width: FULL_WIDTH, format: 'webp' }),
   ]);
   cards.push({
     id: shot.id,
     anchor: galleryAnchor(surface, shot.id),
     title: shot.title ?? shot.id,
     caption: shot.caption ?? '',
-    darkImg: focusFor('dark', shot.id) ?? darkImg,
-    lightImg: focusFor('light', shot.id) ?? lightImg,
+    darkImg: focusFor(surface, 'dark', shot.id) ?? pair.dark,
+    lightImg: focusFor(surface, 'light', shot.id) ?? pair.light,
     darkFull: darkFull.src,
     lightFull: lightFull.src,
   });
 }
-const shown = limit ? cards.slice(0, limit) : cards;
 ---
 
 {
-  shown.length === 0 ? (
+  cards.length === 0 ? (
     <p class="gallery-empty">
       Screenshots not generated yet. From the repository root (not <code>website/</code>), run <code>npm run screenshots</code>.
     </p>
   ) : (
     <div class="gallery not-content" data-gallery data-orientation={orientation}>
-      {shown.map((c) => (
+      {cards.map((c) => (
         <figure class="gallery-card">
           <h2 id={c.anchor} class="gallery-card-heading">{c.title}</h2>
           <button
@@ -127,18 +95,16 @@ const shown = limit ? cards.slice(0, limit) : cards;
         </figure>
       ))}
     </div>
-    <dialog class="gallery-dialog" data-orientation={orientation} aria-label="Screenshot viewer" data-gallery-dialog>
-      <form method="dialog" class="gallery-bar">
-        <span class="gallery-heading" data-gallery-heading />
-        <button type="button" data-gallery-prev aria-label="Previous screenshot">‹</button>
-        <button type="button" data-gallery-next aria-label="Next screenshot">›</button>
-        <button value="close" aria-label="Close">✕</button>
-      </form>
-      <img alt="" data-gallery-img />
-      <p class="gallery-dialog-caption" data-gallery-caption />
-    </dialog>
   )
 }
+{cards.length > 0 && (
+  <ShotDialog
+    label="Screenshot viewer"
+    navigable
+    caption
+    orientation={orientation}
+  />
+)}
 
 <style is:global>
   .gallery {
@@ -218,105 +184,27 @@ const shown = limit ? cards.slice(0, limit) : cards;
     border-radius: 8px;
     color: var(--sp-text-3);
   }
-  .gallery-dialog {
-    width: min(96vw, 1920px);
-    max-height: 96vh;
-    margin: auto;
-    padding: 0.75rem;
-    border: 1px solid var(--sp-border);
-    border-radius: var(--sp-radius-lg);
-    background: var(--sp-surface);
-    color: var(--sp-text);
-    box-shadow: var(--sp-shadow-3);
-  }
-  .gallery-dialog::backdrop {
-    background: var(--sp-scrim);
-  }
-  .gallery-dialog img {
-    display: block;
-    width: 100%;
-    height: auto;
-    max-height: calc(96vh - 7rem);
-    object-fit: contain;
-    margin: 0;
-  }
-  .gallery-dialog[data-orientation='portrait'] {
-    width: fit-content;
-    max-width: min(96vw, 40rem);
-  }
-  .gallery-dialog[data-orientation='portrait'] img {
-    width: auto;
-    max-width: 100%;
-    margin-inline: auto;
-  }
-  .gallery-bar {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 0.5rem;
-  }
-  .gallery-heading {
-    flex: 1;
-    font-weight: 600;
-  }
-  .gallery-bar button {
-    min-width: 2.25rem;
-    height: 2.25rem;
-    border: 1px solid var(--sp-border);
-    border-radius: 6px;
-    background: var(--sp-surface);
-    color: var(--sp-text);
-    font-size: 1.1rem;
-    cursor: pointer;
-  }
-  .gallery-bar button:hover {
-    background: var(--sp-surface-2);
-  }
-  .gallery-dialog-caption {
-    margin: 0.5rem 0 0;
-    font-size: 12.5px;
-    color: var(--sp-text-2);
-  }
 </style>
 
 <script>
+  import { createLightbox } from '../lib/lightbox';
+
   function setup(root: HTMLElement) {
     const dialog = root.nextElementSibling as HTMLDialogElement | null;
-    if (!dialog || !dialog.matches('[data-gallery-dialog]')) return;
+    if (!dialog || !dialog.matches('[data-shot-dialog]')) return;
     const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('.gallery-open'));
-    const img = dialog.querySelector<HTMLImageElement>('[data-gallery-img]')!;
-    const heading = dialog.querySelector<HTMLElement>('[data-gallery-heading]')!;
-    const caption = dialog.querySelector<HTMLElement>('[data-gallery-caption]')!;
-    let index = 0;
-
-    const isLight = () => document.documentElement.dataset.theme === 'light';
-
-    function show(i: number) {
-      index = (i + buttons.length) % buttons.length;
-      const b = buttons[index]!;
-      img.src = (isLight() ? b.dataset.fullLight : b.dataset.fullDark) ?? '';
-      img.alt = b.dataset.title ?? '';
-      heading.textContent = `${b.dataset.title ?? ''} (${index + 1}/${buttons.length})`;
-      caption.textContent = b.dataset.caption ?? '';
-    }
-
-    buttons.forEach((b, i) =>
-      b.addEventListener('click', () => {
-        show(i);
-        dialog.showModal();
-      }),
-    );
-    dialog.querySelector('[data-gallery-prev]')!.addEventListener('click', () => show(index - 1));
-    dialog.querySelector('[data-gallery-next]')!.addEventListener('click', () => show(index + 1));
-    dialog.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowLeft') { e.preventDefault(); show(index - 1); }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); show(index + 1); }
+    const lightbox = createLightbox(dialog, {
+      items: buttons.map((button) => ({
+        dark: button.dataset.fullDark ?? '',
+        light: button.dataset.fullLight ?? '',
+        title: button.dataset.title ?? '',
+        caption: button.dataset.caption ?? '',
+      })),
+      navigable: true,
+      caption: true,
+      heading: (item, index, total) => `${item.title} (${index + 1}/${total})`,
     });
-    // Click on the backdrop closes the dialog.
-    dialog.addEventListener('click', (e) => {
-      if (e.target === dialog) dialog.close();
-    });
-    dialog.addEventListener('close', () => { img.removeAttribute('src'); });
+    buttons.forEach((button, index) => button.addEventListener('click', () => lightbox.open(index)));
   }
 
   document.querySelectorAll<HTMLElement>('[data-gallery]').forEach(setup);

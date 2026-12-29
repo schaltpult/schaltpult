@@ -15,7 +15,7 @@ export type PendingRequestsStrip = {
   dispose(): void;
 };
 
-export type PendingRequestsStripOptions = {
+type PendingRequestsStripOptions = {
   region: HTMLElement;
   list: HTMLElement;
   overflow: HTMLElement;
@@ -48,26 +48,33 @@ export function createPendingRequestsStrip(opts: PendingRequestsStripOptions): P
   function build(data: PendingStripRow): RowView {
     const row = document.createElement("li");
     row.className = "pending-request-row";
+    row.dataset.role = "pending-request-row";
     row.dataset.chatId = data.chatId;
     if (data.childId !== undefined) row.dataset.childId = data.childId;
     if (data.project !== undefined) row.dataset.projectId = data.project.projectId;
     const main = document.createElement("div");
     main.className = "pending-request-main";
+    main.dataset.role = "pending-request-main";
     const title = document.createElement("span");
     title.className = "pending-request-title";
+    title.dataset.role = "pending-request-title";
     const meta = document.createElement("span");
     meta.className = "pending-request-meta";
+    meta.dataset.role = "pending-request-meta";
     const agent = document.createElement("span");
     agent.className = "pending-request-agent";
+    agent.dataset.role = "pending-request-agent";
     const separator = document.createElement("span");
     separator.textContent = " · ";
     const summary = document.createElement("span");
     summary.className = "pending-request-summary";
+    summary.dataset.role = "pending-request-summary";
     meta.append(agent, separator, summary);
     main.append(title, meta);
     const open = document.createElement("button");
     open.type = "button";
     open.className = "pending-request-open";
+    open.dataset.role = "pending-request-open";
     open.dataset.chatId = data.chatId;
     open.textContent = "Open";
     open.addEventListener("click", () => opts.onOpen(data.chatId, data.childId, data.project?.projectId));
@@ -100,7 +107,11 @@ export function createPendingRequestsStrip(opts: PendingRequestsStripOptions): P
   /** The row that should receive focus when `focused` is removed: the next
    * surviving row's Open, else the previous one, else the caller's fallback. */
   function focusSuccessor(focused: RowView, survivor: (key: string) => boolean): HTMLElement | null {
-    const order = [...views.values()];
+    const byRow = new Map<Element, RowView>();
+    for (const view of views.values()) byRow.set(view.row, view);
+    const order = Array.from(opts.list.children)
+      .map((element) => byRow.get(element))
+      .filter((view): view is RowView => view !== undefined);
     const at = order.indexOf(focused);
     for (let i = at + 1; i < order.length; i++) {
       if (survivor(rowKeyOf(order[i]!))) return order[i]!.open;

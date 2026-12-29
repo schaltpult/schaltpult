@@ -15,7 +15,7 @@ import { activeElement, h } from "./dom.js";
 import type { UrlOpenFailure } from "../client/chatModel.js";
 import type { InteractionCapabilities } from "./capabilities.js";
 import type { PartialFormValue, PartialFormValues } from "../application/partialForms.js";
-import { consumeEscape, applyCardMessage, tagScrollableRegions } from "./cardParts.js";
+import { consumeEscape, applyCardMessage, revealPendingCard, tagScrollableRegions } from "./cardParts.js";
 import { createInteractionFormCards, ownValue } from "./interactionFormCards.js";
 import { appendRuleOffer } from "./permissionRuleOffer.js";
 import { appendPermissionBody } from "./permissionCardParts.js";
@@ -25,7 +25,7 @@ type PendingElicitationCard = Extract<PendingInteractionCard, { kind: "elicitati
 
 
 
-export interface InteractionFormsState {
+interface InteractionFormsState {
   permissionPending: PendingPermissionCard[];
   pendingElicitations: PendingElicitationCard[];
   urlOpenFailures: Record<string, UrlOpenFailure>;
@@ -33,7 +33,7 @@ export interface InteractionFormsState {
   partialForms?: Record<string, PartialFormValues>;
 }
 
-export interface InteractionFormsIntents {
+interface InteractionFormsIntents {
   /** `remember` also saves the rule the card offers. */
   permissionAnswer(interactionId: string, optionId: string, remember?: true): void;
   autoApproveToggle(enabled: boolean): void;
@@ -46,10 +46,14 @@ export interface InteractionFormsIntents {
 
 export interface InteractionForms {
   readonly chatId: string;
+  /** The child scope these forms serve; undefined for the root chat. */
+  readonly childId?: string;
   /** Take ownership of the #interaction-slot container. */
   mount(slot: HTMLElement): void;
   /** Patch the owned cards to the pushed state (keyed by interactionId). */
   update(state: InteractionFormsState): void;
+  /** Scroll the first open request card into view and focus its first control. */
+  revealActive(): void;
   dispose(): void;
 }
 
@@ -63,6 +67,16 @@ function syncCardMessage(card: HTMLElement, c: PendingElicitationCard): void {
   const existing = card.querySelector(".card-message");
   if (existing === null) return;
   applyCardMessage(existing as HTMLElement, c.messageHtml, c.message);
+}
+
+/** Whether `el` or an ancestor below `root` is hidden (e.g. an inactive question page). */
+function hiddenWithin(el: HTMLElement, root: HTMLElement): boolean {
+  let cur: HTMLElement | null = el;
+  while (cur !== null && cur !== root) {
+    if (cur.hidden === true || cur.hasAttribute("hidden")) return true;
+    cur = cur.parentElement;
+  }
+  return false;
 }
 
 let formsInstanceCounter = 0;
@@ -151,6 +165,7 @@ export function createInteractionForms(opts: {
 
   function buildPermissionCard(c: PendingPermissionCard): HTMLElement {
     const card = h("div", "permission-card");
+    card.dataset.role = "permission-card";
     consumeEscape(card);
     card.dataset.interactionId = c.interactionId;
     appendPermissionBody(card, c, {
@@ -312,7 +327,12 @@ export function createInteractionForms(opts: {
     }
     opts.placeQuestion(activeEl, active.interactionId, active.afterItemId, active.interactionOrder);
     tagScrollableRegions(activeEl); // After placement, so layout can be measured
-    if (focus !== undefined) activeEl.querySelector<HTMLElement>(focus)?.focus();
+    if (focus !== undefined) {
+      const target = activeEl;
+      const visible = Array.from(target.querySelectorAll<HTMLElement>(focus))
+        .find((candidate) => !hiddenWithin(candidate, target));
+      visible?.focus();
+    }
     const more = state.pendingElicitations.length - 1;
     if (more > 0) {
       if (queueDepthEl === null) {
@@ -361,6 +381,7 @@ export function createInteractionForms(opts: {
 
   return {
     chatId,
+    childId,
     mount(target: HTMLElement): void {
       slot = target;
       // Owned nodes are re-created from the last pushed state; a fresh mount
@@ -393,6 +414,16 @@ export function createInteractionForms(opts: {
       queueDepthEl = null;
       firstChildFocusDone = false;
       slot = null;
+    },
+    revealActive(): void {
+      if (slot === null) return;
+      const doc = slot.ownerDocument as (Document & { getElementById?(id: string): HTMLElement | null }) | null;
+      let scope: Element | null = doc?.getElementById?.("app") ?? null;
+      if (scope === null) {
+        scope = slot;
+        while (scope.parentElement !== null && scope.parentElement !== undefined) scope = scope.parentElement;
+      }
+      revealPendingCard(scope);
     },
   };
 }

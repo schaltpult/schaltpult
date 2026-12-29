@@ -5,25 +5,18 @@
 
 import assert from "node:assert/strict";
 import type { RequestPermissionRequest } from "@agentclientprotocol/sdk/unstable";
-import { flushTwice, loadHostPanel, startChat, waitFor } from "./support/panelHostHarness.js";
+import { flushTwice, lastPost, loadHostPanel, postsOf, startChat, waitForValue, waitUntil } from "./support/panelHostHarness.js";
+import { trackedHostPanel } from "./support/panelTestKit.js";
+import { PANEL_LOG_PREFIX, panelLogLine } from "../src/vscode/panelLog.js";
 
 type QueuedPost = { t: string; chatId: string; count: number; items: { id: string; preview: string; truncated: boolean }[] };
 const queuedPosts = (h: ReturnType<typeof loadHostPanel>): QueuedPost[] =>
-  h.posts.filter((p) => p.t === "queued-prompts") as unknown as QueuedPost[];
-
-const lastPost = (h: ReturnType<typeof loadHostPanel>, pred: (p: Record<string, unknown>) => boolean): Record<string, unknown> | undefined =>
-  [...h.posts].reverse().find(pred);
+  postsOf(h, "queued-prompts") as unknown as QueuedPost[];
 
 describe("panel chat commands unified on server behaviour (N-1, user decision 2026-12-11)", () => {
-  const harnesses: ReturnType<typeof loadHostPanel>[] = [];
-  afterEach(async () => {
-    await Promise.all(harnesses.splice(0).flatMap((h) => h.registry.all().map((e) => e.chat.dispose())));
-  });
-  const load: typeof loadHostPanel = (...args) => {
-    const h = loadHostPanel(...args);
-    harnesses.push(h);
-    return h;
-  };
+  const hosts = trackedHostPanel();
+  afterEach(() => hosts.dispose());
+  const load = hosts.load;
 
   // --- chat/queue-remove: the aggregate refuses a foreign id, the panel logs it ------------
 
@@ -31,7 +24,7 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
     async function busyWithTwoQueued(h: ReturnType<typeof loadHostPanel>): Promise<{ chatId: string; ids: string[] }> {
       const chatId = await startChat(h);
       await h.receive({ command: "chat/send", chatId, text: "turn one" });
-      await waitFor(() => h.toolsFor(chatId).mock.received.prompt[0]);
+      await waitForValue(() => h.toolsFor(chatId).mock.received.prompt[0]);
       await h.receive({ command: "chat/send", chatId, text: "first queued" });
       await h.receive({ command: "chat/send", chatId, text: "second queued" });
       return { chatId, ids: queuedPosts(h).at(-1)!.items.map((i) => i.id) };
@@ -42,7 +35,7 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       const { chatId } = await busyWithTwoQueued(h);
       const pushes = queuedPosts(h).length;
       await h.receive({ command: "chat/queue-remove", chatId, id: "q-forged" });
-      assert.ok(h.log.includes("panel: chat/queue-remove for an unknown queued id"));
+      assert.ok(h.log.includes(panelLogLine.queueRemoveUnknown()));
       assert.equal(queuedPosts(h).length, pushes, "no queued-prompts push for a refused remove");
       assert.equal(h.registry.get(chatId)!.chat.queuedProjection().count, 2);
     });
@@ -55,7 +48,7 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       const h = load(() => ({ prompt: () => new Promise(() => {}) }));
       const chatId = await startChat(h);
       await h.receive({ command: "chat/send", chatId, text: "turn one" });
-      await waitFor(() => h.toolsFor(chatId).mock.received.prompt[0]);
+      await waitForValue(() => h.toolsFor(chatId).mock.received.prompt[0]);
       assert.equal(h.registry.get(chatId)!.chat.queuedProjection().count, 0);
       const pushes = queuedPosts(h).length;
       await h.receive({ command: "chat/queue-clear", chatId });
@@ -71,25 +64,30 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       const h = load(() => ({ prompt: () => new Promise(() => {}) }));
       const chatId = await startChat(h);
       await h.receive({ command: "chat/send", chatId, text: "turn one" });
-      await waitFor(() => h.toolsFor(chatId).mock.received.prompt[0]);
+      await waitForValue(() => h.toolsFor(chatId).mock.received.prompt[0]);
       const full = `${"L".repeat(280)}TAIL-UNIQUE`;
       await h.receive({ command: "chat/send", chatId, text: full });
       const item = queuedPosts(h).at(-1)!.items[0]!;
       assert.equal(item.preview.length, 280);
       assert.equal((item as { truncated?: boolean }).truncated, true);
       const pushes = queuedPosts(h).length;
+      const logEntriesBefore = h.logEntries.length;
       await h.receive({ command: "chat/queue-show", chatId, id: item.id });
       const answer = lastPost(h, (p) => p.t === "queued-prompt-text");
       assert.deepEqual(answer, { t: "queued-prompt-text", chatId, id: item.id, status: "present", text: full });
       assert.equal(queuedPosts(h).length, pushes, "queue-show never pushes queued-prompts");
-      assert.equal(h.log.some((l) => /unknown chat|unknown queued/.test(l)), false);
+      assert.deepEqual(
+        h.logEntries.slice(logEntriesBefore).filter((entry) => entry.level === "warn" || entry.level === "error"),
+        [],
+        "a valid queue-show logs no rejection",
+      );
     });
 
     it("answers absent for a forged or unknown id without mutating the queue", async () => {
       const h = load(() => ({ prompt: () => new Promise(() => {}) }));
       const chatId = await startChat(h);
       await h.receive({ command: "chat/send", chatId, text: "turn one" });
-      await waitFor(() => h.toolsFor(chatId).mock.received.prompt[0]);
+      await waitForValue(() => h.toolsFor(chatId).mock.received.prompt[0]);
       await h.receive({ command: "chat/send", chatId, text: "queued" });
       const pushes = queuedPosts(h).length;
       const count = h.registry.get(chatId)!.chat.queuedProjection().count;
@@ -116,9 +114,9 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
     const chatId = await startChat(h);
     const tools = h.toolsFor(chatId);
     await h.receive({ command: "chat/send", chatId, text: "hi" });
-    await waitFor(() => (tools.mock.received.prompt.length === 1 ? true : undefined));
+    await waitUntil(() => tools.mock.received.prompt.length === 1 ? true : undefined);
     tools.mock.announceSubagent("s1", "child-1", { title: "Researcher", ...fields });
-    const childId = await waitFor(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
+    const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
     h.panel.overview.activateChild(chatId, childId);
     await flushTwice();
     return { chatId, childId };
@@ -132,21 +130,21 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       const chatId = await startChat(h);
       const tools = h.toolsFor(chatId);
       await h.receive({ command: "chat/send", chatId, text: "hi" });
-      await waitFor(() => (tools.mock.received.prompt.length === 1 ? true : undefined));
+      await waitUntil(() => tools.mock.received.prompt.length === 1 ? true : undefined);
       const answered = tools.mock.requestPermission(childPermission("s1", "root-call"));
       await flushTwice();
       const card = h.registry.get(chatId)!.chat.pendingInteractions()[0]!;
       assert.equal(card.child, undefined, "a root-owned card");
       await h.receive({ command: "chat/permission-answer", chatId, interactionId: card.interactionId, optionId: "allow" });
       assert.deepEqual(await answered, { outcome: { outcome: "selected", optionId: "allow" } });
-      assert.equal(h.log.some((l) => l.includes("permission answer ignored")), false);
+      assert.equal(h.log.some((l) => l.startsWith(PANEL_LOG_PREFIX.permissionAnswerIgnored)), false);
     });
 
     it("a child card answered from the child view settles through the displayed child's owner", async () => {
       const h = load();
       const { chatId, childId } = await displayChild(h);
       const answered = h.toolsFor(chatId).mock.requestPermission(childPermission("child-1", "kid-call"));
-      const card = await waitFor(() => h.registry.get(chatId)!.chat.pendingInteractions()[0]);
+      const card = await waitForValue(() => h.registry.get(chatId)!.chat.pendingInteractions()[0]);
       assert.equal(card.child?.childId, childId, "a child-owned card");
       await h.receive({ command: "chat/permission-answer", chatId, childId, interactionId: card.interactionId, optionId: "deny" });
       assert.deepEqual(await answered, { outcome: { outcome: "selected", optionId: "deny" } });
@@ -158,7 +156,7 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       const { chatId, childId } = await displayChild(h);
       const tools = h.toolsFor(chatId);
       void tools.mock.requestPermission(childPermission("child-1", "kid-call"));
-      const card = await waitFor(() => h.registry.get(chatId)!.chat.pendingInteractions()[0]);
+      const card = await waitForValue(() => h.registry.get(chatId)!.chat.pendingInteractions()[0]);
       h.panel.activateChat(chatId, "overview");
       await flushTwice();
       await h.receive({ command: "chat/permission-answer", chatId, interactionId: card.interactionId, optionId: "allow" });
@@ -206,7 +204,7 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       await h.receive({ command: "chat/elicitation-answer", chatId, interactionId: card.interactionId, action: "accept", content: { name: "ada" } });
       await pending;
       assert.deepEqual(answers, [{ action: "cancel" }], "never answered with a partial accept");
-      assert.ok(h.log.includes("panel: elicitation answer rejected by re-validation (unsupported required fields)"));
+      assert.ok(h.log.includes(panelLogLine.elicitationRejected(["unsupported required fields"])));
       assert.equal(h.registry.get(chatId)!.chat.pendingInteractions().length, 0);
     });
 
@@ -223,7 +221,7 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       await h.receive({ command: "chat/elicitation-answer", chatId, interactionId: card.interactionId, action: "accept", content: {} });
       await pending;
       assert.deepEqual(answers, [{ action: "cancel" }]);
-      assert.ok(h.log.includes("panel: elicitation answer rejected by re-validation (name)"));
+      assert.ok(h.log.includes(panelLogLine.elicitationRejected(["name"])));
     });
 
     it("a child form answered from the child view settles through the displayed child's owner", async () => {
@@ -233,7 +231,7 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       const pending = h.toolsFor(chatId).mock
         .elicitationCreate({ sessionId: "child-1", ...schema() } as never)
         .then((a) => answers.push(a));
-      const card = await waitFor(() => h.registry.get(chatId)!.chat.pendingInteractions()[0]);
+      const card = await waitForValue(() => h.registry.get(chatId)!.chat.pendingInteractions()[0]);
       assert.equal(card.child?.childId, childId, "a child-owned card");
       await h.receive({ command: "chat/elicitation-answer", chatId, childId, interactionId: card.interactionId, action: "accept", content: { name: "kid", rogue: "dropped" } });
       await pending;
@@ -285,7 +283,7 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       const { h, opens } = openingHarness();
       const { chatId, childId } = await displayChild(h, { cwd: "/kid-one" });
       void h.toolsFor(chatId).mock.requestPermission(childPermission("child-1", "kid-call", [{ path: "card.txt", line: 9 }]));
-      const card = await waitFor(() => h.registry.get(chatId)!.chat.pendingInteractions()[0]);
+      const card = await waitForValue(() => h.registry.get(chatId)!.chat.pendingInteractions()[0]);
       assert.equal(card.child?.childId, childId);
       await h.receive({ command: "tool/open-location", chatId, interactionId: card.interactionId, index: 0 });
       assert.deepEqual(opens, [{ path: "/kid-one/card.txt", line: 9 }]);
@@ -297,10 +295,10 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       const chatId = await startChat(h);
       const tools = h.toolsFor(chatId);
       await h.receive({ command: "chat/send", chatId, text: "go" });
-      await waitFor(() => (tools.mock.received.prompt.length === 1 ? true : undefined));
+      await waitUntil(() => tools.mock.received.prompt.length === 1 ? true : undefined);
       const pending = tools.mock.requestPermission(childPermission("s1", "root-call", [{ path: "settled-root.txt", line: 5 }]));
       await flushTwice();
-      const card = await waitFor(() => h.registry.get(chatId)!.chat.pendingInteractions()[0]);
+      const card = await waitForValue(() => h.registry.get(chatId)!.chat.pendingInteractions()[0]);
       await h.receive({ command: "chat/permission-answer", chatId, interactionId: card.interactionId, optionId: "allow" });
       await pending;
       await flushTwice();
@@ -324,7 +322,7 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       const { chatId, childId } = await displayChild(h, { cwd: "/kid-one" });
       const tools = h.toolsFor(chatId);
       const pending = tools.mock.requestPermission(childPermission("child-1", "kid-call", [{ path: "card.txt", line: 9 }]));
-      const card = await waitFor(() => h.registry.get(chatId)!.chat.pendingInteractions()[0]);
+      const card = await waitForValue(() => h.registry.get(chatId)!.chat.pendingInteractions()[0]);
       await h.receive({ command: "chat/permission-answer", chatId, childId, interactionId: card.interactionId, optionId: "allow" });
       await pending;
       await flushTwice();
@@ -363,9 +361,9 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
       const chatId = await startChat(h);
       const tools = h.toolsFor(chatId);
       await h.receive({ command: "chat/send", chatId, text: "hi" });
-      await waitFor(() => (tools.mock.received.prompt.length === 1 ? true : undefined));
+      await waitUntil(() => tools.mock.received.prompt.length === 1 ? true : undefined);
       tools.mock.announceSubagent("s1", "child-1", { title: "Researcher" });
-      const childId = await waitFor(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
+      const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
       let answer: unknown;
       const pending = tools.mock.elicitationCreate({
         mode: "url",
@@ -374,9 +372,8 @@ describe("panel chat commands unified on server behaviour (N-1, user decision 20
         elicitationId: "el-child",
         url: "https://example.com/kid",
       } as never).then((result) => { answer = result; return result; });
-      const card = await waitFor(() =>
-        h.registry.get(chatId)!.chat.pendingInteractions().find((c) => c.kind === "elicitation" && c.mode === "url"),
-      );
+      const card = await waitForValue(() =>
+        h.registry.get(chatId)!.chat.pendingInteractions().find((c) => c.kind === "elicitation" && c.mode === "url"));
       return { chatId, childId, card, pending, answer: () => answer };
     }
 

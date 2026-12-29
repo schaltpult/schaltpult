@@ -9,7 +9,7 @@ import type { Project } from "./client.js";
 
 const TIMEOUT_MS = 15_000;
 
-export type SessionCheck = { signedIn: boolean; password: boolean };
+type SessionCheck = { signedIn: boolean; password: boolean };
 export type SignInResult = { ok: true } | { ok: false; reason: string };
 export type ListedProject = Project & { name: string; available: boolean; liveChats: number };
 

@@ -33,8 +33,6 @@ test("serves both bundled faces publicly with an immutable woff2 response", asyn
 
 test("the shipped page loads both faces through @font-face", async ({ page }) => {
   const server = await startServerWith();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -51,6 +49,5 @@ test("the shipped page loads both faces through @font-face", async ({ page }) =>
     });
     expect(loaded.inter).toEqual(["Inter var"]);
     expect(loaded.mono).toEqual(["JetBrains Mono"]);
-    expect(errors).toEqual([]);
   } finally { await server.dispose(); }
 });

@@ -2,62 +2,49 @@
 // the shared `Failed to send` workflow — frame routing, recovery destinations,
 // conflict and discard, the stop sentence and reconnect reconciliation.
 // Real server + real stdio agent; no DOM stubs.
-import { expect, type BrowserContext, type Page, type WebSocketRoute } from "@playwright/test";
-import { receivedFrames as sharedReceivedFrames, sentFrames, type WireFrame } from "./support/frames";
-import { openChat as openChatShared, openProject } from "./support/openChat";
-import { mkdtemp, writeFile, readFile, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { RECEIPT_AGENT_NAME } from "../support/agents.js";
+import { expect, type Page, type WebSocketRoute } from "@playwright/test";
+import { sentFrames, type WireFrame } from "./support/frames";
+import { joinRunningRoot, openChat as openChatShared } from "./support/openChat";
+import { agentServer } from "./support/agentServer";
 import { join } from "node:path";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
 import { expectStatusNot, statusLine } from "../support/messageBar";
-import { createMarkerReader } from "../../support/serverWaits.js";
+import { composer, typePrompt, composerButton } from "./support/composer";
+import { MEDIUM, EXTENDED, LONG } from "./support/timeouts";
 
 const SMOKE_AGENT = join(process.cwd(), "test/browser/webapp/support/receiptSmokeAgent.ts");
 
 /** One project, one receipt agent definition and two controllable answer gates. */
 async function receiptServer(env: Record<string, string> = {}) {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-failed-work-"));
-  const configPath = join(configDir, "agents.json");
-  const markerPath = join(configDir, "smoke-marker.log");
-  const releasePath = join(configDir, "release");
-  const release2Path = join(configDir, "release2");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SMOKE_AGENT],
-      displayName: "Receipt Agent",
-      env: { SMOKE_MARKER: markerPath, SMOKE_RELEASE: releasePath, SMOKE_RELEASE_2: release2Path, ...env },
+  const ctx = await agentServer({
+    configPrefix: "acp-failed-work-",
+    projectPrefix: "acp-project-",
+    marker: { fileName: "smoke-marker.log", envName: "SMOKE_MARKER" },
+    gates: {
+      release: { fileName: "release", envName: "SMOKE_RELEASE" },
+      release2: { fileName: "release2", envName: "SMOKE_RELEASE_2" },
     },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  const markerLines = createMarkerReader(markerPath);
+    agents: [{ key: "smoke", displayName: RECEIPT_AGENT_NAME, args: [SMOKE_AGENT], env }],
+  });
   return {
-    server,
-    project,
-    markerLines,
-    release: async (): Promise<void> => { await writeFile(releasePath, "go"); },
-    hold: async (): Promise<void> => { await rm(releasePath, { force: true }); },
-    release2: async (): Promise<void> => { await writeFile(release2Path, "go"); },
-    dispose: () => server.dispose(),
+    server: ctx.server,
+    project: ctx.project,
+    markerLines: ctx.markerLines,
+    release: (): Promise<void> => ctx.gates.release.release(),
+    hold: (): Promise<void> => ctx.gates.release.hold(),
+    release2: (): Promise<void> => ctx.gates.release2.release(),
+    dispose: ctx.dispose,
   };
 }
 
 type Ctx = Awaited<ReturnType<typeof receiptServer>>;
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 const failed = (page: Page) => page.locator("#failed-work");
 const failedRows = (page: Page) => page.locator("#failed-work .failed-work-row");
 const failedStatus = (page: Page) => page.locator("#failed-work-status");
 const rejected = (page: Page) => page.locator("#rejected-work");
 const deliveryNotice = (page: Page) => page.locator("#delivery-notice");
-
-async function send(page: Page, text: string): Promise<void> {
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
-
-const receivedFrames = (page: Page): WireFrame[] => sharedReceivedFrames<WireFrame>(page);
 
 const countCommand = (frames: WireFrame[], command: string, from = 0): number =>
   frames.slice(from).filter(frame => frame.command === command).length;
@@ -68,29 +55,14 @@ const promptStarts = async (ctx: Ctx): Promise<number> =>
 const activeRole = (page: Page): Promise<string | null> =>
   page.evaluate(() => document.activeElement?.getAttribute("data-role") ?? null);
 
-/** A second tab joins the live conversation the first tab already presents. */
-async function joinExisting(context: BrowserContext, ctx: Ctx): Promise<Page> {
-  const second = await context.newPage();
-  await second.goto(ctx.server.url);
-  await expect(second.locator("#app")).toHaveAttribute("data-state", "authorized");
-  await openProject(second, second.url(), ctx.project);
-  if (await second.locator("#shell-drawer").isVisible()) await second.locator("#shell-drawer-close").click();
-  await expect(second.locator("#app [data-role='timeline']")).toHaveCount(1);
-  await expect(second.locator("#stop-chat")).toBeVisible();
-  return second;
-}
-
 test("direct failure recover: one shared row, no restore, and Recover fills this tab's empty composer", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(MEDIUM);
   const ctx = await receiptServer();
-  const frames = sentFrames<WireFrame>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
 
-    await send(page, "refuse once");
+    await typePrompt(page, "refuse once");
     await expect(statusLine(page)).toHaveText("Sending…");
     await ctx.release();
 
@@ -127,22 +99,19 @@ test("direct failure recover: one shared row, no restore, and Recover fills this
     await expect(failed(page)).toBeHidden();
     await expect(failedStatus(page)).toHaveText("Recovered the failed message into this tab's draft. It is not sent.");
     expect(await promptStarts(ctx)).toBe(promptsBefore);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("conflict: Replace/Append/Cancel and Escape never commit without a choice", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(MEDIUM);
   const ctx = await receiptServer();
   const frames = sentFrames<WireFrame>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
 
     // First failure, then a non-empty destination draft.
-    await send(page, "refuse one");
+    await typePrompt(page, "refuse one");
     await ctx.release();
     await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
     await composer(page).fill("mine");
@@ -163,7 +132,7 @@ test("conflict: Replace/Append/Cancel and Escape never commit without a choice",
     await expect(failedRows(page)).toHaveCount(0);
 
     // A second row: Escape cancels exactly like Cancel and never touches the running turn.
-    await send(page, "refuse two");
+    await typePrompt(page, "refuse two");
     await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
     await composer(page).fill("blocking");
     await expect.poll(() => frames.some(f => f.command === "chat/draft" && f.text === "blocking"), { timeout: 10_000 }).toBe(true);
@@ -181,19 +150,16 @@ test("conflict: Replace/Append/Cancel and Escape never commit without a choice",
     await failedRows(page).first().locator(".failed-work-cancel").click();
     await expect(failedStatus(page)).toHaveText("Recovery cancelled. The failed message and this tab's draft were not changed.");
     await expect(composer(page)).toHaveValue("blocking");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("discard: Keep cancels, Discard removes the row and announces once", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(MEDIUM);
   const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    await send(page, "refuse kill");
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
+    await typePrompt(page, "refuse kill");
     await ctx.release();
     await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
 
@@ -210,30 +176,26 @@ test("discard: Keep cancels, Discard removes the row and announces once", async 
     await expect(failedRows(page)).toHaveCount(0);
     await expect(failed(page)).toBeHidden();
     await expect(failedStatus(page)).toHaveText("Discarded the failed message.");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("stopped: the stop queue sentence keeps failed rows and routing lands in retained work", async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(EXTENDED);
   const ctx = await receiptServer();
-  const frames = sentFrames<WireFrame>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
 
     // One earlier failed row.
-    await send(page, "refuse once");
+    await typePrompt(page, "refuse once");
     await ctx.release();
     await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
 
     // A running held turn and one still-queued message at stop time.
     await ctx.hold();
-    await send(page, "hold running turn");
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 20_000 });
-    await send(page, "q x");
+    await typePrompt(page, "hold running turn");
+    await expect(composerButton(page)).toBeEnabled({ timeout: 20_000 });
+    await typePrompt(page, "q x");
     await expect(page.locator("[data-role='queue-live']")).toHaveText("Added to the queue. 1 queued.", { timeout: 10_000 });
 
     await page.locator("#stop-chat").click();
@@ -259,22 +221,19 @@ test("stopped: the stop queue sentence keeps failed rows and routing lands in re
     await expect(stopped.locator("[data-role='stopped-empty']")).toBeVisible();
     await expect(failedStatus(page)).toHaveText("Discarded this tab's retained unsent work.");
     await expect.poll(() => page.evaluate(() => document.activeElement?.id ?? "")).toBe("new-conversation");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("settle: a queued failure is announced by the queue region only", async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(EXTENDED);
   const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
 
-    await send(page, "hold running turn");
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 20_000 });
-    await send(page, "refuse queued");
+    await typePrompt(page, "hold running turn");
+    await expect(composerButton(page)).toBeEnabled({ timeout: 20_000 });
+    await typePrompt(page, "refuse queued");
     await expect(page.locator("[data-role='queue-live']")).toHaveText("Added to the queue. 1 queued.", { timeout: 10_000 });
 
     await ctx.release();
@@ -287,22 +246,19 @@ test("settle: a queued failure is announced by the queue region only", async ({ 
     await expect(failedStatus(page)).toHaveText("");
     await expectStatusNot(page, "This message was not sent", { contains: true });
     await expect(rejected(page)).toBeHidden();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("uncertain: a queued delivery keeps one uncertain row and no delivery notice", async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(EXTENDED);
   const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
 
-    await send(page, "hold running turn");
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 20_000 });
-    await send(page, "vanish queued");
+    await typePrompt(page, "hold running turn");
+    await expect(composerButton(page)).toBeEnabled({ timeout: 20_000 });
+    await typePrompt(page, "vanish queued");
     await expect(page.locator("[data-role='queue-live']")).toHaveText("Added to the queue. 1 queued.", { timeout: 10_000 });
 
     await ctx.release();
@@ -314,20 +270,17 @@ test("uncertain: a queued delivery keeps one uncertain row and no delivery notic
     await expect(failedRows(page).first().locator(".failed-work-outcome")).toHaveText("Delivery uncertain");
     await expect(failedStatus(page)).toHaveText("");
     await expect(deliveryNotice(page)).toBeHidden();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("reload: failed rows rehydrate silently and never replace a newer draft", async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(EXTENDED);
   const ctx = await receiptServer();
   const frames = sentFrames<WireFrame>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    await send(page, "refuse once");
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
+    await typePrompt(page, "refuse once");
     await ctx.release();
     await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
 
@@ -341,7 +294,6 @@ test("reload: failed rows rehydrate silently and never replace a newer draft", a
     await expect(composer(page)).toHaveValue("newer draft");
     // A snapshot rehydration announces nothing.
     await expect(failedStatus(page)).toHaveText("");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -374,16 +326,14 @@ async function dropFirstOutcome(page: Page): Promise<ProxyState> {
 }
 
 test("lost response: the socket drop keeps the row, then resume confirms once", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(LONG);
   const ctx = await receiptServer();
   const frames = sentFrames<WireFrame>(page);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const proxy = await dropFirstOutcome(page);
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    await send(page, "refuse once");
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
+    await typePrompt(page, "refuse once");
     await ctx.release();
     await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
 
@@ -404,25 +354,22 @@ test("lost response: the socket drop keeps the row, then resume confirms once", 
     expect(value.split("refuse once").length - 1).toBe(1);
     expect(countCommand(frames, "failed/recover")).toBe(1);
     expect(countCommand(frames, "failed/recovery-state")).toBe(1);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("disconnected submitter: another tab reaches and recovers the queued failure", async ({ page, context }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(EXTENDED);
   const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    const second = await joinExisting(context, ctx);
-    second.on("pageerror", error => errors.push(error.message));
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
+    const second = await context.newPage();
+    await joinRunningRoot(second, ctx, { closeDrawer: true });
 
     // A holds a turn and queues the message that will fail behind it.
-    await send(page, "hold head");
+    await typePrompt(page, "hold head");
     await expect.poll(() => promptStarts(ctx)).toBe(1);
-    await send(page, "refuse late");
+    await typePrompt(page, "refuse late");
     await expect(page.locator("[data-role='queue-preview'] .queue-text")).toHaveText(["refuse late"]);
     await expect(second.locator("[data-role='queue-preview'] .queue-text")).toHaveText(["refuse late"]);
 
@@ -437,22 +384,19 @@ test("disconnected submitter: another tab reaches and recovers the queued failur
     await failedRows(second).first().locator(".failed-work-recover").click();
     await expect(composer(second)).toHaveValue("refuse late");
     expect(await promptStarts(ctx)).toBe(before);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("two-tab recovery: two Recover clicks in one moment produce exactly one destination", async ({ page, context }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(EXTENDED);
   const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    const second = await joinExisting(context, ctx);
-    second.on("pageerror", error => errors.push(error.message));
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
+    const second = await context.newPage();
+    await joinRunningRoot(second, ctx, { closeDrawer: true });
 
-    await send(page, "refuse once");
+    await typePrompt(page, "refuse once");
     await ctx.release();
     await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
     await expect(failedRows(second)).toHaveCount(1);
@@ -473,7 +417,6 @@ test("two-tab recovery: two Recover clicks in one moment produce exactly one des
       const statuses = [await failedStatus(page).textContent(), await failedStatus(second).textContent()];
       return statuses.filter(text => (text ?? "").includes("Recovered the failed message")).length;
     }).toBe(1);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -510,19 +453,17 @@ const queueRemove = (page: Page) => page.locator("[data-role='queue-preview'] .q
 const queueClear = (page: Page) => page.locator("[data-role='queue-preview'] .queue-clear");
 
 test("reconnect queue: rows rehydrate silently and Remove/Clear stay inert until live", async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(EXTENDED);
   const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const state = await holdReconnect(page);
   const frames = sentFrames<WireFrame>(page);
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    await send(page, "hold head");
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
+    await typePrompt(page, "hold head");
     await expect.poll(() => promptStarts(ctx)).toBe(1);
-    await send(page, "q a");
-    await send(page, "q b");
+    await typePrompt(page, "q a");
+    await typePrompt(page, "q b");
     await expect(queueTexts(page)).toHaveText(["q a", "q b"]);
     await expect(queueLive(page)).toHaveText("Added to the queue. 2 queued.");
     const promptsBefore = await promptStarts(ctx);
@@ -550,21 +491,18 @@ test("reconnect queue: rows rehydrate silently and Remove/Clear stay inert until
     await expect(queueRemove(page).first()).not.toHaveAttribute("aria-disabled", "true");
     await queueRemove(page).first().click();
     await expect(queueTexts(page)).toHaveText(["q b"]);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("reconnect failed: a failed row rehydrates once and a newer draft is untouched", async ({ page }) => {
-  test.setTimeout(150_000);
+  test.setTimeout(EXTENDED);
   const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const state = await holdReconnect(page);
   const frames = sentFrames<WireFrame>(page);
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    await send(page, "refuse once");
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
+    await typePrompt(page, "refuse once");
     await ctx.release();
     await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
     const statusBefore = await failedStatus(page).textContent();
@@ -580,20 +518,17 @@ test("reconnect failed: a failed row rehydrates once and a newer draft is untouc
     await expect(composer(page)).toHaveValue("newer draft");
     // A snapshot rehydration announces nothing new.
     await expect(failedStatus(page)).toHaveText(statusBefore ?? "");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("stopped partial backstop: a retained destination needs Replace or Append and stays discardable", async ({ page }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(LONG);
   const ctx = await receiptServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const frames = sentFrames<WireFrame>(page);
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
-    await send(page, "refuse once");
+    await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
+    await typePrompt(page, "refuse once");
     await ctx.release();
     await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
 
@@ -624,7 +559,6 @@ test("stopped partial backstop: a retained destination needs Replace or Append a
     await expect(stopped.locator("textarea[data-role='stopped-text']")).toHaveCount(0);
     await expect(stopped.locator("[data-role='stopped-empty']")).toBeVisible();
     await expect(failedStatus(page)).toHaveText("Discarded this tab's retained unsent work.");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -632,7 +566,7 @@ test("stopped partial backstop: a retained destination needs Replace or Append a
 async function failures(page: Page, ctx: Ctx, count: number): Promise<void> {
   while (await failedRows(page).count() < count) {
     const next = (await failedRows(page).count()) + 1;
-    await send(page, `refuse row ${next}`);
+    await typePrompt(page, `refuse row ${next}`);
     await ctx.release();
     await expect(failedRows(page)).toHaveCount(next, { timeout: 30_000 });
   }
@@ -672,21 +606,19 @@ async function queueFour(page: Page, ctx: Ctx): Promise<void> {
   const before = await promptStarts(ctx);
   // Earlier failures released the gate; close it again so the head really holds.
   await ctx.hold();
-  await send(page, "hold geometry head");
+  await typePrompt(page, "hold geometry head");
   await expect.poll(() => promptStarts(ctx)).toBe(before + 1);
-  for (const text of ["g1", "g2", "g3", "g4"]) await send(page, text);
+  for (const text of ["g1", "g2", "g3", "g4"]) await typePrompt(page, text);
   await expect(page.locator("[data-role='queue-preview'] .queue-item")).toHaveCount(4);
 }
 
 for (const width of [600, 240]) {
   test(`geometry at ${width} px: collapsed rows, overflow and controls stay bounded`, async ({ page }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(LONG);
     const ctx = await receiptServer();
-    const errors: string[] = [];
-    page.on("pageerror", error => errors.push(error.message));
     try {
       await openChatShared(page, ctx.server.url, ctx.project);
-      await expect(page.locator("[data-role='composer-btn']")).toBeEnabled({ timeout: 30_000 });
+      await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
       // The ≤600px shell hides the header Projects trigger for the strip nav,
       // so open the chat at the default width and then resize to measure.
       await page.setViewportSize({ width, height: 1200 });
@@ -716,7 +648,6 @@ for (const width of [600, 240]) {
       geometry = await measure(page);
       expect(geometry.stripHeight).toBeLessThanOrEqual(96);
       expect(geometry.scrollWidth).toBeLessThanOrEqual(geometry.viewport);
-      expect(errors).toEqual([]);
     } finally { await ctx.dispose(); }
   });
 }

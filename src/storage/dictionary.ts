@@ -36,6 +36,16 @@ export function cloneDictionary<T>(record: Record<string, T>): Record<string, T>
   return { ...record };
 }
 
+/** Own-key-safe shallow clone: `__proto__` stays an own data property, never
+ * a prototype assignment. */
+export function cloneOwnKeys<T>(record: Readonly<Record<string, T>>): Record<string, T> {
+  const out: Record<string, T> = {};
+  for (const key of Object.keys(record)) {
+    Object.defineProperty(out, key, { value: record[key], enumerable: true, writable: true, configurable: true });
+  }
+  return out;
+}
+
 /** Defensive versioned-read helper: builds a fresh record from the OWN
  * entries of `raw`, keeping only values passing `isValid`. Inherited-looking
  * keys of a malformed source object cannot leak in; own prototype-named

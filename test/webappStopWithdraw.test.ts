@@ -4,11 +4,13 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { Element, loadWebviewModule, minimalContext } from "./support/fakeDom.js";
+import { stopFeatureCtx, viewPresentationCtx, webappSession } from "./support/webappFeatureFixtures.js";
 
 type StopFeature = {
   mount(): void;
   handleMessage(message: Record<string, unknown>): void;
   onChatSurface(): void;
+  onChatPresented(chatId: string | undefined): void;
 };
 
 type ViewPresentationFeature = {
@@ -24,7 +26,6 @@ function setup(): {
   showDecision(chatId?: string): void;
 } {
   const env = minimalContext();
-  (env.context.document as unknown as Record<string, unknown>).querySelector = () => null;
   const chatBody = new Element("section");
   const chatMount = new Element("div");
   const rejectedWork = new Element("div");
@@ -33,61 +34,41 @@ function setup(): {
   chatBody.append(chatMount, rejectedWork);
   env.root.append(chatBody);
 
-  const session = {
-    selection: { kind: "absent" as const },
-    currentChatId: "chat-b" as string | undefined,
-    currentChildId: undefined as string | undefined,
-    restoring: false,
-    awaitingNextInput: false,
-  };
+  const session = webappSession({ currentChatId: "chat-b" });
   const posted: Record<string, unknown>[] = [];
+  type StopCtx = ReturnType<typeof stopFeatureCtx>;
+  type ViewCtx = ReturnType<typeof viewPresentationCtx>;
   const stopModule = loadWebviewModule(
     env.context,
     join(__dirname, "..", "src", "webapp", "features", "stopFeature.js"),
-  ) as { createStopFeature(ctx: Record<string, unknown>): StopFeature };
-  const stop = stopModule.createStopFeature({
-    shell: { regions: { chatBody, chatMount, rejectedWork, resumeEnded }, setSelection: () => {} },
+  ) as { createStopFeature(ctx: StopCtx): StopFeature };
+  const stop = stopModule.createStopFeature(stopFeatureCtx({
+    shell: {
+      regions: {
+        chatBody: chatBody as unknown as HTMLElement,
+        chatMount: chatMount as unknown as HTMLElement,
+        rejectedWork: rejectedWork as unknown as HTMLElement,
+        resumeEnded: resumeEnded as unknown as HTMLElement,
+      },
+      setSelection: () => undefined,
+    },
     session,
-    applyShellSelection: () => {},
-    forgetDisplayedChild: () => {},
-    setDisplay: () => {},
-    clearStoredChat: () => {},
-    clearLoadingConversation: () => {},
     postToHost: (message: Record<string, unknown>) => { posted.push(JSON.parse(JSON.stringify(message)) as Record<string, unknown>); },
-    announce: () => {},
-    endReceiptOwner: () => {},
-    forgetChat: () => {},
-    installed: () => {},
-    retireChatView: () => {},
-    resumeEndedTitle: () => undefined,
-  });
+  }));
   stop.mount();
 
   const viewModule = loadWebviewModule(
     env.context,
     join(__dirname, "..", "src", "client", "viewPresentation.js"),
-  ) as { createViewPresentationFeature(ctx: Record<string, unknown>): ViewPresentationFeature };
-  const view = viewModule.createViewPresentationFeature({
-    showChatSurface: () => {},
-    display: () => undefined,
-    clearEndedSurfaces: () => {},
-    navigation: { accepts: () => true, settle: () => {} },
-    chatMount: { switchRoot: () => {}, ensure: () => {}, consumeFocusAfterSwitch: () => {}, applyRestoredDraft: () => {} },
-    ack: { beginPresentation: () => {}, forgetDisplayedChild: () => {}, scheduleMeasure: () => {} },
-    launcher: { setStarting: () => {}, conversationPresented: () => {}, clearPendingPrompt: () => {} },
-    stop,
-    failed: { onChatPresented: () => {} },
-    projects: { renderRecents: () => {} },
-    chatView: () => ({}),
-    reconnect: () => undefined,
+  ) as { createViewPresentationFeature(ctx: ViewCtx): ViewPresentationFeature };
+  const view = viewModule.createViewPresentationFeature(viewPresentationCtx({
+    stop: {
+      resetForChat: () => undefined,
+      onChatPresented: (chatId) => { stop.onChatPresented(chatId); },
+    },
     session,
-    rememberChat: () => {},
-    clearStoredChat: () => {},
-    welcome: () => {},
-    setDisplay: () => {},
-    clearLoadingConversation: () => {},
-    applyShellSelection: () => {},
-  });
+    chatView: () => ({}),
+  }));
 
   const card = (): Element => chatBody.querySelector("#stop-decision")!;
   const showDecision = (chatId = "chat-b"): void => {

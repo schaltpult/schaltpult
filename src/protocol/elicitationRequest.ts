@@ -11,7 +11,7 @@ import type { UrlWarning } from "../wire/protocol.js";
 /** The host ports the elicitation tail needs. */
 export type ElicitationRequestHooks = Pick<AgentRequestPort, "openRequest">;
 
-export type ElicitationChild = {
+type ElicitationChild = {
   childId: string;
   childSessionId: string;
   idKind: RequestIdKind;

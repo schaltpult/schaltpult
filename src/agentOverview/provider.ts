@@ -59,6 +59,7 @@ export type OverviewProviderDeps = {
     rename(chatId: string, title: string): void;
     pin(chatId: string, pinned: boolean): void;
     markUnread(chatId: string): void;
+    markAllRead(): void;
     cancelTurn(chatId: string): void;
     /** Arm the shared host-owned Restart confirmation for the named
      * chat (the SAME conversationRecovery lease — never a second
@@ -73,7 +74,7 @@ export type OverviewProviderDeps = {
   log: Log;
 };
 
-export type OverviewProviderHandle = {
+type OverviewProviderHandle = {
   provider: vscode.WebviewViewProvider;
   dispose(): void;
 };
@@ -122,7 +123,7 @@ export function createOverviewProvider(
       webviewView.webview.html = htmlShell({
         webview: webviewView.webview,
         extensionUri: deps.extensionUri,
-        scriptFile: "agentOverview.js",
+        scriptSegments: ["dist", "src", "webview", "agentOverview.js"],
         title: "Running agents",
         styles: OVERVIEW_STYLES,
       });
@@ -170,6 +171,9 @@ export function createOverviewProvider(
               return;
             case "overview/mark-unread":
               deps.actions.markUnread(intent.chatId);
+              return;
+            case "overview/mark-all-read":
+              deps.actions.markAllRead();
               return;
             case "overview/cancel-turn":
               deps.actions.cancelTurn(intent.chatId);

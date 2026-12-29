@@ -11,7 +11,7 @@ import {
 } from "./authFile.js";
 import { isLoopbackHost } from "../util/loopback.js";
 
-export type StartupAuthInput = {
+type StartupAuthInput = {
   /** Explicit --auth-file / SCHALTPULT_AUTH_FILE value. */
   explicitAuthPath?: string;
   /** Restart handoff: when present the child never re-reads auth.json. */

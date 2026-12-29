@@ -4,6 +4,7 @@
 // elicitation/create; Task 2 adds the answer intents.
 
 import assert from "node:assert";
+import { PANEL_LOG_PREFIX } from "../src/vscode/panelLog.js";
 import type {
   CreateElicitationRequest,
   CreateElicitationResponse,
@@ -12,7 +13,9 @@ import type {
 } from "@agentclientprotocol/sdk/unstable";
 import {
   flushTwice,
+  lastInteractionsPost,
   loadHostPanel,
+  permitOnPrompt,
   startChat,
 } from "./support/panelHostHarness.js";
 import type { MockAgent } from "./mocks/agent.js";
@@ -103,8 +106,7 @@ type InteractionCard = {
 };
 
 function lastInteractions(h: ReturnType<typeof loadHostPanel>): InteractionCard[] {
-  const posts = h.posts.filter((p) => p.t === "interactions");
-  const last = posts[posts.length - 1] as { interactions?: InteractionCard[] } | undefined;
+  const last = lastInteractionsPost(h) as { interactions?: InteractionCard[] } | undefined;
   return last?.interactions ?? [];
 }
 
@@ -112,28 +114,6 @@ const PERMISSION_OPTIONS = [
   { optionId: "allow", name: "Allow", kind: "allow_once" as const },
   { optionId: "reject", name: "Reject", kind: "reject_once" as const },
 ];
-
-/** Scripted agent: the next prompt fires one session/request_permission. */
-function permitOnPrompt() {
-  const answers: RequestPermissionResponse[] = [];
-  const overrides = (getMock: () => MockAgent) => ({
-    prompt: () =>
-      new Promise<PromptResponse>((resolve) => {
-        getMock()
-          .requestPermission({
-            sessionId: "s1",
-            toolCall: { toolCallId: "t1", title: "Delete file", kind: "execute", status: "pending" },
-            options: PERMISSION_OPTIONS,
-          })
-          .then((answer) => {
-            answers.push(answer);
-            resolve({ stopReason: "end_turn" });
-          })
-          .catch(() => resolve({ stopReason: "end_turn" }));
-      }),
-  });
-  return { overrides, answers };
-}
 
 async function pendingCard(
   h: ReturnType<typeof loadHostPanel>,
@@ -144,11 +124,11 @@ async function pendingCard(
 }
 
 const rejections = (h: ReturnType<typeof loadHostPanel>): string[] =>
-  h.log.filter((l) => l.includes("rejected webview intent"));
+  h.log.filter((l) => l.startsWith(PANEL_LOG_PREFIX.rejectedIntent));
 
 describe("permission answer", () => {
   it("delivers {outcome:{outcome:'selected', optionId}} to the agent exactly once per request", async () => {
-    const script = permitOnPrompt();
+    const script = permitOnPrompt(PERMISSION_OPTIONS, { toolCallId: "t1", title: "Delete file", kind: "execute" });
     const h = loadHostPanel((getMock) => script.overrides(getMock));
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text: "hi" });
@@ -172,7 +152,7 @@ describe("permission answer", () => {
   });
 
   it("rejects forged optionIds, foreign chatIds, and answers for non-pending requests at the contract gate", async () => {
-    const script = permitOnPrompt();
+    const script = permitOnPrompt(PERMISSION_OPTIONS, { toolCallId: "t1", title: "Delete file", kind: "execute" });
     const h = loadHostPanel((getMock) => script.overrides(getMock));
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text: "hi" });
@@ -196,7 +176,7 @@ describe("permission answer", () => {
   });
 
   it("settles {outcome:{outcome:'cancelled'}} on turn cancellation and rejects answers after dismissal", async () => {
-    const script = permitOnPrompt();
+    const script = permitOnPrompt(PERMISSION_OPTIONS, { toolCallId: "t1", title: "Delete file", kind: "execute" });
     const h = loadHostPanel((getMock) => script.overrides(getMock));
     const chatId = await startChat(h);
     await h.receive({ command: "chat/send", chatId, text: "hi" });

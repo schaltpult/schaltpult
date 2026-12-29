@@ -5,14 +5,13 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { agentDefinitionsPage, agentForm, createAgentDefinitions } from "../src/tui/agentDefinitions.js";
+import type { ServerFrame } from "../src/wire/standaloneFrames.js";
+import type { AgentProtocol } from "../src/domain/agentProtocol.js";
 import { createTheme } from "../src/tui/theme.js";
-import { joinTui, startTuiServer, type RunningTui, type TuiServer } from "./support/tuiHarness.js";
+import { filterMenu, openTui, pastGuard, startTuiServer, type RunningTui, type TuiServer, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
 import { KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
 
-type Stored = Record<string, { command: string; args?: string[]; env?: Record<string, string>; displayName?: string; protocol?: string; hiddenOptions?: string[] }>;
-
-/** A question ignores answers this long after it appears. */
-const pastGuard = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 450));
+type Stored = Record<string, { command: string; args?: string[]; env?: Record<string, string>; displayName?: string; protocol?: AgentProtocol; hiddenOptions?: string[] }>;
 
 describe("terminal client: agent definitions", function () {
   this.timeout(40_000);
@@ -20,25 +19,19 @@ describe("terminal client: agent definitions", function () {
   let tui: RunningTui | undefined;
 
   afterEach(async () => {
-    await tui?.quit();
+    await disposeTui(server, tui);
     tui = undefined;
-    await server?.dispose();
   });
 
   async function open(more: Stored = {}): Promise<VirtualTerminal> {
     server = await startTuiServer(undefined, {}, more);
-    tui = joinTui(server, { columns: 140, rows: 60 });
-    await tui.terminal.waitForText("Connected");
+    tui = await openTui(server, { columns: 140, rows: 60 });
     return tui.terminal;
   }
   const globals = async (): Promise<Stored> => JSON.parse(await readFile(join(server.runtime.root, "agents.json"), "utf8")) as Stored;
 
   async function agents(terminal: VirtualTerminal): Promise<void> {
-    terminal.press(KEYS.f5);
-    await terminal.waitForText("Letters: filter");
-    terminal.type("Agent definitions");
-    await terminal.waitForText("Filter: Agent definitions");
-    terminal.press(KEYS.enter);
+    await filterMenu(terminal, "Agent definitions");
     await terminal.waitForText("Add agent…");
   }
   async function agent(terminal: VirtualTerminal, label: string, entry: string): Promise<void> {
@@ -52,7 +45,10 @@ describe("terminal client: agent definitions", function () {
   async function saveElsewhere(name: string, command: string): Promise<void> {
     const { browser, projectId } = server;
     browser.send({ command: "configuration/read", projectId });
-    const read = await browser.waitFor(frame => frame.t === "configuration/management", "definitions") as unknown as { entries: { name: string; layers: { global?: { revision: string } } }[] };
+    const read = await browser.waitFor(
+      (frame): frame is Extract<ServerFrame, { t: "configuration/management" }> => frame.t === "configuration/management",
+      "definitions",
+    );
     const expectedRevision = read.entries.find(entry => entry.name === name)?.layers.global?.revision ?? null;
     browser.send({ command: "configuration/agent-definition-save", projectId, scope: "global", name, agentDefinition: { command }, expectedRevision });
     await browser.waitFor(frame => frame.t === "configuration/saved", "saved elsewhere");
@@ -158,10 +154,14 @@ describe("terminal client: agent form", () => {
     const agents = createAgentDefinitions({
       post: message => { posted.push(message); }, live: () => true, projectId: () => "p", nameOf: id => id, tell: () => {}, changed: () => {},
     });
-    const receive = (message: { t: string } & Record<string, unknown>): void => { agents.frames.get(message.t)!.handle(message as never); };
+    const receive = (message: ServerFrame): void => { agents.frames.get(message.t)!.handle(message); };
     agents.read();
     const layer = { agentDefinition: definition, revision: "r1" };
-    receive({ t: "configuration/management", projectId: "p", entries: [{ name: "a", scope: "global", entryRevision: "r1", agentDefinition: definition, layers: { global: layer } }] });
+    const management: Extract<ServerFrame, { t: "configuration/management" }> = {
+      t: "configuration/management", projectId: "p", revision: "r1",
+      entries: [{ name: "a", scope: "global", entryRevision: "r1", agentDefinition: definition, layers: { global: layer } }],
+    };
+    receive(management);
     const host = { close: () => {}, newChat: () => {} };
     const form = agentForm(agents, createTheme({}), host, "a");
     const shown = (): string => form().rows.map(row => row.kind === "text" ? row.text : "label" in row ? row.label : row.value).join("\n");

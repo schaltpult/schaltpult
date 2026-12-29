@@ -11,11 +11,11 @@ import { createProjectRuntimes } from "../src/server/projects.js";
 import type { ProjectRuntime } from "../src/server/projectTypes.js";
 import { createRootsPresentation } from "../src/server/rootsPresentation.js";
 import { provisionalBinding } from "../src/connection/sessionBinding.js";
-import { startIsolatedStandalone } from "./support/isolatedServer.js";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
+import { launchViaConsent } from "./support/standaloneApi.js";
 import { noopLog } from "../src/util/log.js";
-import { SMOKE_AGENT } from "./support/smokeAgents.js";
-
+import { SMOKE_AGENT, smokeAgentDefinition } from "./support/smokeAgents.js";
 
 type RuntimeHarness = {
   runtimes: ReturnType<typeof createProjectRuntimes>;
@@ -196,9 +196,8 @@ describe("rootsPresentation (47-04, NAV-02)", () => {
     const presentation = createRootsPresentation({ runtime });
     const snapshot = presentation.snapshot();
     assert.ok(snapshot !== undefined);
-    const cards = snapshot.cards as unknown as readonly { scheduled?: number }[];
-    assert.equal(cards[0]!.scheduled, 2);
-    assert.equal("scheduled" in cards[1]!, false);
+    assert.equal(snapshot.cards[0]!.scheduled, 2);
+    assert.equal("scheduled" in snapshot.cards[1]!, false);
   });
 
   it("dedups identical successive snapshots and re-projects changed content", () => {
@@ -342,50 +341,25 @@ describe("rootsPresentation (47-04, NAV-02)", () => {
 
 type SnapshotFrame = Frame & { snapshot: { cards: Array<Record<string, unknown>>; counts: Record<string, unknown> } };
 
-
 async function rootsServer() {
-  let projectDir = "";
-  const runtime = await startIsolatedStandalone({
+  const server = await startStandaloneFixture({
     port: 0,
-    config: ({ root }) => ({ kind: "path", path: join(root, "agents.json") }),
-    prepare: async ({ root, projectDir: makeProjectDir }) => {
-      projectDir = await makeProjectDir();
-      const agentDefinition = (displayName: string) => ({ command: process.execPath, args: [SMOKE_AGENT], displayName });
-      await writeFile(join(root, "agents.json"), JSON.stringify({ one: agentDefinition("Agent One"), two: agentDefinition("Agent Two") }));
+    agents: () => {
+      const agentDefinition = (displayName: string) => smokeAgentDefinition({ script: SMOKE_AGENT, displayName });
+      return { one: agentDefinition("Agent One"), two: agentDefinition("Agent Two") };
     },
   });
-  try {
-    const url = new URL(runtime.url);
-    const origin = url.origin;
-    const session = await fetch(`${origin}/api/session`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
-    });
-    assert.equal(session.status, 200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
-    const response = await fetch(`${origin}/api/projects/select`, {
-      method: "POST",
-      headers: { origin, cookie, "content-type": "application/json" },
-      body: JSON.stringify({ directory: projectDir }),
-    });
-    const selected = JSON.parse(await response.text()) as { projectId: string };
-    return { runtime, origin, cookie, projectId: selected.projectId, dispose: runtime.dispose };
-  } catch (error) {
-    await runtime.dispose().catch(() => {});
-    throw error;
-  }
+  return {
+    runtime: server.runtime,
+    origin: server.origin,
+    cookie: server.cookie,
+    projectId: server.projectId,
+    dispose: server.dispose,
+  };
 }
 
-async function launch(client: WsClient, projectId: string, name: string): Promise<{ chatId: string }> {
-  const from = client.frames.length;
-  client.send({ command: "welcome/click", projectId, name });
-  const consent = await client.waitFor(frame => frame.t === "view" && frame.view === "consent", `${name} consent`, from);
-  const acceptedFrom = client.frames.length;
-  client.send({ command: "consent/accept", projectId, chatId: consent.chatId });
-  const chat = await client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", `${name} show-chat`, acceptedFrom);
-  return { chatId: chat.chatId as string };
-}
+const launch = (client: WsClient, projectId: string, name: string): Promise<{ chatId: string }> =>
+  launchViaConsent(client, projectId, name);
 
 describe("roots wire (47-04, NAV-02/NAV-03)", () => {
   it("two live roots produce one truthful creation-order frame and a rename broadcast to both connections", async function () {

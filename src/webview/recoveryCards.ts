@@ -5,10 +5,11 @@
 import type { EmitCommand } from "../wire/clientCommands.js";
 import type { ChatViewState } from "./chatViewState.js";
 import { h } from "./dom.js";
+import { activeRecoveryCard } from "../client/chatModel.js";
 import { recoveryChoices, recoveryConsequences, recoveryCopy, RESTART_DETAIL, restartCopy, STALLED_DETAIL, STALLED_RESTART_DETAIL, stalledCopy } from "../presentation/recoveryCopy.js";
 
 /** What the recovery cards read from the mount. */
-export type RecoveryCardsCtx = {
+type RecoveryCardsCtx = {
   viewState: ChatViewState;
   byId(id: string): HTMLElement | null;
   readonly emit: EmitCommand;
@@ -18,7 +19,7 @@ export type RecoveryCardsCtx = {
   dismissStalled(refocus: boolean): void;
 };
 
-export type RecoveryCards = {
+type RecoveryCards = {
   renderRecoveryCard(): void;
   renderRestartCard(): void;
   renderStalledCard(): void;
@@ -28,8 +29,8 @@ export function createRecoveryCards(ctx: RecoveryCardsCtx): RecoveryCards {
 function renderRecoveryCard(): void {
   const existing = ctx.byId("recovery-card");
   existing?.remove();
-  const active = ctx.viewState.recovery.recoveryCard !== null && ctx.viewState.recovery.recoveryCard.chatId === ctx.viewState.session.currentChatId && ctx.viewState.recovery.recoveryCard.kind !== "none";
-  if (!active || ctx.viewState.recovery.recoveryCard === null) {
+  const recovery = activeRecoveryCard(ctx.viewState);
+  if (recovery === null) {
     ctx.composerUpdate();
     // A removed card changes geometry with no scroll event or burst.
     if (existing) ctx.viewState.handles.timelineView?.refreshViewport();
@@ -38,9 +39,9 @@ function renderRecoveryCard(): void {
   const card = h("div");
   card.dataset.role = "recovery-card";
   const msg = h("div", "msg");
-  msg.textContent = recoveryCopy(ctx.viewState.recovery.recoveryCard);
+  msg.textContent = recoveryCopy(recovery);
   card.appendChild(msg);
-  const consequences = recoveryConsequences(ctx.viewState.recovery.recoveryCard);
+  const consequences = recoveryConsequences(recovery);
   if (consequences.length > 0) {
     const block = h("div", "recovery-consequences");
     for (const sentence of consequences) {
@@ -51,11 +52,11 @@ function renderRecoveryCard(): void {
     card.appendChild(block);
   }
   const detail = h("div", "detail");
-  detail.textContent = `${ctx.viewState.recovery.recoveryCard.agentDisplayName || ctx.viewState.recovery.recoveryCard.agentName} — ${ctx.viewState.recovery.recoveryCard.cwd}`;
-  detail.title = ctx.viewState.recovery.recoveryCard.cwd; // full folder path beyond the label
+  detail.textContent = `${recovery.agentDisplayName || recovery.agentName} — ${recovery.cwd}`;
+  detail.title = recovery.cwd; // full folder path beyond the label
   card.appendChild(detail);
   const actions = h("div", "btn-row");
-  for (const choice of recoveryChoices(ctx.viewState.recovery.recoveryCard)) {
+  for (const choice of recoveryChoices(recovery)) {
     const button = h("button", choice.primary === true ? "btn-primary" : "btn-secondary");
     button.textContent = choice.label;
     button.addEventListener("click", () => {
@@ -94,8 +95,7 @@ function renderRestartCard(): void {
   // A focused control that this render removes falls to the composer.
   if (existing != null && document.activeElement != null && existing.contains(document.activeElement)) ctx.viewState.recovery.restartFallbackFocus = true;
   existing?.remove();
-  const recoveryOwns =
-    ctx.viewState.recovery.recoveryCard !== null && ctx.viewState.recovery.recoveryCard.chatId === ctx.viewState.session.currentChatId && ctx.viewState.recovery.recoveryCard.kind !== "none";
+  const recoveryOwns = activeRecoveryCard(ctx.viewState) !== null;
   const active =
     ctx.viewState.recovery.restartState !== null &&
     ctx.viewState.recovery.restartState.chatId === ctx.viewState.session.currentChatId &&
@@ -156,8 +156,7 @@ function renderStalledCard(): void {
   const existing = ctx.byId("stalled-card");
   const focusedButton = focusedButtonOf(existing);
   existing?.remove();
-  const recoveryOwns =
-    ctx.viewState.recovery.recoveryCard !== null && ctx.viewState.recovery.recoveryCard.chatId === ctx.viewState.session.currentChatId && ctx.viewState.recovery.recoveryCard.kind !== "none";
+  const recoveryOwns = activeRecoveryCard(ctx.viewState) !== null;
   const active =
     ctx.viewState.recovery.stalledHealth !== null &&
     ctx.viewState.recovery.stalledHealth.chatId === ctx.viewState.session.currentChatId &&

@@ -4,44 +4,31 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { loadWebviewModule, minimalContext } from "./support/fakeDom.js";
+import { viewPresentationCtx, webappSession } from "./support/webappFeatureFixtures.js";
+import type { ChatDisplay } from "../src/client/ackGate.js";
 
-type Presented = { calls: string[]; starting: boolean; clears: number; display: string; session: { currentChatId?: string; currentChildId?: string } };
+type Presented = { calls: string[]; starting: boolean; clears: number; display: ChatDisplay; session: { currentChatId?: string; currentChildId?: string } };
 
 function setup(mounted: boolean): { state: Presented; present(record: Record<string, unknown>): string } {
   const env = minimalContext();
-  const state: Presented = { calls: [], starting: true, clears: 0, display: "consent", session: { currentChatId: "c1", currentChildId: "k1" } };
+  const session = webappSession({ currentChatId: "c1", currentChildId: "k1" });
+  const state: Presented = { calls: [], starting: true, clears: 0, display: "consent", session };
+  type ViewCtx = ReturnType<typeof viewPresentationCtx>;
   const module = loadWebviewModule(
     env.context,
     join(__dirname, "..", "src", "client", "viewPresentation.js"),
-  ) as { createViewPresentationFeature(ctx: Record<string, unknown>): { present(record: Record<string, unknown>): string } };
-  const feature = module.createViewPresentationFeature({
-    showChatSurface: () => {},
+  ) as { createViewPresentationFeature(ctx: ViewCtx): { present(record: Record<string, unknown>): string } };
+  const feature = module.createViewPresentationFeature(viewPresentationCtx({
     display: () => state.display,
-    clearEndedSurfaces: () => {},
-    navigation: { accepts: () => true, settle: () => {} },
-    chatMount: { switchRoot: () => {}, ensure: () => {}, consumeFocusAfterSwitch: () => {}, applyRestoredDraft: () => {} },
-    ack: { beginPresentation: () => {}, forgetDisplayedChild: () => {}, scheduleMeasure: () => {} },
     launcher: {
       setStarting: (next: boolean) => { state.starting = next; state.calls.push(`starting:${next}`); },
       conversationPresented: (chatId: string, startId?: string) => { state.calls.push(`presented:${chatId}:${startId ?? ""}`); },
       clearPendingPrompt: () => { state.clears += 1; state.calls.push("clear-pending"); },
     },
-    stop: {
-      resetForChat: () => {},
-      onChatPresented: () => {},
-    },
-    failed: { onChatPresented: () => {} },
-    projects: { renderRecents: () => {} },
     chatView: () => mounted ? {} : undefined,
-    reconnect: () => undefined,
-    session: Object.assign(state.session, { selection: { kind: "absent" }, restoring: false, awaitingNextInput: false }),
-    rememberChat: () => {},
-    clearStoredChat: () => {},
-    welcome: () => {},
-    setDisplay: (display: string) => { state.display = display; state.calls.push(`display:${display}`); },
-    clearLoadingConversation: () => {},
-    applyShellSelection: () => {},
-  });
+    session,
+    setDisplay: (display: ChatDisplay) => { state.display = display; state.calls.push(`display:${display}`); },
+  }));
   return { state, present: record => feature.present(record) };
 }
 

@@ -5,46 +5,14 @@
 // draft-protocol work in 18-02/18-03.
 
 import assert from "node:assert/strict";
-import { client, ndJsonStream, methods } from "@agentclientprotocol/sdk/unstable";
+import { client, methods } from "@agentclientprotocol/sdk/unstable";
 import { sessionUpdateParser } from "../src/protocol/sessionUpdateParser.js";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
+import { rawInjectPair, sendRawLine, sessionUpdateFrame } from "./mocks/streams.js";
 import { createWaitFor } from "./support/waitFor.js";
 
 const waitFor = createWaitFor(5);
-
-// --- 18-02 Task 3: raw-frame injection harness (Pattern 3) -------------------
-
-type RawPair = {
-  clientStream: ReturnType<typeof ndJsonStream>;
-  inject: WritableStream<Uint8Array>;
-};
-
-/** Client stream whose agent→client direction is fed RAW frame text. */
-function rawPair(): RawPair {
-  const agentToClient = new TransformStream<Uint8Array, Uint8Array>();
-  const clientToAgent = new TransformStream<Uint8Array, Uint8Array>();
-  const inject = new TransformStream<Uint8Array, Uint8Array>();
-  void inject.readable.pipeTo(agentToClient.writable).catch(() => {});
-  void clientToAgent.readable.pipeTo(new WritableStream({ write() {} })).catch(() => {});
-  return {
-    clientStream: ndJsonStream(clientToAgent.writable, agentToClient.readable),
-    inject: inject.writable,
-  };
-}
-
-async function sendRaw(to: WritableStream<Uint8Array>, frame: unknown): Promise<void> {
-  const writer = to.getWriter();
-  try {
-    await writer.write(new TextEncoder().encode(`${JSON.stringify(frame)}\n`));
-  } finally {
-    writer.releaseLock();
-  }
-}
-
-function sessionUpdateFrame(update: unknown): unknown {
-  return { jsonrpc: "2.0", method: "session/update", params: { sessionId: "s-raw", update } };
-}
 
 // --- 18-02 Task 3: parity + E4 + production-seam wiring ----------------------
 
@@ -68,19 +36,21 @@ describe("protocol freeze (18-02, mirror parity / E4 / seam)", () => {
     { name: "usage_update used:-1 (kept-strict)", update: { sessionUpdate: "usage_update", used: -1, size: 100 } },
     { name: "tool_call missing title", update: { sessionUpdate: "tool_call", toolCallId: "tc", kind: "execute", status: "in_progress", content: [] } },
   ];
+  const SENTINEL_UPDATE = { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "sentinel" } };
 
   it("mirror parity: accept/reject + parsed value equal the stock parser (Pitfall 4)", async () => {
     const stock: unknown[] = [];
-    const rp = rawPair();
-    const conn = client({ name: "parity-stock" })
-      .onNotification(methods.client.session.update, (ctx) => {
-        stock.push(ctx.params);
-      })
-      .connect(rp.clientStream);
+    const rp = rawInjectPair((stream) =>
+      client({ name: "parity-stock" })
+        .onNotification(methods.client.session.update, (ctx) => {
+          stock.push(ctx.params);
+        })
+        .connect(stream));
+    const conn = rp.connection;
     try {
       for (const frame of [...PARITY_FRAMES, ...PARITY_REJECTS]) {
         stock.length = 0;
-        await sendRaw(rp.inject, sessionUpdateFrame(frame.update));
+        await sendRawLine(rp.inject, JSON.stringify(sessionUpdateFrame(frame.update)));
         if (PARITY_FRAMES.some((f) => f.name === frame.name)) {
           await waitFor(() => stock.length === 1, `stock accept of ${frame.name}`);
           let mirrorParams: unknown;
@@ -93,8 +63,12 @@ describe("protocol freeze (18-02, mirror parity / E4 / seam)", () => {
             `mirror parsed value must equal the stock parse for ${frame.name}`,
           );
         } else {
-          await new Promise((resolve) => setTimeout(resolve, 100));
-          assert.equal(stock.length, 0, `stock must reject ${frame.name}`);
+          // A following valid frame is the same-stream round trip sentinel:
+          // it notifies once, and the rejected frame contributed nothing.
+          await sendRawLine(rp.inject, JSON.stringify(sessionUpdateFrame(SENTINEL_UPDATE)));
+          await waitFor(() => stock.length > 0, `sentinel after ${frame.name}`);
+          assert.equal(stock.length, 1, `stock must reject ${frame.name}`);
+          assert.deepEqual((stock[0] as { update: unknown }).update, SENTINEL_UPDATE, "only the sentinel notified");
           let threw = false;
           try {
             sessionUpdateParser.parse({ sessionId: "s-raw", update: frame.update });
@@ -121,10 +95,13 @@ describe("protocol freeze (18-02, mirror parity / E4 / seam)", () => {
   it("Pitfall 1: extension.ts registers only through registerSessionUpdateListener", () => {
     const extensionPath = path.resolve(__dirname, "..", "..", "src", "extension.ts");
     const source = readFileSync(extensionPath, "utf8");
-    assert.match(source, /registerSessionUpdateListener\(/);
+    const connectorPath = path.resolve(__dirname, "..", "..", "src", "protocol", "peerConnect.ts");
+    const connector = readFileSync(connectorPath, "utf8");
+    assert.match(source, /connectAgentPeer\(/);
+    assert.match(connector, /registerSessionUpdateListener\(/);
     assert.ok(
-      !source.includes("methods.client.session.update"),
-      "src/extension.ts must contain no direct session/update registration",
+      !source.includes("methods.client.session.update") && !connector.includes("methods.client.session.update"),
+      "src/extension.ts and its peer connector must contain no direct session/update registration",
     );
   });
 });

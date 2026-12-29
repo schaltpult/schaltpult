@@ -18,7 +18,7 @@ import type { AcpPeer } from "../src/protocol/peer.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { connectMockAgent } from "./support/agentFixtures.js";
 import { createRecordingLog, type RecordingLog } from "./support/recordingLog.js";
-import { settle } from "./support/ticks.js";
+import { settle, settleTicks } from "./support/ticks.js";
 
 const agentDefinition: AgentDefinition = { command: "mock", args: [], displayName: "Mock" };
 
@@ -69,7 +69,7 @@ function makeFixture(mock: ReturnType<typeof createMockAgent>): E2eFixture {
       if (control.spawnError !== undefined) throw control.spawnError;
       return spawned;
     },
-    createConnection: connectMockAgent(mock, "test", "cancelled"),
+    createConnection: connectMockAgent(mock, "test", { legacyRequestHandler: "cancelled" }),
     initialize: (peer: AcpPeer) => peer.initialize(),
     isAuthIntent,
     isAuthRequired,
@@ -117,10 +117,6 @@ function makeFixture(mock: ReturnType<typeof createMockAgent>): E2eFixture {
   };
 }
 
-async function settleAll() {
-  for (let i = 0; i < 8; i++) await settle();
-}
-
 describe("auth flow e2e (mock agent)", () => {
   it("agent-type: gated session/new pins auth-required, authenticate clears the gate, chat re-prompts on the SAME connection", async () => {
     const mock = createMockAgent({
@@ -131,7 +127,7 @@ describe("auth flow e2e (mock agent)", () => {
     assert.deepStrictEqual(f.chat.authMethods(), [{ id: "agent-login", name: "Agent login", type: "agent" }]);
 
     await assert.rejects(() => f.chat.prompt("secret question"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
     assert.strictEqual(f.chat.state().lifecycle.phase, "ready", "agent-type auth resumed on the same connection");
     assert.deepStrictEqual(mock.received.authenticate, [{ methodId: "agent-login" }]);
     assert.strictEqual(f.spawned.killCount, 0, "no process teardown on agent-type auth");
@@ -170,7 +166,7 @@ describe("auth flow e2e (mock agent)", () => {
     const timelineBefore = f.chat.snapshot().items;
 
     await assert.rejects(() => f.chat.prompt("needs login"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
     assert.strictEqual(f.chat.state().lifecycle.phase, "authenticating");
     assert.strictEqual(f.terminals.length, 1);
     assert.deepStrictEqual(f.terminals[0].launch.args, ["--login"], "literal argv append");
@@ -178,7 +174,7 @@ describe("auth flow e2e (mock agent)", () => {
 
     f.terminals[0].exitStatus = { code: 0 };
     f.closeTerminal(0);
-    await settleAll();
+    await settleTicks();
 
     assert.strictEqual(mock.received.authenticate.length, 0, "MUST NOT call authenticate for terminal methods");
     assert.strictEqual(mock.received.initialize.length, 2, "reconnected + reinitialized exactly once");
@@ -222,12 +218,12 @@ describe("auth flow e2e (mock agent)", () => {
     await f.chat.start();
     await f.chat.prompt("hello");
     await assert.rejects(() => f.chat.prompt("needs login"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
     const before = f.rec.entries.length;
     f.control.spawnError = new Error("respawn boom");
     f.terminals[0].exitStatus = { code: 0 };
     f.closeTerminal(0);
-    await settleAll();
+    await settleTicks();
     const errors = f.rec.entries.slice(before).filter((entry) => entry.level === "error");
     assert.strictEqual(errors.length, 1, JSON.stringify(errors));
     assert.match(errors[0]!.line, /establishment failed.*respawn boom/);
@@ -251,10 +247,10 @@ describe("auth flow e2e (mock agent)", () => {
     await f.chat.start();
     await f.chat.prompt("hello");
     await assert.rejects(() => f.chat.prompt("needs login"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
     f.terminals[0].exitStatus = { code: 1 };
     f.closeTerminal(0);
-    await settleAll();
+    await settleTicks();
     assert.strictEqual(f.chat.state().lifecycle.phase, "closed");
     assert.ok(f.terminals[0].disposed, "terminal disposed after exit-status capture");
     assert.strictEqual(mock.received.initialize.length, 1, "no reconnect on failure");
@@ -265,7 +261,7 @@ describe("auth flow e2e (mock agent)", () => {
     const f = makeFixture(mock);
     await f.chat.start();
     await assert.rejects(() => f.chat.prompt("needs login"), (e: unknown) => isAuthRequired(e));
-    await settleAll();
+    await settleTicks();
     assert.strictEqual(f.chat.state().lifecycle.phase, "auth-required");
     assert.strictEqual(f.terminals.length, 0);
     assert.strictEqual(f.ctl.state("chat-1"), undefined);
@@ -290,7 +286,7 @@ describe("auth flow e2e (mock agent)", () => {
     await f.chat.start();
 
     await assert.rejects(() => f.chat.prompt("hello"), (e: unknown) => isAuthIntent(e));
-    await settleAll();
+    await settleTicks();
 
     assert.strictEqual(f.chat.state().lifecycle.phase, "ready", "message-shaped prompt error leaves the chat usable");
     assert.deepStrictEqual(f.ctl.describe("chat-1"), undefined, "no auth flow opened");
@@ -315,7 +311,7 @@ describe("auth flow e2e (mock agent)", () => {
       // The rollback + auth routing are synchronous in the rejection path:
       // the tab/context is auth-owned before any flow runs.
       assert.strictEqual(f.chat.state().binding.state, "auth-required", "tab/context retained while auth owns the failure");
-      await settleAll();
+      await settleTicks();
 
       assert.deepStrictEqual(mock.received.authenticate, [{ methodId: "agent-login" }]);
       // The single advertised method auto-ran; its success retried the
@@ -341,10 +337,10 @@ describe("auth flow e2e (mock agent)", () => {
       });
       const f = makeFixture(mock);
       await assert.rejects(() => f.chat.loadExisting("s1"), (e: unknown) => isAuthRequired(e));
-      await settleAll();
+      await settleTicks();
       assert.strictEqual(f.ctl.state("chat-1"), "waiting-pick");
       f.ctl.cancel("chat-1"); // cancel at waiting-pick clears the flow — no close
-      await settleAll();
+      await settleTicks();
 
       assert.notStrictEqual(f.chat.state().lifecycle.phase, "closed", "context not destroyed by the cancel");
       const binding = f.chat.state().binding;
@@ -383,13 +379,13 @@ describe("auth flow e2e (mock agent)", () => {
       });
       const f = makeFixture(mock);
       await assert.rejects(() => f.chat.loadExisting("s1"), (e: unknown) => isAuthRequired(e));
-      await settleAll();
+      await settleTicks();
       assert.strictEqual(f.terminals.length, 1);
       assert.strictEqual(f.chat.state().binding.state, "auth-required");
 
       f.terminals[0].exitStatus = { code: 0 };
       f.closeTerminal(0);
-      await settleAll();
+      await settleTicks();
 
       assert.strictEqual(mock.received.initialize.length, 2, "respawned + reinitialized once");
       assert.strictEqual(mock.received.load.length, 2);
@@ -420,7 +416,7 @@ describe("auth flow e2e (mock agent)", () => {
       });
       const f = makeFixture(mock);
       await assert.rejects(() => f.chat.loadExisting("s1"), (e: unknown) => isAuthRequired(e));
-      await settleAll();
+      await settleTicks();
       const errors = f.rec.entries.filter((entry) => entry.level === "error");
       assert.strictEqual(errors.length, 1, JSON.stringify(f.rec.entries));
       assert.match(errors[0]!.line, /session\/load failed.*retry boom/);
@@ -442,7 +438,7 @@ describe("auth flow e2e (mock agent)", () => {
       });
       const f = makeFixture(mock);
       await assert.rejects(() => f.chat.loadExisting("s1"), (e: unknown) => isAuthRequired(e));
-      await settleAll();
+      await settleTicks();
       // The lone method autostarted once; its success retried once; the
       // repeated auth-required waits instead of authenticating again.
       assert.strictEqual(mock.received.authenticate.length, 1, "one authenticate, no loop");
@@ -450,7 +446,7 @@ describe("auth flow e2e (mock agent)", () => {
       assert.strictEqual(f.ctl.state("chat-1"), "waiting-pick", "the card waits for an explicit pick");
 
       f.ctl.selectMethod("chat-1", "m1");
-      await settleAll();
+      await settleTicks();
       assert.strictEqual(mock.received.authenticate.length, 2, "an explicit pick authenticates again");
       assert.strictEqual(mock.received.load.length, 3, "and re-arms exactly one more retry");
       assert.strictEqual(f.ctl.state("chat-1"), "waiting-pick");

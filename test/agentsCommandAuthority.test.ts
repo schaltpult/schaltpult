@@ -4,6 +4,8 @@
 // before any effect. Accepted verdicts carry the claimed project target and
 // the validated intent.
 import assert from "node:assert/strict";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { randomBytes } from "node:crypto";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
@@ -19,35 +21,19 @@ const agentsState: AgentsValidatorState = {
 };
 
 function makeFacts(overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
-  return {
-    lease: () => "active",
+  return authorityFacts({
     tabId: () => tabId,
     boundProjectId: () => "p1",
     projectExists: projectId => projectId === "p1" || projectId === "p2",
     chatExists: () => false,
     generationOf: () => undefined,
-    turnTokenOf: () => undefined,
-    requestOwnerOf: () => "unknown",
-    authRetryable: () => false,
-    authFlowState: () => undefined,
     agentsState: () => agentsState,
     ...overrides,
-  };
+  });
 }
 
 function hostState(): PanelHostState {
-  return {
-    view: "welcome",
-    chatId: "",
-    live: false,
-    crashed: false,
-    openChatIds: [],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
-    pendingInteractions: [],
-  };
+  return panelHostState({ view: "welcome", chatId: "", live: false, openChatIds: [] });
 }
 
 function verdictFor(envelope: Record<string, unknown>, facts: AuthorityFacts = makeFacts()) {

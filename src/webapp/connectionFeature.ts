@@ -5,6 +5,8 @@
 import { createConnection, type Connection, type ConnectionCtx } from "../client/connection.js";
 import type { ConnectionState as ReconnectState } from "../client/reconnect.js";
 import { CAPTURED_CONTROL_SELECTORS } from "../client/capturedOffline.js";
+import { QUEUE_CONTROL_SELECTOR } from "../webview/composerQueue.js";
+import { RENDERER_COMMAND_CONTROL_SELECTORS } from "../webview/commandControlSelectors.js";
 import { createConnectionGating, REJECTED_RESTORE_CONTROL_SELECTOR } from "./connectionGating.js";
 import type { ConfigurationFeature } from "./features/configurationFeature.js";
 import type { DiagnosticsFeature } from "./features/diagnosticsFeature.js";
@@ -14,7 +16,7 @@ import type { AgentProjects } from "../client/agentProjects.js";
 import type { ProjectFeed } from "../client/projectFeed.js";
 import type { ShellController } from "./shell.js";
 
-export type ConnectionFeatureCtx = Omit<ConnectionCtx, "onSocketClosed" | "onDisconnected"> & {
+type ConnectionFeatureCtx = Omit<ConnectionCtx, "onSocketClosed" | "onDisconnected"> & {
   readonly root: HTMLElement;
   readonly shell: Pick<ShellController, "regions" | "messages">;
   readonly duplicate: Pick<DuplicateFeature, "onDisconnected">;
@@ -24,8 +26,7 @@ export type ConnectionFeatureCtx = Omit<ConnectionCtx, "onSocketClosed" | "onDis
   readonly diagnostics: Pick<DiagnosticsFeature, "failReportInFlight" | "onConnectionReady">;
   readonly configuration: Pick<ConfigurationFeature, "onDisconnected">;
 };
-export type ConnectionFeature = Connection & {
-  refreshQueueGating(): void;
+type ConnectionFeature = Connection & {
   applyConnectionGating(state: ReconnectState): void;
   dispose(): void;
 };
@@ -37,25 +38,8 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
   // Every control that emits a host command; local-only surfaces (drawers, rail
   // resize, search input typing, jump-to-latest, scrolling, selection) stay out.
   const GATED_CONTROL_SELECTOR = [
-    "[data-role='composer-btn']",
-    "[data-role='composer-attach']",
-    "[data-role='composer-later']",
-    "[data-role='interaction-slot'] button",
-    "[data-role='interaction-slot'] [role='button']",
-    "[data-role='interaction-slot'] input[type='submit']",
-    // The pending permission/elicitation cards are placed in the question
-    // timeline, not the interaction slot: both containers are gate-listed.
-    ".permission-card button",
-    // The label too: a click on its text switches the box.
-    ".auto-approve",
-    ".auto-approve input",
-    ".auto-continue-choice",
-    ".auto-continue input",
-    "[data-role='saved-prompt-save']",
-    ".saved-prompt-remove",
-    ".elicitation-card button",
-    ".consent .btn-row button",
-    "[data-role='auth-card'] > button",
+    ...RENDERER_COMMAND_CONTROL_SELECTORS,
+    QUEUE_CONTROL_SELECTOR,
     "#stop-chat",
     "#stop-decision button",
     "#stopped-work button",
@@ -64,13 +48,6 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
     "[data-role='chat-empty-start']",
     "#duplicate-tab",
     "#attention",
-    ".overview-next-input",
-    ".card-menu",
-    ".card-menu-item",
-    ".card:not(.other-card) .card-main", // the others have their own state
-    ".child-row:not([data-other-child-id]) .child-row-main",
-    ".agent-group-open .agent-group-new",
-    ".overview-start",
     ".search-result",
     "#pending-requests .pending-request-open",
     // Restore is inert while the connection is not live.
@@ -116,22 +93,8 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
 
   let lastConnectionState: ReconnectState | undefined;
 
-  /** The shared queue's Remove/Clear are inert while the
-   * connection is not live; the rows and labels stay visible and focusable. */
-  function refreshQueueGating(): void {
-    const live = client.connectionIsLive();
-    const controls = Array.from(shell.regions.chatMount.querySelectorAll<HTMLElement>(
-      "[data-role='queue-preview'] .queue-remove, [data-role='queue-preview'] .queue-clear, [data-role='queue-preview'] .queue-resume, [data-role='queue-preview'] .queue-discard, [data-role='queue-preview'] .queue-action, [data-role='queue-preview'] .queue-show",
-    ));
-    for (const control of controls) {
-      if (live) control.removeAttribute("aria-disabled");
-      else control.setAttribute("aria-disabled", "true");
-    }
-  }
-
   return {
     ...client,
-    refreshQueueGating,
     applyConnectionGating: state => {
       connectionGating.apply(state);
       // The host accepts commands once the connection has installed its base;

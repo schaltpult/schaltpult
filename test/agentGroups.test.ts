@@ -1,14 +1,13 @@
 // The Running agents pane over several projects, as both clients draw it.
 
 import assert from "node:assert/strict";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openViewSettings } from "../src/tui/viewSettings.js";
 import { buildAgentGroups, otherCounts, parseOtherSubagents, type AgentGroupsInput } from "../src/agentOverview/agentGroups.js";
 import type { CardPrimaryState, CardSummary } from "../src/agentOverview/contract.js";
 import type { ProjectCard, ProjectGroup } from "../src/agentOverview/projectFeed.js";
 import { searchOtherProjects } from "../src/agentOverview/search.js";
+import { withTempDir } from "./support/tempDir.js";
 
 const card = (chatId: string, primary: CardPrimaryState = "ready", over: Partial<ProjectCard> = {}): ProjectCard => ({ chatId, title: chatId, agentDisplayName: "Echo", primary, ...over });
 const group = (projectId: string, name: string, directory: string, ...cards: ProjectCard[]): ProjectGroup => ({ projectId, name, directory, cards });
@@ -62,11 +61,13 @@ describe("agent groups", () => {
   });
 
   it("keeps the choice about subagents in the terminal client's settings file", async () => {
-    const path = join(await mkdtemp(join(tmpdir(), "acp-groups-view-")), "view.json");
-    const store = await openViewSettings(path);
-    store.set({ otherSubagents: "all" });
-    await store.saved();
-    assert.equal((await openViewSettings(path)).current().otherSubagents, "all");
+    await withTempDir("acp-groups-view-", async (dir) => {
+      const path = join(dir, "view.json");
+      const store = await openViewSettings(path);
+      store.set({ otherSubagents: "all" });
+      await store.saved();
+      assert.equal((await openViewSettings(path)).current().otherSubagents, "all");
+    });
   });
 
   it("counts who waits elsewhere apart from the open project", () => {

@@ -6,29 +6,20 @@
 // limits are unchanged at the boundary, and restore() is DELTA-corrected
 // (Pitfall 3: a single reducer's restore must never zero the shared total).
 // Inline fixtures only; no child processes, no I/O (mocha hang rule).
-// The `budget` reducer option lands in Task 23-04-02 — the createReducer
-// cast below keeps this suite compiling at HEAD so the RED run is the
-// cases failing, not tsc.
 
 import assert from "node:assert/strict";
 import { createTimelineReducer } from "../../src/timeline/reducer.js";
 import type { TimelineBudget, ImageItem, TimelineOp, TimelineReducer } from "../../src/timeline/types.js";
 import { MAX_CHAT_IMAGE_BYTES as CHAT_CAP } from "../../src/timeline/imageIngress.js";
-import { pngWith } from "../support/png.js";
+import { b64, pngWith } from "../support/png.js";
 
 function sharedBudget(): TimelineBudget {
   let used = 0;
   return { current: () => used, add: (delta: number) => { used += delta; } };
 }
 
-type ReducerOpts = Parameters<typeof createTimelineReducer>[1];
 const createReducer = (chatId: string, budget?: TimelineBudget): TimelineReducer =>
-  createTimelineReducer(
-    chatId,
-    budget === undefined ? undefined : ({ budget } as ReducerOpts),
-  );
-
-const b64 = (buf: Uint8Array): string => Buffer.from(buf).toString("base64");
+  createTimelineReducer(chatId, budget === undefined ? undefined : { budget });
 
 const png = pngWith(64, 48);
 const pngB64 = b64(png);
@@ -36,9 +27,7 @@ const pngB64 = b64(png);
 type PersistedEntry = { name: string; kind: string; image?: unknown; preview?: unknown };
 
 function echo(r: TimelineReducer, text: string, data: string, name = "shot.png"): TimelineOp {
-  const op = (r.echoUser as (t: string, a?: { name: string; kind: string; image?: { data: string; mimeType: string } }[]) => TimelineOp)(
-    text, [{ name, kind: "image", image: { data, mimeType: "image/png" } }],
-  );
+  const op = r.echoUser(text, [{ name, kind: "image", image: { data, mimeType: "image/png" } }]);
   assert.equal(op.kind, "append");
   return op;
 }

@@ -10,7 +10,7 @@ import { startIsolatedStandalone } from "./support/isolatedServer.js";
 import { selectProjectId } from "./support/standaloneApi.js";
 import { createWaitForMarker, createMarkerReader } from "./support/serverWaits.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
-import { delay } from "./support/ticks.js";
+import { settleTicks, untilTime } from "./support/ticks.js";
 import { SMOKE_AGENT } from "./support/smokeAgents.js";
 
 type ResumeReply = { t: "tab/resume"; status: "fresh" | "resumed"; token: string };
@@ -89,7 +89,7 @@ describe("launcher startId echo", () => {
       const consented = await a.waitFor(frame => isShowChat(frame), "show-chat after consent", acceptedFrom, 20_000);
       assert.equal(consented.startId, "start-consent");
       await server.runtime.waitForChatReady(String(consented.chatId));
-      await delay(100);
+      await settleTicks();
 
       // direct-granted path: the same agent is consented, so no card is shown.
       const directFrom = a.frames.length;
@@ -97,7 +97,8 @@ describe("launcher startId echo", () => {
       const direct = await a.waitFor(frame => isShowChat(frame), "show-chat after direct grant", directFrom, 20_000);
       assert.notEqual(direct.chatId, consented.chatId);
       assert.equal(direct.startId, "start-direct");
-      await delay(100);
+      await server.runtime.waitForChatReady(String(direct.chatId));
+      await settleTicks();
 
       // Another tab's rail click (overview/activate) carries no startId.
       b = await connectClient(server.origin, server.cookie);
@@ -134,7 +135,7 @@ describe("launcher startId echo", () => {
 
       a.ws.terminate();
       a = undefined;
-      await delay(1800);
+      await untilTime(() => server.runtime.chats().some((entry) => entry.chat.state().lifecycle.phase === "ready"), 20_000, "delayed launch chat ready");
 
       b = await connectClient(server.origin, server.cookie);
       const from = b.frames.length;
@@ -172,7 +173,7 @@ describe("a launch never takes over a view the user chose", () => {
       const accepted = c.frames.length;
       c.send({ command: "consent/accept", projectId: server.projectId, chatId: consent.chatId });
       await c.waitFor(frame => JSON.stringify(frame).includes("bad key"), "the failure", accepted, 20_000);
-      await delay(200);
+      await c.waitFor(frame => frame.t === "view" && frame.view === "welcome", "launcher after failed launch", accepted, 10_000);
       const sent = JSON.stringify(c.frames.slice(accepted));
       assert.ok(sent.includes("bad key [redacted]"));
       assert.ok(!sent.includes("ENV-SECRET-VALUE"));
@@ -198,7 +199,7 @@ describe("a launch never takes over a view the user chose", () => {
         from = c.frames.length;
         if (name === "delayed") await server.runtime.waitForChatReady(launched);
         else await c.waitFor(frame => JSON.stringify(frame).includes("launch.failed") || frame.t === "notice", "failure notice", from, 10_000);
-        await delay(200);
+        await settleTicks();
         assert.deepEqual(c.frames.slice(from).filter(frame => frame.t === "view"), [], "no view change");
         from = c.frames.length;
         c.send({ command: "chat/send", projectId: server.projectId, chatId: one, text: "corpus:x", actionId: "act-1" });
@@ -225,7 +226,7 @@ describe("a launch never takes over a view the user chose", () => {
         agentName: "delayed", cwd: project.canonicalDir, sessionId: "saved-1", via: "load",
         onRegistered: () => { registered = true; },
       }).catch(() => undefined);
-      await delay(200);
+      await untilTime(() => registered, 10_000, "saved session registered");
       assert.equal(registered, true);
       assert.deepEqual(c.frames.slice(from).filter(frame => frame.t === "view"), []);
       await opening;

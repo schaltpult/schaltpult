@@ -1,0 +1,26 @@
+---
+// The busy-send explanation shared by the guides, the reference and the
+// generated tutorials (`brief` is the inline settings description).
+import Kbd from '../Kbd.astro';
+
+interface Props {
+  variant?: 'full' | 'brief';
+  /** Render the full text inside a running paragraph instead of its own <p>. */
+  inline?: boolean;
+}
+const { variant = 'full', inline = false } = Astro.props;
+---
+
+{variant === 'brief' ? (
+  <>
+    While an agent connected with ACP v2 is working, <code>queue</code> holds the message until the turn ends and <code>sendNow</code> sends it at once and lets the agent decide whether to insert it into the current work or hold it. The <code>Send now</code> / <code>Queue</code> send-action button (and <Kbd>Alt+Enter</Kbd>) sends the current draft with the other mode. Applies only where the control is shown (ACP v2 while busy); on ACP v1 messages always queue and the setting is never inferred from agent options.
+  </>
+) : inline ? (
+  <>
+    On ACP v2 agents, a send-action button appears next to the main button while the chat is busy. With the default <code>busySendMode: "queue"</code>, <Kbd>Enter</Kbd> queues your message and the button reads <strong>Send now</strong>; with <code>busySendMode: "sendNow"</code>, <Kbd>Enter</Kbd> sends at once and the button reads <strong>Queue</strong>. Clicking the button (or pressing <Kbd>Alt+Enter</Kbd>) sends the current draft with the other mode through the same path as <Kbd>Enter</Kbd>; like Send, it does nothing with an empty draft. A send-now sends the message ahead of the queue immediately and the agent decides whether to insert it into the running turn or hold it until the turn settles. If another request is already in flight, the message waits as a <code>Sends next</code> row above the queued rows and is sent as soon as that request finishes. On ACP v1, and while the protocol is not yet known, the control is not shown, <Kbd>Enter</Kbd> behaves as before and messages always queue. The setting is explicit user choice and is never inferred from agent options.
+  </>
+) : (
+  <p>
+    On ACP v2 agents, a send-action button appears next to the main button while the chat is busy. With the default <code>busySendMode: "queue"</code>, <Kbd>Enter</Kbd> queues your message and the button reads <strong>Send now</strong>; with <code>busySendMode: "sendNow"</code>, <Kbd>Enter</Kbd> sends at once and the button reads <strong>Queue</strong>. Clicking the button (or pressing <Kbd>Alt+Enter</Kbd>) sends the current draft with the other mode through the same path as <Kbd>Enter</Kbd>; like Send, it does nothing with an empty draft. A send-now sends the message ahead of the queue immediately and the agent decides whether to insert it into the running turn or hold it until the turn settles. If another request is already in flight, the message waits as a <code>Sends next</code> row above the queued rows and is sent as soon as that request finishes. On ACP v1, and while the protocol is not yet known, the control is not shown, <Kbd>Enter</Kbd> behaves as before and messages always queue. The setting is explicit user choice and is never inferred from agent options.
+  </p>
+)}

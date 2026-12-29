@@ -6,7 +6,7 @@ import type { HostMessage } from "../wire/protocol.js";
 
 export type AttachmentsFrame = Extract<HostMessage, { t: "chat-attachments" }>;
 
-export type AttachmentEntry = {
+type AttachmentEntry = {
   id: string;
   name: string;
   size: number;

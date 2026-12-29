@@ -5,10 +5,11 @@
 
 import type { AuthAccountView } from "../wire/protocol.js";
 import { isPlainObject } from "../util/guards.js";
+import { boundedText } from "../util/boundedText.js";
 
-export type AuthState = "authenticated" | "unauthenticated" | "not_required" | "unknown";
+type AuthState = "authenticated" | "unauthenticated" | "not_required" | "unknown";
 
-export type AuthAccount = {
+type AuthAccount = {
   label: string;
   active: boolean;
   description?: string;
@@ -24,12 +25,6 @@ const KNOWN_STATES: ReadonlySet<string> = new Set<AuthState>(["authenticated", "
 const MAX_ACCOUNTS = 10;
 const MAX_FIELD = 120;
 
-function fieldText(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const text = value.replace(/\s+/g, " ").trim().slice(0, MAX_FIELD);
-  return text.length > 0 ? text : undefined;
-}
-
 /** Undefined = not a status at all. A state this client does not know is `unknown`. */
 export function parseAuthStatus(raw: unknown): AuthStatus | undefined {
   if (!isPlainObject(raw) || typeof raw.state !== "string") return undefined;
@@ -38,12 +33,12 @@ export function parseAuthStatus(raw: unknown): AuthStatus | undefined {
   for (const entry of Array.isArray(raw.accounts) ? raw.accounts : []) {
     if (accounts.length === MAX_ACCOUNTS) break;
     if (!isPlainObject(entry)) continue;
-    const label = fieldText(entry.label);
+    const label = boundedText(entry.label, MAX_FIELD);
     if (label === undefined) continue;
-    const description = fieldText(entry.description);
-    const name = fieldText(entry.name);
-    const email = fieldText(entry.email);
-    const organization = fieldText(entry.organization);
+    const description = boundedText(entry.description, MAX_FIELD);
+    const name = boundedText(entry.name, MAX_FIELD);
+    const email = boundedText(entry.email, MAX_FIELD);
+    const organization = boundedText(entry.organization, MAX_FIELD);
     accounts.push({
       label,
       active: entry.active === true,

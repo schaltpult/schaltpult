@@ -1,14 +1,16 @@
 // R2-6 (F12/F16/F17/F18): the rail's shared cards and agent rows, plus the
 // launcher's card meta and button copy. CSS only for the shared rail; real
 // server + real Chromium.
+import { READY } from "../support/copy.js";
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { openChat, openProject, startAgent } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
+import { tokenColor } from "./support/styles";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
-
+import { typePrompt } from "./support/composer";
+import { MEDIUM } from "./support/timeouts";
 
 const agentDefinition = (displayName: string) => ({
   command: process.execPath,
@@ -18,39 +20,29 @@ const agentDefinition = (displayName: string) => ({
 
 type AgentMap = Record<string, ReturnType<typeof agentDefinition>>;
 
-async function railServer(extra: AgentMap = {}) {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-r2-rail-"));
-  const configPath = join(configDir, "agents.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-r2-rail-project-")));
-  await writeFile(configPath, JSON.stringify({
+const railServer = (extra: AgentMap = {}) => agentServer({
+  configPrefix: "acp-r2-rail-",
+  projectPrefix: "acp-r2-rail-project-",
+  rawAgents: {
     alpha: agentDefinition("Alpha Agent"),
     beta: agentDefinition("Beta Agent"),
-    smoke: agentDefinition("Smoke Agent"),
+    smoke: agentDefinition(SMOKE_AGENT_NAME),
     // A prompt's one update arrives after the switch has presented chat 1.
     slow: { ...agentDefinition("Slow Agent"), env: { SMOKE_PROGRESS_DELAY_MS: "1500" } },
     ...extra,
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  return { server, project, dispose: () => server.dispose() };
-}
+  },
+});
 
 type Ctx = Awaited<ReturnType<typeof railServer>>;
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
-const cards = (page: Page) => page.locator("#running-region .card");
+const cards = (page: Page) => page.locator("#running-region [data-role='running-card']");
 const card = (page: Page, index = 0) => cards(page).nth(index);
-const agentRows = (page: Page) => page.locator("#agents-region .agents-row.agents-agent");
-
-async function prompt(page: Page, text: string): Promise<void> {
-  await expect(composer(page)).toBeEnabled();
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
+const agentRows = (page: Page) => page.locator("#agents-region [data-role='agents-row'][data-kind='agent']");
 
 /** Visible circular marks in one card: the unread span plus the state dot. */
 const dotCount = (locator: ReturnType<typeof card>) => locator.evaluate(el => {
-  const unread = el.querySelector(".card-status > .unread-dot");
-  const state = el.querySelector(".card-status > .card-state");
+  const unread = el.querySelector("[data-role='card-status'] > [data-role='unread-dot']");
+  const state = el.querySelector("[data-role='card-status'] > [data-role='card-state']");
   const unreadVisible = unread !== null
     && getComputedStyle(unread).display !== "none"
     && unread.getBoundingClientRect().width > 0;
@@ -62,7 +54,7 @@ const dotCount = (locator: ReturnType<typeof card>) => locator.evaluate(el => {
 });
 
 const rowBackgrounds = (page: Page) => page.evaluate(() => {
-  const rows = [...document.querySelectorAll("#agents-region .agents-row.agents-agent")] as HTMLElement[];
+  const rows = [...document.querySelectorAll("#agents-region [data-role='agents-row'][data-kind='agent']")] as HTMLElement[];
   return rows.slice(0, 2).map(row => getComputedStyle(row).backgroundColor);
 });
 
@@ -75,7 +67,7 @@ test("with no conversation the rail drops its duplicate start and count, and age
     // remain the two entry points.
     await expect(page.locator("#running-region .overview-empty-title")).toHaveText("No open conversations");
     await expect(page.locator("#running-region .overview-start")).toBeHidden();
-    await expect(page.locator("#running-region .overview-counts-text")).toBeHidden();
+    await expect(page.locator("#running-region [data-role='overview-counts-text']")).toBeHidden();
     await expect(page.locator("#new-conversation")).toBeVisible();
     await expect(page.locator("#running-new")).toBeVisible();
 
@@ -96,7 +88,7 @@ test("with no conversation the rail drops its duplicate start and count, and age
     const sizing = await page.evaluate(() => {
       const region = document.querySelector("#agents-region") as HTMLElement;
       const rail = document.querySelector("#shell-rail") as HTMLElement;
-      const list = document.querySelector("#agents-region .agents-list") as HTMLElement;
+      const list = document.querySelector("#agents-region [data-role='agents-list']") as HTMLElement;
       return {
         region: region.getBoundingClientRect().height,
         rail: rail.getBoundingClientRect().height,
@@ -132,7 +124,7 @@ test("the agents region caps at a share of the rail and scrolls with many defini
     const sizing = await page.evaluate(() => {
       const region = document.querySelector("#agents-region") as HTMLElement;
       const rail = document.querySelector("#shell-rail") as HTMLElement;
-      const list = document.querySelector("#agents-region .agents-list") as HTMLElement;
+      const list = document.querySelector("#agents-region [data-role='agents-list']") as HTMLElement;
       return {
         region: region.getBoundingClientRect().height,
         rail: rail.getBoundingClientRect().height,
@@ -146,76 +138,71 @@ test("the agents region caps at a share of the rail and scrolls with many defini
 });
 
 test("a needs-input card folds its queue summary onto the state line and keeps its height", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(MEDIUM);
   const ctx: Ctx = await railServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChat(page, ctx.server.url, ctx.project);
     const first = card(page);
-    await expect(first.locator(".card-state")).toHaveText("Ready", { timeout: 30_000 });
+    await expect(first.locator("[data-role='card-state']")).toHaveText(READY, { timeout: 30_000 });
     // Establish the session so the measured Ready card has no detail line.
-    await prompt(page, "hello");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 2" })).toBeVisible({ timeout: 20_000 });
-    await expect(first.locator(".card-state")).toHaveText("Ready", { timeout: 20_000 });
-    await expect(first.locator(".card-detail")).toBeHidden();
+    await typePrompt(page, "hello");
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 2" })).toBeVisible({ timeout: 20_000 });
+    await expect(first.locator("[data-role='card-state']")).toHaveText(READY, { timeout: 20_000 });
+    await expect(first.locator("[data-role='card-detail']")).toBeHidden();
     const before = await first.evaluate(el => el.getBoundingClientRect().height);
 
-    await prompt(page, "please permission");
-    await expect(first.locator(".card-state")).toHaveText("Needs input", { timeout: 20_000 });
-    await expect(first.locator(".card-detail")).toHaveText("1 permission");
+    await typePrompt(page, "please permission");
+    await expect(first.locator("[data-role='card-state']")).toHaveText("Needs input", { timeout: 20_000 });
+    await expect(first.locator("[data-role='card-detail']")).toHaveText("1 permission");
     const after = await first.evaluate(el => el.getBoundingClientRect().height);
     expect(Math.abs(after - before), `card ${before}px → ${after}px`).toBeLessThanOrEqual(1);
 
     // The summary rides the state line, marked by a separator.
     const layout = await first.evaluate(el => {
-      const state = el.querySelector(".card-state")!.getBoundingClientRect();
-      const detail = el.querySelector(".card-detail")!.getBoundingClientRect();
+      const state = el.querySelector("[data-role='card-state']")!.getBoundingClientRect();
+      const detail = el.querySelector("[data-role='card-detail']")!.getBoundingClientRect();
       return {
         centerDelta: Math.abs((state.top + state.height / 2) - (detail.top + detail.height / 2)),
-        separator: getComputedStyle(el.querySelector(".card-detail")!, "::before").content,
+        separator: getComputedStyle(el.querySelector("[data-role='card-detail']")!, "::before").content,
       };
     });
     expect(layout.centerDelta).toBeLessThanOrEqual(2);
     expect(layout.separator).toContain("·");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("an unread card shows one plain status dot and a semibold title", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(MEDIUM);
   const ctx: Ctx = await railServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChat(page, ctx.server.url, ctx.project);
     // Finish one turn first: the launch guard is one in-flight launch per
     // agent, and a presented chat can precede its release.
-    await prompt(page, "hello");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 2" })).toBeVisible({ timeout: 20_000 });
-    await expect(card(page).locator(".card-state")).toHaveText("Ready", { timeout: 20_000 });
+    await typePrompt(page, "hello");
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 2" })).toBeVisible({ timeout: 20_000 });
+    await expect(card(page).locator("[data-role='card-state']")).toHaveText(READY, { timeout: 20_000 });
     await startAgent(page, "slow");
     await expect(cards(page)).toHaveCount(2, { timeout: 30_000 });
-    await expect(card(page, 1).locator(".card-state")).toHaveText("Ready", { timeout: 30_000 });
+    await expect(card(page, 1).locator("[data-role='card-state']")).toHaveText(READY, { timeout: 30_000 });
 
     // Send from the presented second conversation, then leave it before the
     // slow agent's one update arrives.
-    await prompt(page, "deferred content");
-    await card(page, 0).locator(".card-main").click();
+    await typePrompt(page, "deferred content");
+    await card(page, 0).locator("[data-role='card-main']").click();
     await expect(page.locator("#chat-region-title")).toHaveText(/^Conversation 1$/);
     const unread = card(page, 1);
-    await expect(unread.locator(".card-status > .unread-dot")).not.toHaveAttribute("hidden", /.*/, { timeout: 20_000 });
-    await expect(unread.locator(".card-status > .sr-only")).toHaveText("New activity");
+    await expect(unread.locator("[data-role='card-status'] > [data-role='unread-dot']")).not.toHaveAttribute("hidden", /.*/, { timeout: 20_000 });
+    await expect(unread.locator("[data-role='card-status'] > .sr-only")).toHaveText("New activity");
 
     expect(await dotCount(unread), "one visible dot per card").toBe(1);
     expect(await dotCount(card(page, 0)), "one visible dot per card").toBe(1);
 
     const weight = (locator: ReturnType<typeof card>) =>
-      locator.locator(".card-title").evaluate(el => getComputedStyle(el).fontWeight);
+      locator.locator("[data-role='card-title']").evaluate(el => getComputedStyle(el).fontWeight);
     expect(await weight(unread)).toBe("600");
     expect(await weight(card(page, 0))).toBe("500");
 
-    const dot = (locator: ReturnType<typeof card>) => locator.locator(".card-state").evaluate(el => {
+    const dot = (locator: ReturnType<typeof card>) => locator.locator("[data-role='card-state']").evaluate(el => {
       const before = getComputedStyle(el, "::before");
       return {
         content: before.content,
@@ -230,35 +217,27 @@ test("an unread card shows one plain status dot and a semibold title", async ({ 
     expect(unreadDot.boxShadow).toBe("none");
     expect(unreadDot.elementBoxShadow).toBe("none");
     expect((await dot(card(page, 0))).outlineStyle).toBe("none");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("a selected needs-input card keeps the warning edge on a neutral selection", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(MEDIUM);
   const ctx: Ctx = await railServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChat(page, ctx.server.url, ctx.project);
     const first = card(page);
-    await expect(first.locator(".card-state")).toHaveText("Ready", { timeout: 30_000 });
-    await prompt(page, "please permission");
-    await expect(first.locator(".card-state")).toHaveText("Needs input", { timeout: 20_000 });
+    await expect(first.locator("[data-role='card-state']")).toHaveText(READY, { timeout: 30_000 });
+    await typePrompt(page, "please permission");
+    await expect(first.locator("[data-role='card-state']")).toHaveText("Needs input", { timeout: 20_000 });
     await expect(first).toHaveClass(/selected/);
 
+    const neutral = await tokenColor(page, "--acp-surface-2");
+    const borderStrong = await tokenColor(page, "--acp-border-strong");
+    const warn = await tokenColor(page, "--acp-warn-text");
     const styles = await first.evaluate(el => {
       const cs = getComputedStyle(el);
-      const state = el.querySelector(".card-state") as HTMLElement;
+      const state = el.querySelector("[data-role='card-state']") as HTMLElement;
       const dot = getComputedStyle(state, "::before");
-      const probe = (variable: string): string => {
-        const node = document.createElement("div");
-        node.style.color = `var(${variable})`;
-        document.body.appendChild(node);
-        const color = getComputedStyle(node).color;
-        node.remove();
-        return color;
-      };
       return {
         background: cs.backgroundColor,
         border: cs.borderTopColor,
@@ -270,25 +249,21 @@ test("a selected needs-input card keeps the warning edge on a neutral selection"
         dotOutline: dot.outlineStyle,
         dotShadow: dot.boxShadow,
         dotWidth: dot.width,
-        neutral: probe("--acp-surface-2"),
-        borderStrong: probe("--acp-border-strong"),
-        warn: probe("--acp-warn-text"),
       };
     });
-    expect(styles.background, "selection uses the neutral surface").toBe(styles.neutral);
-    expect(styles.border, "selection border is neutral").toBe(styles.borderStrong);
+    expect(styles.background, "selection uses the neutral surface").toBe(neutral);
+    expect(styles.border, "selection border is neutral").toBe(borderStrong);
     expect(styles.boxShadow, "needs-input keeps its 3px warning edge").toContain("3px");
-    expect(styles.boxShadow).toContain(styles.warn);
-    expect(styles.background).not.toBe(styles.warn);
-    expect(styles.border).not.toBe(styles.warn);
+    expect(styles.boxShadow).toContain(warn);
+    expect(styles.background).not.toBe(warn);
+    expect(styles.border).not.toBe(warn);
     expect(styles.stateText).toBe("Needs input");
-    expect(styles.stateColor).toBe(styles.warn);
+    expect(styles.stateColor).toBe(warn);
     expect(styles.dotContent).not.toBe("none");
     expect(styles.dotOutline).toBe("none");
     expect(styles.dotShadow).toBe("none");
     expect(styles.dotWidth).toBe("8px");
     expect(styles.stateShadow).toBe("none");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
@@ -336,7 +311,7 @@ test("the chat content shares the rail's inset at the pane split", async ({ page
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openChat(page, ctx.server.url, ctx.project);
-    await expect(page.locator("#running-region .card").first()).toBeVisible();
+    await expect(page.locator("#running-region [data-role='running-card']").first()).toBeVisible();
     await expect(page.locator("#chat-region-title")).toBeVisible();
 
     const geometry = await page.evaluate(() => {
@@ -350,7 +325,7 @@ test("the chat content shares the rail's inset at the pane split", async ({ page
       const composer = rect("#app .composer");
       const scrollbar = timeline.offsetWidth - timeline.clientWidth;
       return {
-        railInset: split.left - rect("#running-region .card").right,
+        railInset: split.left - rect("#running-region [data-role='running-card']").right,
         headInset: rect("#chat-region-title").left - split.right,
         titleLeft: rect("#chat-region-title").left,
         composerLeft: composer.left,
@@ -384,7 +359,7 @@ test("the running card shares the Running agents heading's left edge", async ({ 
     const geometry = await page.evaluate(() => {
       const rect = (selector: string) =>
         (document.querySelector(selector) as HTMLElement).getBoundingClientRect();
-      const card = rect("#running-region .card");
+      const card = rect("#running-region [data-role='running-card']");
       return {
         heading: rect("#running-heading").x,
         card: card.x,

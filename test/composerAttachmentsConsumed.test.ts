@@ -5,63 +5,55 @@ import type { Submission } from "../src/chat/submission.js";
 import assert from "node:assert/strict";
 import type { ComposerHandlerCtx } from "../src/vscode/handlers/composer.js";
 import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
+import { createChatDisplayStore } from "../src/wire/panelState.js";
+import { fakeChat } from "./support/fakeChat.js";
+import { loadWithVscodeStub } from "./support/vscodeStub.js";
 
-const Module = require("node:module") as {
-  _load: (this: unknown, request: string, ...rest: unknown[]) => unknown;
-};
-const createComposerHandlers = (() => {
-  const original = Module._load;
-  Module._load = function (this: unknown, request: string, ...rest: unknown[]) {
-    if (request === "vscode") return {};
-    return original.apply(this, [request, ...rest]);
-  };
-  try {
-    return (require("../src/vscode/handlers/composer.js") as typeof import("../src/vscode/handlers/composer.js")).createComposerHandlers;
-  } finally {
-    Module._load = original;
-  }
-})();
+const composerPath = require.resolve("../src/vscode/handlers/composer.js");
+const createComposerHandlers = loadWithVscodeStub(
+  { api: {}, bust: [composerPath] },
+  () => (require(composerPath) as typeof import("../src/vscode/handlers/composer.js")).createComposerHandlers,
+);
 
 function draft(id: string): AttachmentDraft {
   return { id, name: `${id}.txt`, size: 1, kind: "file", bytes: new Uint8Array(1) };
 }
 
-function harness(options: { busy?: boolean; protocolVersion?: number; inFlight?: boolean; attachments?: AttachmentDraft[] } = {}) {
+function harness(options: { busy?: boolean; protocolVersion?: 1 | 2; inFlight?: boolean; attachments?: AttachmentDraft[] } = {}) {
   const busy = options.busy ?? false;
   const protocolVersion = options.protocolVersion ?? 1;
   const inFlight = options.inFlight ?? false;
-  let attachments = [...(options.attachments ?? [draft("att-1"), draft("att-2")])];
+  const display = createChatDisplayStore();
+  display.setAttachments("c", options.attachments ?? [draft("att-1"), draft("att-2")]);
   const enqueued: { route: string; text: string; ids: string[] }[] = [];
   const sent: { text: string; ids: string[] }[] = [];
   let attachmentPosts = 0;
-  const chat = {
+  const chat = fakeChat({
     busyForSend: () => busy,
     protocolVersion: () => protocolVersion,
     requestInFlight: () => inFlight,
     enqueuePrompt: ({ text, attachments: list = [] }: Submission) => {
       enqueued.push({ route: "queue", text, ids: list.map((a) => a.id) });
+      return { count: 0, items: [] };
     },
     enqueueNextPrompt: ({ text, attachments: list = [] }: Submission) => {
       enqueued.push({ route: "next", text, ids: list.map((a) => a.id) });
+      return { count: 0, items: [] };
     },
-  };
-  const ctx = {
+  });
+  const ctx: ComposerHandlerCtx = {
+    // The handler reads only registry.get, log.warn and chatService.submitPrompt.
     deps: {
-      registry: { get: (id: string) => (id === "c" ? { chat } : undefined) },
+      registry: { get: (id: string) => (id === "c" ? { chatId: "c", agentName: "a", cwd: "/w", chat } : undefined) },
       log: { error: () => {}, warn: () => {}, info: () => {}, debug: () => {} },
       chatService: {
-        submitPrompt: async (_chatId: string, text: string, list: readonly AttachmentDraft[]) => {
-          sent.push({ text, ids: list.map((a) => a.id) });
+        submitPrompt: async (_chatId: string, text: string, list?: readonly AttachmentDraft[]) => {
+          sent.push({ text, ids: (list ?? []).map((a) => a.id) });
           return { status: "sent", chatId: "c", firstPrompt: false };
         },
       },
-    },
-    display: {
-      setDraft: () => {},
-      draftOf: () => "",
-      attachmentsOf: () => attachments,
-      setAttachments: (_id: string, list: readonly AttachmentDraft[]) => { attachments = [...list]; },
-    },
+    } as unknown as ComposerHandlerCtx["deps"],
+    display,
     statusSink: { clear: () => true, raise: () => undefined },
     STATUS_ID: "panel",
     attachmentLedger: { nextPickerRejection: () => 0, remember: () => {}, rememberNotAdded: () => {}, clear: () => {} },
@@ -69,12 +61,13 @@ function harness(options: { busy?: boolean; protocolVersion?: number; inFlight?:
     postAttachments: () => { attachmentPosts += 1; },
     postQueuedPrompts: () => {},
     recoveryKindOf: () => "none",
-  } as unknown as ComposerHandlerCtx;
+    titleOf: (_chatId, agentName) => agentName,
+  };
   const handlers = createComposerHandlers(ctx);
   return {
-    send: (intent: Record<string, unknown>) =>
-      handlers["chat/send"]!({ command: "chat/send", chatId: "c", ...intent } as never),
-    attachmentIds: () => attachments.map((a) => a.id),
+    send: (intent: { text: string; attachmentIds?: string[] }) =>
+      handlers["chat/send"]({ command: "chat/send", chatId: "c", ...intent }),
+    attachmentIds: () => display.attachmentsOf("c").map((a) => a.id),
     attachmentPosts: () => attachmentPosts,
     enqueued,
     sent,

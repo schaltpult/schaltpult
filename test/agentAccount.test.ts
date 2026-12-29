@@ -3,8 +3,6 @@
 
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { createChatAggregate } from "../src/chat/chatAggregate.js";
-import type { ChatAggregate, ChatHooks } from "../src/chat/chatTypes.js";
 import { signOutChat } from "../src/application/chatCommands.js";
 import { createAuthController, type AuthChatHandle } from "../src/connection/authController.js";
 import type { AuthTerminal, TerminalLaunch } from "../src/connection/authFlow.js";
@@ -19,45 +17,34 @@ import { browserV2ClientProfile } from "../src/server/standalonePorts.js";
 import { noopLog } from "../src/util/log.js";
 import { renderTrafficLine } from "../src/util/logging.js";
 import { loadWebviewModule, minimalContext, type Element } from "./support/fakeDom.js";
-import { fakePeer } from "./support/fakePeer.js";
-import { fakeSpawned } from "./support/fakeSpawned.js";
+import { ChatVisibility } from "../src/webview/chatVisibility.js";
 import { createRecordingLog } from "./support/recordingLog.js";
 import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
-import { loadHostPanel, startChatted, waitFor } from "./support/panelHostHarness.js";
-import { settle } from "./support/ticks.js";
+import { loadHostPanel, startChatted, waitForValue } from "./support/panelHostHarness.js";
+import { disposeOpenChatAggregates, openChatAggregate } from "./support/openChatAggregate.js";
+import { settleTicks, until } from "./support/ticks.js";
 
 const LOGIN: AuthMethodView = { id: "login", name: "Log in", type: "agent" };
 const TERMINAL: AuthMethodView = { id: "term", name: "Terminal", type: "terminal", args: ["--login"], env: { NODE_OPTIONS: "-r x" } };
 const SIGNED_IN = { state: "authenticated", accounts: [{ label: "Max", active: true, email: "me@example.com" }] };
-const settleAll = async (): Promise<void> => { for (let i = 0; i < 6; i++) await settle(); };
 
 describe("agent account on a chat", () => {
-  const open: ChatAggregate[] = [];
   const phases: string[] = [];
-  afterEach(async () => { while (open.length > 0) await open.pop()!.dispose(); });
+  afterEach(disposeOpenChatAggregates);
 
   async function chatWith(capabilities: Partial<PeerCapabilities>, peerCalls: Partial<AcpPeer> = {}, authMethods = [LOGIN], signInWithoutMethods = false) {
-    let hooks!: ChatHooks;
     const offers: string[] = [];
     const log = createRecordingLog();
-    const peer = fakePeer(1, peerCalls, capabilities);
-    const chat = createChatAggregate({
-      agentDefinition: { command: "fake", protocol: "v1" }, cwd: "/ws", chatId: "c1",
-      deps: {
-        spawnAgent: () => fakeSpawned(),
-        createConnection: (_child, h) => { hooks = h; return { peer, close: () => {} }; },
-        initialize: async (p) => ({ ...(await p.initialize()), authMethods }),
-        isAuthIntent: () => false, isAuthRequired: () => false, log: log.log,
-        emit: () => {}, onStateChange: (state) => { phases.push(state.lifecycle.phase); },
-        signInWithoutMethods,
-        onSignInOffer: () => offers.push("offer"),
-        onSignInOfferWithdrawn: () => offers.push("withdrawn"),
-      },
+    const opened = await openChatAggregate({
+      capabilities, peerCalls,
+      initialize: async (p) => ({ ...(await p.initialize()), authMethods }),
+      log: log.log,
+      onStateChange: (state) => { phases.push(state.lifecycle.phase); },
+      signInWithoutMethods,
+      onSignInOffer: () => offers.push("offer"),
+      onSignInOfferWithdrawn: () => offers.push("withdrawn"),
     });
-    open.push(chat);
-    await chat.start();
-    await settleAll();
-    return { chat, offers, log, update: (status: unknown) => hooks.authStatusUpdated?.(status) };
+    return { chat: opened.chat, offers, log, update: (status: unknown) => opened.hooks.authStatusUpdated?.(status) };
   }
 
   it("asks only an agent that advertises status, and shows nothing otherwise", async () => {
@@ -115,7 +102,7 @@ describe("agent account on a chat", () => {
     assert.equal(chat.account()?.signIn, true);
     assert.equal(chat.account()?.signOut, false);
     await chat.authenticate("login");
-    await settleAll();
+    await until(() => chat.account()?.signOut === true, "sign-out offered again");
     assert.equal(chat.account()?.signOut, true);
   });
 
@@ -136,7 +123,7 @@ describe("agent account on a chat", () => {
     phases.length = 0;
     await chat.reconnect();
     assert.equal(phases[0], "connecting");
-    await settleAll();
+    await until(() => chat.state().lifecycle.phase === "ready", "chat ready");
     assert.equal(chat.state().lifecycle.phase, "ready");
     assert.equal(chat.account()?.text, "Signed in");
   });
@@ -157,7 +144,7 @@ describe("account commands in the VS Code panel", () => {
       const chatId = await startChatted(h);
       await h.receive({ command: "chat/auth-sign-in", chatId });
       await h.receive({ command: "chat/auth-sign-out", chatId });
-      await waitFor(() => h.posts.find((post) => post.t === "notice" && post.code === "auth.sign-out-failed"));
+      await waitForValue(() => h.posts.find((post) => post.t === "notice" && post.code === "auth.sign-out-failed"));
     } finally {
       h.dispose();
     }
@@ -256,7 +243,7 @@ describe("offered sign-in card", () => {
     const { controller } = native();
     controller.offer(chat);
     controller.selectMethod("c1", "login");
-    await settleAll();
+    await settleTicks(6);
     assert.equal(controller.state("c1"), "auth-failed");
     controller.cancel("c1");
     assert.equal(controller.state("c1"), undefined);
@@ -271,7 +258,7 @@ describe("offered sign-in card", () => {
     controller.withdrawOffer("c1");
     assert.equal(controller.state("c1"), "waiting-pick");
     controller.selectMethod("c1", "login");
-    await settleAll();
+    await settleTicks(6);
     assert.deepEqual(calls, ["authInitiated", "run login", "authSucceeded"]);
   });
 
@@ -282,11 +269,11 @@ describe("offered sign-in card", () => {
     controller.offer(chat);
     controller.selectMethod("c1", "term");
     assert.equal(launches.length, 0);
-    await settleAll();
+    await settleTicks(6);
     assert.equal(controller.state("c1"), "waiting-pick");
     assert.equal(launches.length, 0);
     controller.selectMethod("c1", "term");
-    await settleAll();
+    await settleTicks(6);
     assert.deepEqual(launches[0]?.args, ["acp", "--login"]);
     assert.match(reviews[0]!, /Warning: "NODE_OPTIONS"/);
     exit(0);
@@ -301,7 +288,7 @@ describe("offered sign-in card", () => {
     controller.selectMethod("c1", "term");
     controller.cancel("c1");
     answer(true);
-    await settleAll();
+    await settleTicks(6);
     assert.equal(launches.length, 0);
   });
 
@@ -361,7 +348,7 @@ describe("account menu", () => {
     };
     const calls: string[] = [];
     const controls = buildVisibilityGroups(
-      () => ({ chatId: "c1", scope: "root" }), undefined, undefined, undefined,
+      () => ({ chatId: "c1", scope: "root" }), new ChatVisibility(), undefined, undefined,
       { signIn: () => calls.push("in"), signOut: () => calls.push("out") },
     );
     ctx.mountPoint("menu").appendChild(controls.span);

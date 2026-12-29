@@ -24,7 +24,7 @@ type DiscoveryAuthMethod = {
   env?: Record<string, string>;
 };
 
-export type DiscoveryAuthFlowState = "waiting-pick" | "agent-running" | "terminal-waiting";
+type DiscoveryAuthFlowState = "waiting-pick" | "agent-running" | "terminal-waiting";
 
 /** Terminal seam (VS Code window.createTerminal shape, subset). */
 type DiscoveryAuthTerminal = {
@@ -54,7 +54,7 @@ export type DiscoveryAuthPickItem = {
 };
 
 /** The target-authority + action ports the controller requires from the host. */
-export type DiscoveryAuthHost = {
+type DiscoveryAuthHost = {
   /** Display label for the picker title ({agent} in the UI-SPEC copy). */
   agentLabel(agentName: string): string;
   /** The target's live initialize record's advertised methods. */
@@ -75,7 +75,7 @@ export type DiscoveryAuthHost = {
   restartTarget(target: DiscoveryTarget): void;
 };
 
-export type DiscoveryAuthDeps = {
+type DiscoveryAuthDeps = {
   log: Log;
   showQuickPick(
     items: DiscoveryAuthPickItem[],

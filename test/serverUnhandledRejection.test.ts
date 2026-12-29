@@ -6,6 +6,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import { waitFor } from "./support/waitFor.js";
 
 describe("standalone server unhandledRejection handling", () => {
   it("logs the redacted error and keeps serving", async function () {
@@ -44,7 +45,7 @@ describe("standalone server unhandledRejection handling", () => {
         child.once("error", reject);
         child.once("exit", () => reject(new Error(`server exited before readiness: ${stderr}`)));
       });
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      await waitFor(() => /boom-unhandled/.test(stderr), "the unhandled rejection log", 5_000);
       assert.equal(child.exitCode, null, `the server process stays alive; stderr: ${stderr}`);
       assert.match(stderr, /unhandledRejection/);
       assert.match(stderr, /boom-unhandled/);

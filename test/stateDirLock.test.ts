@@ -3,16 +3,28 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startStandalone } from "../src/server/server.js";
 import { lockStateDir, STATE_DIR_LOCK_FILE, StateDirInUseError } from "../src/server/stateDirLock.js";
 import { noopLog } from "../src/util/log.js";
+import { withTempDir } from "./support/tempDir.js";
+
+async function snapshotDir(dir: string): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  const visit = async (current: string): Promise<void> => {
+    for (const entry of await readdir(current, { withFileTypes: true })) {
+      const path = join(current, entry.name);
+      if (entry.isDirectory()) await visit(path);
+      else out[path.slice(dir.length + 1)] = (await readFile(path)).toString("base64");
+    }
+  };
+  await visit(dir);
+  return out;
+}
 
 async function withDir(run: (dir: string, lock: string) => Promise<void>): Promise<void> {
-  const dir = await mkdtemp(join(tmpdir(), "schaltpult-lock-"));
-  try { await run(dir, join(dir, STATE_DIR_LOCK_FILE)); } finally { await rm(dir, { recursive: true, force: true }); }
+  await withTempDir("schaltpult-lock-", (dir) => run(dir, join(dir, STATE_DIR_LOCK_FILE)));
 }
 
 describe("state directory lock", () => {
@@ -91,6 +103,44 @@ describe("state directory lock", () => {
         await first.dispose();
       }
       await (await startStandalone(options)).dispose();
+    });
+  });
+
+  it("a refused second start leaves the state and config documents byte-identical", async () => {
+    await withDir(async dir => {
+      const stateDir = join(dir, "state");
+      const holderConfigDir = join(dir, "holder-config");
+      const configDir = join(dir, "config");
+      await mkdir(holderConfigDir, { recursive: true });
+      await mkdir(configDir, { recursive: true });
+      await writeFile(join(holderConfigDir, "agents.json"), "{}\n");
+      await writeFile(join(configDir, "agents.json"), "{}\n");
+      await writeFile(join(configDir, "settings.json"), JSON.stringify({ version: 1, settings: { promptHistory: "off" } }));
+      const holder = await startStandalone({
+        port: 0,
+        config: { kind: "path", path: join(holderConfigDir, "agents.json") },
+        stateDir,
+      });
+      try {
+        await writeFile(join(stateDir, "prompt-history.json"), JSON.stringify({
+          version: 1,
+          projects: { P1: { version: 1, prompts: [{ text: "kept", at: 1 }] } },
+        }));
+        await writeFile(join(stateDir, "message-dismissals.json"), JSON.stringify({
+          version: 1,
+          dismissals: [{ key: "k", episode: 1, expiresAt: 1 }],
+        }));
+        const before = { state: await snapshotDir(stateDir), config: await snapshotDir(configDir) };
+        await assert.rejects(
+          startStandalone({ port: 0, config: { kind: "path", path: join(configDir, "agents.json") }, stateDir }),
+          StateDirInUseError,
+        );
+        await new Promise(resolve => setTimeout(resolve, 200));
+        assert.deepEqual(await snapshotDir(stateDir), before.state, "the refused start left the state documents byte-identical");
+        assert.deepEqual(await snapshotDir(configDir), before.config, "the refused start left the config documents byte-identical");
+      } finally {
+        await holder.dispose();
+      }
     });
   });
 });

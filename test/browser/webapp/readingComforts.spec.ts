@@ -7,9 +7,12 @@ import { composer, send } from "./support/composer";
 import { openHeaderMenu } from "./support/headerMenu";
 import { openChat } from "./support/openChat";
 import { test } from "./support/serverHarness";
+import { SHORT } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: SHORT });
 
 test("lists your messages, sums up a turn and shows the keys", async ({ page }) => {
-  test.setTimeout(60_000);
   const ctx = await agentServer({
     configPrefix: "acp-reading-config-", projectPrefix: "acp-reading-project-", cleanup: true,
     agents: [{
@@ -28,7 +31,7 @@ test("lists your messages, sums up a turn and shows the keys", async ({ page }) 
     await expect(ready).toBeVisible();
     await send(page, `a long one\n${"line\n".repeat(80)}`);
     await expect(ready).toBeVisible();
-    await expect(page.locator("#app .row.user")).toHaveCount(2);
+    await expect(page.locator("#app [data-role='row-user']")).toHaveCount(2);
     await composer(page).focus();
     await page.keyboard.press("Alt+j");
     const list = page.locator("[data-role=own-prompts][role=region]");
@@ -36,7 +39,7 @@ test("lists your messages, sums up a turn and shows the keys", async ({ page }) 
     await page.keyboard.type("diffs");
     await page.keyboard.press("Enter");
     await expect(list).toHaveCount(0);
-    const first = page.locator("#app .row.user").first();
+    const first = page.locator("#app [data-role='row-user']").first();
     await expect(first).toBeInViewport();
     await expect(first).toBeFocused();
 
@@ -44,7 +47,7 @@ test("lists your messages, sums up a turn and shows the keys", async ({ page }) 
     await page.keyboard.press("Alt+k");
     await page.keyboard.type("debug");
     await expect(page.locator("[data-role=find-count]")).toHaveText(/^1 of 1/);
-    await expect(page.locator("#app .row.tool.open").filter({ hasText: "debug" }).first()).toBeInViewport();
+    await expect(page.locator("#app [data-role='row-tool'].open").filter({ hasText: "debug" }).first()).toBeInViewport();
     await page.keyboard.press("Escape");
     await expect(page.locator(".find-bar")).toHaveCount(0);
     await first.focus();

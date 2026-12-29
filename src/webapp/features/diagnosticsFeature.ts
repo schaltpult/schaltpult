@@ -3,30 +3,26 @@
 // No module-scope mutable state.
 
 import type { DiagnosticsFrame } from "../../wire/standaloneFrames.js";
-import type { ClientCommand } from "../../wire/clientCommands.js";
-import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import type { BrowserActions } from "../browserActions.js";
 import { frameTable, type ShellFrames } from "../../client/frameHandler.js";
-import type { ProjectNameRecord } from "../projectName.js";
-import type { ShellController } from "../shell.js";
 import {
   createDiagnosticsView,
-  type DiagnosticFilter,
   type DiagnosticsViewState,
 } from "./diagnosticsView.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
+import type {
+  ShellSessionPort,
+  HostPort,
+  ConnectionPort,
+  CatalogPort,
+} from "../featurePorts.js";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. The socket gate is a function too: `open()` and the report read
  * must observe the current socket, not the one from mount time. */
-export type DiagnosticsFeatureCtx = {
-  readonly shell: ShellController;
+type DiagnosticsFeatureCtx = ShellSessionPort & HostPort
+  & Pick<ConnectionPort, "socketOpen" | "lastOverviewSnapshot">
+  & Pick<CatalogPort, "recentRecords"> & {
   readonly drawerHome: HTMLElement;
   readonly browserActions: BrowserActions;
-  readonly session: Pick<ViewSessionState, "selection">;
-  recentRecords(): readonly ProjectNameRecord[];
-  lastOverviewSnapshot(): OverviewSnapshot | undefined;
-  postToHost(message: ClientCommand): void;
-  socketOpen(): boolean;
 };
 
 export type DiagnosticsFeature = {
@@ -75,48 +71,6 @@ export function createDiagnosticsFeature(ctx: DiagnosticsFeatureCtx): Diagnostic
   diagnosticsStatus.textContent = "Diagnostics have not been loaded yet.";
   const diagnosticsEntries = document.createElement("div");
   diagnosticsEntries.dataset.role = "diagnostics-entries";
-  // 6.5: a sticky, client-side filter over rows already rendered. The host path
-  // never changes; "All" is the only state that shows every kind.
-  const diagnosticsFilterBar = document.createElement("div");
-  diagnosticsFilterBar.className = "diagnostics-filter";
-  diagnosticsFilterBar.dataset.role = "diagnostics-filter-bar";
-  diagnosticsFilterBar.setAttribute("role", "group");
-  diagnosticsFilterBar.setAttribute("aria-label", "Filter diagnostic entries");
-  diagnosticsFilterBar.hidden = true;
-  let diagnosticFilter: DiagnosticFilter = "all";
-  const diagnosticFilterButtons: Array<{ filter: DiagnosticFilter; button: HTMLButtonElement }> = [];
-  for (const filter of ["all", "errors", "stderr", "lifecycle"] as const) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "acp-btn";
-    button.dataset.variant = "ghost";
-    button.dataset.role = "diagnostics-filter";
-    button.dataset.filter = filter;
-    button.textContent = `${filter[0]!.toUpperCase()}${filter.slice(1)}`;
-    button.setAttribute("aria-pressed", filter === "all" ? "true" : "false");
-    button.addEventListener("click", () => setDiagnosticFilter(filter));
-    diagnosticFilterButtons.push({ filter, button });
-    diagnosticsFilterBar.append(button);
-  }
-  function setDiagnosticFilter(next: DiagnosticFilter): void {
-    diagnosticFilter = next;
-    for (const item of diagnosticFilterButtons) {
-      item.button.setAttribute("aria-pressed", item.filter === next ? "true" : "false");
-    }
-    applyDiagnosticFilter();
-  }
-  function applyDiagnosticFilter(): void {
-    for (const group of Array.from(diagnosticsEntries.querySelectorAll<HTMLElement>("[data-role='diagnostic-group']"))) {
-      let visible = 0;
-      for (const entry of Array.from(group.querySelectorAll<HTMLElement>("[data-role='diagnostic-entry']"))) {
-        const shown = diagnosticFilter === "all" || entry.dataset.filter === diagnosticFilter;
-        entry.hidden = !shown;
-        if (shown) visible += 1;
-      }
-      group.hidden = visible === 0;
-    }
-  }
-  diagnosticsEntriesSection.append(diagnosticsEntriesHeading, diagnosticsStatus, diagnosticsFilterBar, diagnosticsEntries);
 
   // The traffic inspector is host-reported state only; the
   // renderer never leads the host with an optimistic toggle or an absent line.
@@ -220,27 +174,25 @@ export function createDiagnosticsFeature(ctx: DiagnosticsFeatureCtx): Diagnostic
   reportBody.dataset.role = "report-body";
   reportSection.append(reportHeading, reportIntro, reportControls, reportStatus, reportBody);
 
-  diagnosticsPanel.append(diagnosticsEntriesSection, trafficSection, reportSection);
-
   const state: DiagnosticsViewState = { pendingFocusSeq: undefined, trafficEnabled: false };
-  const { renderDiagnostics, renderTraffic, reportEmptyState, renderReport } = createDiagnosticsView({
+  const { diagnosticsFilterBar, renderDiagnostics, renderTraffic, reportEmptyState, renderReport } = createDiagnosticsView({
     ctx,
     state,
-    diagnosticsFilterBar,
-    diagnosticsStatus,
-    diagnosticsEntries,
-    trafficToggle,
-    trafficStatus,
-    trafficDropped,
-    trafficClear,
-    trafficEmpty,
-    trafficList,
-    reportBody,
-    setDiagnosticFilter,
-    applyDiagnosticFilter,
-    applyPendingFocus,
+    dom: {
+      diagnosticsStatus,
+      diagnosticsEntries,
+      trafficToggle,
+      trafficStatus,
+      trafficDropped,
+      trafficClear,
+      trafficEmpty,
+      trafficList,
+      reportBody,
+    },
     hideTrafficConfirmation,
   });
+  diagnosticsEntriesSection.append(diagnosticsEntriesHeading, diagnosticsStatus, diagnosticsFilterBar, diagnosticsEntries);
+  diagnosticsPanel.append(diagnosticsEntriesSection, trafficSection, reportSection);
 
   /** Focus return belongs to the shell drawer (it restores the invoking control). */
   function closeDiagnostics(): void {
@@ -263,25 +215,6 @@ export function createDiagnosticsFeature(ctx: DiagnosticsFeatureCtx): Diagnostic
     readOpenDrawer();
   }
 
-  function applyPendingFocus(): void {
-    const seq = state.pendingFocusSeq;
-    if (seq === undefined) return;
-    state.pendingFocusSeq = undefined;
-    let found: HTMLElement | undefined;
-    for (const item of Array.from(diagnosticsEntries.querySelectorAll<HTMLElement>("[data-role='diagnostic-entry']"))) {
-      if (item.dataset.seq === String(seq)) found = item;
-      else delete item.dataset.focused;
-    }
-    if (found === undefined) {
-      diagnosticsStatus.textContent = `${diagnosticsStatus.textContent ?? ""} Entry #${seq} is no longer in the ring.`.trim();
-      return;
-    }
-    // A filter never hides the entry the user asked for.
-    setDiagnosticFilter("all");
-    found.dataset.focused = "true";
-    found.scrollIntoView?.({ block: "center" });
-  }
-
   function hideTrafficConfirmation(): void {
     trafficConfirm.hidden = true;
   }
@@ -298,7 +231,10 @@ export function createDiagnosticsFeature(ctx: DiagnosticsFeatureCtx): Diagnostic
 
   function mount(): void {
     drawerHome.append(diagnosticsPanel);
-    shell.registerDrawer("diagnostics", "Diagnostics", diagnosticsPanel);
+    shell.registerDrawer("diagnostics", "Diagnostics", diagnosticsPanel, {
+      onOpen: openDiagnostics,
+      onClose: closeDiagnostics,
+    });
 
     reportEmptyState();
 

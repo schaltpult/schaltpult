@@ -3,20 +3,13 @@
 // the CommonJS fs/fs-promises objects before startStandalone so the real server
 // process uses the wrapped functions; a positive control proves they are live.
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { startUploadServer, type UploadClient, type UploadFrame } from "./support/uploadServerHarness.js";
-import { installFsSpy } from "./support/fsSpy.js";
-
-// 8E: the command families moved into src/server/handlers/, so the "channel never
-// does X" guards read the channel and every handler module together.
-const CHANNEL_SOURCE = [
-  "src/server/channel.ts",
-  ...readdirSync(join(process.cwd(), "src/server/handlers"))
-    .filter(name => name.endsWith(".ts"))
-    .sort()
-    .map(name => `src/server/handlers/${name}`),
-].map(file => readFileSync(join(process.cwd(), file), "utf8")).join("\n");
+import {
+  startUploadServer,
+  storeOf,
+  waitForAttachmentSupport,
+  type UploadFrame,
+} from "./support/uploadServerHarness.js";
+import { expectFsSpyLive, installFsSpy } from "./support/fsSpy.js";
 
 const refusedFrame = (chatId: string, frames: readonly UploadFrame[], from: number): number =>
   frames.findIndex((frame, index) => index >= from && frame.t === "attachment-refused" && frame.chatId === chatId);
@@ -29,27 +22,18 @@ describe("55-04 URI-only paste refusal (real server, fs spies)", () => {
     const spy = installFsSpy(token);
     spy.install();
     const server = await startUploadServer();
-    const clients: UploadClient[] = [];
     try {
       const client = await server.connect();
-      clients.push(client);
       const { chatId } = await server.launch(client);
       // The ready transition posts chat frames; keep it out of the window below.
       await server.waitForChatReady(chatId);
       // waitForChatReady polls host state; the attachment-support flip it
       // triggers can still be in flight to this client. Receive it first so
       // the "no chip frame" window below starts after it.
-      await client.waitFor(
-        candidate => candidate.t === "chat-attachments" && candidate.chatId === chatId && candidate.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
+      await waitForAttachmentSupport(client, chatId);
       const projectId = server.project.projectId;
 
-      const storeBefore = (server.runtime.server.projects.get(projectId)! as unknown as {
-        bytes(): { size(): number; draftsOf(owner: unknown): unknown[] };
-      }).bytes();
+      const storeBefore = storeOf(server, projectId);
       const sizeBefore = storeBefore.size();
       const from = client.frames.length;
       client.send({ command: "chat/attach-paste-uri", projectId, chatId, uri: sentinel, fileName: "secret.png" });
@@ -90,12 +74,8 @@ describe("55-04 URI-only paste refusal (real server, fs spies)", () => {
       assert.equal(storeBefore.size(), sizeBefore, "the byte store is unchanged");
       assert.deepEqual(spy.calls, [], "no fs call touching the sentinel");
 
-      // Positive control: the spies are live and record a real call.
-      const fs = require("node:fs") as { statSync(path: string): unknown };
-      try { fs.statSync(sentinel.replace(/^file:\/\//, "")); } catch { /* nonexistent path is fine */ }
-      assert.equal(spy.calls.length, 1, "fs spies observed the positive control");
+      expectFsSpyLive(spy, sentinel.replace(/^file:\/\//, ""));
     } finally {
-      for (const client of clients) client.ws.terminate();
       await server.dispose();
       spy.restore();
     }
@@ -108,10 +88,8 @@ describe("55-04 URI-only paste refusal (real server, fs spies)", () => {
     const spy = installFsSpy(token);
     spy.install();
     const server = await startUploadServer();
-    const clients: UploadClient[] = [];
     try {
       const client = await server.connect();
-      clients.push(client);
       const { chatId } = await server.launch(client);
       const projectId = server.project.projectId;
       const refused: Array<Record<string, unknown>> = [];
@@ -137,8 +115,8 @@ describe("55-04 URI-only paste refusal (real server, fs spies)", () => {
       }
       assert.equal(refused.length, badEnvelopes.length);
       assert.deepEqual(spy.calls, []);
+      expectFsSpyLive(spy, sentinel.replace(/^file:\/\//, ""));
     } finally {
-      for (const client of clients) client.ws.terminate();
       await server.dispose();
       spy.restore();
     }

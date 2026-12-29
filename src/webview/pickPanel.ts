@@ -4,15 +4,38 @@
 
 import { allocateDomId } from "./domId.js";
 import { h } from "./dom.js";
-import { isImeComposing } from "./ime.js";
 import { stepIndex } from "./keyNav.js";
+import { createOverlayPanel, type OverlayPanel } from "./overlayPanel.js";
 import { createWaitingBanner, type WaitingBanner } from "./waitingBanner.js";
 
 /** More rows than this help nobody; typing narrows them. */
 const MAX_ROWS = 100;
+/** Longest row text shown; the rest is reachable by searching only. */
+export const MAX_SHOWN_TEXT = 400;
 const NOT_CONNECTED = "Not connected to the server.";
 
-export type PickPanelEnv<T> = {
+export type PickNoteOptions = {
+  /** Singular/plural noun for the count line. */
+  readonly noun: { readonly one: string; readonly many: string };
+  /** Word in the truncated line; default "first". */
+  readonly order?: "first" | "newest";
+  /** Nothing exists to search. */
+  empty(): string;
+  /** Items exist but none match the query. */
+  noMatch(): string;
+};
+
+/** The status line under a pick list, shared by the three pick panels. */
+export function pickNote(
+  { found, shown, total }: { readonly found: number; readonly shown: number; readonly total: number },
+  copy: PickNoteOptions,
+): string {
+  if (found === 0) return total === 0 ? copy.empty() : copy.noMatch();
+  if (found > shown) return `The ${copy.order ?? "first"} ${shown} of ${found} are shown.`;
+  return `${found} ${found === 1 ? copy.noun.one : copy.noun.many}`;
+}
+
+type PickPanelEnv<T> = {
   /** The panel's `data-role`, and the beginning of its parts' roles. */
   readonly role: string;
   readonly copy: { readonly title: string; readonly label: string; readonly placeholder: string; readonly loading: string };
@@ -40,10 +63,11 @@ export type PickPanel<T> = {
   dispose(): void;
 };
 
+type PickRefs = { input: HTMLInputElement; list: HTMLElement; note: HTMLElement; banner: WaitingBanner };
+
 export function createPickPanel<T>(container: HTMLElement, env: PickPanelEnv<T>): PickPanel<T> {
   const { role, copy } = env;
-  let root: HTMLElement | undefined;
-  let refs: { input: HTMLInputElement; list: HTMLElement; note: HTMLElement; banner: WaitingBanner } | undefined;
+  let panel!: OverlayPanel<PickRefs>;
   let items: readonly T[] | undefined;
   let waiting = false;
   let rows: { item: T; el: HTMLElement }[] = [];
@@ -53,6 +77,7 @@ export function createPickPanel<T>(container: HTMLElement, env: PickPanelEnv<T>)
     rows[active]?.el.setAttribute("aria-selected", "false");
     active = next;
     const row = rows[active];
+    const refs = panel.refs;
     if (refs === undefined) return;
     if (row === undefined) {
       refs.input.removeAttribute("aria-activedescendant");
@@ -64,7 +89,7 @@ export function createPickPanel<T>(container: HTMLElement, env: PickPanelEnv<T>)
   }
 
   function choose(item: T): void {
-    unmount();
+    panel.dispose();
     env.choose(item);
   }
 
@@ -79,12 +104,12 @@ export function createPickPanel<T>(container: HTMLElement, env: PickPanelEnv<T>)
     return el;
   }
 
-  function ask(): void {
-    if (refs === undefined) return;
+  function ask(refs: PickRefs): void {
     refs.note.textContent = env.request() ? copy.loading : NOT_CONNECTED;
   }
 
   function render(): void {
+    const refs = panel.refs;
     if (refs === undefined) return;
     refs.list.textContent = "";
     rows = [];
@@ -96,7 +121,7 @@ export function createPickPanel<T>(container: HTMLElement, env: PickPanelEnv<T>)
     mark(0);
   }
 
-  function build(): HTMLElement {
+  function build(close: () => void): { root: HTMLElement; refs: PickRefs } {
     const el = h("div", "review-panel prompt-search");
     el.dataset.role = role;
     el.setAttribute("role", "region");
@@ -145,60 +170,47 @@ export function createPickPanel<T>(container: HTMLElement, env: PickPanelEnv<T>)
     scroller.append(list);
     const above = env.above?.();
     el.append(head, banner.el, ...(above === undefined ? [] : [above]), input, note, scroller);
-    el.addEventListener("keydown", (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || isImeComposing(event)) return;
-      event.preventDefault();
-      event.stopPropagation(); // not also "stop the agent"
-      close();
-    });
-    refs = { input, list, note, banner };
-    return el;
+    return { root: el, refs: { input, list, note, banner } };
   }
+
+  panel = createOverlayPanel<PickRefs>({
+    container,
+    inert: env.transcript,
+    ignoreImeOnEscape: true,
+    build,
+    onOpen: (refs) => { ask(refs); },
+    onUnmount: () => {
+      rows = [];
+      items = undefined; // full texts are not kept behind a closed panel
+    },
+    restoreFocus: env.restoreFocus,
+  });
 
   function open(): void {
-    if (root === undefined) {
-      items = undefined;
-      root = build();
-      container.append(root);
-      env.transcript.setAttribute("inert", "");
-      ask();
-    }
-    refs?.input.focus();
-  }
-
-  function unmount(): void {
-    if (root === undefined) return;
-    root.remove();
-    root = undefined;
-    refs = undefined;
-    rows = [];
-    items = undefined; // full texts are not kept behind a closed panel
-    env.transcript.removeAttribute("inert");
-  }
-
-  function close(): void {
-    if (root === undefined) return;
-    unmount();
-    env.restoreFocus();
+    if (!panel.isOpen()) items = undefined;
+    panel.open();
+    panel.refs?.input.focus();
   }
 
   return {
-    open, close,
-    isOpen: () => root !== undefined,
+    open,
+    close: panel.close,
+    isOpen: panel.isOpen,
     show(next) {
-      if (root === undefined) return;
+      if (!panel.isOpen()) return;
       items = next;
       render();
     },
     setConnectionLive(live) {
-      if (root === undefined || items !== undefined) return;
-      if (live) ask();
-      else refs!.note.textContent = NOT_CONNECTED;
+      const refs = panel.refs;
+      if (refs === undefined || items !== undefined) return;
+      if (live) ask(refs);
+      else refs.note.textContent = NOT_CONNECTED;
     },
     setWaiting(next) {
       waiting = next;
-      refs?.banner.setWaiting(waiting);
+      panel.refs?.banner.setWaiting(waiting);
     },
-    dispose: unmount,
+    dispose: panel.dispose,
   };
 }

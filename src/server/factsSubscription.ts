@@ -13,11 +13,12 @@ import type { ProjectRuntime } from "./projectTypes.js";
 import type { ReceiptView } from "../application/submissionReceipts.js";
 import type { SubmissionAcceptanceRecord } from "../application/submissionAcceptance.js";
 import type { createChatViewPresenter } from "../presentation/chatViewPresenter.js";
-import { projectQueuedPrompts, projectSessionMeta, sendNowFactsOf } from "../presentation/chatSemantics.js";
+import { projectQueuedPrompts, sendNowFactsOf } from "../presentation/chatSemantics.js";
 import { createRestoreRollbackWatch } from "../presentation/restoreRollback.js";
 import { decorateChildAppendOp } from "../presentation/childToolReceipt.js";
 import type { HostMessage } from "../wire/protocol.js";
-import type { CatalogEntry } from "../discovery/catalog.js";
+import { childNodeOf } from "../subagents/childNode.js";
+import { agentDisplayName, type CatalogEntry } from "../discovery/catalog.js";
 import type { ProjectFactEvent } from "../application/projectFacts.js";
 import {
   type ProjectEvents,
@@ -52,6 +53,7 @@ import type { ChatApplication } from "../application/chatApplication.js";
 import type { ChildPresentationState } from "./childPresentation.js";
 import type { ConnectionAccess } from "./connectionAccess.js";
 import type { ConnectionProjections } from "./connectionProjections.js";
+import { releaseConnectionState } from "./connectionRelease.js";
 
 /** The subscription handles this cluster owns for one connection. */
 export type FactsSubscriptionState = {
@@ -79,30 +81,25 @@ export function createFactsSubscriptionState(): FactsSubscriptionState {
   };
 }
 
-export type SubscriptionTeardownOptions = {
-  /** tabBinding runs the title teardown before the fact subscriptions. */
-  titleFirst?: boolean;
-  /** tabBinding tore down the project subscription before the rest. */
-  skipProject?: boolean;
+type FactsReleaseInput = {
+  factsState: FactsSubscriptionState;
+  authSubscriptions: Map<string, () => void>;
+  releaseBytesSubscription: () => void;
+  connectionState: Parameters<typeof releaseConnectionState>[0];
+  /** Supervises the async agents-session release (channel logs failures). */
+  superviseRelease?: (disposed: Promise<void>) => void;
 };
 
 /** Release the connection's subscription handles in the order every teardown
- * path keeps. */
-export function teardownFactsSubscriptions(
-  factsState: FactsSubscriptionState,
-  authSubscriptions: Map<string, () => void>,
-  releaseBytesSubscription: () => void,
-  options: SubscriptionTeardownOptions = {},
-): void {
+ * path keeps, with the project subscription last. */
+export function releaseAll(input: FactsReleaseInput): void {
+  const { factsState, authSubscriptions, releaseBytesSubscription } = input;
+  const supervise = input.superviseRelease ?? ((disposed: Promise<void>) => { void disposed; });
+  supervise(releaseConnectionState(input.connectionState));
   factsState.runtimeHold?.();
   factsState.runtimeHold = undefined;
   factsState.agentsStoresUnsubscribe?.();
   factsState.agentsStoresUnsubscribe = undefined;
-  const releaseTitle = (): void => {
-    factsState.titleSubscription?.();
-    factsState.titleSubscription = undefined;
-  };
-  if (options.titleFirst === true) releaseTitle();
   for (const unsubscribe of factsState.factsSubscriptions.values()) unsubscribe();
   factsState.factsSubscriptions.clear();
   for (const unsubscribe of factsState.failedWorkSubscriptions.values()) unsubscribe();
@@ -112,15 +109,39 @@ export function teardownFactsSubscriptions(
   factsState.receiptSubscriptions.clear();
   for (const unsubscribe of authSubscriptions.values()) unsubscribe();
   authSubscriptions.clear();
-  if (options.titleFirst !== true) releaseTitle();
-  if (options.skipProject !== true) {
-    factsState.projectSubscription?.();
-    factsState.projectSubscription = undefined;
-  }
+  factsState.titleSubscription?.();
+  factsState.titleSubscription = undefined;
+  factsState.projectSubscription?.();
+  factsState.projectSubscription = undefined;
+}
+
+/** Release the connection's project-scoped handles for an unbind: the project
+ * subscription first, then the title and fact subscriptions. */
+export function releaseForUnbind(input: FactsReleaseInput): void {
+  const { factsState, authSubscriptions, releaseBytesSubscription } = input;
+  const supervise = input.superviseRelease ?? ((disposed: Promise<void>) => { void disposed; });
+  factsState.projectSubscription?.();
+  factsState.projectSubscription = undefined;
+  supervise(releaseConnectionState(input.connectionState));
+  factsState.runtimeHold?.();
+  factsState.runtimeHold = undefined;
+  factsState.agentsStoresUnsubscribe?.();
+  factsState.agentsStoresUnsubscribe = undefined;
+  factsState.titleSubscription?.();
+  factsState.titleSubscription = undefined;
+  for (const unsubscribe of factsState.factsSubscriptions.values()) unsubscribe();
+  factsState.factsSubscriptions.clear();
+  for (const unsubscribe of factsState.failedWorkSubscriptions.values()) unsubscribe();
+  factsState.failedWorkSubscriptions.clear();
+  releaseBytesSubscription();
+  for (const unsubscribe of factsState.receiptSubscriptions.values()) unsubscribe();
+  factsState.receiptSubscriptions.clear();
+  for (const unsubscribe of authSubscriptions.values()) unsubscribe();
+  authSubscriptions.clear();
 }
 
 /** The presentation callbacks the fact handlers call. */
-export type FactsPresentationPort = {
+type FactsPresentationPort = {
   scheduleRoots(): void;
   publishRoots(): void;
   postAgents(force?: boolean): void;
@@ -147,7 +168,7 @@ export type FactsPresentationPort = {
   readonly projections: ConnectionProjections;
 } & Pick<ConnectionAccess, "statusSinkFor" | "show" | "clearDeliveryStatus">;
 
-export type FactsSubscriptionCtx = {
+type FactsSubscriptionCtx = {
   readonly conn: ConnectionState;
   readonly deps: {
     readonly projects: ProjectRuntimes;
@@ -239,17 +260,10 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
       if (event.t === "configuration/effective") {
         if (ctx.conn.receivesProjectBroadcasts && ctx.conn.view === "show-chat" && ctx.conn.focusedChatId !== "") {
           const runtime = ctx.deps.projects.get(projectId);
-          const entry = runtime?.application()?.registry.get(ctx.conn.focusedChatId);
+          const application = runtime?.application();
+          const entry = application?.registry.get(ctx.conn.focusedChatId);
           if (runtime !== undefined && entry !== undefined && event.changed.includes(entry.agentName)) {
-            ctx.post(projectSessionMeta(
-              ctx.conn.focusedChatId,
-              entry.chat,
-              ctx.conn.rootsPresentation?.titleOf(ctx.conn.focusedChatId) ?? "",
-              ctx.port.projections.headerOf(ctx.conn.focusedChatId),
-              ctx.port.projections.cachedOptionsFor(runtime, ctx.conn.focusedChatId),
-              ctx.port.projections.cachedCommandsFor(runtime, ctx.conn.focusedChatId),
-              ctx.port.projections.hiddenOptionsOf(runtime, ctx.conn.focusedChatId),
-            ));
+            ctx.post(ctx.port.projections.sessionMetaOf(runtime, ctx.conn.focusedChatId, application));
           }
         }
         if (!ctx.conn.receivesProjectBroadcasts) return;
@@ -271,7 +285,7 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
         // bind without one (never in practice) keeps the default.
         readStates: ctx.conn.context?.readStates,
         displayNameFor: agentName =>
-          ctx.deps.catalogFor(projectId).find(entry => entry.name === agentName)?.agentDefinition.displayName ?? agentName,
+          agentDisplayName(ctx.deps.catalogFor(projectId), agentName),
         selection: () => ctx.conn.view === "show-child" && ctx.conn.displayedChild !== undefined
           ? { t: "child", chatId: ctx.conn.displayedChild.chatId, childId: ctx.conn.displayedChild.childId }
           : ctx.conn.view === "show-chat" && ctx.conn.focusedChatId !== ""
@@ -300,7 +314,12 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
         confirmations: () => {
           const pending = pendingStopChatIdOf(ctx.conn.stopFlow);
           return pending !== undefined
-            ? [cardConfirmationOf(pending, ctx.port.draftOfChat(pending).kind === "present", runtime.application()?.registry.get(pending)?.chat)]
+            ? [cardConfirmationOf(
+                pending,
+                ctx.port.draftOfChat(pending).kind === "present",
+                runtime.application()?.registry.get(pending)?.chat,
+                runtime.stoppedChats.pendingStopQuestion(pending),
+              )]
             : [];
         },
       });
@@ -613,7 +632,7 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
         && ctx.conn.displayedChild?.chatId === env.rootChatId
         && ctx.conn.displayedChild.childId === env.childId) {
         const entry = application.registry.get(env.rootChatId);
-        const node = entry?.chat.childNodes().find(candidate => candidate.childId === env.childId);
+        const node = childNodeOf(entry?.chat, env.childId);
         const deliveredOp = entry !== undefined && node !== undefined
           ? decorateChildAppendOp(env.op, node, entry.cwd)
           : env.op;
@@ -630,16 +649,7 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
       // Each connection's own subscription is what makes "every tab of that
       // chat" true; a broadcast would leak to tabs focused elsewhere.
       if (ctx.conn.view !== "show-chat" || event.chatId !== ctx.conn.focusedChatId) return;
-      const chat = application.registry.get(event.chatId)?.chat;
-      ctx.post(projectSessionMeta(
-        event.chatId,
-        chat,
-        ctx.conn.rootsPresentation?.titleOf(event.chatId) ?? "",
-        ctx.port.projections.headerOf(event.chatId),
-        ctx.port.projections.cachedOptionsFor(runtime, event.chatId),
-        ctx.port.projections.cachedCommandsFor(runtime, event.chatId),
-        ctx.port.projections.hiddenOptionsOf(runtime, event.chatId),
-      ));
+      ctx.post(ctx.port.projections.sessionMetaOf(runtime, event.chatId, application));
       return;
     },
     onQueuedChange: (event, _runtime, application) => {

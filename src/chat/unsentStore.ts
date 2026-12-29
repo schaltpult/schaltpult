@@ -4,8 +4,9 @@
 // crash would lose; the rest waits for its session, or for a new chat.
 
 import type { WorkspaceStateLike } from "../discovery/consent.js";
-import { createVersionedWriter, type Latchable } from "../storage/versionedWriter.js";
-import { fieldsOf, isPlainObject } from "../util/guards.js";
+import type { Latchable } from "../storage/versionedWriter.js";
+import { createDebouncedPersister, createWorkspaceWriter, readVersionedPayload } from "../storage/workspaceDocuments.js";
+import { isPlainObject } from "../util/guards.js";
 import { noopLog, type Log } from "../util/log.js";
 import type { UnsentRow } from "./promptQueue.js";
 
@@ -91,7 +92,7 @@ export function createUnsentStore(state: WorkspaceStateLike, deps: {
 }): UnsentStore {
   const now = deps.now ?? Date.now;
   const log = deps.log ?? noopLog;
-  const writer = createVersionedWriter({ update: (key, value) => state.update(key, value), log });
+  const writer = createWorkspaceWriter(state, log);
   const reported = new Set<string>();
   /** Said once per session: a live chat is saved again with every change. Never its text. */
   function leftOut(entry: StoredEntry): void {
@@ -100,22 +101,19 @@ export function createUnsentStore(state: WorkspaceStateLike, deps: {
     reported.add(key);
     log.warn(`unsent messages: ${sizeOf(entry)} characters of ${entry.agentName}, session ${entry.sessionId ?? "(none yet)"}, are not saved: the limit is ${MAX_UNSENT_ENTRIES} chats and ${MAX_UNSENT_CHARS} characters`);
   }
-  const stored = fieldsOf(state.get(UNSENT_STORAGE_KEY));
-  let waiting: StoredEntry[] = stored.version === VERSION && Array.isArray(stored.entries)
-    ? bounded(stored.entries.map(entryOf).filter(entry => entry !== undefined), leftOut) : [];
+  const storedEntries = readVersionedPayload<unknown[]>(
+    state, UNSENT_STORAGE_KEY, VERSION, "entries",
+    (value): value is unknown[] => Array.isArray(value),
+  );
+  let waiting: StoredEntry[] = storedEntries === undefined
+    ? [] : bounded(storedEntries.map(entryOf).filter(entry => entry !== undefined), leftOut);
   const live = new Map<string, readonly StoredEntry[]>();
   /** The content of the last write handed to the writer. */
   let written = JSON.stringify(waiting);
   let writing: Promise<unknown> | undefined;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let dirty = false;
   let closed = false;
 
-  function save(): void {
-    if (timer !== undefined) clearTimeout(timer);
-    timer = undefined;
-    if (!dirty) return;
-    dirty = false;
+  function runSave(): void {
     const entries = deps.enabled() ? bounded([...waiting, ...[...live.values()].flat()], leftOut) : [];
     const content = JSON.stringify(entries);
     if (content === written) return;
@@ -127,12 +125,13 @@ export function createUnsentStore(state: WorkspaceStateLike, deps: {
     });
     writing = write;
   }
+  const persister = createDebouncedPersister(runSave, deps.flushMs ?? FLUSH_MS);
+  function save(): void {
+    persister.flush();
+  }
   function changed(): void {
     if (closed) return;
-    dirty = true;
-    if (timer !== undefined) return;
-    timer = setTimeout(save, deps.flushMs ?? FLUSH_MS);
-    timer.unref?.();
+    persister.schedule();
   }
   const stamp = (entries: readonly UnsentEntry[]): StoredEntry[] => entries.map(entry => ({ ...entry, at: now() }));
   function settingChanged(): void {
@@ -188,8 +187,7 @@ export function createUnsentStore(state: WorkspaceStateLike, deps: {
     },
     latch() {
       closed = true;
-      dirty = false;
-      if (timer !== undefined) clearTimeout(timer);
+      persister.cancel();
       writer.latch();
     },
     async flush() {

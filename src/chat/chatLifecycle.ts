@@ -8,49 +8,59 @@
 // through the typed ctx. No module-scope mutable state anywhere in this family.
 
 import type { AuthAccountView, BackgroundItemView, QuotaView } from "../wire/protocol.js";
-import { canReplay } from "../protocol/peer.js";
-import type { ProtocolVersion, NegotiatedProtocol } from "../domain/agentProtocol.js";
-import { negotiateProtocol, type NegotiateAttempt } from "../protocol/negotiate.js";
+import { queueClosedNoticeText } from "./queueClosePolicy.js";
+import { createEstablishment } from "./establishment.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
-import type { AuthMethodView, InitializeResult } from "../connection/initializeTypes.js";
-import type { SessionMetaOp, TimelineItem, TimelineOp } from "../timeline/types.js";
+import type { AuthMethodView } from "../connection/initializeTypes.js";
 import type { createTimelineReducer } from "../timeline/reducer.js";
 import type { TurnWatchdog } from "../host/turnWatchdog.js";
 import { lifecycleEvent, type LifecycleState } from "../connection/lifecycle.js";
 import { oneLine } from "../util/log.js";
-import { isUserCancellation } from "../util/errors.js";
-import { chatDebug, chatLog, chatNow, chatTag, describeCapabilities, type TurnLog } from "./chatDebug.js";
+import { chatDebug, chatLog, chatNow, type TurnLog } from "./chatDebug.js";
 import type { RetirementReason } from "../host/ownedRetirement.js";
 import type { ReplayLog } from "../timeline/replayLog.js";
 import { createChatRestoration, type ChatRestorationCtx, type SessionMeta } from "./chatRestoration.js";
 import { createRetirement } from "./chatRetirement.js";
 import {
   mayCreateSession,
-  planRestoration,
   provisionalBinding,
+  restoreCapabilityGate,
   type SessionBinding,
 } from "../connection/sessionBinding.js";
 import type { SubagentTree } from "../subagents/subagentTree.js";
 import type { InitialOptionsGate, SessionOptionsCache } from "./sessionOptionsCache.js";
-import type { PromptDelivery } from "./promptDelivery.js";
+import type { QueueDeliveryLifecycle } from "./queueDelivery.js";
 import { createRequestTracker } from "./requestTracker.js";
 import { createSessionRouter } from "../subagents/router.js";
-import { messageText } from "../messages/catalog.js";
+import { messageTextUnchecked } from "../messages/catalog.js";
 import type { ChatHealth } from "./chatHealth.js";
-import type { ChatAggregate, ChatAggregateDeps, ChatHooks, GenerationOwner, LaunchAgentDefinitionResolution } from "./chatTypes.js";
+import type { ChatAggregate, ChatHooks, ChatRuntime, GenerationOwner } from "./chatTypes.js";
 import type { TurnIdentity, TurnState } from "../domain/turn.js";
-import { prefixLog } from "../util/log.js";
 import type { ChatDiagnosticKind } from "../subagents/diagnostic.js";
+import { errorMessage } from "../util/errorMessage.js";
+import { connectedOwner, liveOwner } from "./ownerFacts.js";
+import { chatStateProjection } from "./chatState.js";
 
 /** Every non-lifecycle aggregate fact the moved bodies read. Functions that
  * the aggregate declares are passed directly; its reassigned variables are
  * functions, so the call site reads the live value. */
-export type ChatLifecycleCtx = {
-  readonly chatId: string;
-  readonly cwd: string;
+type ChatLifecycleCtx = Pick<
+  ChatRuntime,
+  | "chatId"
+  | "cwd"
+  | "deps"
+  | "turnToken"
+  | "protocolVersionOf"
+  | "nextRowId"
+  | "emitOp"
+  | "emitHostRow"
+  | "redactAgentText"
+  | "drainPending"
+  | "applyTurn"
+  | "routeAuthError"
+> & {
   /** The agent definition captured at construction (the fallback resolution). */
   readonly agentDefinition: AgentDefinition;
-  readonly deps: ChatAggregateDeps;
   readonly reducer: Pick<
     ReturnType<typeof createTimelineReducer>,
     "boundary" | "snapshot" | "closeOpenRuns" | "cancelCompactions" | "restore" | "settleEcho" | "invalidatePresentation" | "markToolsCancelRequested" | "setBackgroundTools"
@@ -73,10 +83,7 @@ export type ChatLifecycleCtx = {
     | "child"
     | "settleCancelledChild"
   >;
-  readonly promptDelivery: Pick<
-    PromptDelivery,
-    "waitingCount" | "queuePaused" | "discardForClose" | "notifyQueuedChange" | "settleDroppedQueued" | "settleInFlightDelivery" | "scheduleQueueDrain"
-  >;
+  readonly promptDelivery: QueueDeliveryLifecycle;
   readonly sessionOptionsCache: Pick<
     SessionOptionsCache,
     | "adoptOpened"
@@ -93,21 +100,12 @@ export type ChatLifecycleCtx = {
   /** The root transcript's messages and what a running restore staged. */
   readonly rootReplay: ReplayLog;
   readonly cursors: ChatRestorationCtx["cursors"];
-  turnToken(): number;
-  protocolVersionOf(owner: GenerationOwner): ProtocolVersion | undefined;
-  nextRowId(prefix: string): string;
-  emitOp(op: TimelineOp | SessionMetaOp): void;
-  emitHostRow(item: TimelineItem): void;
-  redactAgentText(text: string): string;
   diagnostic(owner: GenerationOwner, kind: ChatDiagnosticKind, text: string): void;
   /** The shared "turn ended" debug line writer (idempotent per turn). */
   readonly turnLog: TurnLog;
-  applyTurn(owner: GenerationOwner, event: Parameters<typeof import("./turnState.js").turnEvent>[1]): boolean;
-  drainPending(owner: GenerationOwner): void;
   hooksFor(owner: GenerationOwner): ChatHooks;
   clearRecordMessages(): void;
   sendCancel(owner: GenerationOwner): void;
-  routeAuthError(owner: GenerationOwner, error: unknown): void;
   /** The aggregate's title/usage/updatedAt, captured before a restoration and
    * put back when a staged replacement rolls back. */
   sessionMeta(): SessionMeta;
@@ -133,7 +131,7 @@ export type ChatLifecycleCtx = {
   backgroundItems(): readonly BackgroundItemView[];
 };
 
-export type ChatLifecycle = {
+type ChatLifecycle = {
   lifecycle(): LifecycleState;
   turn(): TurnState;
   binding(): SessionBinding;
@@ -170,17 +168,8 @@ export type ChatLifecycle = {
 };
 
 /** An establishment whose agent definition no longer resolves. */
-export class LaunchAgentDefinitionMissing extends Error {
-  constructor(readonly reason: string) {
-    super(reason);
-    this.name = "LaunchAgentDefinitionMissing";
-  }
-}
-
-function agentErrorEvent(deps: ChatAggregateDeps, owner: GenerationOwner, error: unknown): void {
-  deps.telemetry?.event("agent_error", { generation: owner.identity.generation });
-  void error; // the error class itself is not a telemetry payload value
-}
+export { LaunchAgentDefinitionMissing } from "./establishment.js";
+import { agentErrorEvent } from "./establishment.js";
 
 export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
   const { chatId, cwd, agentDefinition, deps, reducer, watchdog, subagents, promptDelivery, sessionOptionsCache } = ctx;
@@ -214,6 +203,12 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
   // never inferred from a Send click.
   let creatingSession = false;
   const owns = (owner: GenerationOwner) => current === owner && !owner.retired && !disposed;
+  const ownerRuntime = {
+    owns,
+    isDisposed: () => disposed,
+    lifecycle: () => lifecycle,
+    binding: () => binding,
+  };
   const initialOptionsGate: InitialOptionsGate = {
     phase: () => lifecycle.phase,
     mayCreate: () => mayCreateSession(binding),
@@ -223,10 +218,27 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
   const retirementCtl = createRetirement({ deps, reducer, watchdog, subagents, health: ctx.health });
   const { retire, retirePendingAttempt } = retirementCtl;
   const restoration = createChatRestoration({
-    ...ctx,
+    cwd: ctx.cwd,
+    deps: ctx.deps,
+    reducer,
+    subagents,
+    sessionOptionsCache,
+    replayingSessions: ctx.replayingSessions,
+    replayCompletedSessions: ctx.replayCompletedSessions,
+    rootReplay: ctx.rootReplay,
+    cursors: ctx.cursors,
     owns,
+    protocolVersionOf: ctx.protocolVersionOf,
     setBinding: (next) => setBinding(next),
+    nextRowId: ctx.nextRowId,
+    emitOp: ctx.emitOp,
+    emitHostRow: ctx.emitHostRow,
+    redactAgentText: ctx.redactAgentText,
     failureReason: (error) => failureReason(error),
+    drainPending: ctx.drainPending,
+    routeAuthError: ctx.routeAuthError,
+    sessionMeta: ctx.sessionMeta,
+    restoreSessionMeta: ctx.restoreSessionMeta,
   });
 
   function reserve(): GenerationOwner {
@@ -245,18 +257,24 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     const forkOffered = ctx.forkOffered();
     const account = ctx.account();
     const quota = ctx.quota();
-    deps.onStateChange({
+    const { lifecycle: nextLifecycle, turn: nextTurn, binding: nextBinding, ...rest } = chatStateProjection({
       lifecycle,
       turn,
       binding,
-      creatingSession,
       turnIdentity: liveTurnIdentity(),
       background: ctx.backgroundItems(),
       sendNowOffered: ctx.sendNowOffered(),
       sendNowDefault: ctx.sendNowDefault(),
-      ...(forkOffered !== undefined ? { forkOffered } : {}),
-      ...(account !== undefined ? { account } : {}),
-      ...(quota !== undefined ? { quota } : {}),
+      forkOffered,
+      account,
+      quota,
+    });
+    deps.onStateChange({
+      lifecycle: nextLifecycle,
+      turn: nextTurn,
+      binding: nextBinding,
+      creatingSession,
+      ...rest,
     });
   }
   function setState(nextLifecycle: LifecycleState, nextTurn: TurnState): void {
@@ -287,7 +305,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
    * generation owns an unsettled turn; absent is an explicit state. */
   function liveTurnIdentity(): TurnIdentity {
     const owner = current;
-    if (owner === undefined || !owns(owner) || turn.phase === "idle") return { status: "absent" };
+    if (!liveOwner(ownerRuntime, owner) || turn.phase === "idle") return { status: "absent" };
     return { status: "active", generation: owner.identity.generation, turnToken: ctx.turnToken() };
   }
   /** The single retention predicate — consumed by
@@ -355,7 +373,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
 
   /** The failure reason for an error-level line: redacted like agent text, one line, at most 300 characters. */
   const failureReason = (error: unknown): string =>
-    `: ${redactAgentText(oneLine(error instanceof Error ? error.message : String(error))).slice(0, 300)}`;
+    `: ${redactAgentText(oneLine(errorMessage(error))).slice(0, 300)}`;
   /** One error line for a refused existing-session open/retry; callers log the same failure at debug. */
   const logExistingFailure = (owner: GenerationOwner | undefined, error: unknown): void => {
     chatLog(
@@ -365,6 +383,13 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       `existing session establishment failed (${error instanceof Error ? error.name : typeof error})${failureReason(error)}`,
     );
   };
+  /** The live connection is established even when the lifecycle still says
+   * auth-required/error: the binding gates sends from here on. */
+  function ensureLiveReady(): void {
+    if (lifecycle.phase === "auth-required" || lifecycle.phase === "error") {
+      setState({ phase: "ready" }, turn);
+    }
+  }
   /** The session a reconnect must restore: the retiring owner's, else the
    * retained binding's when that binding names a real session. */
   function retainedSessionId(old: GenerationOwner | undefined): string | undefined {
@@ -372,172 +397,41 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     if (binding.state === "provisional") return undefined;
     return binding.sessionId;
   }
-  /** `callerLogs`: the caller already logs the thrown failure at error (chatService for start), so it is not repeated here.
-   * `survive`: a reconnect failure retires only the failed generation and
-   * leaves the chat in the recoverable crashed state, or at the sign-in card,
-   * instead of tearing it down. */
-  async function establish(owner: GenerationOwner, callerLogs = false, survive = false): Promise<InitializeResult | undefined> {
-    if (!owns(owner)) return;
-    const startedAt = chatNow(deps);
-    let exitText: string | undefined;
-    deps.telemetry?.event("connect_start");
-    try {
-      // Every (re)launch resolves the CURRENT
-      // effective agent definition through the seam. Missing → no spawn at all; the
-      // captured cwd is never re-resolved.
-      const resolved: LaunchAgentDefinitionResolution = deps.resolveLaunchAgentDefinition?.() ?? { kind: "available", agentDefinition };
-      if (resolved.kind === "missing") throw new LaunchAgentDefinitionMissing(resolved.reason);
-      const definition = resolved.agentDefinition;
-      const attemptFor = (version: ProtocolVersion, negotiated: NegotiatedProtocol): NegotiateAttempt => {
-        // The connection factory selects its SDK from the concrete version;
-        // the definition's `auto` is resolved here, never inside the factory.
-        // The spawn seam receives the resolved definition unchanged.
-        const effective: AgentDefinition = { ...definition, protocol: version === 2 ? "v2" : "v1" };
-        const process = deps.spawnAgent(definition, cwd);
-        owner.process = process;
-        chatDebug(deps, owner.identity, `agent process spawned (protocol=v${version}, mechanism=${process.mechanism}, pid=${process.child.pid ?? "none"}) in ${cwd}`);
-        void process.exited.then(
-          (info) => chatDebug(deps, owner.identity, `agent process exited (code=${info.code}, signal=${info.signal})`),
-          (error: unknown) => chatDebug(deps, owner.identity, `agent process did not start (${error instanceof Error ? error.name : typeof error})`),
-        );
-        const launchRedactor = deps.launchRedactor?.();
-        if (launchRedactor !== undefined) owner.redact = launchRedactor;
-        // Only a process that actually exists is reported as the running agent definition.
-        activeAgentDefinition = definition;
-        deps.telemetry?.event("spawn_mechanism", { mechanism: process.mechanism });
-        if (!owns(owner)) {
-          void process.kill().catch((error: unknown) => diagnostic(owner, "cleanup failure", String(error)));
-          throw new Error("chat retired during spawn");
-        }
-        process.onStderrLine((line) => {
-          if (!owns(owner)) { diagnostic(owner, "stderr", line); return; }
-          const text = redactAgentText(line);
-          deps.log.debug(`${chatTag(owner.identity)} agent stderr: ${text}`);
-          emitHostRow({ type: "stderr", id: nextRowId("stderr"), text });
-        });
-        process.onCrash((info) => {
-          if (owner.process === process) exitText = info.stderr;
-          handleCrash(owner, info.stderr, info);
-        });
-        process.onCleanExit?.(() => {
-          if (owner.process !== process) return;
-          exitText = "The agent ended by itself (exit code 0).";
-          handleCleanExit(owner);
-        });
-        if (!owns(owner)) {
-          void process.kill().catch((error: unknown) => diagnostic(owner, "cleanup failure", String(error)));
-          throw new Error("chat retired before connect");
-        }
-        const connection = deps.createConnection(process.child, hooksFor(owner), owner.identity, effective);
-        owner.connection = connection;
-        return {
-          initialize: () => {
-            chatDebug(deps, owner.identity, `initialize started (protocol=v${version})`);
-            return deps.initialize(connection.peer, negotiated);
-          },
-          discard: () => retirePendingAttempt(owner, process, connection),
-        };
-      };
-      const negotiated = await negotiateProtocol({
-        protocol: definition.protocol,
-        agentName: deps.agentName ?? "",
-        definition,
-        ...(deps.agentName !== undefined && deps.protocolVersions !== undefined
-          ? { cache: deps.protocolVersions }
-          : {}),
-        attempt: attemptFor,
-        onFallback: () => {
-          if (!owns(owner)) return;
-          emitHostRow({
-            type: "notice",
-            id: nextRowId("notice"),
-            text: messageText("agent.v1-fallback"),
-          });
-        },
-        log: prefixLog(deps.log, "chatAggregate"),
-      });
-      if (!owns(owner)) {
-        chatDebug(deps, owner.identity, "establishment abandoned: generation retired during initialize");
-        if (survive && !disposed && exitText !== undefined) {
-          throw new Error(oneLine(exitText) || "the agent process exited during initialize");
-        }
-        return;
-      }
-      const init = negotiated.init;
-      const agent = init.agentInfo;
-      // A v1 agent may omit agentInfo.
-      const shown = (text: string | undefined): string => redactAgentText(oneLine(text ?? "?")).slice(0, 80);
-      chatLog(
-        deps,
-        owner.identity,
-        "info",
-        `agent ready (${shown(agent?.name)} ${shown(agent?.version)}, ACP v${negotiated.version}) in ${chatNow(deps) - startedAt}ms`,
-      );
-      chatDebug(
-        deps,
-        owner.identity,
-        `initialize negotiated (fellBackFromV2=${negotiated.fellBackFromV2}, authMethods=${(init.authMethods ?? []).length})`,
-      );
-      chatDebug(deps, owner.identity, `recognised agent capabilities: ${describeCapabilities(init.capabilities)}`);
-      authMethods = init.authMethods;
-      terminalMethods = (init.authMethods ?? []).filter((method) => method.type === "terminal");
-      owner.capabilities = init.capabilities;
-      deps.telemetry?.event("connect_end", { durationMs: chatNow(deps) - startedAt });
-      setState(lifecycleEvent(lifecycle, { type: "connectionEstablished" }, deps), turn);
-      if (owner.exitedEarly === true) {
-        handleCleanExit(owner);
-        if (survive && !disposed && exitText !== undefined && !owns(owner)) {
-          throw new Error(oneLine(exitText) || "the agent process exited during initialize");
-        }
-        return;
-      }
-      if (owns(owner)) ctx.onConnected(owner);
-      // establish() also arms the drain so items enqueued
-      // BEFORE start() (or before a reconnect) deliver on readiness — a
-      // no-op when the queue is empty.
-      if (owns(owner)) promptDelivery.scheduleQueueDrain(owner);
-      return init;
-    } catch (error) {
-      const errorName = error instanceof Error ? error.name : typeof error;
-      const quiet = callerLogs || !owns(owner) || deps.isAuthIntent(error) || isUserCancellation(error);
-      chatLog(
-        deps,
-        owner.identity,
-        quiet ? "debug" : "error",
-        owns(owner)
-          ? `establishment failed (${errorName}) after ${chatNow(deps) - startedAt}ms${quiet ? "" : failureReason(error)}`
-          : `establishment abandoned: generation retired (${errorName}) after ${chatNow(deps) - startedAt}ms`,
-      );
-      if (!owns(owner)) {
-        if (survive && !disposed && exitText !== undefined) throw error;
-        return;
-      }
-      if (survive && deps.isAuthIntent(error) && (terminalMethods.length > 0 || deps.signInWithoutMethods === true)) {
-        signInGate = owner;
-        authMethods = terminalMethods;
-        const sessionId = retainedSessionId(undefined);
-        setBinding({
-          state: "auth-required",
-          ...(sessionId !== undefined ? { sessionId } : {}),
-          intent: { kind: "reconnect-restore" },
-        });
-        ctx.routeAuthError(owner, error);
-        return;
-      }
-      if (survive) {
-        // A failed reconnect retires only its generation; the chat keeps its
-        // transcript, binding, options and held queue in the crashed state.
-        const failure = oneLine(error instanceof Error ? error.message : String(error));
-        await enterCrashed(owner, failure)?.catch((cleanup) => diagnostic(owner, "cleanup failure", String(cleanup)));
-        throw error;
-      }
-      agentErrorEvent(deps, owner, error);
-      setState(lifecycleEvent(lifecycle, { type: "errorRaised", error }, deps), turn);
-      if (!owns(owner)) return;
-      await teardown();
-      throw error;
-    }
-  }
+  // Establishment wiring (spawn, negotiation, hooks, failure policy) lives in
+  // src/chat/establishment.ts.
+  const establishment = createEstablishment({
+    deps,
+    cwd,
+    agentDefinition,
+    promptDelivery,
+    owns,
+    isDisposed: () => disposed,
+    lifecycle: () => lifecycle,
+    turn: () => turn,
+    setState: (nextLifecycle, nextTurn) => setState(nextLifecycle, nextTurn),
+    setBinding: (next) => setBinding(next),
+    setAuthMethods: (methods) => { authMethods = methods; },
+    setTerminalMethods: (methods) => { terminalMethods = methods; },
+    terminalMethods: () => terminalMethods,
+    setSignInGate: (owner) => { signInGate = owner; },
+    setActiveAgentDefinition: (definition) => { activeAgentDefinition = definition; },
+    handleCrash: (owner, stderr, exit) => handleCrash(owner, stderr, exit),
+    handleCleanExit: (owner) => handleCleanExit(owner),
+    enterCrashed: (owner, stderr) => enterCrashed(owner, stderr),
+    retainedSessionId: (old) => retainedSessionId(old),
+    failureReason: (error) => failureReason(error),
+    discardAttempt: (owner, process, connection) => retirePendingAttempt(owner, process, connection),
+    teardown: () => teardown(),
+    hooksFor: (owner) => hooksFor(owner),
+    nextRowId: (prefix) => nextRowId(prefix),
+    emitHostRow: (item) => emitHostRow(item),
+    redactAgentText: (text) => redactAgentText(text),
+    diagnostic: (owner, kind, text) => diagnostic(owner, kind, text),
+    routeAuthError: (owner, error) => ctx.routeAuthError(owner, error),
+    onConnected: (owner) => ctx.onConnected(owner),
+  });
+  const { establish } = establishment;
+
   /** The session-mode start path. owner.sessionId is
    * bound BEFORE the RPC so replay session/update frames arriving before the
    * load/resume response are admitted by the existing handleUpdate filter
@@ -558,16 +452,11 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     // Call-site gate: only THIS connection's initialize record
     // authorizes the RPC — never an inference from cache or siblings. The
     // fallback is visible (host notice), mirroring session/close.
-    const v2 = protocolVersionOf(owner) === 2;
-    const advertised = mode === "load"
-      ? canReplay(owner.capabilities)
-      : owner.capabilities?.sessionResume === true;
-    if (!advertised) {
-      const text = mode === "load"
-        ? (v2
-          ? messageText("session.reopen-unsupported-v2")
-          : messageText("session.reopen-unsupported-v1"))
-        : messageText("session.resume-unsupported");
+    const gate = restoreCapabilityGate(mode, owner.capabilities, sessionId, {
+      v2: protocolVersionOf(owner) === 2,
+    });
+    if (!gate.ok) {
+      const text = messageTextUnchecked(gate.messageKey, undefined);
       const error = new Error(text);
       logExistingFailure(owner, error);
       emitHostRow({ type: "notice", id: nextRowId("notice"), text, tone: "error" });
@@ -609,15 +498,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     // their notice. Owner-carrying items release their acceptance capture.
     promptDelivery.discardForClose({
       announce: (notice) => {
-        if (notice.key === "queue.cleared-closed") {
-          emitHostRow({ type: "notice", id: nextRowId("notice"), text: messageText("queue.cleared-closed") });
-        } else {
-          emitHostRow({
-            type: "notice",
-            id: nextRowId("notice"),
-            text: messageText("queue.cleared-next", { count: notice.count }),
-          });
-        }
+        emitHostRow({ type: "notice", id: nextRowId("notice"), text: queueClosedNoticeText(notice) });
       },
       cancel,
     });
@@ -693,8 +574,9 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       const applied = event.type === "authSucceeded" && atSignInGate() ? { ...event, freshConnection: true } : event;
       if (!disposed && (!current || owns(current))) setState(lifecycleEvent(lifecycle, applied, deps), turn);
       if (applied.type === "authSucceeded" && !applied.freshConnection && current !== undefined
-        && owns(current) && current.sessionId === undefined) {
-        sessionOptionsCache.rearmInitial(current, initialOptionsGate);
+        && owns(current)) {
+        if (current.sessionId === undefined) sessionOptionsCache.rearmInitial(current, initialOptionsGate);
+        if (!disposed && lifecycle.phase === "ready") promptDelivery.scheduleQueueDrain(current);
       }
     },
     async reconnect() {
@@ -747,16 +629,18 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
         if (init !== undefined && prevSessionId !== undefined) {
           // v2: a crash recovery replays the transcript; v1 prefers resume
           // only while this chat still holds its transcript.
-          const plan = planRestoration(init.capabilities, prevSessionId, protocolVersionOf(owner) === 2 || !restoration.transcriptHeld());
-          if (plan.action !== "none") {
-            await restoration.restore(owner, { mode: plan.action, sessionId: plan.sessionId, intent: { kind: "reconnect-restore" } });
+          const gate = restoreCapabilityGate("reconnect", init.capabilities, prevSessionId, {
+            preferReplay: protocolVersionOf(owner) === 2 || !restoration.transcriptHeld(),
+          });
+          if (gate.ok) {
+            await restoration.restore(owner, { mode: gate.plan.action, sessionId: gate.plan.sessionId, intent: { kind: "reconnect-restore" } });
             return;
           }
           setBinding({ state: "failed-open", sessionId: prevSessionId, reason: "unsupported", intent: { kind: "reconnect-restore" } });
           emitHostRow({
             type: "notice",
             id: nextRowId("notice"),
-            text: messageText("session.restore-unsupported"),
+            text: messageTextUnchecked(gate.messageKey, undefined),
           });
         }
       } finally {
@@ -769,10 +653,14 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       if (atSignInGate()) {
         await (deps.relaunch !== undefined ? deps.relaunch() : api.reconnect());
         if (atSignInGate()) throw new Error("the agent still requires sign-in");
+        const reopened = current;
+        if (lifecycle.phase === "ready" && liveOwner(ownerRuntime, reopened)) {
+          promptDelivery.scheduleQueueDrain(reopened);
+        }
         return;
       }
       const owner = current;
-      if (!owner || !owns(owner) || !owner.connection) {
+      if (!connectedOwner(ownerRuntime, owner)) {
         const error = new Error("chat disposed or not started");
         logExistingFailure(owner, error);
         throw error;
@@ -786,22 +674,20 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       const sessionId = retention.sessionId;
       const intent = binding.intent;
       if (intent.kind === "reconnect-restore" || intent.kind === "first-send") {
-        const plan = planRestoration(
-          owner.capabilities ?? { sessionResume: false, loadSession: false },
-          sessionId,
-          protocolVersionOf(owner) === 2 || !restoration.transcriptHeld(),
-        );
-        if (plan.action === "none") {
+        const gate = restoreCapabilityGate("reconnect", owner.capabilities, sessionId, {
+          preferReplay: protocolVersionOf(owner) === 2 || !restoration.transcriptHeld(),
+          refusal: "session.restore-unsupported-retry",
+        });
+        if (!gate.ok) {
           setBinding({ state: "failed-open", sessionId, reason: "unsupported", intent });
-          const error = new Error("session/load and session/resume are not advertised on this connection");
+          const error = new Error(messageTextUnchecked(gate.messageKey, undefined));
           logExistingFailure(owner, error);
           throw error;
         }
-        if (lifecycle.phase === "auth-required" || lifecycle.phase === "error") {
-          setState({ phase: "ready" }, turn); // the live connection is established; the binding gates sends
-        }
-        const outcome = await restoration.restore(owner, { mode: plan.action, sessionId, intent: { kind: "reconnect-restore" } });
+        ensureLiveReady();
+        const outcome = await restoration.restore(owner, { mode: gate.plan.action, sessionId, intent: { kind: "reconnect-restore" } });
         if (outcome.kind === "failed") throw outcome.error;
+        if (outcome.kind === "established" && owns(owner)) promptDelivery.scheduleQueueDrain(owner);
         return;
       }
       if (intent.kind !== "historical-open") {
@@ -811,24 +697,18 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       }
       // historical-open: re-check THIS connection's record next to the
       // request site — the capability gate is never inferred.
-      const v2 = protocolVersionOf(owner) === 2;
-      const advertised = intent.mode === "load"
-        ? canReplay(owner.capabilities)
-        : owner.capabilities?.sessionResume === true;
-      if (!advertised) {
+      const gate = restoreCapabilityGate(intent.mode, owner.capabilities, sessionId, {
+        v2: protocolVersionOf(owner) === 2,
+      });
+      if (!gate.ok) {
         setBinding({ state: "failed-open", sessionId, reason: "unsupported", intent });
-        const error = new Error(intent.mode === "load"
-          ? (v2
-            ? "session/resume is not advertised by this connection — the session cannot be reopened"
-            : "session/load is not advertised by this connection — the session cannot be reopened")
-          : "session/resume is not advertised by this connection — the session cannot be resumed");
+        const error = new Error(messageTextUnchecked(gate.messageKey, undefined));
         logExistingFailure(owner, error);
         throw error;
       }
-      if (lifecycle.phase === "auth-required" || lifecycle.phase === "error") {
-        setState({ phase: "ready" }, turn); // the live connection is established; the binding gates sends
-      }
+      ensureLiveReady();
       await openSession(owner, intent.mode, sessionId);
+      if (owns(owner) && binding.state === "established") promptDelivery.scheduleQueueDrain(owner);
     },
     retainedEstablishment: () => atSignInGate() || retainedEstablishmentIntent() !== undefined,
   };

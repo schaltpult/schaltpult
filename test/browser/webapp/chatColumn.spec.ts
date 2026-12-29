@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
 import { openChat } from "./support/openChat";
 import { test } from "./support/serverHarness";
+import { typePrompt } from "./support/composer";
 
 const ROWS_AGENT = join(process.cwd(), "test/browser/webapp/support/round2RowsAgent.ts");
 
@@ -17,15 +18,12 @@ const rowsServer = () => agentServer({
 
 async function openRows(page: Page, url: string, project: string): Promise<void> {
   await openChat(page, url, project, "rows");
-  const composer = page.locator("textarea[data-role='composer-input']");
-  await expect(composer).toBeEnabled();
-  await composer.fill("show the rows");
-  await composer.press("Enter");
+  await typePrompt(page, "show the rows");
   const summary = page.locator("#app .tool-run-summary").first();
   await expect(summary).toBeVisible({ timeout: 20_000 });
   await summary.click();
-  await expect(page.locator("#app .row.tool").first()).toBeVisible();
-  await expect(page.locator("#app .row.md:not(.thought)").first()).toBeVisible();
+  await expect(page.locator("#app [data-role='row-tool']").first()).toBeVisible();
+  await expect(page.locator("#app [data-role='row-md']:not(.thought)").first()).toBeVisible();
 }
 
 type Box = { left: number; right: number; width: number };
@@ -39,7 +37,7 @@ async function geometry(page: Page): Promise<Geometry> {
     };
     return {
       region: rect("#chat-region"),
-      row: rect("#app .row.md:not(.thought)"),
+      row: rect("#app [data-role='row-md']:not(.thought)"),
       composer: rect("#app .composer"),
     };
   });
@@ -47,8 +45,6 @@ async function geometry(page: Page): Promise<Geometry> {
 
 test("the chat fills the region at wide and narrow widths", async ({ page }) => {
   const ctx = await rowsServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await openRows(page, ctx.server.url, ctx.project);
@@ -72,7 +68,6 @@ test("the chat fills the region at wide and narrow widths", async ({ page }) => 
     }
     expect(Math.abs(narrow.row.left - narrow.composer.left)).toBeLessThanOrEqual(1);
     expect(Math.abs(narrow.row.right - narrow.composer.right)).toBeLessThanOrEqual(1);
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
@@ -80,8 +75,6 @@ test("the chat fills the region at wide and narrow widths", async ({ page }) => 
 
 test("the chat head shares the composer gutters and cards match its width across wide windows", async ({ page }) => {
   const ctx = await rowsServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.setViewportSize({ width: 1920, height: 1080 });
     await openRows(page, ctx.server.url, ctx.project);
@@ -96,7 +89,7 @@ test("the chat head shares the composer gutters and cards match its width across
           title: rect(document.querySelector("#chat-region-title")!).left,
           actionsRight: Math.max(...visible.map(b => rect(b).right)),
           composer: rect(document.querySelector("#app .composer")!).toJSON(),
-          tool: rect(document.querySelector("#app .row.tool")!).toJSON(),
+          tool: rect(document.querySelector("#app [data-role='row-tool']")!).toJSON(),
           thought: rect(document.querySelector("#app .row.thought")!).toJSON(),
           toolRun: rect(document.querySelector("#app .tool-run")!).toJSON(),
           region: rect(document.querySelector("#chat-region")!).toJSON(),
@@ -115,7 +108,6 @@ test("the chat head shares the composer gutters and cards match its width across
       }
       expect(m.overflow, `no page overflow at ${width}`).toBeLessThanOrEqual(0);
     }
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }

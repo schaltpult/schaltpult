@@ -10,10 +10,11 @@ import type { WorkspaceStateLike } from "./consent.js";
 import type { PeerCapabilities } from "../connection/initializeTypes.js";
 import type { ProtocolVersion } from "../domain/agentProtocol.js";
 import type { NegotiatedProtocolRecord, ProtocolVersionCache } from "../protocol/negotiate.js";
+import { createAgentsEntryCache } from "../storage/agentsEntryCache.js";
 import { cloneDictionary, getOwnValue, readValidatedDictionary, setOwnValue } from "../storage/dictionary.js";
-import { createVersionedWriter, type Latchable, type VersionedWriter } from "../storage/versionedWriter.js";
+import type { Latchable } from "../storage/versionedWriter.js";
 import { isObjectLike } from "../util/guards.js";
-import { noopLog, type Log } from "../util/log.js";
+import type { Log } from "../util/log.js";
 
 export const CAPABILITY_CACHE_STORAGE_KEY = "schaltpult.capabilityCache";
 export const CAPABILITY_CACHE_VERSION = 2;
@@ -67,86 +68,60 @@ function isProtocolRecord(v: unknown): v is StoredProtocolRecord {
   );
 }
 
-type StoredCache = {
-  agents: Record<string, SessionCapabilityRecord>;
-  protocols: Record<string, StoredProtocolRecord>;
-};
-
-/**
- * Defensive read: unknown version or garbage shape → {}.
- * Version 1 is the pre-V8 shape: `agents` only, so every entry reads as "no
- * version known". Version 2 adds a per-agent `protocols` dictionary keyed by
- * name; a malformed entry is dropped alone, never the whole document.
- */
-function readCache(state: WorkspaceStateLike): StoredCache {
-  const raw = state.get(CAPABILITY_CACHE_STORAGE_KEY);
-  if (!isObjectLike(raw)) return { agents: {}, protocols: {} };
-  const shape = raw;
-  if ((shape.version !== 1 && shape.version !== CAPABILITY_CACHE_VERSION) ||
-      typeof shape.agents !== "object" || shape.agents === null) {
-    return { agents: {}, protocols: {} };
-  }
-  return {
-    agents: readValidatedDictionary(shape.agents, isRecord),
-    protocols: readValidatedDictionary(shape.protocols, isProtocolRecord),
-  };
-}
-
 export function createCapabilityCache(
   state: WorkspaceStateLike,
   deps: { log?: Log } = {},
 ): CapabilityCache & Latchable {
-  let { agents, protocols } = readCache(state);
-  const writer: VersionedWriter = createVersionedWriter({
-    update: (key, value) => state.update(key, value),
-    log: deps.log ?? noopLog,
+  const cache = createAgentsEntryCache<SessionCapabilityRecord, Record<string, StoredProtocolRecord>>(state, {
+    key: CAPABILITY_CACHE_STORAGE_KEY,
+    version: CAPABILITY_CACHE_VERSION,
+    // Version 1 is the pre-V8 shape: `agents` only ("no version known").
+    readVersions: [1, CAPABILITY_CACHE_VERSION],
+    validateItem: isRecord,
+    // Capability records are flat; get/snapshot return a shallow copy.
+    clone: record => ({ ...record }),
+    extra: {
+      initial: {},
+      read: document => readValidatedDictionary(document.protocols, isProtocolRecord),
+      document: (agents, protocols) => ({
+        version: CAPABILITY_CACHE_VERSION,
+        agents,
+        ...(Object.keys(protocols).length > 0 ? { protocols } : {}),
+      }),
+    },
+    ...(deps.log === undefined ? {} : { log: deps.log }),
   });
-
-  function persist(): void {
-    writer.write(CAPABILITY_CACHE_STORAGE_KEY, {
-      version: CAPABILITY_CACHE_VERSION,
-      agents,
-      ...(Object.keys(protocols).length > 0 ? { protocols } : {}),
-    });
-  }
 
   return {
     update(agentName, record) {
-      const next = cloneDictionary(agents);
-      setOwnValue(next, agentName, project(record));
-      agents = next;
-      persist();
+      cache.update(agentName, project(record));
     },
     get(agentName) {
-      const record = getOwnValue(agents, agentName);
-      return record === undefined ? undefined : { ...record };
+      return cache.get(agentName);
     },
     snapshot() {
-      const out: Record<string, SessionCapabilityRecord> = {};
-      for (const [name, record] of Object.entries(agents)) setOwnValue(out, name, { ...record });
-      return out;
+      return cache.snapshot();
     },
     negotiatedVersion(agentName, fingerprint) {
-      const record = getOwnValue(protocols, agentName);
+      const record = getOwnValue(cache.extra(), agentName);
       if (record === undefined || record.fingerprint !== fingerprint) return undefined;
       return { version: record.version, fellBackFromV2: record.fellBackFromV2 };
     },
     recordNegotiatedVersion(agentName, fingerprint, record) {
       if (record.version !== 1 && record.version !== 2) return;
-      const next = cloneDictionary(protocols);
+      const next = cloneDictionary(cache.extra());
       setOwnValue(next, agentName, {
         fingerprint,
         version: record.version as ProtocolVersion,
         fellBackFromV2: record.fellBackFromV2 === true,
       });
-      protocols = next;
-      persist();
+      cache.setExtra(next);
     },
     flush() {
-      return writer.flush();
+      return cache.flush();
     },
     latch() {
-      writer.latch();
+      cache.latch();
     },
   };
 }

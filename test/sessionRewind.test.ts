@@ -14,30 +14,18 @@ import { noopLog } from "../src/util/log.js";
 import { deferred } from "./support/deferred.js";
 import { fakePeer } from "./support/fakePeer.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
-import { minimalContext, loadWebviewModule, type Element } from "./support/fakeDom.js";
-import { loadHostPanel, startChatted, waitFor } from "./support/panelHostHarness.js";
+import { minimalContext, loadWebviewModule, renderer, type Element } from "./support/fakeDom.js";
+import { loadHostPanel, startChatted, waitForValue, waitUntil } from "./support/panelHostHarness.js";
 import { settle, until } from "./support/ticks.js";
+import { chunk, cursor, idle, image, running } from "./support/sessionUpdates.js";
 
-const cursor = (cursorId: string, type: string, id: string, position: string, capabilities: unknown = { fork: {}, rewind: {} }) => ({
-  sessionUpdate: "cursor_update", cursorId, capabilities,
-  anchor: { type, position, [type === "tool_call" ? "toolCallId" : "messageId"]: id },
-});
-const chunk = (role: "user" | "agent", messageId: string, text: string) => ({
-  sessionUpdate: `${role}_message_chunk`, messageId, content: { type: "text", text },
-});
-const PNG_1X1_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-const image = (role: "user" | "agent", messageId: string) => ({
-  sessionUpdate: `${role}_message_chunk`, messageId, content: { type: "image", data: PNG_1X1_B64, mimeType: "image/png" },
-});
-const idle = (stopReason: string) => ({ sessionUpdate: "state_update", state: "idle", stopReason });
-const running = { sessionUpdate: "state_update", state: "running" };
 const rewound = (cursorId: string) => ({ sessionUpdate: "session_rewound", cursorId });
 const HISTORY = [
-  cursor("c1", "user_message", "m1", "before", { fork: {} }), chunk("user", "m1", "first"),
-  chunk("agent", "m2", "reply one"), cursor("e1", "agent_message", "m2", "after", { fork: {} }),
-  chunk("user", "m3", "second"), cursor("c2", "user_message", "m3", "before"),
+  cursor("c1", "user_message", "m1", "before", { capabilities: { fork: {} } }), chunk("user", "m1", "first"),
+  chunk("agent", "m2", "reply one"), cursor("e1", "agent_message", "m2", "after", { capabilities: { fork: {} } }),
+  chunk("user", "m3", "second"), cursor("c2", "user_message", "m3", "before", { capabilities: { fork: {}, rewind: {} } }),
   { sessionUpdate: "tool_call_update", toolCallId: "t1", title: "Run", status: "completed" },
-  chunk("agent", "m4", "reply two"), cursor("e2", "agent_message", "m4", "after", { fork: {} }),
+  chunk("agent", "m4", "reply two"), cursor("e2", "agent_message", "m4", "after", { capabilities: { fork: {} } }),
 ];
 
 describe("chat aggregate rewind", () => {
@@ -86,7 +74,7 @@ describe("chat aggregate rewind", () => {
         const messageId = `p${prompts.length}`;
         setImmediate(() => {
           update(running);
-          update(cursor(`before-${messageId}`, "user_message", messageId, "before"));
+          update(cursor(`before-${messageId}`, "user_message", messageId, "before", { capabilities: { fork: {}, rewind: {} } }));
           if (options.turn !== "held") update(idle("end_turn"));
         });
         return { accepted: { messageId }, completion: "state" } satisfies PromptResult;
@@ -147,7 +135,7 @@ describe("chat aggregate rewind", () => {
     assert.deepEqual(texts(f.chat), ["first", "reply one"]);
     // The same id announced again names a new position.
     f.update(chunk("user", "m5", "third"));
-    f.update(cursor("c2", "user_message", "m5", "before"));
+    f.update(cursor("c2", "user_message", "m5", "before", { capabilities: { fork: {}, rewind: {} } }));
     assert.deepEqual(offers(f.chat).at(-1), ["third", "offered"]);
     f.update(rewound("c2"));
     assert.deepEqual(texts(f.chat), ["first", "reply one"]);
@@ -173,7 +161,7 @@ describe("chat aggregate rewind", () => {
       chunk("agent", "m1", "here is the picture"),
       image("agent", "m1"),
       chunk("user", "m2", "next prompt"),
-      cursor("c1", "user_message", "m2", "before"),
+      cursor("c1", "user_message", "m2", "before", { capabilities: { fork: {}, rewind: {} } }),
     ] });
     await f.chat.loadExisting("s1");
     assert.deepEqual(offers(f.chat), [["next prompt", "offered"]]);
@@ -339,7 +327,7 @@ describe("chat/rewind in the VS Code panel", () => {
           const n = ++prompts;
           setImmediate(() => {
             update(running);
-            update(cursor(`c${n}`, "user_message", `p${n}`, "before"));
+            update(cursor(`c${n}`, "user_message", `p${n}`, "before", { capabilities: { fork: {}, rewind: {} } }));
             update(chunk("agent", `r${n}`, "answer"));
             update(idle("end_turn"));
           });
@@ -356,13 +344,13 @@ describe("chat/rewind in the VS Code panel", () => {
     try {
       const chatId = await startChatted(h);
       const chat = h.registry.get(chatId)!.chat;
-      await waitFor(() => chat.snapshot().items.some((item) => item.type === "agent") || undefined);
-      await waitFor(() => chat.state().turn.phase === "idle" || undefined);
+      await waitUntil(() => chat.snapshot().items.some((item) => item.type === "agent"));
+      await waitUntil(() => chat.state().turn.phase === "idle");
       await h.receive({ command: "chat/send", chatId, text: "second" });
-      const row = await waitFor(() => chat.snapshot().items
+      const row = await waitForValue(() => chat.snapshot().items
         .find((item) => item.type === "user" && item.text === "second" && item.rewind === "offered"));
       await h.receive({ command: "chat/rewind", chatId, rowId: row.id });
-      await waitFor(() => h.posts.find((post) => post.t === "draft-recovered" && post.text === "second" && post.chatId === chatId));
+      await waitForValue(() => h.posts.find((post) => post.t === "draft-recovered" && post.text === "second" && post.chatId === chatId));
       assert.deepEqual(rewinds, ["c2"]);
       assert.equal(h.registry.all().length, 1);
       assert.equal(chat.snapshot().items.some((item) => item.type === "user" && item.text === "second"), false);
@@ -396,5 +384,55 @@ describe("rewind controls", () => {
     appendRowActions(busy, { type: "user", id: "u1", rewind: "running", forkAction: "edit" }, env);
     assert.equal(busy.querySelector("[role='status']")!.textContent, "Going back…");
     assert.ok(!busy.querySelector("[data-role='row-fork']"));
+  });
+});
+
+describe("rewind refusal restores the row action", () => {
+  const rowsOf = (r: ReturnType<typeof renderer>): Element | undefined =>
+    r.root.find((e) => e.dataset.id === "u1");
+  const setup = (): ReturnType<typeof renderer> => {
+    const r = renderer(false);
+    r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", sessionOptions: { source: "none" } });
+    r.receive({
+      t: "snapshot", chatId: "c", rev: 1,
+      items: [{ type: "user", id: "u1", text: "hello", rewind: "offered" }],
+    });
+    rowsOf(r)!.querySelector("[data-role='row-rewind']")!.click();
+    rowsOf(r)!.querySelector("[data-role='row-rewind-accept']")!.click();
+    return r;
+  };
+  const failureNotice = { t: "notice", code: "session.rewind-failed", text: "Could not go back", chatId: "c", tone: "error" };
+
+  it("shows the Rewind action again when the host refuses the rewind", () => {
+    const r = setup();
+    const rewinds = r.sent.filter((m) => m.command === "chat/rewind");
+    assert.equal(rewinds.length, 1);
+    assert.equal(rewinds[0]?.chatId, "c");
+    assert.equal(rewinds[0]?.rowId, "u1");
+    const actions = (): Element => rowsOf(r)!.find((e) => e.classList.contains("row-actions"))!;
+    assert.equal(actions().hidden, true, "the confirmation hides the actions while waiting");
+    r.receive(failureNotice);
+    assert.equal(actions().hidden, false, "the refusal brings the row actions back");
+    assert.ok(rowsOf(r)!.find((e) => e.dataset.role === "row-rewind"), "the Rewind control is offered again");
+  });
+
+  it("never brings the action back while the rewind is running", () => {
+    const r = setup();
+    r.receive({
+      t: "op", chatId: "c", rev: 2,
+      op: { kind: "patch", id: "u1", patch: { type: "user", id: "u1", text: "hello", rewind: "running" } },
+    });
+    r.receive(failureNotice);
+    const row = rowsOf(r)!;
+    assert.ok(row.find((e) => e.getAttribute("role") === "status"), "the running status stays");
+    assert.equal(row.find((e) => e.dataset.role === "row-rewind"), undefined, "no Rewind control returns");
+  });
+
+  it("never brings the action back after the rewind succeeded", () => {
+    const r = setup();
+    r.receive({ t: "op", chatId: "c", rev: 2, op: { kind: "remove", id: "u1" } });
+    r.receive(failureNotice);
+    assert.equal(rowsOf(r), undefined, "the rewound row stays gone");
+    assert.equal(r.root.find((e) => e.dataset.role === "row-rewind"), undefined, "no Rewind control returns");
   });
 });

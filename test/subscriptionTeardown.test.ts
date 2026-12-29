@@ -3,16 +3,10 @@
 // calls is pinned before the shared teardown helper is introduced.
 
 import { strict as assert } from "node:assert";
-import { createServer } from "node:http";
-import WebSocket from "ws";
-import { createRuntimeAuthorization } from "../src/server/auth.js";
-import { createViewChannel } from "../src/server/channel.js";
 import { createProjectEvents } from "../src/server/projectEvents.js";
-import { createStandalonePorts } from "../src/server/standalonePorts.js";
-import type { ProjectRuntimes } from "../src/server/projects.js";
 import type { ProjectRuntime } from "../src/server/projectTypes.js";
-import { noopLog } from "../src/util/log.js";
-import { createFakeProject, createFakeProjects, type FakeProject } from "./support/fakeRootChannel.js";
+import { createFakeProject, createFakeProjects, startFakeChannel, type FakeProject } from "./support/fakeRootChannel.js";
+import { waitFor } from "./support/waitFor.js";
 
 type ObserveExtras = {
   capabilities?: Record<string, { sessionList: boolean; loadSession: boolean; sessionResume: boolean }>;
@@ -100,65 +94,6 @@ function observeProject(fake: FakeProject, log: string[], extras: ObserveExtras 
   return { ...fake, runtime: observed };
 }
 
-async function startObservedChannel(
-  projects: ProjectRuntimes,
-  projectEvents: ReturnType<typeof createProjectEvents>,
-  catalogFor: () => Array<{ name: string; agentDefinition: { command: string; args: string[] } }> = () => [],
-) {
-  const auth = createRuntimeAuthorization();
-  const cookie = `schaltpult_session=${auth.redeem(auth.bootstrapToken)!}`;
-  const server = createServer();
-  createViewChannel(server, auth, {
-    projects,
-    ports: createStandalonePorts({ log: noopLog, clientVersion: "0.0.0-test" }),
-    runtimeId: "teardown-runtime",
-    catalogFor,
-    saveAgentDefinition: async () => { throw new Error("unused"); },
-    removeAgentDefinition: async () => { throw new Error("unused"); },
-    snapshotFor: async () => [],
-    projectEvents,
-    log: noopLog,
-  });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as { port: number }).port;
-  const origin = `http://127.0.0.1:${port}`;
-  const connect = async (): Promise<{ ws: WebSocket; frames: Array<Record<string, unknown>> }> => {
-    const ws = new WebSocket(`${origin.replace("http:", "ws:")}/api/stream`, { headers: { origin, cookie } });
-    const frames: Array<Record<string, unknown>> = [];
-    ws.on("message", data => { frames.push(JSON.parse(data.toString()) as Record<string, unknown>); });
-    await new Promise<void>((resolve, reject) => {
-      ws.once("error", reject);
-      ws.on("message", function onMessage() {
-        ws.off("message", onMessage);
-        resolve();
-      });
-    });
-    return { ws, frames };
-  };
-  const close = async (): Promise<void> => {
-    server.closeAllConnections();
-    await new Promise<void>(resolve => server.close(() => resolve()));
-  };
-  return { port, origin, connect, close };
-}
-
-async function waitForFrames(frames: Array<Record<string, unknown>>, predicate: (frame: Record<string, unknown>) => boolean, label: string): Promise<void> {
-  const started = Date.now();
-  while (Date.now() - started < 3000) {
-    if (frames.some(predicate)) return;
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  throw new Error(`timed out waiting for ${label}; frames=${JSON.stringify(frames)}`);
-}
-
-async function waitForLog(log: string[], count: number): Promise<void> {
-  const started = Date.now();
-  while (log.length < count && Date.now() - started < 3000) {
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-  assert.ok(log.length >= count, `expected ${count} teardown entries, got ${JSON.stringify(log)}`);
-}
-
 function observedEvents(log: string[]): ReturnType<typeof createProjectEvents> {
   const base = createProjectEvents();
   return {
@@ -171,22 +106,25 @@ function observedEvents(log: string[]): ReturnType<typeof createProjectEvents> {
   };
 }
 
+const waitForLog = (log: string[], count: number): Promise<void> =>
+  waitFor(() => log.length >= count, () => `expected ${count} teardown entries, got ${JSON.stringify(log)}`, 3000);
+
 describe("attachView subscription teardown characterisation", () => {
   it("pins the order on socket close", async function () {
     this.timeout(10_000);
     const log: string[] = [];
     const project = observeProject(createFakeProject("p1", [{ chatId: "chat-1" }], { auth: { state: "waiting-pick", methodIds: [] } }), log);
     const projects = createFakeProjects(project);
-    const channel = await startObservedChannel(projects, observedEvents(log));
+    const channel = await startFakeChannel(projects, { projectEvents: observedEvents(log) });
     const client = await channel.connect();
     try {
-      client.ws.send(JSON.stringify({ command: "webview/ready", projectId: "p1" }));
-      await waitForFrames(client.frames, frame => frame.t === "tab/resume", "bind");
-      client.ws.terminate();
+      client.send({ command: "webview/ready", projectId: "p1" });
+      await client.waitFor(frame => frame.t === "tab/resume", "bind");
+      client.close();
       await waitForLog(log, 8);
       assert.deepEqual(log, ["stores", "facts", "failedWork", "bytes", "receipt", "auth", "title", "project"]);
     } finally {
-      client.ws.terminate();
+      client.close();
       await channel.close();
     }
   });
@@ -196,22 +134,22 @@ describe("attachView subscription teardown characterisation", () => {
     const log: string[] = [];
     const project = observeProject(createFakeProject("p1", [{ chatId: "chat-1" }], { auth: { state: "waiting-pick", methodIds: [] } }), log);
     const projects = createFakeProjects(project);
-    const channel = await startObservedChannel(projects, observedEvents(log));
+    const channel = await startFakeChannel(projects, { projectEvents: observedEvents(log) });
     const first = await channel.connect();
     const second = await channel.connect();
     try {
-      first.ws.send(JSON.stringify({ command: "webview/ready", projectId: "p1" }));
-      await waitForFrames(first.frames, frame => frame.t === "tab/resume", "first bind");
+      first.send({ command: "webview/ready", projectId: "p1" });
+      await first.waitFor(frame => frame.t === "tab/resume", "first bind");
       const resumeToken = first.frames.find(frame => frame.t === "tab/resume")?.token;
       assert.equal(typeof resumeToken, "string");
       assert.equal(project.markPagehide(resumeToken as string), true);
-      second.ws.send(JSON.stringify({ command: "webview/ready", projectId: "p1", resumeToken }));
-      await waitForFrames(first.frames, frame => frame.t === "tab/superseded", "superseded frame");
+      second.send({ command: "webview/ready", projectId: "p1", resumeToken });
+      await first.waitFor(frame => frame.t === "tab/superseded", "superseded frame");
       await waitForLog(log, 8);
       assert.deepEqual(log, ["stores", "facts", "failedWork", "bytes", "receipt", "auth", "title", "project"]);
     } finally {
-      first.ws.terminate();
-      second.ws.terminate();
+      first.close();
+      second.close();
       await channel.close();
     }
   });
@@ -222,16 +160,16 @@ describe("attachView subscription teardown characterisation", () => {
     const p1 = observeProject(createFakeProject("p1", [], { auth: { state: "waiting-pick", methodIds: [] } }), log);
     const p2 = observeProject(createFakeProject("p2", [], { auth: { state: "waiting-pick", methodIds: [] } }), log);
     const projects = createFakeProjects(p1, p2);
-    const channel = await startObservedChannel(projects, observedEvents(log));
+    const channel = await startFakeChannel(projects, { projectEvents: observedEvents(log) });
     const client = await channel.connect();
     try {
-      client.ws.send(JSON.stringify({ command: "webview/ready", projectId: "p1" }));
-      await waitForFrames(client.frames, frame => frame.t === "tab/resume" && frame.token !== undefined, "first bind");
-      client.ws.send(JSON.stringify({ command: "webview/ready", projectId: "p2" }));
+      client.send({ command: "webview/ready", projectId: "p1" });
+      await client.waitFor(frame => frame.t === "tab/resume" && frame.token !== undefined, "first bind");
+      client.send({ command: "webview/ready", projectId: "p2" });
       await waitForLog(log, 7);
       assert.deepEqual(log, ["project", "stores", "title", "facts", "failedWork", "bytes", "receipt"]);
     } finally {
-      client.ws.terminate();
+      client.close();
       await channel.close();
     }
   });
@@ -274,16 +212,15 @@ describe("attachView subscription teardown characterisation", () => {
       },
     );
     const projects = createFakeProjects(project);
-    const channel = await startObservedChannel(projects, observedEvents(log), () => catalog);
+    const channel = await startFakeChannel(projects, { projectEvents: observedEvents(log), catalogFor: () => catalog });
     const first = await channel.connect();
     const second = await channel.connect();
     try {
-      first.ws.send(JSON.stringify({ command: "webview/ready", projectId: "p1" }));
-      await waitForFrames(first.frames, frame => frame.t === "tab/resume", "first bind");
-      await waitForFrames(first.frames, frame => frame.t === "agents", "initial agents snapshot");
-      first.ws.send(JSON.stringify({ command: "agents/toggle-expand", projectId: "p1", agentName: "agent" }));
-      const startDeadline = Date.now() + 3000;
-      while (starts.length === 0 && Date.now() < startDeadline) await new Promise(resolve => setTimeout(resolve, 10));
+      first.send({ command: "webview/ready", projectId: "p1" });
+      await first.waitFor(frame => frame.t === "tab/resume", "first bind");
+      await first.waitFor(frame => frame.t === "agents", "initial agents snapshot");
+      first.send({ command: "agents/toggle-expand", projectId: "p1", agentName: "agent" });
+      await waitFor(() => starts.length > 0, "expand started a discovery operation", 3000);
       assert.deepEqual(starts, ["agent"], "expand started a discovery operation");
       project.emitStoresChange();
       assert.equal(storeChanges, 1, "bound connection subscribes to the project stores");
@@ -291,20 +228,18 @@ describe("attachView subscription teardown characterisation", () => {
       const resumeToken = first.frames.find(frame => frame.t === "tab/resume")?.token;
       assert.equal(typeof resumeToken, "string");
       assert.equal(project.markPagehide(resumeToken as string), true);
-      second.ws.send(JSON.stringify({ command: "webview/ready", projectId: "p1", resumeToken }));
-      await waitForFrames(first.frames, frame => frame.t === "tab/superseded", "superseded frame");
-      const releaseDeadline = Date.now() + 3000;
-      while (releases.length === 0 && Date.now() < releaseDeadline) await new Promise(resolve => setTimeout(resolve, 10));
+      second.send({ command: "webview/ready", projectId: "p1", resumeToken });
+      await first.waitFor(frame => frame.t === "tab/superseded", "superseded frame");
+      await waitFor(() => releases.length > 0, "supersede released the discovery session", 3000);
       assert.deepEqual(releases, ["op-1"], "supersede disposed the session and released its operation");
-      const listenerDeadline = Date.now() + 3000;
-      while (storeListeners > 1 && Date.now() < listenerDeadline) await new Promise(resolve => setTimeout(resolve, 10));
+      await waitFor(() => storeListeners <= 1, "the superseded stores listener is gone", 3000);
       assert.equal(storeListeners, 1, "the superseded connection's stores listener is gone");
       const before = storeChanges;
       project.emitStoresChange();
       assert.equal(storeChanges - before, 1, "only the new owner's session hears the stores change");
     } finally {
-      first.ws.terminate();
-      second.ws.terminate();
+      first.close();
+      second.close();
       await channel.close();
     }
   });

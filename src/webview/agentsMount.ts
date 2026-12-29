@@ -9,7 +9,7 @@ import type { AgentsIntents, ScopeBadges } from "./agentsRows.js";
 import { mountView } from "./mountView.js";
 import type { ViewBridge } from "./viewBridge.js";
 
-export type AgentsCapabilities = {
+type AgentsCapabilities = {
   /** Fallback when a snapshot predates the additive `permittedActions` field. */
   permittedActions?: readonly AgentsPermittedAction[];
 };

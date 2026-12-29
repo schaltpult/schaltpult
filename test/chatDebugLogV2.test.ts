@@ -15,7 +15,7 @@ import { isAuthRequired } from "../src/util/errors.js";
 import { cancelCapturedTurn } from "./support/capturedCancel.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
 import { createRecordingLog } from "./support/recordingLog.js";
-import { settle, until } from "./support/ticks.js";
+import { settle, settleTicks, until } from "./support/ticks.js";
 import { createV2Agent } from "./support/v2Agent.js";
 
 function fixture() {
@@ -80,7 +80,7 @@ describe("chat debug lifecycle logging (v2)", () => {
     const f = fixture();
     await f.chat.start();
     await f.chat.prompt("reject DISTINCTIVE-V2-TEXT").catch(() => undefined);
-    for (let i = 0; i < 10; i += 1) await settle();
+    await settleTicks(10);
     const ended = turnEnded(f.debug());
     assert.equal(ended.length, 1, f.debug().join("\n"));
     assert.match(ended[0]!, /outcome=failed/);
@@ -96,7 +96,7 @@ describe("chat debug lifecycle logging (v2)", () => {
     await cancelCapturedTurn(f.chat);
     await first.catch(() => undefined);
     await until(() => idle(f.chat), "turn settled");
-    for (let i = 0; i < 10; i += 1) await settle();
+    await settleTicks(10);
     const ended = turnEnded(f.debug());
     assert.equal(ended.length, 1, f.debug().join("\n"));
     assert.match(f.debug().join("\n"), /session\/cancel sent/);

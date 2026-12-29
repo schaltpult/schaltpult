@@ -9,17 +9,30 @@ import {
   type InitializeDeps,
 } from "../../connection/connection.js";
 import {
-  listSessionsParams,
   type AcpPeer,
   type NewSessionResult,
   type PromptResult,
 } from "../peer.js";
+import {
+  notifySessionCancel,
+  requestAuthStatus,
+  requestAuthenticate,
+  requestCloseSession,
+  requestDeleteSession,
+  requestForkSession,
+  requestListSessions,
+  requestLogout,
+  requestNewSession,
+  requestQuotaStatus,
+  requestSessionOptions,
+  requestSetConfigOption,
+  requestSetTitle,
+} from "../sessionRequests.js";
 
-export type V1PeerDeps = InitializeDeps & { clientVersion: string };
+type V1PeerDeps = InitializeDeps & { clientVersion: string };
 
-/** An on/off value carries its type; an id-valued one has none on v1. */
-const optionValue = (configId: string, value: string | boolean) =>
-  typeof value === "boolean" ? { configId, type: "boolean" as const, value } : { configId, value };
+const V1_REQUESTS = { mcpServers: true, optionTypeTag: false } as const;
+const V1_AUTH = { login: methods.agent.authenticate, logout: methods.agent.logout } as const;
 
 export function createV1Peer(
   conn: ClientConnection,
@@ -36,23 +49,8 @@ export function createV1Peer(
     },
     initialize: () => initializeConnection(conn, deps, deps.clientVersion, profile),
     newSession: (params): Promise<NewSessionResult> =>
-      conn.agent.request(
-        methods.agent.session.new,
-        {
-          cwd: params.cwd,
-          mcpServers: [],
-          ...(params.configOptions !== undefined
-            ? { configOptions: params.configOptions.map(({ configId, value }) => optionValue(configId, value)) }
-            : {}),
-        },
-        { cancellationSignal: params.signal },
-      ),
-    sessionOptions: (params) =>
-      conn.agent.request(
-        methods.agent.session.options,
-        { cwd: params.cwd },
-        { cancellationSignal: params.signal },
-      ),
+      requestNewSession(conn.agent, methods.agent, params, V1_REQUESTS),
+    sessionOptions: (params) => requestSessionOptions(conn.agent, methods.agent, params),
     openSession: (params) =>
       params.mode === "load"
         ? conn.agent.request(
@@ -65,39 +63,11 @@ export function createV1Peer(
             { sessionId: params.sessionId, cwd: params.cwd, mcpServers: [] },
             { cancellationSignal: params.signal },
           ),
-    listSessions: (params, signal) =>
-      conn.agent.request(
-        methods.agent.session.list,
-        listSessionsParams(params),
-        { cancellationSignal: signal },
-      ),
-    closeSession: async (sessionId) => {
-      await conn.agent.request(methods.agent.session.close, { sessionId });
-    },
-    forkSession: async (params) => {
-      const response = await conn.agent.request(
-        methods.agent.session.fork,
-        {
-          sessionId: params.sessionId,
-          cwd: params.cwd,
-          mcpServers: [],
-          ...(params.cursorId !== undefined ? { cursorId: params.cursorId } : {}),
-        },
-        { cancellationSignal: params.signal },
-      );
-      return response.sessionId;
-    },
-    setTitle: async (sessionId, title, signal) => {
-      const response = await conn.agent.request(
-        methods.agent.session.setTitle,
-        { sessionId, title },
-        { cancellationSignal: signal },
-      );
-      return response.title;
-    },
-    deleteSession: async (sessionId, signal) => {
-      await conn.agent.request(methods.agent.session.delete, { sessionId }, { cancellationSignal: signal });
-    },
+    listSessions: (params, signal) => requestListSessions(conn.agent, methods.agent, params, signal),
+    closeSession: (sessionId) => requestCloseSession(conn.agent, methods.agent, sessionId),
+    forkSession: (params) => requestForkSession(conn.agent, methods.agent, params, V1_REQUESTS),
+    setTitle: (sessionId, title, signal) => requestSetTitle(conn.agent, methods.agent, sessionId, title, signal),
+    deleteSession: (sessionId, signal) => requestDeleteSession(conn.agent, methods.agent, sessionId, signal),
     prompt: async (params): Promise<PromptResult> => {
       const response = await conn.agent.request(
         methods.agent.session.prompt,
@@ -106,7 +76,7 @@ export function createV1Peer(
       );
       return { accepted: {}, completion: "response", stopReason: response.stopReason };
     },
-    cancel: (sessionId) => conn.agent.notify(methods.agent.session.cancel, { sessionId }),
+    cancel: (sessionId) => notifySessionCancel(conn.agent, methods.agent, sessionId),
     setMode: async (sessionId, modeId, signal) => {
       await conn.agent.request(
         methods.agent.session.setMode,
@@ -114,19 +84,11 @@ export function createV1Peer(
         { cancellationSignal: signal },
       );
     },
-    setConfigOption: (params) => conn.agent.request(
-      methods.agent.session.setConfigOption,
-      { sessionId: params.sessionId, ...optionValue(params.configId, params.value) },
-      { cancellationSignal: params.signal },
-    ),
-    authenticate: async (methodId, signal) => {
-      await conn.agent.request(methods.agent.authenticate, { methodId }, { cancellationSignal: signal });
-    },
-    authStatus: (signal) => conn.agent.request(methods.agent.auth.status, {}, { cancellationSignal: signal }),
-    quotaStatus: (signal) => conn.agent.request(methods.agent.quota.status, {}, { cancellationSignal: signal }),
-    logout: async (signal) => {
-      await conn.agent.request(methods.agent.logout, {}, { cancellationSignal: signal });
-    },
+    setConfigOption: (params) => requestSetConfigOption(conn.agent, methods.agent, params, V1_REQUESTS),
+    authenticate: (methodId, signal) => requestAuthenticate(conn.agent, V1_AUTH, methodId, signal),
+    authStatus: (signal) => requestAuthStatus(conn.agent, methods.agent, signal),
+    quotaStatus: (signal) => requestQuotaStatus(conn.agent, methods.agent, signal),
+    logout: (signal) => requestLogout(conn.agent, V1_AUTH, signal),
     close: (error) => conn.close(error),
   };
 }

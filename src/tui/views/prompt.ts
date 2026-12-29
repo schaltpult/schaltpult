@@ -1,6 +1,7 @@
 // One question at a time, answered in one line. A secret is drawn as dots.
 
 import { CURSOR_MARKER, Input, renderFakeCursor, wrapTextWithAnsi, type Component, type Focusable } from "@earendil-works/pi-tui";
+import { cleanLine } from "../sanitize.js";
 import type { Theme } from "../theme.js";
 
 export type Question = {
@@ -59,7 +60,7 @@ export class PromptView implements Component, Focusable {
       "",
       ...question.intro.flatMap(line => wrapTextWithAnsi(line, width)),
       "",
-      ...(question.problem === undefined ? [] : [...wrapTextWithAnsi(theme.error(question.problem), width), ""]),
+      ...(question.problem === undefined ? [] : [...wrapTextWithAnsi(theme.error(cleanLine(question.problem)), width), ""]),
       theme.bold(question.label),
       ...field,
     ];

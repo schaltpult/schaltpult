@@ -4,56 +4,66 @@
 // agent's own process group puts it beyond the harness's fallback kill.
 // The seam writes `shutdown-start` synchronously after `clearInterval`, so the
 // action written here provably lands on a live seam with a dead poll.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect } from "@playwright/test";
-import { access, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startServerWith, test } from "./support/serverHarness";
+import { test, tempDir } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
 import { openProject } from "./support/openChat";
 import { probeAction } from "./support/discoveryProbe";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { createMarkerReader } from "../../support/serverWaits.js";
 
 const DISCOVERY_PROBE = join(process.cwd(), "test/browser/webapp/support/discoveryProbeServer.ts");
 
 async function discoveryShutdownServer(extraEnv: Record<string, string> = {}) {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-discovery-shutdown-"));
-  const configPath = join(configDir, "agents.json");
-  const probeDir = await mkdtemp(join(tmpdir(), "acp-discovery-shutdown-probe-"));
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-discovery-shutdown-project-")));
-  const markers = { smokeA: join(configDir, "smokeA-marker.log"), smokeB: join(configDir, "smokeB-marker.log") };
-  const agentDefinition = (marker: string) => ({
-    command: process.execPath,
-    args: [SMOKE_AGENT],
-    displayName: "Smoke Agent",
-    env: { SMOKE_MARKER: marker },
-  });
-  await writeFile(configPath, JSON.stringify({ smokeA: agentDefinition(markers.smokeA), smokeB: agentDefinition(markers.smokeB) }));
-  const server = await startServerWith({
+  const probeDir = await tempDir("acp-discovery-shutdown-probe-");
+  const ctx = await agentServer({
+    configPrefix: "acp-discovery-shutdown-",
+    projectPrefix: "acp-discovery-shutdown-project-",
     script: DISCOVERY_PROBE,
     scriptArgs: ["--port", "0"],
     // The observation window widens the real shutdown interval for the proof.
-    env: { SCHALTPULT_CONFIG: configPath, ACP_PROBE_DIR: probeDir, ACP_PROBE_SHUTDOWN_HOLD_MS: "400", ...extraEnv },
+    env: { ACP_PROBE_DIR: probeDir, ACP_PROBE_SHUTDOWN_HOLD_MS: "400", ...extraEnv },
+    rawAgents: (configDir) => {
+      const agentDefinition = (marker: string) => ({
+        command: process.execPath,
+        args: [SMOKE_AGENT],
+        displayName: SMOKE_AGENT_NAME,
+        env: { SMOKE_MARKER: marker },
+      });
+      return {
+        smokeA: agentDefinition(join(configDir, "smokeA-marker.log")),
+        smokeB: agentDefinition(join(configDir, "smokeB-marker.log")),
+      };
+    },
   });
   return {
-    server,
-    project,
+    server: ctx.server,
+    project: ctx.project,
     probeDir,
-    markers,
+    markers: {
+      smokeA: join(ctx.configDir, "smokeA-marker.log"),
+      smokeB: join(ctx.configDir, "smokeB-marker.log"),
+    },
     dispose: async () => {
-      await server.dispose();
-      await rm(configDir, { recursive: true, force: true });
+      await ctx.dispose();
       await rm(probeDir, { recursive: true, force: true });
-      await rm(project, { recursive: true, force: true });
     },
   };
 }
 
-type Ctx = Awaited<ReturnType<typeof discoveryShutdownServer>>;
-
 const exists = (path: string): Promise<boolean> => access(path).then(() => true, () => false);
 
-async function markerLines(markerPath: string): Promise<string[]> {
-  try { return (await readFile(markerPath, "utf8")).split("\n").filter(line => line.length > 0); } catch { return []; }
+const readerFor = new Map<string, () => Promise<string[]>>();
+function markerLines(markerPath: string): Promise<string[]> {
+  let reader = readerFor.get(markerPath);
+  if (reader === undefined) {
+    reader = createMarkerReader(markerPath);
+    readerFor.set(markerPath, reader);
+  }
+  return reader();
 }
 
 /** The pid the agent published as its own `pid:<pid>` line. */

@@ -3,7 +3,7 @@
 // Reconnect re-initialize). In-memory only — no persistence, and no
 // teardown hook, so entries survive chat teardown.
 
-export type AgentInfoRecord = { name: string; version: string };
+type AgentInfoRecord = { name: string; version: string };
 
 export type AgentInfoStore = {
   get(agentName: string): AgentInfoRecord | undefined;

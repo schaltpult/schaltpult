@@ -2,6 +2,7 @@
 // It holds opaque resume tokens and pending action ids. Session storage is an
 // untrusted hint: every read validates shape, every storage fault means absent.
 import { isObjectLike } from "../util/guards.js";
+import { ACTION_ID_SHAPE, RESUME_TOKEN_SHAPE } from "../wire/ids.js";
 import type { KeyValueStore } from "./ports.js";
 
 export const RESUME_KEY = "schaltpult.resume";
@@ -13,15 +14,12 @@ export const MAX_PENDING_ACTIONS = 256;
 
 export type StorageLike = KeyValueStore;
 
-export type PendingAction = { projectId: string; chatId: string; actionId: string };
-
-const TOKEN_PATTERN = /^[A-Za-z0-9_-]{22}$/;
-const ACTION_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+type PendingAction = { projectId: string; chatId: string; actionId: string };
 
 const isProjectId = (value: unknown): value is string => typeof value === "string" && value.length > 0;
 const isChatId = (value: unknown): value is string => typeof value === "string" && value.length > 0;
-const isToken = (value: unknown): value is string => typeof value === "string" && TOKEN_PATTERN.test(value);
-const isActionId = (value: unknown): value is string => typeof value === "string" && ACTION_ID_PATTERN.test(value);
+const isToken = (value: unknown): value is string => typeof value === "string" && RESUME_TOKEN_SHAPE.test(value);
+const isActionId = (value: unknown): value is string => typeof value === "string" && ACTION_ID_SHAPE.test(value);
 
 type ResumeEntry = { projectId: string; token: string };
 

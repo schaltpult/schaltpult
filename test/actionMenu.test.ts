@@ -188,4 +188,24 @@ describe("actionMenu (compiled module via shared fakeDom)", () => {
     assert.equal(menu.element.isConnected, false, "outside clicks close the menu");
     assert.strictEqual(ctx.document.activeElement, opener);
   });
+
+  it("stays open when the app moves focus to another control", () => {
+    const t = setup();
+    const outside = make(t.ctx, "button");
+    t.ctx.root.append(outside);
+    const first = buttons(t.menu)[0]!;
+    assert.strictEqual(t.ctx.document.activeElement, first);
+    outside.focus();
+    first.dispatchBubbling("focusout", { relatedTarget: outside });
+    assert.equal(t.menu.element.isConnected, true, "a failed start or an arriving chat does not close the menu");
+  });
+
+  it("closes on Tab without returning focus to the opener", () => {
+    const t = setup();
+    const first = buttons(t.menu)[0]!;
+    assert.equal(first.dispatchBubbling("keydown", { key: "Tab" }), false, "Tab is not prevented");
+    assert.equal(t.menu.element.isConnected, false, "Tab closes the menu");
+    assert.equal(t.opener.getAttribute("aria-expanded"), "false");
+    assert.notStrictEqual(t.ctx.document.activeElement, t.opener, "Tab does not pull focus back to the opener");
+  });
 });

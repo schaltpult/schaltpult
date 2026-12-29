@@ -19,9 +19,9 @@ import type { Keymap } from "../keymap.js";
 import type { Theme } from "../theme.js";
 
 /** A slash command that this client carries out; the agent never sees it. */
-export type OwnCommand = { readonly name: string; readonly description: string; run(argument: string): void };
+type OwnCommand = { readonly name: string; readonly description: string; run(argument: string): void };
 
-export type ComposerOptions = {
+type ComposerOptions = {
   theme: Theme;
   keys: Keymap;
   tui: TUI;

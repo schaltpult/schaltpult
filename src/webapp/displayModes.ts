@@ -8,23 +8,16 @@ import {
   type DisplayModeChoice,
 } from "../wire/displayModes.js";
 import type { AppearanceStorage } from "./appearance.js";
+import { safeGet, safeSet } from "./safeStorage.js";
 
 export const DISPLAY_MODES_STORAGE_KEY = "schaltpult.displayModes";
 
 export function readDisplayModes(storage: AppearanceStorage | undefined): DisplayModeChoice {
-  try {
-    return parseStoredDisplayModes(storage?.getItem(DISPLAY_MODES_STORAGE_KEY));
-  } catch {
-    return {};
-  }
+  return parseStoredDisplayModes(safeGet(storage, DISPLAY_MODES_STORAGE_KEY));
 }
 
 export function writeDisplayModes(storage: AppearanceStorage | undefined, choice: DisplayModeChoice): void {
-  try {
-    storage?.setItem(DISPLAY_MODES_STORAGE_KEY, serializeDisplayModes(choice));
-  } catch {
-    /* storage is a hint only */
-  }
+  safeSet(storage, DISPLAY_MODES_STORAGE_KEY, serializeDisplayModes(choice));
 }
 
 /** The store backend over localStorage: the JSON document, parsed on read and

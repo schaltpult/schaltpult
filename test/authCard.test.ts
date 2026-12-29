@@ -3,12 +3,14 @@
 // overlay precedence with source tags, and the POSIX-quoted copy block.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { join } from "node:path";
 import type { AuthMethodView } from "../src/connection/initializeTypes.js";
 import { buildAuthCard, type AuthCardChat } from "../src/server/authCard.js";
 import type { StandaloneAuthDescription } from "../src/server/standaloneAuth.js";
 import type { AgentDefinition } from "../src/connection/spawnTypes.js";
+import { PROJECT_ROOT, disposeSourceParser, namedIdentifiers } from "./support/sourceScan.js";
+
+after(disposeSourceParser);
 
 const agentMethod = (id: string, name: string, description?: string): AuthMethodView => ({
   id,
@@ -189,11 +191,12 @@ describe("auth card DTO (46-02)", () => {
     assert.ok(!JSON.stringify(calls).includes(secret));
 
     // Static pin: the one authorized env surface reads only agent definition/method
-    // overlays — no process.env, no shell capture, no diagnostics sink.
-    const source = readFileSync(resolve(process.cwd(), "src/server/authCard.ts"), "utf8");
-    assert.ok(!source.includes("process.env"), "authCard must never read process.env");
-    assert.ok(!source.includes("captureShellEnv"), "authCard must never capture the shell environment");
-    assert.ok(!source.includes("console."), "authCard must never log (env values would leak)");
+    // overlays — no process.env, no shell capture, no diagnostics sink. AST
+    // identifiers, so a comment or a string mentioning these never matches.
+    const file = join(PROJECT_ROOT, "src", "server", "authCard.ts");
+    assert.deepEqual(namedIdentifiers(file, ["process"]), [], "authCard must never read process.env");
+    assert.deepEqual(namedIdentifiers(file, ["captureShellEnv"]), [], "authCard must never capture the shell environment");
+    assert.deepEqual(namedIdentifiers(file, ["console"]), [], "authCard must never log (env values would leak)");
   });
 
   it("omits the copy block when an agent-supplied env name is not a POSIX identifier (REVIEW CR-02)", () => {

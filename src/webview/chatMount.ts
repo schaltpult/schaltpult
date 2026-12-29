@@ -14,8 +14,10 @@ import {
   applyRestart,
   applySessionMeta,
   applyTurn,
+  headerPatchOf,
   applyTurnHealth,
   applyUrlOpenResult,
+  activeRecoveryCard,
   clearPendingPicks,
   dropForeignRecovery,
   frameInScope,
@@ -63,7 +65,7 @@ export const DRAFT_RECOVERED = "draft-recovered";
 // --- Meta wire shapes (mirror of panelContract/connection) ---
 
 // SlashCommandLite lives in presentation/slashCommands.ts (one home).
-// SessionOptionsLite + the panel view model live in statusBar.ts (one home).
+// The panel view model lives in presentation/sessionOptions.ts (one home).
 
 export interface ChatBridge {
   post(message: ClientCommand): void;
@@ -177,7 +179,7 @@ void everyHostTagClassified;
 void noUnknownTag;
 void noOverlap;
 
-export function mountChatView({ root, bridge, capabilities = {}, memory = createChatMemory(), pendingBodies: injectedPendingBodies, messages: injectedMessages }: { root: HTMLElement; bridge: ChatBridge; capabilities?: InteractionCapabilities; /** Outlives this mount where the shell mounts one per chat. */ memory?: ChatMemory; /** Observation seam for the lifecycle rows; every production call site passes none. */ pendingBodies?: PendingCapturedBodies; /** The surface's message bar, when the shell owns one. Absent: the mount creates its own as the last child of `root` (the VS Code panel). */ messages?: MessageBarHandle }): { update(message: unknown): void; refreshMarkers(): void; openSavedPrompts(): void; goToRow(rowId: string, terminalId?: string): boolean; flushAnchor(): void; retire(): void; setConnectionLive(live: boolean): void; dispose(): void } {
+export function mountChatView({ root, bridge, capabilities = {}, memory = createChatMemory(), pendingBodies: injectedPendingBodies, messages: injectedMessages, now }: { root: HTMLElement; bridge: ChatBridge; capabilities?: InteractionCapabilities; /** Outlives this mount where the shell mounts one per chat. */ memory?: ChatMemory; /** Observation seam for the lifecycle rows; every production call site passes none. */ pendingBodies?: PendingCapturedBodies; /** The surface's message bar, when the shell owns one. Absent: the mount creates its own as the last child of `root` (the VS Code panel). */ messages?: MessageBarHandle; /** Wall clock; production uses Date.now. */ now?: () => number }): { update(message: unknown): void; refreshMarkers(): void; openSavedPrompts(): void; goToRow(rowId: string, terminalId?: string): boolean; flushAnchor(): void; retire(): void; setConnectionLive(live: boolean): void; dispose(): void } {
   let disposed = false;
   let connectionLive = true;
   const viewState = createChatViewState();
@@ -225,7 +227,7 @@ function composerSnapshot(): ComposerState {
     crashSeen: viewState.session.crashSeen,
     loadOverlayUp: viewState.session.loadOverlay.up,
     // A recovery state owns the chat — sending is blocked.
-    recoveryBlocked: viewState.recovery.recoveryCard !== null && viewState.recovery.recoveryCard.chatId === viewState.session.currentChatId && viewState.recovery.recoveryCard.kind !== "none",
+    recoveryBlocked: activeRecoveryCard(viewState) !== null,
     // Browser-only shared acceptance boundary and queue copy.
     sharedQueue: capabilities.sharedQueue === true,
     bannerText: viewState.session.bannerText,
@@ -256,11 +258,6 @@ function chatConnectionLive(): boolean {
 
 function composerUpdate(): void {
   viewState.compose.handle?.update(composerSnapshot());
-}
-
-function disposeComposer(): void {
-  viewState.compose.handle?.dispose();
-  viewState.compose.handle = null;
 }
 
 // --- Context footer + session controls ------------------
@@ -294,8 +291,11 @@ const viewPrefs = new ViewPreferences();
  * view's mounted components die with it. */
 function teardownChatSurface(): void {
   byId(El.App)!.textContent = "";
-  tearDownChatView(viewState, childStrip, () => header.disposeChildRecovery()); // The strip and recovery banner die with the view
-  disposeComposer(); // The chat view's composer dies with its view
+  // The strip, recovery banner, composer and mounted components die with the view.
+  tearDownChatView(viewState, {
+    childStrip,
+    disposeChildRecovery: () => header.disposeChildRecovery(),
+  });
   viewState.session.currentChatId = "";
 }
 
@@ -540,11 +540,7 @@ const UPDATE_HANDLERS = {
       if (change === undefined) return;
       // Write the title SPAN — textContent on the #banner-title flex
       // container would destroy #banner-controls.
-      const bannerTitle = byId("banner-title-text");
-      if (bannerTitle) {
-        bannerTitle.textContent = msg.bannerTitle;
-        bannerTitle.title = msg.bannerTitle;
-      }
+      header.setBannerTitle(msg.bannerTitle);
       if (msg.bannerTitle) messageRecords.chatTitles.set(msg.chatId, msg.bannerTitle);
       // The header refresh patches text in place — the
       // transcript scroll and the focused control are never disturbed.
@@ -645,17 +641,11 @@ const UPDATE_HANDLERS = {
       const change = applyTurn(viewState, msg);
       if (change === undefined) return;
       viewState.handles.timelineView?.setTurnRunning(viewState.session.turnPhase !== "idle");
-      if (typeof msg.stateWord === "string") {
-        const stateEl = byId("banner-state");
-        if (stateEl) {
-          stateEl.className = header.stateSpanClass(msg.stateWord);
-          stateEl.textContent = msg.stateWord;
-          stateEl.title = msg.stateWord;
-        }
-      }
-      if (typeof msg.backgroundText === "string") header.applyBackground(msg.backgroundText, msg.backgroundItems);
-      if (typeof msg.forkOffered === "boolean") viewState.handles.visibilityControls?.setForkOffered(msg.forkOffered);
-      if (msg.account !== undefined) viewState.handles.visibilityControls?.setAccount(msg.account);
+      const patch = headerPatchOf(msg);
+      if (patch.stateWord !== undefined) header.setBannerState(patch.stateWord);
+      if (typeof msg.backgroundText === "string") header.setBannerBackground(msg.backgroundText, msg.backgroundItems);
+      if (patch.forkOffered !== undefined) viewState.handles.visibilityControls?.setForkOffered(patch.forkOffered);
+      if (patch.account !== undefined) viewState.handles.visibilityControls?.setAccount(patch.account);
       if (typeof msg.ready === "boolean") {
         if (msg.ready) viewState.handles.timelineView?.resetReconnect();
         // The guidance names the starting state until ready.
@@ -675,7 +665,7 @@ const UPDATE_HANDLERS = {
     },
     "background": (msg) => {
       if (msg.chatId !== viewState.session.currentChatId) return;
-      header.applyBackground(msg.text, msg.items);
+      header.setBannerBackground(msg.text, msg.items);
       return;
     },
     "prompt-error": (msg) => {
@@ -907,7 +897,10 @@ const UPDATE_HANDLERS = {
         if (msg.tone !== undefined) {
           // An error notice answers the activation it refused; re-arm the
           // crash-row Reconnect so the user can retry once the cause is fixed.
-          if (msg.tone === "error") viewState.handles.timelineView?.resetReconnect();
+          if (msg.tone === "error") {
+            if (msg.code === "session.rewind-failed") viewState.handles.timelineView?.restoreRewindActions();
+            viewState.handles.timelineView?.resetReconnect();
+          }
           messageRecords.appendNoticeRow(msg.chatId, undefined, msg.tone, msg.text);
           return;
         }
@@ -948,10 +941,8 @@ const childShell = createChildShell({
   childStrip,
   byId,
   emit,
-  disposeComposer,
   header,
   formsUpdate,
-  disposeInteractionForms,
   renderSettledCards,
 });
 const chatShell = createChatShell({
@@ -963,7 +954,6 @@ const chatShell = createChatShell({
   childStrip,
   byId,
   emit,
-  disposeComposer,
   header,
   formsUpdate,
   renderLoadOverlay: cards.renderLoadOverlay,
@@ -976,6 +966,7 @@ const chatShell = createChatShell({
   findIdOr,
   composerUpdate,
   chatConnectionLive,
+  ...(now !== undefined ? { now } : {}),
   updateContextNotice,
   persistComposerHeight: (px) => { vscode.setState?.({ composerHeight: px }); },
 });
@@ -1022,10 +1013,16 @@ return { update,
     if (disposed) return;
     viewState.handles.promptSearch?.setConnectionLive(live);
     viewState.handles.savedPrompts?.setConnectionLive(live);
-    if (live) return viewState.compose.handle?.files.connected();
-    clearPendingPicks(viewState);
-    refreshStatusBar();
-    if (viewState.session.optionsPanelOpen) updateOptionsView();
+    if (live) {
+      viewState.compose.handle?.files.connected();
+    } else {
+      clearPendingPicks(viewState);
+      refreshStatusBar();
+      if (viewState.session.optionsPanelOpen) updateOptionsView();
+    }
+    // The composer queue redraws its controls from the live connection fact
+    // (a pending disclosure keeps its own aria-disabled).
+    composerUpdate();
   },
   /** The Duplicate action flushes the pending viewport first. */
   flushAnchor(): void { viewState.handles.anchorReporter?.flush(); },
@@ -1044,10 +1041,10 @@ return { update,
   reading.clearReadingPosition();
   root.removeEventListener("keydown", onChatKey);
   unsubscribe();
-  tearDownChatView(viewState, childStrip, () => header.disposeChildRecovery());
-  disposeComposer();
-  disposeInteractionForms();
-  viewState.session.optionsView?.dispose();
+  tearDownChatView(viewState, {
+    childStrip,
+    disposeChildRecovery: () => header.disposeChildRecovery(),
+  });
   messageRecords.unbind();
   if (messageRecords.ownBar) messageRecords.messages.dispose();
   else {

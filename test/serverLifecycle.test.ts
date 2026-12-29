@@ -3,16 +3,22 @@
 // confirmation under one bounded deadline, and reports unconfirmed ownership
 // truthfully — never a clean result while an owner is still alive.
 import assert from "node:assert/strict";
+import { createConnection } from "node:net";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createShutdownCoordinator } from "../src/server/projects.js";
+import { startStandalone } from "../src/server/server.js";
+import { lockStateDir } from "../src/server/stateDirLock.js";
 import { createProcessOwnership, type ProcessOwner } from "../src/host/processOwnership.js";
 import { createStandalonePorts } from "../src/server/standalonePorts.js";
 import { startIsolatedStandalone } from "./support/isolatedServer.js";
 import { noopLog, type Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 function makeOwnership() {
   const log: string[] = [];
-  return { log, ownership: createProcessOwnership({ log: collectLog(line => log.push(line)) }) };
+  return { log, ownership: createProcessOwnership({ log: sinkLog(line => log.push(line)) }) };
 }
 
 function owner(
@@ -44,7 +50,7 @@ const unit = (log: string[], id: string, opts: { hangShutdown?: boolean; dispose
 describe("createShutdownCoordinator (40-15, T-40-32)", () => {
   it("an empty inventory succeeds explicitly", async () => {
     const { ownership, log } = makeOwnership();
-    const shutdown = createShutdownCoordinator({ ownership, units: () => [], log: collectLog(line => log.push(line)), budgetMs: 50 });
+    const shutdown = createShutdownCoordinator({ ownership, units: () => [], log: sinkLog(line => log.push(line)), budgetMs: 50 });
     const result = await shutdown();
     assert.deepEqual(
       { confirmed: result.confirmed, initiated: result.initiated, unconfirmed: result.unconfirmed, projects: result.projects },
@@ -59,7 +65,7 @@ describe("createShutdownCoordinator (40-15, T-40-32)", () => {
     const shutdown = createShutdownCoordinator({
       ownership,
       units: () => [unit(log, "p1", { hangShutdown: true })],
-      log: collectLog(line => log.push(line)),
+      log: sinkLog(line => log.push(line)),
       budgetMs: 50,
     });
     const running = shutdown();
@@ -76,7 +82,7 @@ describe("createShutdownCoordinator (40-15, T-40-32)", () => {
     const { ownership, log } = makeOwnership();
     const stubborn = owner(log, { hangKill: true, onForce: () => ownership.release(stubborn) });
     ownership.acquire(stubborn);
-    const result = await createShutdownCoordinator({ ownership, units: () => [], log: collectLog(line => log.push(line)), budgetMs: 20 })();
+    const result = await createShutdownCoordinator({ ownership, units: () => [], log: sinkLog(line => log.push(line)), budgetMs: 20 })();
     assert.ok(log.includes("force"));
     assert.equal(result.confirmed, true);
   });
@@ -85,7 +91,7 @@ describe("createShutdownCoordinator (40-15, T-40-32)", () => {
     const { ownership, log } = makeOwnership();
     const alive = owner(log, { hangKill: true, hangForce: true });
     ownership.acquire(alive);
-    const shutdown = createShutdownCoordinator({ ownership, units: () => [], log: collectLog(line => log.push(line)), budgetMs: 20 });
+    const shutdown = createShutdownCoordinator({ ownership, units: () => [], log: sinkLog(line => log.push(line)), budgetMs: 20 });
     const result = await shutdown();
     assert.equal(result.confirmed, false);
     assert.equal(result.initiated, 1);
@@ -109,7 +115,7 @@ describe("createShutdownCoordinator (40-15, T-40-32)", () => {
         unit(log, "same", { dispose: () => disposed.push("a") }),
         unit(log, "same", { dispose: () => disposed.push("b") }),
       ],
-      log: collectLog(line => log.push(line)),
+      log: sinkLog(line => log.push(line)),
       budgetMs: 200,
     })();
     assert.equal(result.confirmed, true);
@@ -158,6 +164,33 @@ describe("server shutdown", () => {
     } finally {
       console.error = error;
       await runtime.dispose();
+    }
+  });
+
+  it("closes the listener, its channels and the lock when a start fails after listen", async () => {
+    const stateDir = await mkdtemp(join(tmpdir(), "acp-post-listen-"));
+    const options = { port: 0, host: "", config: { kind: "path" as const, path: join(stateDir, "agents.json") }, stateDir };
+    const lines: string[] = [];
+    const { error } = console;
+    console.error = (line: unknown) => { lines.push(String(line)); };
+    try {
+      await assert.rejects(startStandalone(options), /Invalid URL/);
+    } finally {
+      console.error = error;
+    }
+    try {
+      const match = lines.join("\n").match(/server: listening \([^\n]*\bport=(\d+)/);
+      const port = Number(match?.[1]);
+      assert.ok(Number.isInteger(port) && port > 0, `the listener logged its port: ${lines.join("\n")}`);
+      const connects = (host: string): Promise<boolean> => new Promise((resolve) => {
+        const socket = createConnection({ host, port });
+        socket.once("connect", () => { socket.destroy(); resolve(true); });
+        socket.once("error", () => { socket.destroy(); resolve(false); });
+      });
+      assert.equal(await connects("127.0.0.1") || await connects("::1"), false, "the listening socket is closed");
+      (await lockStateDir(stateDir, noopLog))();
+    } finally {
+      await rm(stateDir, { recursive: true, force: true });
     }
   });
 });

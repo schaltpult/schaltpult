@@ -13,7 +13,8 @@ import type { OverviewSnapshot } from "../src/agentOverview/contract.js";
 import type { CrashInfo } from "../src/connection/spawnTypes.js";
 import type { TimelineItem } from "../src/timeline/types.js";
 import { waitFor } from "./support/waitFor.js";
-import { noopLog } from "../src/util/log.js";
+import { fakeWebviewView, resolveView, type FakeWebviewView } from "./support/fakeWebviewView.js";
+import { loadOverviewProvider } from "./support/overviewProviderHarness.js";
 
 const chunk = (kind: "agent_message_chunk", text: string, id: string) => ({
   sessionUpdate: kind,
@@ -23,82 +24,9 @@ const chunk = (kind: "agent_message_chunk", text: string, id: string) => ({
 
 // --- real overview provider over the real panel (extension.ts shape) -------
 
-type ProviderModule = typeof import("../src/agentOverview/provider.js");
-
-function loadProviderModule(): ProviderModule {
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const Module = require("node:module") as {
-    _load: (this: unknown, request: string, ...rest: unknown[]) => unknown;
-  };
-  const origLoad = Module._load;
-  Module._load = function (this: unknown, request: string, ...rest: unknown[]) {
-    if (request === "vscode") {
-      return { Uri: { joinPath: () => ({ toString: () => "" }) } };
-    }
-    return origLoad.apply(this, [request, ...rest] as never);
-  } as typeof Module._load;
-  try {
-    const path = require.resolve("../src/agentOverview/provider.js");
-    delete require.cache[path as keyof typeof require.cache];
-    return require(path) as ProviderModule;
-  } finally {
-    Module._load = origLoad;
-  }
-}
-
-/** One fake WebviewView with ITS OWN listener sets — the recreation case
- * needs two live documents at once (old + replacement). */
-function fakeView() {
-  const posts: Record<string, unknown>[] = [];
-  const disposeCbs: Array<() => void> = [];
-  const visibilityCbs: Array<() => void> = [];
-  let receive: (raw: unknown) => void = () => {};
-  const view = {
-    webview: {
-      options: undefined as unknown,
-      html: "",
-      asWebviewUri: () => ({ toString: () => "" }),
-      postMessage: async (m: Record<string, unknown>) => {
-        posts.push(m);
-        return true;
-      },
-      onDidReceiveMessage: (cb: (raw: unknown) => void) => {
-        receive = cb;
-        return { dispose: () => undefined };
-      },
-    },
-    visible: true,
-    description: "",
-    onDidDispose: (cb: () => void) => {
-      disposeCbs.push(cb);
-      return { dispose: () => undefined };
-    },
-    onDidChangeVisibility: (cb: () => void) => {
-      visibilityCbs.push(cb);
-      return { dispose: () => undefined };
-    },
-  };
-  return {
-    view,
-    posts,
-    receive: (raw: unknown) => receive(raw),
-    fireDispose: () => {
-      for (const cb of [...disposeCbs]) cb();
-    },
-    setVisible: (visible: boolean) => {
-      view.visible = visible;
-      for (const cb of [...visibilityCbs]) cb();
-    },
-  };
-}
-
-const token = () =>
-  ({ isCancellationRequested: false, onCancellationRequested: () => ({ dispose: () => undefined }) }) as never;
-
 function wireOverview(h: HostHarness) {
   const localUi: boolean[] = [];
-  const handle = loadProviderModule().createOverviewProvider({
-    extensionUri: { toString: () => "file:///ext" } as never,
+  const handle = loadOverviewProvider({
     subscribe: (cb) => h.panel.overview.subscribe(cb),
     snapshot: () => h.panel.overview.snapshot(),
     openChatIds: () => h.panel.overview.openChatIds(),
@@ -106,26 +34,14 @@ function wireOverview(h: HostHarness) {
     activate: (chatId) => {
       h.panel.activateChat(chatId, "overview");
     },
-    actions: {
-      start: () => undefined,
-      find: () => undefined,
-      nextInput: () => undefined,
-      rename: () => undefined, pin: () => undefined, markUnread: () => undefined,
-      cancelTurn: () => undefined,
-      restartRequest: () => undefined,
-      closeRequest: () => undefined,
-      closeConfirm: () => undefined,
-      closeCancel: () => undefined,
-    },
     setLocalUiOpen: (open) => localUi.push(open),
-    log: noopLog,
   });
-  const fake = fakeView();
-  handle.provider.resolveWebviewView(fake.view as never, { state: {} }, token());
+  const fake = fakeWebviewView("schaltpult.overview.view");
+  resolveView(handle.provider, fake);
   return { fake, localUi, handle };
 }
 
-const snapshotsOf = (fake: ReturnType<typeof fakeView>): OverviewSnapshot[] =>
+const snapshotsOf = (fake: FakeWebviewView): OverviewSnapshot[] =>
   fake.posts.filter((p) => p.t === "overview").map((p) => p.snapshot as OverviewSnapshot);
 
 const cardOf = (h: HostHarness, chatId: string) =>
@@ -337,17 +253,17 @@ describe("background visibility", () => {
     assert.deepEqual(localUi, [true, false]);
 
     // recreation: a NEW document resolves while the old one still exists
-    const view2 = fakeView();
-    handle.provider.resolveWebviewView(view2.view as never, { state: {} }, token());
+    const view2 = fakeWebviewView("schaltpult.overview.view");
+    resolveView(handle.provider, view2);
     view2.receive({ command: "overview/local-ui", open: true });
     assert.deepEqual(localUi, [true, false, true]);
     const postsAtReplacement = view2.posts.length;
 
     // the OLD document's late disposal/visibility callbacks own nothing
     view1.setVisible(true);
-    view1.fireDispose();
+    view1.disposeView();
     assert.deepEqual(localUi, [true, false, true], "a replaced document cannot reset the live gate");
-    h.registry; // (agents untouched throughout)
+    assert.equal(h.registry.all().length, 1, "agents untouched throughout");
     view2.setVisible(false);
     assert.deepEqual(localUi, [true, false, true, false], "the live document's hide still resets the gate");
     view2.setVisible(true);
@@ -360,8 +276,8 @@ describe("background visibility", () => {
     const h = loadHostPanel();
     await startChatted(h);
     const { fake: view1, handle } = wireOverview(h);
-    const view2 = fakeView();
-    handle.provider.resolveWebviewView(view2.view as never, { state: {} }, token());
+    const view2 = fakeWebviewView("schaltpult.overview.view");
+    resolveView(handle.provider, view2);
     const before = view2.posts.length;
 
     view1.receive({ command: "overview/ready" }); // forged/stale channel

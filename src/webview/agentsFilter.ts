@@ -3,7 +3,7 @@
 
 import { h, toggleHidden } from "./dom.js";
 
-export type AgentsFilterTarget = {
+type AgentsFilterTarget = {
   /** Show what has these words; false when nothing has them. */
   filter(query: string): boolean;
   /** Put the keyboard on the first entry that was found. */
@@ -12,7 +12,7 @@ export type AgentsFilterTarget = {
   activateFirst(): void;
 };
 
-export type AgentsFilter = {
+type AgentsFilter = {
   readonly root: HTMLElement;
   query(): string;
   set(query: string): void;
@@ -24,13 +24,16 @@ export type AgentsFilter = {
 
 export function createAgentsFilter(target: AgentsFilterTarget): AgentsFilter {
   const root = h("div", "agents-filter");
+  root.dataset.role = "agents-filter";
   const input = h("input", "agents-filter-input");
+  input.dataset.role = "agents-filter-input";
   input.type = "text";
   input.placeholder = "Filter agents and sessions";
   input.setAttribute("aria-label", "Filter agents and sessions");
   input.setAttribute("autocomplete", "off");
   input.setAttribute("spellcheck", "false");
   const none = h("p", "agents-filter-none");
+  none.dataset.role = "agents-filter-none";
   none.setAttribute("role", "status");
   toggleHidden(none, true);
   root.append(input, none);

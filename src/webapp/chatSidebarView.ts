@@ -5,7 +5,7 @@ import { SIDEBAR_COPY, type ChatSidebar, type SidebarTarget } from "../client/ch
 import type { QueueAction } from "../presentation/queueActions.js";
 import { h } from "../webview/dom.js";
 
-export type ChatSidebarHandlers = {
+type ChatSidebarHandlers = {
   onOpen(target: SidebarTarget): void;
   onStop(rowId: string): void;
   onQueue(run: QueueAction["run"]): void;
@@ -13,7 +13,7 @@ export type ChatSidebarHandlers = {
   onShowQueued(id: string): void;
 };
 
-export type ChatSidebarView = {
+type ChatSidebarView = {
   /** Undefined: no chat is shown. */
   update(content: ChatSidebar | undefined): void;
   /** Said below the sections until the next click. */

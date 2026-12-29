@@ -1,7 +1,9 @@
 // Small families: consent, ui, child, webview, message and directed intents.
 // The view, the shown chat and the allowed keys are checked before a rule runs (../panelIntents.ts).
 
+import { boundedString } from "../../protocol/intentVerdict.js";
 import { MAX_CHILD_ID_LENGTH } from "../../subagents/restrictedActions.js";
+import { MAX_TOOL_CALL_ID_LENGTH } from "../../domain/acpProjection.js";
 import { parseMessageAction, parseMessageDismiss } from "../../messages/messageIntents.js";
 import { displayModeCycleOf } from "../visibilityMode.js";
 import { COMPOSER_MIN_PX, COMPOSER_MAX_PX } from "./limits.js";
@@ -39,13 +41,10 @@ export const childCancelWork: IntentRule<"child/cancel-work"> = (_raw, state, { 
 export const childSelect: IntentRule<"child/select"> = (raw, _state, { chatId }) => {
   // Local breadcrumb navigation from the child view —
   // selection ONLY (zero RPCs); membership is revalidated host-side.
-  if (
-    raw.childId !== undefined &&
-    (typeof raw.childId !== "string" || raw.childId.length === 0 || raw.childId.length > MAX_CHILD_ID_LENGTH)
-  ) {
-    return reject("invalid childId");
-  }
-  return accept({ chatId, ...(raw.childId !== undefined ? { childId: raw.childId } : {}) });
+  if (raw.childId === undefined) return accept({ chatId });
+  const childId = boundedString(raw, "childId", MAX_CHILD_ID_LENGTH, "invalid childId");
+  if (typeof childId !== "string") return childId;
+  return accept({ chatId, childId });
 };
 
 export const messageDismiss: IntentRule<"message/dismiss"> = (raw) => {
@@ -64,11 +63,7 @@ export const directedOpen: IntentRule<"directed/open"> = (raw, _state, { chatId 
   // Counterpart navigation — selection ONLY (zero RPCs).
   // Same gate shape as child/select: chat-surface view + a bounded
   // string id; the host re-resolves the target at dispatch.
-  if (
-    typeof raw.messageId !== "string" || raw.messageId.length === 0 ||
-    raw.messageId.length > MAX_CHILD_ID_LENGTH
-  ) {
-    return reject("invalid messageId");
-  }
-  return accept({ chatId, messageId: raw.messageId });
+  const messageId = boundedString(raw, "messageId", MAX_TOOL_CALL_ID_LENGTH, "invalid messageId");
+  if (typeof messageId !== "string") return messageId;
+  return accept({ chatId, messageId });
 };

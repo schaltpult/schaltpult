@@ -3,18 +3,18 @@
 import assert from "node:assert/strict";
 import type { TuiMouseEvent } from "@earendil-works/pi-tui";
 import { createTranscript } from "../src/client/transcript.js";
-import type { TimelineItem } from "../src/timeline/types.js";
+import type { AgentItem, ThoughtItem, TimelineItem, ToolItem } from "../src/timeline/types.js";
 import type { VisibilityMode } from "../src/wire/visibilityMode.js";
 import { createTheme } from "../src/tui/theme.js";
 import { TranscriptView } from "../src/tui/views/transcriptView.js";
 
-const tool = (id: string, over: object = {}) => ({ type: "tool", id, toolCallId: id, title: `Tool ${id}`, kind: "read", status: "done", content: `inside ${id}`, html: "", ...over });
-const agent = (id: string) => ({ type: "agent", id, text: `text ${id}`, html: "" });
-const thought = (id: string) => ({ type: "thought", id, text: `idea ${id}`, createdAt: 1, endedAt: 2 });
+const tool = (id: string, over: Partial<ToolItem> = {}): ToolItem => ({ type: "tool", id, toolCallId: id, title: `Tool ${id}`, kind: "read", status: "done", content: `inside ${id}`, html: "", ...over });
+const agent = (id: string): AgentItem => ({ type: "agent", id, text: `text ${id}`, html: "" });
+const thought = (id: string): ThoughtItem => ({ type: "thought", id, text: `idea ${id}`, html: "", createdAt: 1, endedAt: 2 });
 
-function setUp(items: readonly object[], modes: { tool?: VisibilityMode; reasoning?: VisibilityMode } = {}) {
+function setUp(items: readonly TimelineItem[], modes: { tool?: VisibilityMode; reasoning?: VisibilityMode } = {}) {
   const transcript = createTranscript();
-  transcript.replace({ items: items as unknown as TimelineItem[] });
+  transcript.replace({ items: [...items] });
   let query = "";
   const chosen = { tool: "auto" as VisibilityMode, reasoning: "auto" as VisibilityMode, ...modes };
   const view = new TranscriptView(transcript, { theme: createTheme({ NO_COLOR: "1" }), mode: kind => chosen[kind], copy: () => {} },

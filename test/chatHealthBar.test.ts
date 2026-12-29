@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import type { MessageCode, UserMessage } from "../src/messages/model.js";
-import { statusMessage, type StatusSpec } from "../src/webview/legacyMessages.js";
+import { statusMessage, type StatusSpec } from "../src/messages/legacyMessages.js";
 import { findAll, loadWebviewModule, minimalContext, type Element } from "./support/fakeDom.js";
 import { barLine, messageBar } from "./support/messageBarDom.js";
 

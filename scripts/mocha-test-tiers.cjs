@@ -1,32 +1,16 @@
 'use strict';
 // Mocha root hook: run only tests whose manifest bucket is selected.
-// Loaded by config/.mocharc.tiers.json (via config/.mocharc.tiers.cjs, which also limits the
-// spec to files holding a selected key); the full test:unit:all run does not use it.
-const { readFileSync } = require('node:fs');
-const path = require('node:path');
+// Loaded by config/.mocharc.tiers.cjs (which also limits the spec to files
+// holding a selected key); the full test:unit:all run does not use it.
+const { repoRoot, toSourceFile, loadManifest, selectedBuckets } = require('./lib/mochaPaths.cjs');
 
-const ROOT = path.resolve(process.env.ACP_TIERS_ROOT || path.join(__dirname, '..'));
-const MANIFEST = process.env.ACP_TEST_MANIFEST || path.join(ROOT, 'test', 'test-tiers.json');
-const BUCKETS = new Set(
-  String(process.env.ACP_TEST_BUCKETS || 'P')
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean),
-);
-
-const manifest = JSON.parse(readFileSync(MANIFEST, 'utf8'));
-
-function sourceFile(file) {
-  const marker = path.sep + 'dist-test' + path.sep;
-  const i = String(file).lastIndexOf(marker);
-  if (i === -1) return String(file);
-  return String(file).slice(i + marker.length).replace(/\.js$/, '.ts');
-}
+const manifest = loadManifest(repoRoot()).tests;
+const BUCKETS = new Set(selectedBuckets());
 
 function bucketOf(test) {
-  const file = sourceFile(test.file || '');
+  const file = toSourceFile(test.file || '');
   const title = test.titlePath().filter(Boolean).join(' > ');
-  return manifest.tests[file]?.[title];
+  return manifest[file]?.[title];
 }
 
 function walk(suite, visit) {

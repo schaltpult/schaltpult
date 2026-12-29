@@ -5,6 +5,7 @@
 // aggregate, send a protocol frame, or mutate a root draft/queue.
 
 import assert from "node:assert/strict";
+import { panelHostState } from "../support/panelHostState.js";
 import { validatePanelIntent, type PanelHostState } from "../../src/wire/intentValidator.js";
 import {
   CHILD_PERMITTED_OPERATIONS,
@@ -12,24 +13,17 @@ import {
   isChildPermittedOperation,
 } from "../../src/subagents/restrictedActions.js";
 
-const state = (over: Partial<PanelHostState> = {}): PanelHostState => ({
-  view: "show-chat",
-  chatId: "root-1",
-  live: true,
-  crashed: false,
-  openChatIds: ["root-1"],
-  pendingCloseChatId: undefined,
-  pendingForm: undefined,
-  pendingRemoveAgent: undefined,
-  authFlow: undefined,
-  pendingInteractions: [
-    { kind: "permission", interactionId: "pi-1", options: ["allow", "deny"] },
-    { kind: "elicitation", interactionId: "ei-1", options: [], mode: "form" },
-  ],
-  // 21-03: announced-child membership fact (child/cancel-work gate).
-  childIdsByChat: { "root-1": ["c1"] },
-  ...over,
-});
+const state = (over: Partial<PanelHostState> = {}): PanelHostState =>
+  panelHostState({
+    chatId: "root-1",
+    openChatIds: ["root-1"],
+    pendingInteractions: [
+      { kind: "permission", interactionId: "pi-1", options: ["allow", "deny"] },
+      { kind: "elicitation", interactionId: "ei-1", options: [], mode: "form" },
+    ],
+    childIdsByChat: { "root-1": ["c1"] },
+    ...over,
+  });
 
 describe("subagents/restrictedActions allowlist (INSP-03, AC-07)", () => {
   it("child-permitted operations are exactly cancel + request responses — single source of truth", () => {

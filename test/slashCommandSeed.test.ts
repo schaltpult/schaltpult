@@ -5,10 +5,10 @@
 // from a live []).
 
 import assert from "node:assert/strict";
-import { loadHostPanel, startChat, startChatted, type HostHarness } from "./support/panelHostHarness.js";
+import { loadHostPanel, startChat, startChatted, type HostHarness, disposeAll } from "./support/panelHostHarness.js";
 import { renderer, textOf, type Element as FakeElement } from "./support/fakeDom.js";
 import { createCommandsCache, COMMANDS_CACHE_STORAGE_KEY, COMMANDS_CACHE_VERSION } from "../src/discovery/commandsCache.js";
-import type { WorkspaceStateLike } from "../src/discovery/consent.js";
+import { memoryState } from "./support/memoryState.js";
 import type { SlashCommandView } from "../src/domain/acpProjection.js";
 import { waitFor } from "./support/waitFor.js";
 
@@ -28,10 +28,6 @@ function lastViewFrame(posts: Record<string, unknown>[], chatId: string): Frame 
 function lastCommandsMeta(posts: Record<string, unknown>[]): SlashCommandView[] | null | undefined {
   const metas = posts.filter((p) => p.t === "session-meta" && (p as Frame).availableCommands !== undefined) as Frame[];
   return metas[metas.length - 1]?.availableCommands;
-}
-
-async function disposeAll(h: HostHarness): Promise<void> {
-  await Promise.all(h.registry.all().map((e) => e.chat.dispose()));
 }
 
 /** Delivers a raw session/update notification from the agent side. */
@@ -117,20 +113,6 @@ describe("slashCommandSeed (Quick 261007-jom)", () => {
 });
 
 describe("commandsCache unit (Quick 261007-jom)", () => {
-  function memoryState(): WorkspaceStateLike & { store: Map<string, unknown>; writes: { key: string; value: unknown }[] } {
-    const store = new Map<string, unknown>();
-    const writes: { key: string; value: unknown }[] = [];
-    return {
-      store,
-      writes,
-      get: (key: string) => store.get(key),
-      update: (key: string, value: unknown) => {
-        store.set(key, value);
-        writes.push({ key, value });
-      },
-    };
-  }
-
   it("round-trips a snapshot through workspaceState (versioned read)", async () => {
     const state = memoryState();
     const a = createCommandsCache(state);
@@ -138,7 +120,7 @@ describe("commandsCache unit (Quick 261007-jom)", () => {
     await a.flush();
     const b = createCommandsCache(state);
     assert.deepEqual(b.get("demo-agent"), CACHED, "a fresh cache reads the persisted snapshot");
-    assert.deepEqual(state.store.get(COMMANDS_CACHE_STORAGE_KEY), {
+    assert.deepEqual(state.get(COMMANDS_CACHE_STORAGE_KEY), {
       version: COMMANDS_CACHE_VERSION,
       agents: { "demo-agent": CACHED },
     });
@@ -150,10 +132,10 @@ describe("commandsCache unit (Quick 261007-jom)", () => {
     a.update("demo-agent", CACHED);
     await a.flush();
     // Corrupt one item of the persisted payload, then read through a new cache.
-    const raw = state.store.get(COMMANDS_CACHE_STORAGE_KEY) as { agents: Record<string, unknown[]> };
+    const raw = state.get(COMMANDS_CACHE_STORAGE_KEY) as { agents: Record<string, unknown[]> };
     raw.agents["demo-agent"][0] = { name: 7, description: "bad" };
     assert.equal(createCommandsCache(state).get("demo-agent"), undefined, "malformed item drops the agent entry");
-    state.store.set(COMMANDS_CACHE_STORAGE_KEY, { version: 99, agents: raw.agents });
+    state.update(COMMANDS_CACHE_STORAGE_KEY, { version: 99, agents: raw.agents });
     assert.equal(createCommandsCache(state).get("demo-agent"), undefined, "version mismatch resets");
   });
 
@@ -179,7 +161,7 @@ describe("commandsCache unit (Quick 261007-jom)", () => {
 
 describe("slashCommandSeed hardening (Quick 261007-jom, task 2)", () => {
   it("cache is keyed by agentName, never global; the panel queries with the chat's agentName", async () => {
-    const state = memoryStateForTask2();
+    const state = memoryState();
     const cache = createCommandsCache(state);
     cache.update("agent-a", [{ name: "x", description: "X" }]);
     cache.update("agent-b", [{ name: "y", description: "Y" }]);
@@ -261,10 +243,3 @@ describe("slashCommandSeed hardening (Quick 261007-jom, task 2)", () => {
   });
 });
 
-function memoryStateForTask2(): WorkspaceStateLike {
-  const store = new Map<string, unknown>();
-  return {
-    get: (key: string) => store.get(key),
-    update: (key: string, value: unknown) => { store.set(key, value); },
-  };
-}

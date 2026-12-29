@@ -6,7 +6,13 @@
 import type { ClientHttp, ClientResponse, ClientTimers, OpenClientSocket } from "../client/ports.js";
 import { browserHttp, browserTimers, openBrowserSocket } from "./browserPorts.js";
 
-export type AppScope = {
+/** One app-owned surface: `mount` runs once; `dispose` runs at the end. */
+export type Feature = {
+  mount?(): void;
+  dispose?(): void;
+};
+
+type AppScope = {
   /** For `addEventListener` on the window, the document or a media query. */
   readonly signal: AbortSignal;
   readonly http: ClientHttp;
@@ -15,10 +21,12 @@ export type AppScope = {
   disposed(): boolean;
   /** Runs once at the end, the latest first. */
   onDispose(run: () => void): void;
+  /** Adopt a feature: its `dispose` joins the one cleanup order. */
+  adopt(feature: Feature): void;
   dispose(): void;
 };
 
-export type AppPorts = { readonly http: ClientHttp; readonly timers: ClientTimers; readonly openSocket: OpenClientSocket };
+type AppPorts = { readonly http: ClientHttp; readonly timers: ClientTimers; readonly openSocket: OpenClientSocket };
 
 export function createAppScope(ports: AppPorts = { http: browserHttp, timers: browserTimers, openSocket: openBrowserSocket }): AppScope {
   const abort = new AbortController();
@@ -61,6 +69,9 @@ export function createAppScope(ports: AppPorts = { http: browserHttp, timers: br
     },
     disposed: () => over,
     onDispose: run => { cleanups.push(run); },
+    adopt: feature => {
+      if (feature.dispose !== undefined) cleanups.push(() => feature.dispose!());
+    },
     dispose() {
       if (over) return;
       over = true;

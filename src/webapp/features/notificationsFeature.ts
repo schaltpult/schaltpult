@@ -5,6 +5,8 @@
 import type { AgentGroupsModel } from "../../agentOverview/agentGroups.js";
 import { CHAT_EVENT_TEXT, createChatEventWatcher, watchedChats } from "../../presentation/chatEvents.js";
 import type { AppearanceStorage } from "../appearance.js";
+import { readFlag, writeFlag } from "../safeStorage.js";
+import { settingsSection } from "../settingsSection.js";
 
 export const NOTIFICATIONS_STORAGE_KEY = "schaltpult.notifications";
 export const SOUND_STORAGE_KEY = "schaltpult.notificationSound";
@@ -17,16 +19,16 @@ const COPY = {
 } as const;
 
 type Shown = { onclick: ((event: Event) => unknown) | null; close(): void };
-export type NotificationApi = {
+type NotificationApi = {
   readonly permission: string;
   requestPermission(): Promise<string>;
   show(title: string, options: { body: string; tag: string }): Shown;
 };
 
 /** Play a short sound; `prepare` within a click, which the browser asks for. */
-export type Chime = { prepare(): void; play(): void };
+type Chime = { prepare(): void; play(): void };
 
-export type NotificationsFeatureCtx = {
+type NotificationsFeatureCtx = {
   readonly storage: AppearanceStorage | undefined;
   /** Undefined where the browser has none, for example over plain HTTP. */
   readonly api: NotificationApi | undefined;
@@ -36,7 +38,7 @@ export type NotificationsFeatureCtx = {
   openChat(projectId: string, chatId: string): void;
 };
 
-export type NotificationsFeature = {
+type NotificationsFeature = {
   mountPanel(settingsShell: HTMLElement): void;
   observe(model: AgentGroupsModel): void;
 };
@@ -87,17 +89,10 @@ export function createNotificationsFeature(ctx: NotificationsFeatureCtx): Notifi
   const watcher = createChatEventWatcher();
 
   function wanted(key = NOTIFICATIONS_STORAGE_KEY): boolean {
-    try {
-      return ctx.storage?.getItem(key) === "on";
-    } catch {
-      return false;
-    }
+    return readFlag(ctx.storage, key);
   }
   function setWanted(on: boolean, key = NOTIFICATIONS_STORAGE_KEY): void {
-    try {
-      if (on) ctx.storage?.setItem(key, "on");
-      else ctx.storage?.removeItem(key);
-    } catch { /* without storage it stays off, and the box says so */ }
+    writeFlag(ctx.storage, key, on);
   }
 
   return {
@@ -122,12 +117,7 @@ export function createNotificationsFeature(ctx: NotificationsFeatureCtx): Notifi
       }
     },
     mountPanel(settingsShell) {
-      const panel = document.createElement("section");
-      panel.id = "notifications-panel";
-      panel.setAttribute("aria-labelledby", "notifications-heading");
-      const heading = document.createElement("h3");
-      heading.id = "notifications-heading";
-      heading.textContent = "Notifications";
+      const { section: panel } = settingsSection("notifications-panel", "Notifications", { headingClass: "", list: false });
       const label = document.createElement("label");
       label.className = "notifications-choice";
       const box = document.createElement("input");
@@ -178,7 +168,7 @@ export function createNotificationsFeature(ctx: NotificationsFeatureCtx): Notifi
       const soundHint = document.createElement("p");
       soundHint.className = "settings-hint";
       soundHint.textContent = COPY.sound;
-      panel.append(heading, label, hint, soundLabel, soundHint);
+      panel.append(label, hint, soundLabel, soundHint);
       settingsShell.append(panel);
     },
   };

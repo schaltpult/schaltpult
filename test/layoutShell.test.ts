@@ -7,6 +7,7 @@
 import assert from "node:assert/strict";
 import { Element, textOf, renderer, type Element as FakeElement } from "./support/fakeDom.js";
 import { PANEL_STYLES } from "../src/webview/styles.js";
+import { showChat } from "./support/messageBarDom.js";
 
 function rule(selector: string): string {
   const match = PANEL_STYLES.match(new RegExp(`${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{[^}]*\\}`));
@@ -21,7 +22,7 @@ function findId(r: ReturnType<typeof renderer>, id: string): FakeElement {
 }
 
 function prime(r: ReturnType<typeof renderer>, extra: Record<string, unknown> = {}): void {
-  r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "T", ...extra });
+  showChat(r, { bannerTitle: "T", ...extra });
 }
 
 describe("layout shell — renderer [data-role='bottom'] structure", () => {
@@ -174,7 +175,7 @@ describe("preserved-behavior invariants (BRIEF AC 9)", () => {
     const r = renderer(false);
     prime(r);
     r.receive({ t: "session-meta", chatId: "c", bannerTitle: "T2",
-      usage: { used: 1, size: 10 } } as never);
+      usage: { used: 1, size: 10 } });
     r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "T3" });
     const timeline = r.root.find((e) => e.dataset.role === "timeline");
     assert.ok(timeline, "[data-role='timeline'] mounted after rebuild");
@@ -207,7 +208,7 @@ describe("U05 short-pane explicit allocation (06.2-26)", () => {
     r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", composerHeight: 320 });
     // Shell churn under a short pane must leave the persisted preference alone.
     r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", composerHeight: 320 });
-    r.receive({ t: "session-meta", chatId: "c", bannerTitle: "t", usage: { used: 1, size: 10 } } as never);
+    r.receive({ t: "session-meta", chatId: "c", bannerTitle: "t", usage: { used: 1, size: 10 } });
     assert.equal(r.root.find((el) => el.dataset.role === "composer-input")!.style.height, "320px",
       "preferred height applied unchanged");
     assert.deepEqual(r.sent.filter((m) => m.command === "ui/composer-height"), [],

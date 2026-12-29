@@ -1,98 +1,91 @@
 ---
-// The landing page below the hero: demo video, seats, agents, start, safety, footer.
+// The landing page below the hero: demo video, projects, install, agents, trust, safety, footer.
 import { LinkButton } from '@astrojs/starlight/components';
 import DemoVideo from './DemoVideo.astro';
-import StoreLinks from './StoreLinks.astro';
 import ThemedShot from './ThemedShot.astro';
-import { RELEASES } from '../lib/links';
-
-const SIZES = '(min-width: 76rem) 42rem, 95vw';
+import { MARKETPLACE, OPEN_VSX, RELEASES, SOURCE } from '../lib/links';
+import { AGENTS, OTHER_AGENT } from '../lib/agents';
+import NoOpenPort from './docs/NoOpenPort.astro';
+import { FEATURED_SHOT } from '../../../scripts/lib/siteMedia.mjs';
+const seats = [
+  {
+    name: 'Browser',
+    text: 'Projects, parallel chats and files in one page, with a phone layout. Extract the tarball and run one command. You only need Node 24 or newer.',
+    command: 'node server/main.js',
+    links: [['Download', RELEASES], ['Tutorial', '/tutorials/webapp/']],
+  },
+  {
+    name: 'Terminal',
+    text: 'The same live chats as the browser, by keyboard and mouse. It comes in the same tarball and joins the running server or starts one.',
+    command: 'bin/schaltpult-tui',
+    links: [['Download', RELEASES], ['Tutorial', '/tutorials/tui/']],
+  },
+  {
+    name: 'VS Code',
+    text: 'Chat in the sidebar or an editor tab, and review edits in the diff editor you already use. Works in VSCodium too.',
+    links: [['VS Code Marketplace', MARKETPLACE], ['Open VSX', OPEN_VSX], ['Tutorial', '/tutorials/vscode/']],
+  },
+];
+const agents = [...AGENTS, OTHER_AGENT];
 ---
 
 <div class="landing not-content">
   <section class="demo" id="demo">
     <div class="inner">
       <div class="intro">
-        <h2>One chat, three screens</h2>
-        <p>This is a single live chat on a single server. The phone answers for the browser, and the terminal picks up where both left off.</p>
+        <h2>Now watch the real one</h2>
+        <p>A single live chat on a single server. The phone answers for the browser, and the terminal picks up where both left off.</p>
       </div>
       <DemoVideo />
     </div>
   </section>
 
-  <section class="seats">
-    <div class="inner">
-      <div class="intro">
-        <h2>Pick a seat at the desk</h2>
-        <p>Schaltpult is German for control desk. Every seat shows the reasoning, plan, tool calls and diffs as they happen.</p>
+  <section class="projects alt">
+    <div class="inner split">
+      <div>
+        <h2>Know who is waiting for you</h2>
+        <p class="large">See every running agent on the server, grouped by project. One click takes you to the one that needs an answer, and the others keep working.</p>
+        <p class="large">Working on several projects: <a href="/guides/webapp/#several-projects-at-once">web app</a>, <a href="/guides/tui/#several-projects-at-once">terminal client</a></p>
       </div>
-
-      <div class="seat">
-        <div class="text">
-          <h3>Browser</h3>
-          <p>Projects, parallel chats and files in one page, with a phone layout. Served from your own machine.</p>
-          <code class="command">node server/main.js</code>
-          <a href="/tutorials/webapp/">Web app tutorial</a>
-        </div>
-        <div class="picture"><ThemedShot surface="webapp" id="05-diff" alt="A file edit shown as a diff in the web app" sizes={SIZES} /></div>
-      </div>
-
-      <div class="seat flipped">
-        <div class="text">
-          <h3>VS Code</h3>
-          <p>Chat in the sidebar or an editor tab. Review edits in the diff editor you already use. Works in VSCodium too.</p>
-          <StoreLinks />
-          <a href="/tutorials/vscode/">VS Code tutorial</a>
-        </div>
-        <div class="picture"><ThemedShot surface="vscode" id="01-chat" alt="Schaltpult in the VS Code sidebar" sizes={SIZES} /></div>
-      </div>
-
-      <div class="seat">
-        <div class="text">
-          <h3>Terminal</h3>
-          <p>The same live chats as the browser, by keyboard and mouse. Joins the running server or starts one.</p>
-          <p class="how">Extract the tarball and run this in its folder:</p>
-          <code class="command">bin/schaltpult-tui</code>
-          <div><LinkButton href={RELEASES} variant="secondary">Download from GitHub</LinkButton></div>
-          <a href="/tutorials/tui/">Terminal tutorial</a>
-        </div>
-        <div class="picture"><ThemedShot surface="tui" id="01-chat" alt="The same conversation in the terminal client" sizes={SIZES} /></div>
-      </div>
+      <div class="crop"><ThemedShot surface={FEATURED_SHOT.surface} id={FEATURED_SHOT.id} alt="Two projects in the web app's sidebar: one chat is ready, the other needs input" sizes="(min-width: 90rem) 94rem, 160vw" /></div>
     </div>
   </section>
 
-  <section class="projects">
+  <section class="install" id="install">
     <div class="inner">
-      <div class="seat">
-        <div class="text">
-          <h2>All your projects in one place</h2>
-          <p>See every running agent on the server, grouped by project, and spot the one that waits for you. One click takes you there, and the others keep working.</p>
-          <p class="how">In the web app and the terminal client: <a href="/guides/webapp/#several-projects-at-once">Web app guide</a> · <a href="/guides/tui/#several-projects-at-once">Terminal client guide</a></p>
+      <h2>Install it where you work</h2>
+      {seats.map(({ name, text, command, links }) => (
+        <div class="row">
+          <h3>{name}</h3>
+          <p>{text}</p>
+          <div class="how">
+            {command && <code>{command}</code>}
+            <div class="links">{links.map(([label, href]) => <a href={href}>{label}</a>)}</div>
+          </div>
         </div>
-        <div class="picture"><ThemedShot surface="webapp" id="10-all-projects" alt="Running agents of two projects in the web app, one of them waiting for an answer" sizes={SIZES} /></div>
+      ))}
+    </div>
+  </section>
+
+  <section class="agents" id="agents">
+    <div class="inner">
+      <div>
+        <h2>Bring the agents you already like</h2>
+        <p class="large">Each one keeps the plan and sign-in it already has. Start them side by side and switch between chats without stopping a turn.</p>
+        <LinkButton href="/guides/agent-configuration/" class="accent">Copy the config for yours</LinkButton>
       </div>
+      <ul>
+        {agents.map(({ name, detail }) => <li>{name}{detail && <span>{detail}</span>}</li>)}
+      </ul>
     </div>
   </section>
 
-  <section class="agents">
-    <div class="inner">
-      <h2>Bring the agents you already like</h2>
-      <p>Your Claude subscription in Claude Code, Gemini in Google Antigravity, Cursor in Cursor. Each agent keeps the plan and sign-in it already has. Start them side by side and switch between chats without stopping a turn.</p>
-      <p class="also">OpenCode 2, Cline, Kilo, Pi, and any other agent that speaks the Agent Client Protocol (ACP) over stdio work too.</p>
-      <LinkButton href="/guides/agent-configuration/" class="ink">Copy the config for yours</LinkButton>
-    </div>
-  </section>
-
-  <section class="start">
-    <div class="inner">
-      <div class="run">
-        <div class="text">
-          <h2>Unpack it and start it</h2>
-          <p>Download the tarball, extract it and run one command. There is nothing to build, you only need Node 24 or newer. The server listens on your own machine and prints a link to open.</p>
-          <div><LinkButton href={RELEASES}>Download from GitHub</LinkButton></div>
-          <p class="how">On a phone, connect through a VPN such as WireGuard. Never open the port to the internet.</p>
-        </div>
-        <div class="console">node server/main.js<br /><span>http://127.0.0.1:41234/#&lt;one-time-token&gt;</span></div>
+  <section class="trust alt">
+    <div class="inner split">
+      <div>
+        <h2>It stays on your machine</h2>
+        <p class="large">Free software under AGPL-3.0-or-later. Read the source before you run it.</p>
+        <p><a href={SOURCE}>Source on GitHub</a></p>
       </div>
       <div class="facts">
         <div>
@@ -112,213 +105,187 @@ const SIZES = '(min-width: 76rem) 42rem, 95vw';
   </section>
 
   <section class="current">
-    <div class="inner">
+    <div class="inner split">
       <h2>Live current: run it in a sandbox</h2>
-      <p>Agents are real processes that run under your user account and credentials. Give Schaltpult and its agents a sandbox, ideally a dedicated virtual machine, and keep backups. <a href="/security/">Read the security guide</a></p>
+      <p>Agents are real processes that run under your user account and credentials. Use a sandbox, ideally a dedicated virtual machine, and keep backups. <NoOpenPort as="span" short /> <a href="/security/">Read the security guide</a></p>
     </div>
   </section>
 
   <div class="end">
     <div class="inner">
-      <span>Free software, AGPL-3.0-or-later</span>
+      <span>Schaltpult is German for control desk</span>
       <a href="/faq/">FAQ</a>
-      <a href="https://github.com/schaltpult/schaltpult">Source on GitHub</a>
+      <a href="/reference/changelog/">Changelog</a>
+      <a href={SOURCE}>GitHub</a>
     </div>
   </div>
 </div>
 
 <style>
   .landing {
-    background: var(--site-landing);
+    background: var(--site-paper);
     color: var(--site-soft);
     font-size: 1.0625rem;
     line-height: 1.55;
   }
+  .alt,
+  .end {
+    background: var(--site-paper-alt);
+  }
   .inner {
-    max-width: 76rem;
+    max-width: var(--site-frame);
     margin-inline: auto;
-    padding-inline: 24px;
+    padding: clamp(64px, 9vw, 120px) var(--sl-nav-pad-x);
   }
   h2,
   h3,
-  p {
+  p,
+  ul {
     margin: 0;
+    padding: 0;
   }
-  h2 {
-    color: var(--site-heading);
-    font-size: clamp(1.875rem, 3.8vw, 2.875rem);
-    font-weight: 650;
-    letter-spacing: -0.025em;
-    line-height: 1.08;
-    text-wrap: balance;
-  }
+  h2,
   h3 {
     color: var(--site-heading);
-    font-size: 1.3125rem;
-    font-weight: 650;
-    letter-spacing: -0.01em;
-    line-height: 1.3;
+    font-family: var(--site-display);
+    font-weight: 700;
+    text-wrap: balance;
+  }
+  h2 {
+    font-size: clamp(2.3rem, 5vw, 4.2rem);
+    letter-spacing: -0.03em;
+    line-height: 1;
+  }
+  h3 {
+    font-size: 1.7rem;
+    letter-spacing: -0.02em;
+    line-height: 1.1;
+  }
+  .large {
+    margin-top: 22px;
+    font-size: 1.1875rem;
   }
   a:not(:global(.sl-link-button)) {
     color: var(--sp-accent-text);
     font-weight: 600;
+    text-underline-offset: 0.2em;
   }
   a:not(:global(.sl-link-button)):hover {
     color: var(--site-heading);
   }
 
-  .demo .inner {
-    display: flex;
-    flex-direction: column;
-    gap: 40px;
-    padding-block: 0 clamp(64px, 8vw, 104px);
+  .intro {
+    display: grid;
+    grid-template-columns: 1.6fr 1fr;
+    align-items: end;
+    gap: 16px 56px;
+    margin-bottom: 32px;
   }
-  .demo {
-    scroll-margin-top: var(--sl-nav-height);
+  .intro p {
+    font-size: 1.1875rem;
+  }
+  .split {
+    display: grid;
+    grid-template-columns: 1fr 1.55fr;
+    align-items: center;
+    gap: 36px 64px;
   }
 
-  .seats {
-    background: var(--site-landing-alt);
+  /* The top left of the screenshot, at a size that can be read. */
+  .crop {
+    aspect-ratio: 1040 / 650;
+    overflow: hidden;
+    border: 1px solid var(--sp-border);
+    border-radius: 14px;
+    line-height: 0;
   }
-  .seats .inner {
-    display: flex;
-    flex-direction: column;
-    gap: 88px;
-    padding-block: clamp(64px, 8vw, 104px);
+  .crop :global(img) {
+    width: 184.6%;
+    max-width: none;
+    height: auto;
   }
-  .projects .inner {
-    padding-block: clamp(64px, 8vw, 104px);
+
+  .install h2 {
+    margin-bottom: 48px;
   }
-  .intro {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: end;
-    gap: 16px 64px;
-  }
-  .intro > * {
-    flex: 1 1 min(100%, 380px);
-  }
-  .intro h2 {
-    font-size: clamp(2.125rem, 4.8vw, 3.75rem);
-  }
-  .seat,
-  .run {
-    display: flex;
-    flex-wrap: wrap;
+  .row {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr) minmax(0, 1.1fr);
     align-items: center;
-    gap: 32px 64px;
+    gap: 16px 48px;
+    padding-block: 34px;
+    border-top: 1px solid var(--sp-border);
   }
-  .flipped {
-    flex-direction: row-reverse;
+  .row h3 {
+    font-size: 2.2rem;
   }
-  .text {
-    flex: 1 1 min(100%, 320px);
-    min-width: 0;
+  .how {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 18px;
+    gap: 10px;
   }
-  .text p {
-    max-width: 520px;
-    font-size: 1.125rem;
-  }
-  .text .how {
-    font-size: 1rem;
-  }
-  .seat h3 {
-    font-size: 2rem;
-    letter-spacing: -0.02em;
-    line-height: 1.15;
-  }
-  .seat .how {
-    margin-bottom: -8px;
-  }
-  .picture {
-    flex: 1.7 1 min(100%, 440px);
-    min-width: 0;
-    overflow: hidden;
-    border-radius: 12px;
-    box-shadow: var(--site-shot-shadow);
-    line-height: 0;
-  }
-  .picture :global(img) {
-    width: 100%;
-    height: auto;
-  }
-  .command {
-    align-self: stretch;
-    padding: 12px 16px;
+  .how code {
+    padding: 9px 14px;
     border-radius: 8px;
-    background: var(--site-landing);
-    box-shadow: 0 0 0 1px var(--sp-border);
-    color: var(--site-heading);
-    font: 500 14px/1.6 var(--sl-font-mono);
+    background: var(--site-code);
+    color: var(--site-term-text);
+    font: 500 0.9375rem/1.6 var(--sl-font-mono);
+    font-variant-ligatures: none;
+  }
+  .links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 22px;
   }
 
   .agents {
-    background: var(--sp-accent);
-    color: var(--site-ink);
+    background: var(--site-code);
+    color: var(--site-term-text);
   }
   .agents .inner {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 28px;
-    padding-block: 80px;
+    display: grid;
+    grid-template-columns: 1fr 1.2fr;
+    gap: 36px 72px;
   }
   .agents h2,
-  .current h2 {
-    color: var(--site-ink);
+  .agents ul {
+    color: var(--site-on-ink);
   }
-  .agents p {
-    font-size: clamp(1.5rem, 3.3vw, 2.5rem);
-    font-weight: 600;
-    letter-spacing: -0.02em;
-    line-height: 1.3;
+  .agents .large {
+    margin-bottom: 26px;
   }
-  .agents .also {
-    max-width: 46rem;
-    font-size: 1.125rem;
-    font-weight: 500;
-    letter-spacing: 0;
-    line-height: 1.5;
+  .agents ul {
+    list-style: none;
+    font: 600 clamp(1.4rem, 2.4vw, 2rem) / 1.2 var(--site-display);
   }
-  .agents :global(.ink) {
-    border-color: var(--site-ink);
-    background: var(--site-ink);
-    color: #fff;
+  .agents li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 2px 20px;
+    padding-block: 13px;
+    border-bottom: 1px solid var(--site-term-border);
+  }
+  .agents li span {
+    color: var(--site-term-text);
+    font: 400 1rem var(--sl-font);
   }
 
-  .start .inner {
-    padding-block: 96px;
+  .trust .split {
+    align-items: start;
   }
-  .run {
-    align-items: flex-start;
+  .trust p:not(.large) {
+    margin-top: 8px;
+    max-width: 38em;
   }
-  .console {
-    flex: 1.3 1 min(100%, 380px);
-    min-width: 0;
-    padding: 28px;
-    border-radius: 14px;
-    background: var(--site-landing-alt);
-    box-shadow: 0 0 0 1px var(--sp-border);
-    color: var(--site-heading);
-    font: 500 clamp(0.9375rem, 1.5vw, 1.125rem) / 2 var(--sl-font-mono);
-    font-variant-ligatures: none;
-    overflow-wrap: anywhere;
-  }
-  .console span {
-    color: var(--sp-ok);
+  .trust .large + p {
+    margin-top: 24px;
   }
   .facts {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
-    gap: 36px 48px;
-    margin-top: 88px;
-  }
-  .facts p {
-    margin-top: 8px;
+    gap: 30px;
   }
 
   .current {
@@ -326,31 +293,43 @@ const SIZES = '(min-width: 76rem) 42rem, 95vw';
     color: var(--site-ink);
   }
   .current .inner {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 16px 56px;
-    padding-block: 56px;
+    padding-block: 52px;
   }
-  .current .inner > * {
-    flex: 1 1 min(100%, 320px);
-  }
-  .current p {
-    flex-grow: 1.6;
-    font-size: 1.125rem;
+  .current h2 {
+    color: inherit;
+    font-size: clamp(1.9rem, 3.4vw, 2.8rem);
   }
   .current a:not(:global(.sl-link-button)),
   .current a:not(:global(.sl-link-button)):hover {
-    color: var(--site-ink);
+    color: inherit;
   }
   .end .inner {
     display: flex;
     flex-wrap: wrap;
     gap: 8px 28px;
     padding-block: 28px;
-    font-size: 0.9375rem;
   }
   .end span {
     margin-right: auto;
+  }
+
+  @media (max-width: 64rem) {
+    .row {
+      grid-template-columns: 1fr 1fr;
+    }
+    .row h3 {
+      grid-column: 1 / -1;
+    }
+  }
+  @media (max-width: 47.5rem) {
+    .intro,
+    .split,
+    .row,
+    .agents .inner {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .crop :global(img) {
+      width: 260%;
+    }
   }
 </style>

@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import { createFakeProject, createFakeProjects, startFakeChannel, type FakeClient } from "./support/fakeRootChannel.js";
+import { settleTicks } from "./support/ticks.js";
 
 const PROJECT = "p1";
 const ENTRY: CatalogEntry = { name: "agent", agentDefinition: { command: "agent", args: [] } };
@@ -63,7 +64,7 @@ describe("launch consent while the same agent is starting (F31)", () => {
 
       releaseLaunch!();
       await a.waitFor(frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === "chat-new", "A chat", acceptedA);
-      await new Promise(resolve => setTimeout(resolve, 50));
+      await settleTicks();
       assert.equal(starts, 1, "no second process was started");
       assert.equal(project.effects.launches.length, 1);
       assert.equal(

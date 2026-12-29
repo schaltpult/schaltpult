@@ -4,30 +4,20 @@ import { agent, methods, ndJsonStream, RequestError, type AgentConnection, type 
 
 // 40-10 tracer evidence: real fs markers for initialize/session-new, opt-in
 // via SMOKE_MARKER (a temp path the test owns). Env joins the consent identity.
-import { appendFileSync, existsSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { installTransportLifetime } from './fixtureLifetime.ts';
+import { envMarkerWriter } from './markerFile.ts';
 const fixtureRequire = createRequire(pathToFileURL(process.argv[1] ?? ''));
 const { finishSmokePrompt, markSmokeStart, runSmokePromptBranches, settleCancelledPrompt } = fixtureRequire(process.argv[1]?.endsWith('.ts') ? './smokePromptHandlers.ts' : './smokePromptHandlers.js') as typeof import('./smokePromptHandlers.js');
-const mark = (line: string) => { if (process.env.SMOKE_MARKER) { try { appendFileSync(process.env.SMOKE_MARKER, `${line}\n`); } catch { /* markers are best-effort evidence */ } } };
+const mark = envMarkerWriter('SMOKE_MARKER');
 // A process that dies at start, from the moment the test creates this file.
 if (process.env.SMOKE_EXIT_AT_START_FILE && existsSync(process.env.SMOKE_EXIT_AT_START_FILE)) process.exit(3);
 
 // 49.1-07 (REVIEW WR-03): a closed or errored transport is the only signal that
-// the server which owned this agent is gone. A pending timer or a leftover
-// sandbox holding the pipe must not outlive it — mirror receiptSmokeAgent's
-// abort wiring so the process ends itself instead of lingering for hours.
-const transportClosed = new AbortController();
-const onTransportClosed = (): void => { transportClosed.abort(); };
-process.stdin.once('end', onTransportClosed);
-process.stdin.once('close', onTransportClosed);
-process.stdin.once('error', onTransportClosed);
-process.stdout.once('error', onTransportClosed);
-process.once('disconnect', onTransportClosed);
-transportClosed.signal.addEventListener('abort', () => {
-  mark('transport-closed');
-  process.exit(0);
-}, { once: true });
+// the server which owned this agent is gone; the shared guard ends the process.
+installTransportLifetime(mark);
 
 let connection: AgentConnection;
 const held = new Map<string, () => void>();
@@ -53,6 +43,10 @@ const progressDelayMs = Number(process.env.SMOKE_PROGRESS_DELAY_MS ?? '0');
 // 52-03: opt-in restoration advertisement. `resume` advertises
 // sessionCapabilities.resume, `load` advertises loadSession; both answer the
 // matching request. The default initialization is unchanged.
+// 47-09: navigation evidence mode — keeps a hold turn streaming on an 150 ms
+// interval until cancel for the interleaved-stream oracle, and marks the raw
+// sessionId each session/new returns.
+const navigationMode = process.env.SMOKE_NAVIGATION === '1';
 const restoreSession = process.env.SMOKE_RESTORE_SESSION;
 const restoreFails = process.env.SMOKE_RESTORE_FAIL === '1';
 // 52-06: deterministic restore outcomes — the session is gone on the agent
@@ -154,6 +148,7 @@ const app = agent({ name: 'installed-smoke' })
   .onRequest(methods.agent.session.new, async () => {
     if (delayNewMs > 0) await new Promise<void>(resolve => setTimeout(resolve, delayNewMs));
     process.stderr.write('smoke: session/new\n'); mark('session-new');
+    if (navigationMode) mark('session-new-id:smoke-session');
     if (legacyModes) {
       announceOptions();
       return { sessionId, modes: { currentModeId: currentMode, availableModes: [{ id: 'ask', name: 'Ask' }, { id: 'code', name: 'Code' }] } };
@@ -165,14 +160,14 @@ const app = agent({ name: 'installed-smoke' })
     return { sessionId };
   })
   .onRequest(methods.agent.session.resume, async ({ params }) => {
-    mark(`session-resume:${params.sessionId}`);
+    mark(navigationMode ? 'session-resume' : `session-resume:${params.sessionId}`);
     if (restoreGone) throw new RequestError(-32002, 'session not found', { sessionId: params.sessionId });
     if (restoreAuth) throw new RequestError(-32000, 'authentication required');
     if (restoreFails) throw new RequestError(-32603, 'smoke resume failed');
     return {};
   })
   .onRequest(methods.agent.session.load, async ({ params }) => {
-    mark(`session-load:${params.sessionId}`);
+    mark(navigationMode ? 'session-load' : `session-load:${params.sessionId}`);
     if (restoreGone) throw new RequestError(-32002, 'session not found', { sessionId: params.sessionId });
     if (restoreAuth) throw new RequestError(-32000, 'authentication required');
     if (restoreFails) throw new RequestError(-32603, 'smoke load failed');
@@ -243,11 +238,28 @@ const app = agent({ name: 'installed-smoke' })
       mark('prompt-progress-delayed');
       await new Promise<void>(resolve => setTimeout(resolve, progressDelayMs));
       await update('Deferred agent progress.');
+      mark('prompt-progress-done');
       return { stopReason: 'end_turn' };
     }
     const promptDone = await runSmokePromptBranches({ text, chunk, update });
     if (promptDone !== undefined) return promptDone;
     if (text.includes('hold')) {
+      if (navigationMode) {
+        // 47-09 NAV-01: keep emitting chunks until cancel so two live roots can
+        // be observed streaming independently (release one, the other continues).
+        let cancelled = false;
+        held.set(sessionId, () => { cancelled = true; });
+        await update('Hold stream 1.');
+        let count = 0;
+        while (!cancelled) {
+          await new Promise<void>(resolve => setTimeout(resolve, 150));
+          if (cancelled) break;
+          count += 1;
+          await update(` Hold chunk ${count}.`);
+        }
+        held.delete(sessionId);
+        return settleCancelledPrompt({ update, afterCancel: "late-update" });
+      }
       const cancelled = new Promise<void>(resolve => { held.set(sessionId, resolve); });
       await update('Smoke stream 2.');
       await cancelled;

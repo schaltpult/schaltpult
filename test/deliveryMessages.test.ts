@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { createMessageCenter } from "../src/messages/messageCenter.js";
 import type { DismissalStore } from "../src/messages/dismissals.js";
 import type { MessageClearFrame, MessageSetFrame } from "../src/wire/protocol.js";
+import { timelineItem, type TextTimelineItemType } from "./support/reducerFixtures.js";
 import { deliveryStatusKey, hostStatusSink, provesTurnUnderWay, turnShowsWork, localDeliveryKey, localRestoreKey, localUnconfirmedKey, raiseDeliveryAccepted, raiseDeliveryFailed, raiseDeliveryNotAccepted, raiseDeliverySending, raiseDeliveryUnconfirmed, raiseDeliveryUncertain, restoreStatusKey, stopStatusKey, tabStatusKey, type StatusSink } from "../src/messages/deliveryMessages.js";
 
 type Raised = { code: string; scope: unknown; params: unknown; opts: { key?: string; targetTabId?: string } | undefined };
@@ -97,19 +98,19 @@ describe("delivery status producers (4C)", () => {
   });
 
   it("agent rows always end Sending…, stderr and notice only once the turn runs, user rows never", () => {
-    const append = (turnActive: boolean) => (type: string) =>
-      provesTurnUnderWay({ kind: "append", item: { type, id: "i", text: "x" } } as never, turnActive);
-    assert.deepEqual(["user", "stderr", "notice"].map(append(false)), [false, false, false]);
-    assert.deepEqual(["user", "stderr", "notice"].map(append(true)), [false, true, true]);
+    const append = (turnActive: boolean) => (type: TextTimelineItemType) =>
+      provesTurnUnderWay({ kind: "append", item: timelineItem(type) }, turnActive);
+    assert.deepEqual((["user", "stderr", "notice"] as const).map(append(false)), [false, false, false]);
+    assert.deepEqual((["user", "stderr", "notice"] as const).map(append(true)), [false, true, true]);
     for (const active of [false, true]) {
-      assert.deepEqual(["agent", "thought", "tool", "plan", "crash"].map(append(active)), [true, true, true, true, true]);
+      assert.deepEqual((["agent", "thought", "tool", "plan", "crash"] as const).map(append(active)), [true, true, true, true, true]);
       assert.equal(provesTurnUnderWay({ kind: "remove", id: "i" }, active), false);
     }
   });
 
   it("a client that comes back sees the turn under way once a row follows the last prompt", () => {
-    const shows = (types: string[], turnActive = true): boolean =>
-      turnShowsWork(types.map(type => ({ type, id: "i", text: "x" })) as never, turnActive);
+    const shows = (types: TextTimelineItemType[], turnActive = true): boolean =>
+      turnShowsWork(types.map(type => timelineItem(type)), turnActive);
     assert.equal(shows([]), false);
     assert.equal(shows(["user", "agent", "user"]), false, "the work of the turn before does not count");
     assert.equal(shows(["user", "agent", "user", "tool"]), true);

@@ -1,232 +1,26 @@
 // 50-01 (COMP-03/COMP-04): the standalone server's session-controls path over
-// real sockets and a real stdio agent. One advertised option selection is
-// authorized against the focused chat's live options, serialized through
-// `ChatAggregate.setOption`, and answered by the aggregate's own
-// `onSessionInfo` fact — the authoritative list (cascade or rollback) reaches
-// every tab whose focused chat is that chat, and no other tab or project.
-
+// real sockets and a real stdio agent.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startStandalone } from "../src/server/server.js";
+import { messageText } from "../src/messages/catalog.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
-import { selectProjectId } from "./support/standaloneApi.js";
-import { delay } from "./support/ticks.js";
-import { createMarkerReader } from "./support/serverWaits.js";
-import { SMOKE_AGENT } from "./support/smokeAgents.js";
+import {
+  commandsOf,
+  establishedOptions,
+  isShowChat,
+  launch,
+  launchGranted,
+  metaFor,
+  modelValue,
+  optionsOf,
+  promptOnce,
+  sessionServer,
+} from "./support/sessionControlsHarness.js";
 
-
-type SessionOptions = {
-  source: string;
-  options?: Array<{ id: string; name: string; currentValue: string; values: Array<{ value: string; label: string }> }>;
-  currentId?: string | null;
-};
-
-
-const isShowChat = (frame: Frame): boolean => frame.t === "view" && frame.view === "show-chat";
-/** 4B: a favorite write failure is a field-scoped host message, not a frame. */
-const isFavoriteFailure = (frame: Frame, chatId: string): boolean =>
-  frame.t === "message/set"
-  && (frame.message as { code?: string }).code === "favorite.not-saved"
-  && (frame.message as { scope?: { chatId?: string } }).scope?.chatId === chatId;
-const favoriteFailureText = (frame: Frame): string => String((frame.message as { text?: string }).text ?? "");
-const optionsOf = (frame: Frame): SessionOptions | null => (frame.sessionOptions as SessionOptions | null | undefined) ?? null;
-const commandsOf = (frame: Frame): Array<{ name: string; description: string }> =>
-  Array.isArray(frame.availableCommands) ? frame.availableCommands as Array<{ name: string; description: string }> : [];
-
-function modelValue(frame: Frame, configId = "model"): string | undefined {
-  const options = optionsOf(frame);
-  if (options?.source !== "configOptions") return undefined;
-  return options.options?.find(option => option.id === configId)?.currentValue;
-}
-
-/** A real server with four agents: `one`/`two` (advertise options), `refuse`
- * (refuses the m2 value) and `legacy` (legacy modes that refuse set_mode).
- * `prepare` seeds the state root before the composition root loads it. */
-type SessionServerOptions = { prepare?: (paths: { stateDir: string }) => Promise<void> };
-
-async function sessionServer(options: SessionServerOptions = {}) {
-  const root = await mkdtemp(join(tmpdir(), "acp-session-controls-"));
-  const stateDir = join(root, "state");
-  await mkdir(stateDir);
-  const projectDir = await realpath(await mkdtemp(join(root, "project-")));
-  const otherDir = await realpath(await mkdtemp(join(root, "other-")));
-  const configPath = join(root, "agents.json");
-  const markerPath = join(root, "smoke-marker.log");
-  type Booted = {
-    runtime: Awaited<ReturnType<typeof startStandalone>>;
-    origin: string;
-    cookie: string;
-    projectId: string;
-    otherProjectId: string;
-  };
-  let booted: Booted | undefined;
-
-  const boot = async (): Promise<Booted> => {
-    const runtime = await startStandalone({ port: 0, config: { kind: "path", path: configPath }, stateDir });
-    try {
-      const url = new URL(runtime.url);
-      const origin = url.origin;
-      const session = await fetch(`${origin}/api/session`, {
-        method: "POST",
-        headers: { origin, "content-type": "application/json" },
-        body: JSON.stringify({ token: url.hash.slice(1) }),
-      });
-      assert.equal(session.status, 200);
-      const cookie = session.headers.get("set-cookie")!.split(";")[0];
-      const select = (directory: string): Promise<string> => selectProjectId(origin, cookie, directory);
-      return { runtime, origin, cookie, projectId: await select(projectDir), otherProjectId: await select(otherDir) };
-    } catch (error) {
-      // `booted` is only assigned after this resolves, so a failure here must
-      // dispose the server itself (AGENTS.md: no leaked child handles).
-      await runtime.server.shutdown().catch(() => {});
-      await runtime.dispose().catch(() => {});
-      throw error;
-    }
-  };
-
-  const stop = async (): Promise<void> => {
-    const current = booted;
-    booted = undefined;
-    if (current === undefined) return;
-    await current.runtime.server.shutdown().catch(() => {});
-    await current.runtime.dispose().catch(() => {});
-  };
-
-  try {
-    const agentDefinition = (displayName: string, env: Record<string, string>) => ({
-      command: process.execPath,
-      args: [SMOKE_AGENT],
-      displayName,
-      env: { SMOKE_MARKER: markerPath, ...env },
-    });
-    await writeFile(configPath, JSON.stringify({
-      one: agentDefinition("Agent One", { SMOKE_OPTIONS: "1" }),
-      two: agentDefinition("Agent Two", { SMOKE_OPTIONS: "1" }),
-      refuse: agentDefinition("Refusing Agent", { SMOKE_OPTIONS: "1", SMOKE_OPTIONS_REFUSE_VALUES: "m2" }),
-      legacy: agentDefinition("Legacy Agent", { SMOKE_MODES: "1", SMOKE_MODES_REFUSE: "1" }),
-      commands: agentDefinition("Command Agent", { SMOKE_COMMANDS: "deploy,review" }),
-    }));
-    await options.prepare?.({ stateDir });
-    booted = await boot();
-  } catch (error) {
-    // A failed setup must dispose the running server and its agent children,
-    // or mocha waits on the handles after the summary (AGENTS.md).
-    await stop();
-    await rm(root, { recursive: true, force: true });
-    throw error;
-  }
-
-  const markerLines = createMarkerReader(markerPath);
-  const waitForMarker = async (predicate: (lines: string[]) => boolean, label: string, timeoutMs = 20_000): Promise<void> => {
-    const started = Date.now();
-    while (Date.now() - started < timeoutMs) {
-      if (predicate(await markerLines())) return;
-      await delay(25);
-    }
-    throw new Error(`timed out waiting for ${label}`);
-  };
-  const markerCount = async (prefix: string): Promise<number> =>
-    (await markerLines()).filter(line => line.startsWith(prefix)).length;
-  const setConfigCount = async (): Promise<number> => markerCount("set-config-option:");
-
-  return {
-    get origin(): string { return booted!.origin; },
-    get cookie(): string { return booted!.cookie; },
-    get projectId(): string { return booted!.projectId; },
-    get otherProjectId(): string { return booted!.otherProjectId; },
-    stateDir,
-    projectDir,
-    configPath,
-    markerLines,
-    waitForMarker,
-    markerCount,
-    setConfigCount,
-    async flushDocuments(): Promise<void> {
-      await booted!.runtime.server.historyDocuments.flush();
-    },
-    /** A new composition root over the same state root and agent config. */
-    async restart(): Promise<void> {
-      await stop();
-      booted = await boot();
-    },
-    /** The raw `model-favorites.json` bytes, or null when no document exists. */
-    async document(): Promise<string | null> {
-      try { return await readFile(join(stateDir, "model-favorites.json"), "utf8"); } catch { return null; }
-    },
-    async dispose(): Promise<void> {
-      await stop();
-      await rm(root, { recursive: true, force: true });
-    },
-  };
-}
-
-type Server = Awaited<ReturnType<typeof sessionServer>>;
-
-async function launch(client: WsClient, server: Server, agentName = "one", projectId = server.projectId): Promise<string> {
-  const initialized = (await server.markerLines()).filter(line => line === "initialize").length;
-  const from = client.frames.length;
-  client.send({ command: "welcome/click", projectId, name: agentName });
-  const consent = await client.waitFor(frame => frame.t === "view" && frame.view === "consent", "consent", from);
-  const acceptedFrom = client.frames.length;
-  client.send({ command: "consent/accept", projectId, chatId: consent.chatId });
-  const chat = await client.waitFor(isShowChat, "show-chat", acceptedFrom);
-  await server.waitForMarker(
-    lines => lines.filter(line => line === "initialize").length > initialized,
-    "agent initialized",
-  );
-  return String(chat.chatId);
-}
-
-/** Launch an agent whose durable consent already exists (no consent card).
- * `ownerChatId` is the displayed chat when the launch starts from show-chat. */
-async function launchGranted(
-  client: WsClient,
-  server: Server,
-  agentName = "one",
-  projectId = server.projectId,
-  ownerChatId?: string,
-): Promise<string> {
-  const before = (await server.markerLines()).filter(line => line === "initialize").length;
-  const from = client.frames.length;
-  client.send({ command: "welcome/click", projectId, name: agentName, ...(ownerChatId === undefined ? {} : { chatId: ownerChatId }) });
-  const chat = await client.waitFor(isShowChat, "show-chat (granted)", from);
-  await server.waitForMarker(lines => lines.filter(line => line === "initialize").length > before, "agent initialized");
-  return String(chat.chatId);
-}
-
-/** Send one prompt and wait for both the agent-side start and its response. */
-async function promptOnce(client: WsClient, server: Server, chatId: string, text: string, projectId = server.projectId): Promise<void> {
-  const started = await server.markerCount("prompt-start:");
-  const done = await server.markerCount("prompt-done");
-  client.send({ command: "chat/send", projectId, chatId, text });
-  await server.waitForMarker(lines => lines.filter(line => line.startsWith("prompt-start:")).length > started, `prompt ${text}`);
-  await server.waitForMarker(lines => lines.filter(line => line === "prompt-done").length > done, `prompt done ${text}`);
-}
-
-/** Wait for the authoritative options push that follows session/new. */
-async function establishedOptions(client: WsClient, chatId: string, from = 0): Promise<Frame> {
-  return client.waitFor(
-    frame => frame.t === "session-meta" && frame.chatId === chatId && optionsOf(frame)?.source === "configOptions",
-    "authoritative session options",
-    from,
-  );
-}
-
-const metaFor = (frame: Frame, chatId: string): boolean =>
-  frame.t === "session-meta" && frame.chatId === chatId;
-
-/** One `model-favorites` patch for a chat whose map is exactly `expected`. */
-const isFavoritePatch = (frame: Frame, chatId: string, expected: Record<string, readonly string[]>): boolean =>
-  frame.t === "model-favorites" && frame.chatId === chatId
-  && JSON.stringify(frame.favorites) === JSON.stringify(expected);
-
-const isShowChatTail = (frames: Frame[]): Frame | undefined => frames.filter(isShowChat).at(-1);
-
-describe("server session controls (50-01, COMP-03/COMP-04)", () => {
+describe("server session controls (50-01, COMP-03/COMP-04)", function () {
+  this.timeout(120_000);
   it("accepts one advertised select and cascades the agent's complete list to every tab of that chat only", async function () {
-    this.timeout(120_000);
     const server = await sessionServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -269,7 +63,8 @@ describe("server session controls (50-01, COMP-03/COMP-04)", () => {
       assert.equal(await server.setConfigCount(), before + 1, "exactly one set_config_option reached the agent");
       assert.match((await server.markerLines()).filter(line => line.startsWith("set-config-option:")).at(-1)!, /"value":"m2"/);
 
-      await delay(300);
+      await c.sync();
+      await d.sync();
       assert.deepEqual(c.frames.slice(cFrom).filter(frame => metaFor(frame, chatId)), [], "another chat's tab receives no meta for this chat");
       assert.deepEqual(d.frames.slice(dFrom).filter(frame => frame.t === "session-meta"), [], "another project's tab receives none");
 
@@ -281,7 +76,7 @@ describe("server session controls (50-01, COMP-03/COMP-04)", () => {
       a.send({ command: "chat/option-select", projectId: server.otherProjectId, chatId, configId: "model", value: "m2" });
       a.send({ command: "chat/option-select", projectId: server.projectId, chatId, configId: "model", value: "m9" });
       a.send({ command: "chat/option-select", projectId: server.projectId, chatId, configId: "nope", value: "m2" });
-      await delay(400);
+      await a.sync();
       assert.equal(await server.setConfigCount(), rpcBefore, "no refused intent reaches the agent");
       // No effect frame: an unrelated roots publish may still arrive.
       assert.deepEqual(
@@ -299,7 +94,6 @@ describe("server session controls (50-01, COMP-03/COMP-04)", () => {
   });
 
   it("reports one option-error with the advertised name and re-sends the unchanged authoritative view", async function () {
-    this.timeout(120_000);
     const server = await sessionServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -329,7 +123,8 @@ describe("server session controls (50-01, COMP-03/COMP-04)", () => {
         "field-scoped option failure",
         aFrom,
       );
-      assert.equal((raised.message as { text?: string }).text, `Couldn't set Model: ${String(error.reason)}. Reverted.`);
+      assert.equal((raised.message as { text?: string }).text, messageText("option.rejected", { optionName: "Model", reason: String(error.reason) }));
+      assert.equal((raised.message as { severity?: string }).severity, "error");
       assert.deepEqual((raised.message as { scope?: unknown }).scope, { kind: "field", chatId, field: "option:model" });
       assert.ok(String((raised.message as { key?: string }).key).startsWith(`option-rejected:${chatId}:tab:`), "keyed for the acting tab");
       assert.deepEqual(
@@ -346,7 +141,7 @@ describe("server session controls (50-01, COMP-03/COMP-04)", () => {
       assert.deepEqual(rollbackB.sessionOptions, rollbackA.sessionOptions);
       assert.deepEqual(b.frames.slice(bSelectFrom).filter(frame => frame.t === "option-error"), [], "the rollback notice reaches only the acting connection");
 
-      await delay(300);
+      await a.sync();
       assert.equal(a.frames.slice(aFrom).filter(frame => metaFor(frame, chatId)).length, 1, "exactly one authoritative rollback frame");
 
       // The rejection does not poison the path: a later successful select cascades.
@@ -364,7 +159,6 @@ describe("server session controls (50-01, COMP-03/COMP-04)", () => {
   });
 
   it("falls back to the bare config id when a legacy modes refusal has no advertised name", async function () {
-    this.timeout(120_000);
     const server = await sessionServer();
     let a: WsClient | undefined;
     try {
@@ -389,7 +183,6 @@ describe("server session controls (50-01, COMP-03/COMP-04)", () => {
   });
 
   it("serializes two rapid refusals on one chat in FIFO order and keeps the socket usable", async function () {
-    this.timeout(120_000);
     const server = await sessionServer();
     let a: WsClient | undefined;
     try {
@@ -425,7 +218,6 @@ describe("server session controls (50-01, COMP-03/COMP-04)", () => {
   });
 
   it("pushes live usage from host facts to every tab of the focused chat and to no other", async function () {
-    this.timeout(120_000);
     const server = await sessionServer();
     let a: WsClient | undefined;
     let b: WsClient | undefined;
@@ -465,7 +257,8 @@ describe("server session controls (50-01, COMP-03/COMP-04)", () => {
       assert.equal((usageA as { autoApprove?: unknown }).autoApprove, false);
       assert.equal("header" in usageA, true);
 
-      await delay(300);
+      await c.sync();
+      await d.sync();
       assert.deepEqual(c.frames.slice(cFrom).filter(frame => frame.t === "session-meta"), [], "another chat's tab receives no usage meta");
       assert.deepEqual(d.frames.slice(dFrom).filter(frame => frame.t === "session-meta"), [], "another project's tab receives none");
       const usageFrames = a.frames.slice(aFrom).filter(frame => metaFor(frame, chatId) && (frame.usage as { used?: unknown } | null)?.used === 12345);
@@ -480,7 +273,6 @@ describe("server session controls (50-01, COMP-03/COMP-04)", () => {
   });
 
   it("pre-fills a fresh chat from the persisted per-agent options and applies a pre-session pick", async function () {
-    this.timeout(120_000);
     const server = await sessionServer();
     let a: WsClient | undefined;
     try {
@@ -511,7 +303,7 @@ describe("server session controls (50-01, COMP-03/COMP-04)", () => {
       // applied between session/new and session/prompt on the first send.
       const optionErrors = a.frames.length;
       a.send({ command: "chat/option-select", projectId: server.projectId, chatId: second, configId: "model", value: "m2" });
-      await delay(200);
+      await a.sync();
       assert.deepEqual(
         a.frames.slice(optionErrors).filter(frame => frame.t === "option-error"),
         [],
@@ -535,7 +327,6 @@ describe("server session controls (50-01, COMP-03/COMP-04)", () => {
   });
 
   it("pre-fills a fresh chat from the persisted command cache before session/new", async function () {
-    this.timeout(120_000);
     const server = await sessionServer();
     let a: WsClient | undefined;
     try {
@@ -570,252 +361,6 @@ describe("server session controls (50-01, COMP-03/COMP-04)", () => {
       assert.equal(await server.markerCount("session-new"), sessionNewBefore, "the seed creates no session");
     } finally {
       a?.ws.terminate();
-      await server.dispose();
-    }
-  });
-});
-
-describe("server project model favorites (50-03, MODEL-04/MODEL-05)", () => {
-  it("persists a star durably, echoes once per project tab and projects it after a restart", async function () {
-    this.timeout(180_000);
-    const server = await sessionServer();
-    let a: WsClient | undefined;
-    let b: WsClient | undefined;
-    let c: WsClient | undefined;
-    try {
-      a = await connectClient(server.origin, server.cookie);
-      const chatId = await launch(a, server, "one");
-      await promptOnce(a, server, chatId, "establish");
-      await establishedOptions(a, chatId);
-      assert.deepEqual(isShowChatTail(a.frames)?.modelFavorites, {}, "a fresh state root presents an empty projection");
-
-      b = await connectClient(server.origin, server.cookie);
-      const bFrom = b.frames.length;
-      b.send({ command: "overview/activate", projectId: server.projectId, chatId });
-      const tailB = await b.waitFor(isShowChat, "second tab show-chat", bFrom);
-      assert.deepEqual(tailB.modelFavorites, {}, "the second tab's tail carries the same empty projection");
-
-      const aFrom = a.frames.length;
-      a.send({ command: "chat/option-favorite", projectId: server.projectId, chatId, configId: "model", value: "m2", favorite: true });
-      await delay(750);
-
-      const echoesA = a.frames.slice(aFrom).filter(frame => isFavoritePatch(frame, chatId, { model: ["m2"] }));
-      assert.equal(echoesA.length, 1, "the acting tab receives exactly one project-scoped favorites patch");
-      const written = await server.document();
-      assert.notEqual(written, null, "the durable write settled before the echo was observed");
-      assert.deepEqual(JSON.parse(written!), {
-        version: 1,
-        records: [{ projectId: server.projectId, agents: { one: { model: ["m2"] } } }],
-      });
-
-      const echoesB = b.frames.filter(frame => isFavoritePatch(frame, chatId, { model: ["m2"] }));
-      assert.equal(echoesB.length, 1, "the second tab of the same project is patched too");
-      assert.deepEqual(
-        [...a.frames, ...b.frames].filter(frame => frame.t === "model-favorites/effective"),
-        [],
-        "the internal project event never reaches a socket raw",
-      );
-
-      // Restart over the same state root through the composition root: a new
-      // presentation already carries the persisted set for that agent.
-      const persistedProjectId = server.projectId;
-      await server.restart();
-      assert.equal(server.projectId, persistedProjectId, "the project identity is stable across a restart");
-      c = await connectClient(server.origin, server.cookie);
-      await launchGranted(c, server, "one");
-      assert.deepEqual(isShowChatTail(c.frames)?.modelFavorites, { model: ["m2"] }, "the restarted tail projects the persisted set");
-      for (const frame of c.frames) assert.notEqual(frame.t, "model-favorites/effective", "no raw event after a restart either");
-
-      // `favorite: false` removes the value and echoes the emptied map.
-      const restartedChatId = String(isShowChatTail(c.frames)!.chatId);
-      await promptOnce(c, server, restartedChatId, "establish again");
-      await establishedOptions(c, restartedChatId);
-      const unstarFrom = c.frames.length;
-      c.send({ command: "chat/option-favorite", projectId: server.projectId, chatId: restartedChatId, configId: "model", value: "m2", favorite: false });
-      await c.waitFor(frame => isFavoritePatch(frame, restartedChatId, {}), "cleared favorites echo", unstarFrom, 15_000);
-      assert.deepEqual(JSON.parse((await server.document())!), { version: 1, records: [] }, "the removal is durable");
-    } finally {
-      a?.ws.terminate();
-      b?.ws.terminate();
-      c?.ws.terminate();
-      await server.dispose();
-    }
-  });
-});
-
-describe("server favorite write failures (50-03, MODEL-05)", () => {
-  it("reports a failed durable write to the acting tab only and recovers on the next star", async function () {
-    this.timeout(180_000);
-    const faultPath = (stateDir: string): string => join(stateDir, "model-favorites.json");
-    const server = await sessionServer({
-      // A directory at the document path: reads fail, the atomic rename fails.
-      prepare: async ({ stateDir }) => { await mkdir(faultPath(stateDir)); },
-    });
-    let a: WsClient | undefined;
-    let b: WsClient | undefined;
-    try {
-      a = await connectClient(server.origin, server.cookie);
-      const chatId = await launch(a, server, "one");
-      await promptOnce(a, server, chatId, "establish");
-      await establishedOptions(a, chatId);
-      await delay(250);
-
-      b = await connectClient(server.origin, server.cookie);
-      const bFrom = b.frames.length;
-      b.send({ command: "overview/activate", projectId: server.projectId, chatId });
-      await b.waitFor(isShowChat, "second tab show-chat", bFrom);
-      await delay(250);
-      const bSettled = b.frames.length;
-
-      const aFrom = a.frames.length;
-      a.send({ command: "chat/option-favorite", projectId: server.projectId, chatId, configId: "model", value: "m2", favorite: true });
-      const error = await a.waitFor(frame => isFavoriteFailure(frame, chatId), "favorite failure message", aFrom);
-      assert.equal(favoriteFailureText(error), "Favorite not saved: write-failed",
-        "a read/rename I/O fault is a write failure");
-      assert.deepEqual((error.message as { scope?: unknown }).scope, { kind: "field", chatId, field: "option:model" });
-      assert.ok(String((error.message as { key?: string }).key).startsWith(`favorite-not-saved:${chatId}:tab:`), "keyed for the acting tab");
-      await delay(500);
-      assert.equal(a.frames.slice(aFrom).filter(frame => isFavoriteFailure(frame, chatId)).length, 1, "exactly one failure message");
-      assert.deepEqual(b.frames.slice(bSettled).filter(frame => isFavoriteFailure(frame, chatId)), [], "the failure never reaches another tab");
-      assert.deepEqual(a.frames.slice(aFrom).filter(frame => frame.t === "model-favorites"), [], "no echo for a failed write");
-      assert.deepEqual(b.frames.slice(bSettled).filter(frame => frame.t === "model-favorites"), [], "no patch for a failed write");
-      assert.equal((await stat(faultPath(server.stateDir))).isDirectory(), true, "the faulting path is untouched");
-      assert.equal(await server.document(), null, "no document was created");
-
-      // The unchanged projection still rides a fresh presentation.
-      const c = await connectClient(server.origin, server.cookie);
-      const cFrom = c.frames.length;
-      c.send({ command: "overview/activate", projectId: server.projectId, chatId });
-      const tail = await c.waitFor(isShowChat, "tail after the failure", cFrom);
-      assert.deepEqual(tail.modelFavorites, {}, "the failed write leaves the projection empty");
-
-      // Remove the fault: the next star succeeds and persists.
-      await rm(faultPath(server.stateDir), { recursive: true, force: true });
-      const retryFrom = a.frames.length;
-      a.send({ command: "chat/option-favorite", projectId: server.projectId, chatId, configId: "model", value: "m2", favorite: true });
-      await a.waitFor(frame => isFavoritePatch(frame, chatId, { model: ["m2"] }), "recovered echo", retryFrom);
-      assert.deepEqual(JSON.parse((await server.document())!), {
-        version: 1,
-        records: [{ projectId: server.projectId, agents: { one: { model: ["m2"] } } }],
-      }, "the recovery star is durable");
-    } finally {
-      a?.ws.terminate();
-      b?.ws.terminate();
-      await server.dispose();
-    }
-  });
-});
-
-describe("server favorite authorization matrix (50-03, MODEL-06)", () => {
-  it("refuses every forged, stale, non-model, non-boolean, child-scoped and cross-project favorite with zero effects", async function () {
-    this.timeout(240_000);
-    const server = await sessionServer();
-    let a: WsClient | undefined;
-    let c: WsClient | undefined;
-    let d: WsClient | undefined;
-    let e: WsClient | undefined;
-    let f: WsClient | undefined;
-    try {
-      // a: the acting tab, focused on a live agent-`one` chat with options.
-      a = await connectClient(server.origin, server.cookie);
-      const chatId = await launch(a, server, "one");
-      await promptOnce(a, server, chatId, "establish");
-      await establishedOptions(a, chatId);
-      await delay(250);
-
-      // c: another chat of the SAME project running a different agent.
-      c = await connectClient(server.origin, server.cookie);
-      const otherAgentChatId = await launch(c, server, "two");
-      await promptOnce(c, server, otherAgentChatId, "establish");
-      await establishedOptions(c, otherAgentChatId);
-      await delay(250);
-
-      // d: a tab bound to ANOTHER project.
-      d = await connectClient(server.origin, server.cookie);
-      const foreignProjectChatId = await launch(d, server, "two", server.otherProjectId);
-      await promptOnce(d, server, foreignProjectChatId, "establish", server.otherProjectId);
-      await delay(250);
-
-      // e: a legacy `modes` chat — no favorite-able model picker.
-      e = await connectClient(server.origin, server.cookie);
-      const legacyChatId = await launch(e, server, "legacy");
-      await promptOnce(e, server, legacyChatId, "establish");
-      await delay(250);
-
-      // f: a connection holding no chat view at all.
-      f = await connectClient(server.origin, server.cookie);
-      await delay(100);
-
-      const aFrom = a.frames.length;
-      const cFrom = c.frames.length;
-      const dFrom = d.frames.length;
-      const eFrom = e.frames.length;
-      const fFrom = f.frames.length;
-      assert.equal(await server.document(), null, "nothing is stored before the matrix runs");
-
-      const star = (chatIdValue: string, extra: Record<string, unknown> = {}) => ({
-        command: "chat/option-favorite",
-        projectId: server.projectId,
-        chatId: chatIdValue,
-        configId: "model",
-        value: "m2",
-        favorite: true,
-        ...extra,
-      });
-      // Every forgery originates from a focused `show-chat` tab unless stated.
-      a.send(star(otherAgentChatId)); // foreign chat id
-      a.send({ ...star(chatId), projectId: "00000000-0000-4000-8000-000000000000" }); // unknown project
-      a.send(star(chatId, { value: "m9" })); // stale/unadvertised value
-      a.send(star(chatId, { configId: "thought", value: "on" })); // non-Model category
-      a.send(star(chatId, { favorite: "yes" })); // non-boolean state
-      f.send(star(chatId)); // outside the chat view / foreign owning chat
-      e.send(star(legacyChatId, { value: "m1" })); // legacy modes
-      await delay(700);
-
-      assert.equal(await server.document(), null, "no refusal wrote the document");
-      for (const [client, from, label] of [
-        [a, aFrom, "acting tab"], [c, cFrom, "other agent"], [d, dFrom, "other project"],
-        [e, eFrom, "legacy chat"], [f, fFrom, "no chat view"],
-      ] as const) {
-        const frames = client.frames.slice(from).filter(frame =>
-          isFavoriteFailure(frame, chatId) || frame.t === "model-favorites");
-        assert.deepEqual(frames, [], `${label}: a refusal emits no favorite message`);
-      }
-
-      // The same connection still performs a valid intent, which echoes only
-      // inside this project and only to tabs of the same agent.
-      const validFrom = a.frames.length;
-      a.send(star(chatId));
-      await a.waitFor(frame => isFavoritePatch(frame, chatId, { model: ["m2"] }), "valid star after refusals", validFrom);
-      assert.deepEqual(JSON.parse((await server.document())!), {
-        version: 1,
-        records: [{ projectId: server.projectId, agents: { one: { model: ["m2"] } } }],
-      });
-      await delay(500);
-      assert.deepEqual(
-        c.frames.slice(cFrom).filter(frame => frame.t === "model-favorites"),
-        [],
-        "a different agent of the same project is never patched",
-      );
-      assert.deepEqual(
-        d.frames.slice(dFrom).filter(frame => frame.t === "model-favorites"),
-        [],
-        "another project's tab receives no patch",
-      );
-      assert.deepEqual(isShowChatTail(d.frames)?.modelFavorites, {}, "another project's tail stays empty");
-      assert.deepEqual(isShowChatTail(c.frames)?.modelFavorites, {}, "another agent's tail stays empty");
-
-      // Unstar returns to the empty map; the per-agent keying held throughout.
-      const clearFrom = a.frames.length;
-      a.send({ ...star(chatId), favorite: false });
-      await a.waitFor(frame => isFavoritePatch(frame, chatId, {}), "cleared after the matrix", clearFrom);
-      assert.deepEqual(JSON.parse((await server.document())!), { version: 1, records: [] });
-    } finally {
-      a?.ws.terminate();
-      c?.ws.terminate();
-      d?.ws.terminate();
-      e?.ws.terminate();
-      f?.ws.terminate();
       await server.dispose();
     }
   });

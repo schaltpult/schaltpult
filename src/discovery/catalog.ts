@@ -34,12 +34,12 @@ export type EffectiveAgentDefinition = {
   layers: { global?: AgentDefinitionLayer; project?: AgentDefinitionLayer };
 };
 
-export type ResolveAgentDefinitionsInput = {
+type ResolveAgentDefinitionsInput = {
   global: Readonly<Record<string, AgentDefinition>>;
   project: Readonly<Record<string, AgentDefinition>>;
 };
 
-export type CatalogConfig = {
+type CatalogConfig = {
   /** Raw value of `schaltpult.agents` (name → agent definition object), as read from settings. */
   agents?: unknown;
 };
@@ -236,11 +236,21 @@ export function toCatalogEntry(entry: EffectiveAgentDefinition): CatalogEntry {
   };
 }
 
+/** One catalog entry by its setting-key name. */
+export function entryFor(catalog: readonly CatalogEntry[], name: string): CatalogEntry | undefined {
+  return catalog.find(entry => entry.name === name);
+}
+
+/** The display name of the named catalog agent; the name itself when unknown. */
+export function agentDisplayName(catalog: readonly CatalogEntry[], name: string): string {
+  return entryFor(catalog, name)?.agentDefinition.displayName ?? name;
+}
+
 /** The agent's configured hidden session-option ids from the live catalog. */
 export function hiddenOptionsForAgent(
   catalog: readonly CatalogEntry[],
   agentName: string | undefined,
 ): readonly string[] | undefined {
   if (agentName === undefined) return undefined;
-  return catalog.find(entry => entry.name === agentName)?.agentDefinition.hiddenOptions;
+  return entryFor(catalog, agentName)?.agentDefinition.hiddenOptions;
 }

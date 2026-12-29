@@ -2,30 +2,26 @@
 // comments on changes, a chat marked as unread, and what came while away.
 
 import assert from "node:assert/strict";
-import { joinTui, startTuiServer, type RunningTui, type TuiServer } from "./support/tuiHarness.js";
+import { filterMenu, joinTui, openTui, pastGuard, startChatFromMenu, startTuiServer, type RunningTui, type TuiServer, READY, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
 import { KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
 import { paragraphs } from "../src/tui/copyPage.js";
+import { delay } from "./support/ticks.js";
 
 const DOWN = "\x1b[B";
 const SHIFT_DOWN = "\x1b[1;2B";
-/** A question ignores answers this long after it appears. */
-const pastGuard = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 450));
-
 describe("terminal client: message comforts", function () {
   this.timeout(40_000);
   let server: TuiServer;
   let tui: RunningTui | undefined;
 
   afterEach(async () => {
-    await tui?.quit();
+    await disposeTui(server, tui);
     tui = undefined;
-    await server?.dispose();
   });
 
   async function open(): Promise<VirtualTerminal> {
     server = await startTuiServer();
-    tui = joinTui(server, { rows: 30 });
-    await tui.terminal.waitForText("Connected");
+    tui = await openTui(server, { rows: 30 });
     return tui.terminal;
   }
 
@@ -33,17 +29,11 @@ describe("terminal client: message comforts", function () {
     const chatId = await server.startChat(prompt);
     await terminal.waitForText("Conversation 1");
     await terminal.click("Conversation 1  ");
-    await terminal.waitForText(/Ready \|/);
+    await terminal.waitForText(READY);
     return chatId;
   }
 
-  async function menu(terminal: VirtualTerminal, entry: string): Promise<void> {
-    terminal.press(KEYS.f5);
-    await terminal.waitForText("Letters: filter");
-    terminal.type(entry);
-    await terminal.waitForText(`Filter: ${entry}`);
-    terminal.press(KEYS.enter);
-  }
+  const menu = filterMenu;
 
   it("saves the message as a prompt, puts it back later and removes it", async () => {
     const terminal = await open();
@@ -87,13 +77,7 @@ describe("terminal client: message comforts", function () {
 
   it("comments on lines of the changes and puts the comments into the message", async () => {
     const terminal = await open();
-    await terminal.click("F4 new");
-    await terminal.waitForText(/Start a new chat with[\s\S]*Scripted/);
-    await terminal.click("Scripted");
-    await terminal.waitForText("Allow and start");
-    await pastGuard();
-    await terminal.click("Allow and start");
-    await terminal.waitForText(/Ready \|/);
+    await startChatFromMenu(terminal, "Scripted", { consent: "click" });
     terminal.type("diffs");
     terminal.press(KEYS.enter);
     await terminal.waitForText("3 changed files");
@@ -127,7 +111,8 @@ describe("terminal client: message comforts", function () {
     await menu(terminal, "Mark this chat as unread");
     await terminal.waitForText(/\* Conversation 1/);
     terminal.type("y");
-    await new Promise(resolve => setTimeout(resolve, 300));
+    // Negative window: typing would mark the chat read within this window if it opened it.
+    await delay(300);
     assert.match(await terminal.text(), /\* Conversation 1/, "typing is no opening");
     await terminal.click("Conversation 1  ");
     await terminal.waitForNoText("* Conversation 1");

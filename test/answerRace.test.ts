@@ -5,7 +5,8 @@
 // request id in a new generation never inherits the old interaction owner.
 
 import assert from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { client, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
@@ -13,9 +14,9 @@ import type { PanelHostState } from "../src/wire/intentValidator.js";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatAggregate, ChatHooks } from "../src/chat/chatTypes.js";
 import { isAuthRequired } from "../src/util/errors.js";
-import type { SpawnedAgent } from "../src/connection/spawnTypes.js";
 import { createMockAgent } from "./mocks/agent.js";
 import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { noopLog } from "../src/util/log.js";
 
@@ -39,40 +40,23 @@ function ownerOf(cards: readonly LiveCard[], projectId: string, chatId: string, 
 }
 
 function pairedFacts(cards: readonly LiveCard[], overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
-  return {
-    lease: () => "active",
+  return authorityFacts({
     tabId: () => tabId,
-    boundProjectId: () => undefined,
-    projectExists: (projectId: string) => projectId === "p1",
-    chatExists: (projectId: string, chatId: string) => projectId === "p1" && chatId === "c1",
-    generationOf: (projectId: string, chatId: string) => (projectId === "p1" && chatId === "c1" ? 3 : undefined),
-    turnTokenOf: () => undefined,
-    requestOwnerOf: (projectId: string, chatId: string, requestId: string | number, interactionId: string, childId?: string) =>
+    requestOwnerOf: (projectId, chatId, requestId, interactionId, childId) =>
       ownerOf(cards, projectId, chatId, requestId, interactionId, childId),
-    authRetryable: () => false,
-    authFlowState: () => undefined,
     ...overrides,
-  };
+  });
 }
 
 function panelState(): PanelHostState {
-  return {
-    view: "show-chat",
-    chatId: "c1",
-    live: true,
-    crashed: false,
-    openChatIds: ["c1"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
+  return panelHostState({
     pendingInteractions: [
       { kind: "permission", interactionId: "interaction-1", options: ["allow", "reject"] },
       { kind: "permission", interactionId: "interaction-2", options: ["allow", "reject"] },
       { kind: "elicitation", interactionId: "interaction-3", options: [], mode: "form" },
       { kind: "elicitation", interactionId: "interaction-4", options: [], mode: "form" },
     ],
-  };
+  });
 }
 
 const CARDS: readonly LiveCard[] = [
@@ -176,15 +160,7 @@ type AggregateFixture = {
 async function aggregateFixture(): Promise<AggregateFixture> {
   const mock = createMockAgent();
   let hooks: ChatHooks | undefined;
-  const spawned: SpawnedAgent = {
-    child: {} as ChildProcess,
-    mechanism: "posix",
-    exited: new Promise<never>(() => {}),
-    kill: async () => {},
-    forceKill() {},
-    onStderrLine() {},
-    onCrash() {},
-  };
+  const spawned = fakeSpawned();
   const chat = createChatAggregate({
     agentDefinition: { command: "mock", args: [] },
     cwd: "/ws",
@@ -216,15 +192,11 @@ async function aggregateFixture(): Promise<AggregateFixture> {
 }
 
 function aggregateFacts(chat: ChatAggregate): AuthorityFacts {
-  return {
-    lease: () => "active",
+  return authorityFacts({
     tabId: () => tabId,
-    boundProjectId: () => undefined,
-    projectExists: (projectId: string) => projectId === "p1",
-    chatExists: (projectId: string, chatId: string) => projectId === "p1" && chatId === "chat-1",
+    chatExists: (projectId, chatId) => projectId === "p1" && chatId === "chat-1",
     generationOf: () => chat.connectionIdentity()?.generation,
-    turnTokenOf: () => undefined,
-    requestOwnerOf: (projectId: string, chatId: string, requestId: string | number, interactionId: string, childId?: string) => {
+    requestOwnerOf: (projectId, chatId, requestId, interactionId, childId) => {
       if (projectId !== "p1" || chatId !== "chat-1") return "unknown";
       const card = chat.pendingInteractions().find(candidate =>
         (candidate.kind === "permission" || candidate.kind === "elicitation")
@@ -233,27 +205,18 @@ function aggregateFacts(chat: ChatAggregate): AuthorityFacts {
         && (candidate.child?.childId ?? undefined) === childId);
       return card === undefined ? "unknown" : "live";
     },
-    authRetryable: () => false,
-    authFlowState: () => undefined,
-  };
+  });
 }
 
 function aggregateState(chat: ChatAggregate): PanelHostState {
   const cards = chat.pendingInteractions();
-  return {
-    view: "show-chat",
+  return panelHostState({
     chatId: "chat-1",
-    live: true,
-    crashed: false,
     openChatIds: ["chat-1"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
     pendingInteractions: cards.map(card => card.kind === "permission"
       ? { kind: "permission" as const, interactionId: card.interactionId, options: card.options.map(option => option.optionId) }
       : { kind: "elicitation" as const, interactionId: card.interactionId, options: [], mode: card.mode }),
-  };
+  });
 }
 
 function registerPermission(hooks: ChatHooks, requestId: string, wireRequestId: string | number): void {

@@ -5,47 +5,10 @@
 // prefixes come from the host's own picker names.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { loadWebviewModule, minimalContext, textOf, type Element } from "./support/fakeDom.js";
+import { loadSourceModule, minimalContext, textOf, type Element } from "./support/fakeDom.js";
+import { mountTimeline } from "./support/webviewHarness.js";
 
 type Ctx = ReturnType<typeof minimalContext>;
-
-interface TimelineShape {
-  replaceSnapshot(items: Record<string, unknown>[], target: Record<string, unknown>): void;
-  refreshEmpty(): void;
-  dispose(): void;
-}
-
-interface TimelineEnvShape {
-  chatId(): string;
-  scope(): string;
-  prefs: unknown;
-  emit(intent: Record<string, unknown>): void;
-  sessionState?(): { agentName: string; ready: boolean };
-  onCrashSeen(): void;
-}
-
-const TIMELINE = join(__dirname, "..", "src", "webview", "timelineView.js");
-const STATUS_BAR = join(__dirname, "..", "src", "webview", "statusBar.js");
-
-function mountTimeline(ctx: Ctx, overrides: Partial<TimelineEnvShape> = {}): { el: Element; view: TimelineShape } {
-  const prefsMod = loadWebviewModule(ctx.context, join(__dirname, "..", "src", "webview", "viewPreferences.js")) as {
-    ViewPreferences: new () => unknown;
-  };
-  const mod = loadWebviewModule(ctx.context, TIMELINE) as {
-    createTimelineView: (el: Element, env: TimelineEnvShape) => TimelineShape;
-  };
-  const el = ctx.mountPoint("timeline");
-  const view = mod.createTimelineView(el, {
-    chatId: () => "c1",
-    scope: () => "root",
-    prefs: new prefsMod.ViewPreferences(),
-    emit: () => undefined,
-    onCrashSeen: () => undefined,
-    ...overrides,
-  });
-  return { el, view };
-}
 
 function guidance(el: Element): Element | undefined {
   return el.querySelector("[data-role='timeline-empty']");
@@ -68,9 +31,10 @@ describe("round 2 composer polish (R2-4)", () => {
 
   it("the context footer is sr-only until the first usage report", () => {
     const ctx = minimalContext();
-    const mod = loadWebviewModule(ctx.context, STATUS_BAR) as {
-      buildStatusBar: (state: Record<string, unknown>, cb: Record<string, unknown>) => Element;
-    };
+    const mod = loadSourceModule<{ buildStatusBar: (state: Record<string, unknown>, cb: Record<string, unknown>) => Element }>(
+      ctx,
+      "src/webview/statusBar.js",
+    );
     const build = (usage: Record<string, unknown> | null): Element => mod.buildStatusBar({
       sessionOptions: { source: "none" },
       usage,

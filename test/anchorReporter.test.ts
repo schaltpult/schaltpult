@@ -3,8 +3,7 @@
 // (the native VSIX mount never reports scroll idle) and the flush seam.
 
 import assert from "node:assert/strict";
-import * as path from "node:path";
-import { Element, loadWebviewModule } from "./support/fakeDom";
+import { disposeChatMounts, mountChatViewHarness } from "./support/chatMountHarness.js";
 import { createAnchorReporter } from "../src/webview/anchorReporter.js";
 
 type Report = { chatId: string; anchorItemId?: string; pinned: boolean };
@@ -159,46 +158,20 @@ const tableView = (chatId: string): Record<string, unknown> => ({ t: "view", vie
 const ITEMS = Array.from({ length: 6 }, (_, i) => ({ type: "notice", id: `r${i}`, text: `row ${i}` }));
 
 function mount(options: { viewportReports: boolean }) {
-  const doc = { activeElement: null as Element | null };
-  const timers = new Set<ReturnType<typeof setTimeout>>();
-  const context = {
-    document: {
-      createElement: (tag: string) => { const el = new Element(tag); el.ownerDocument = doc; return el; },
-      // 2C: the mount's message bar draws SVG icons.
-      createElementNS: (_ns: string, tag: string) => { const el = new Element(tag); el.ownerDocument = doc; return el; },
-      get activeElement() { return doc.activeElement; },
-      body: { classList: { contains: () => false } },
-      addEventListener() {},
-      removeEventListener() {},
-    },
-    window: { matchMedia: () => ({ matches: false }) },
-    setTimeout: (fn: () => void, ms: number) => { const handle = setTimeout(fn, ms); timers.add(handle); return handle; },
-    clearTimeout: (handle: ReturnType<typeof setTimeout>) => { timers.delete(handle); clearTimeout(handle); },
-  };
-  const file = path.resolve(__dirname, "../src/webview/chatMount.js");
-  const { mountChatView } = loadWebviewModule(context, file) as {
-    mountChatView: (input: {
-      root: Element;
-      bridge: { post(message: Record<string, unknown>): void; subscribe(listener: (message: unknown) => void): () => void; ready(): void };
-      capabilities?: unknown;
-    }) => { update(message: unknown): void; dispose(): void; flushAnchor?: () => void };
-  };
-  const frames: Record<string, unknown>[] = [];
-  let listener: ((message: unknown) => void) | undefined;
-  const root = new Element("div");
-  const handle = mountChatView({
-    root,
-    bridge: {
-      post: message => frames.push(message),
-      subscribe: next => { listener = next; return () => { listener = undefined; }; },
-      ready: () => undefined,
-    },
+  const harness = mountChatViewHarness({
+    manualTimers: true,
     capabilities: { viewportReports: options.viewportReports },
   });
-  const receive = (message: unknown): void => listener?.(message);
-  const cleanup = (): void => { handle.dispose(); for (const handle of timers) clearTimeout(handle); };
-  return { root, frames, receive, handle, cleanup };
+  return {
+    root: harness.root,
+    frames: harness.sent,
+    receive: harness.receive,
+    handle: harness.view,
+    cleanup: harness.dispose,
+  };
 }
+
+afterEach(disposeChatMounts);
 
 const anchors = (frames: Record<string, unknown>[]): Record<string, unknown>[] =>
   frames.filter(frame => frame.command === "chat/anchor");

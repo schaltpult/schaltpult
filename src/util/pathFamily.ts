@@ -5,16 +5,13 @@
 // only where the accepted protocol syntax matches; the join floor below is
 // family semantics node's normalize does not guarantee.
 
-/** Split on either separator; drop empty and "." segments, keep "..". */
-function segments(path: string): string[] {
-  return path.split(/[\\/]/).filter((s) => s !== "" && s !== ".");
-}
+import { isDrivePath, isUncPath, splitSegments } from "./pathLexical.js";
 
 /** Join floor + cwdSegs + rel segments; ".." pops cwd segments but never
  * eats into the immutable root floor (UNC server/share, drive root, "/"). */
 function joinFloored(floor: string[], cwdSegs: string[], rel: string, sep: string, prefix: string): string {
   const out = [...floor];
-  for (const seg of [...cwdSegs, ...segments(rel)]) {
+  for (const seg of [...cwdSegs, ...splitSegments(rel)]) {
     if (seg === "..") {
       if (out.length > floor.length) out.pop();
     } else {
@@ -28,7 +25,7 @@ export type PathFamily = "windows" | "posix";
 
 /** Family of a path string, independent of the host platform. */
 export function detectPathFamily(path: string): PathFamily {
-  return path.startsWith("\\\\") || /^[A-Za-z]:/.test(path) ? "windows" : "posix";
+  return isUncPath(path) || isDrivePath(path) ? "windows" : "posix";
 }
 
 /** Resolve an agent-reported path against the captured host cwd. Absolute
@@ -42,12 +39,12 @@ export function resolveAgentPath(path: string, cwd: string, home?: string): stri
   }
   // Absolute inputs: resolve relative to their own family root so ".."
   // segments are clamped at the root, not carried through literally.
-  if (path.startsWith("\\\\")) {
-    const segs = segments(path.slice(2));
+  if (isUncPath(path)) {
+    const segs = splitSegments(path.slice(2));
     return joinFloored(segs.slice(0, 2), [], segs.slice(2).join("\\"), "\\", "\\\\");
   }
-  if (/^[A-Za-z]:[\\/]/.test(path)) {
-    const segs = segments(path.slice(3));
+  if (isDrivePath(path) && (path[2] === "/" || path[2] === "\\")) {
+    const segs = splitSegments(path.slice(3));
     return joinFloored([], [], segs.join(path[2]!), path[2]!, path.slice(0, 3));
   }
   if (path.startsWith("/")) {
@@ -58,33 +55,33 @@ export function resolveAgentPath(path: string, cwd: string, home?: string): stri
     // join below and mint a phantom path — refuse instead.
     if (typeof home !== "string" || home === "") return undefined;
     const rest = path.slice(1);
-    if (home.startsWith("\\\\")) {
-      const homeSegs = segments(home.slice(2));
+    if (isUncPath(home)) {
+      const homeSegs = splitSegments(home.slice(2));
       return joinFloored(homeSegs.slice(0, 2), homeSegs.slice(2), rest, "\\", "\\\\");
     }
-    if (/^[A-Za-z]:[\\/]/.test(home)) {
+    if (isDrivePath(home) && (home[2] === "/" || home[2] === "\\")) {
       const sep = home[2]!;
-      const homeSegs = segments(home.slice(3));
+      const homeSegs = splitSegments(home.slice(3));
       return joinFloored([], homeSegs, rest, sep, home.slice(0, 3));
     }
-    const homeSegs = segments(home.startsWith("/") ? home.slice(1) : home);
+    const homeSegs = splitSegments(home.startsWith("/") ? home.slice(1) : home);
     return joinFloored([], homeSegs, rest, "/", "/");
   }
   // Relative: strip trailing separators (both forms), never a family root's own.
-  const anchor = /^[A-Za-z]:[\\/]$/.test(cwd) || cwd === "/" || cwd === "\\\\"
+  const anchor = (isDrivePath(cwd) && (cwd[2] === "/" || cwd[2] === "\\") && cwd.length === 3) || cwd === "/" || cwd === "\\\\"
     ? cwd
     : cwd.replace(/[\\/]+$/, "");
-  if (anchor.startsWith("\\\\")) {
+  if (isUncPath(anchor)) {
     // Only the server/share pair is immutable; cwd segments traverse.
-    const segs = segments(anchor.slice(2));
+    const segs = splitSegments(anchor.slice(2));
     return joinFloored(segs.slice(0, 2), segs.slice(2), path, "\\", "\\\\");
   }
-  if (/^[A-Za-z]:[\\/]/.test(anchor)) {
-    const segs = segments(anchor.slice(3));
+  if (isDrivePath(anchor) && (anchor[2] === "/" || anchor[2] === "\\")) {
+    const segs = splitSegments(anchor.slice(3));
     return joinFloored([], segs, path, anchor[2]!, anchor.slice(0, 3));
   }
   const absolute = anchor.startsWith("/");
-  const segs = segments(absolute ? anchor.slice(1) : anchor);
+  const segs = splitSegments(absolute ? anchor.slice(1) : anchor);
   const joined = joinFloored([], segs, path, "/", absolute ? "/" : "");
   return joined === "" ? "." : joined;
 }

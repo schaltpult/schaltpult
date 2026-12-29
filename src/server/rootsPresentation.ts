@@ -16,12 +16,13 @@ import {
 import { disambiguateDirectories, resolveTitle } from "../agentOverview/projection.js";
 import type { CardConfirmation, ChildRowSummary, OverviewPermittedAction, OverviewSelection, OverviewSnapshot } from "../agentOverview/contract.js";
 import type { RootAttentionInput, RequestOwner } from "../subagents/attention.js";
-import { attentionDescendantsOf, descendantSummaryOf } from "../agentOverview/childRows.js";
+import { descendantAttentionFromRows, descendantSummaryOf } from "../agentOverview/childRows.js";
 import type { ProjectRuntime } from "./projectTypes.js";
 import { browserDetailFor, sharedRootFacts } from "./rootChatFacts.js";
 import { createReadStates, type FirstUnseenChange, type ReadStates } from "./readState.js";
+import { chatChildKey } from "../util/chatChildKey.js";
 
-export type RootsPresentationDeps = {
+type RootsPresentationDeps = {
   runtime: Pick<ProjectRuntime, "application" | "titles"> & Partial<Pick<ProjectRuntime, "stores">>;
   /** Catalog display-name fallback; absent = the server-side agent name. */
   displayNameFor?(agentName: string): string | undefined;
@@ -56,6 +57,8 @@ export type RootsPresentation = {
   /** The user put the chat aside; `opened` takes it back. */
   markUnread(chatId: string): void;
   opened(chatId: string): void;
+  /** Every root and child up to now; answers the roots that lost their marker. */
+  markAllRead(): string[];
   /** The earliest unseen append after the ack watermark. */
   firstUnseen(chatId: string): FirstUnseenChange["firstUnseen"];
   /** Every append of one child is recorded for this
@@ -98,9 +101,6 @@ export function createRootsPresentation(deps: RootsPresentationDeps): RootsPrese
   let lastJson: string | undefined;
   let lastOwner: RequestOwner | undefined;
 
-  /** Ids never contain a NUL, so the pair is unambiguous. */
-  const childKey = (chatId: string, childId: string): string => `${chatId}\u0000${childId}`;
-
   function rootFacts(): RootFacts[] {
     return sharedRootFacts(deps.runtime, deps.displayNameFor).map(({ entry, facts }) => {
       const root: RootFacts = {
@@ -116,7 +116,7 @@ export function createRootsPresentation(deps: RootsPresentationDeps): RootsPrese
       const permitted = deps.permittedActionsFor?.(root) ?? permittedActions;
       const children = deps.childRows?.(
         entry.chatId,
-        childId => childReadStates.unread(childKey(entry.chatId, childId)),
+        childId => childReadStates.unread(chatChildKey(entry.chatId, childId)),
       ) ?? [];
       // The browser card carries the same descendant
       // rollup and attention records the native coordinator projects, so
@@ -129,7 +129,7 @@ export function createRootsPresentation(deps: RootsPresentationDeps): RootsPrese
         generation: identity?.generation ?? 0,
         ...(children.length > 0 ? { children } : {}),
         ...(descendantSummary !== undefined ? { descendantSummary } : {}),
-        ...(children.length > 0 ? { descendants: attentionDescendantsOf(children) } : {}),
+        ...(children.length > 0 ? { descendants: descendantAttentionFromRows(children) } : {}),
       };
     });
   }
@@ -142,7 +142,7 @@ export function createRootsPresentation(deps: RootsPresentationDeps): RootsPrese
     const liveChildren = roots.flatMap((root) =>
       (root.children ?? [])
         .filter((row) => row.idleGroup === undefined)
-        .map((row) => childKey(root.chatId, row.childId)));
+        .map((row) => chatChildKey(root.chatId, row.childId)));
     childReadStates.prune(liveChildren);
     for (const chatId of [...stopping]) if (!live.has(chatId)) stopping.delete(chatId);
     lastOrder = roots.map((root) => root.chatId);
@@ -192,12 +192,16 @@ export function createRootsPresentation(deps: RootsPresentationDeps): RootsPrese
     ack: (chatId, revision) => readStates.ack(chatId, revision),
     markUnread: (chatId) => readStates.markUnread(chatId),
     opened: (chatId) => readStates.opened(chatId),
+    markAllRead: () => {
+      childReadStates.readAll();
+      return readStates.readAll();
+    },
     firstUnseen: (chatId) => readStates.firstUnseen(chatId),
     noteChildAppend: (chatId, childId, revision, itemId) =>
-      childReadStates.noteAppend(childKey(chatId, childId), revision, itemId),
+      childReadStates.noteAppend(chatChildKey(chatId, childId), revision, itemId),
     ackChild: (chatId, childId, revision) =>
-      childReadStates.ack(childKey(chatId, childId), revision),
-    childFirstUnseen: (chatId, childId) => childReadStates.firstUnseen(childKey(chatId, childId)),
+      childReadStates.ack(chatChildKey(chatId, childId), revision),
+    childFirstUnseen: (chatId, childId) => childReadStates.firstUnseen(chatChildKey(chatId, childId)),
     markStopping: (chatId) => { stopping.add(chatId); },
     settleStopping: (chatId) => { stopping.delete(chatId); },
     order: () => [...lastOrder],

@@ -1,51 +1,15 @@
 // The diagnostics drawer derives filter category, level chip label and tone
 // from one kind+outcome predicate. Real feature module on the shared fake DOM.
-import type { DiagnosticEntry } from "../src/wire/standaloneFrames.js";
 import assert from "node:assert/strict";
-import { createDiagnosticsFeature } from "../src/webapp/features/diagnosticsFeature.js";
-import { Element, minimalContext } from "./support/fakeDom.js";
+import type { DiagnosticEntry } from "../src/wire/standaloneFrames.js";
+import { bootDiagnostics, diagnosticEntry, diagnosticsFrame } from "./support/diagnosticsFeatureHarness.js";
 
-function boot() {
-  const env = minimalContext();
-  const previous = (globalThis as { document?: unknown }).document;
-  (globalThis as { document?: unknown }).document = env.context.document;
-  const drawerHome = new Element("div");
-  const sent: Array<Record<string, unknown>> = [];
-  const feature = createDiagnosticsFeature({
-    shell: { regions: { diagnosticsToggle: new Element("button") }, registerDrawer: () => undefined },
-    drawerHome,
-    browserActions: {},
-    session: { selection: { kind: "absent" } },
-    recentRecords: () => [],
-    lastOverviewSnapshot: () => undefined,
-    postToHost: (message: Record<string, unknown>) => { sent.push(message); },
-    socketOpen: () => true,
-  } as never);
-  feature.mount();
-  return {
-    feature,
-    drawerHome,
-    sent,
-    restore: () => { (globalThis as { document?: unknown }).document = previous; },
-  };
-}
-
-const entry = (seq: number, kind: string, outcome: string | undefined, extra: Record<string, unknown> = {}) => ({
-  seq,
-  at: "2026-12-10T10:00:00.000Z",
-  projectId: "p",
-  kind,
-  ...(outcome === undefined ? {} : { outcome }),
-  detail: "d",
-  text: "t",
-  ...extra,
-});
-const frame = (entries: unknown[]) => ({
-  t: "diagnostics" as const, projectId: "p", entries: entries as DiagnosticEntry[], truncated: { project: 0, chat: 0 }, limits: { project: 200, chat: 200 },
-});
+const entry = (seq: number, kind: DiagnosticEntry["kind"], outcome: string | undefined, extra: Record<string, unknown> = {}) =>
+  diagnosticEntry({ seq, kind, ...(outcome === undefined ? {} : { outcome }), ...extra });
+const frame = diagnosticsFrame;
 
 type Row = {
-  kind: string;
+  kind: DiagnosticEntry["kind"];
   outcome: string | undefined;
   category: "errors" | "stderr" | "lifecycle";
   label: string;
@@ -77,7 +41,7 @@ const ROWS: Row[] = [
 
 describe("diagnostics presentation predicate", () => {
   it("derives filter category, chip label and tone from kind and outcome", () => {
-    const t = boot();
+    const t = bootDiagnostics();
     try {
       t.feature.open();
       t.feature.handleDiagnosticsMessage(frame(ROWS.map((row, index) => entry(
@@ -102,7 +66,7 @@ describe("diagnostics presentation predicate", () => {
   });
 
   it("the Errors filter hides lifecycle and stderr rows and shows failure rows", () => {
-    const t = boot();
+    const t = bootDiagnostics();
     try {
       t.feature.open();
       t.feature.handleDiagnosticsMessage(frame([

@@ -44,6 +44,35 @@ export type AgentsValidatorState = {
   sessionRows: readonly AgentsSessionRowFacts[];
 };
 
+/** One current host session row must carry the exact triple. */
+const SESSION_NOT_CURRENT = "session is not a current row for this agent and cwd";
+
+export function isCurrentSessionRow(
+  state: AgentsValidatorState,
+  agentName: string,
+  cwd: string,
+  sessionId: string,
+): boolean {
+  return state.sessionRows.some(
+    (r) => r.agentName === agentName && r.cwd === cwd && r.sessionId === sessionId,
+  );
+}
+
+/** The shared session-triple parser; `fields` preserves each command's
+ * rejection order. */
+function sessionTriple(
+  raw: Record<string, unknown>,
+  fields: readonly ("agentName" | "cwd" | "sessionId")[],
+): AgentsSessionRowFacts | AgentsIntentVerdict {
+  const parsed: Partial<AgentsSessionRowFacts> = {};
+  for (const field of fields) {
+    const value = nonEmptyString(raw, field);
+    if (typeof value !== "string") return value;
+    parsed[field] = value;
+  }
+  return parsed as AgentsSessionRowFacts;
+}
+
 function reject(reason: string): AgentsIntentVerdict {
   return sharedReject(reason);
 }
@@ -99,10 +128,7 @@ function optionalSessionPair(
   if (typeof agentName !== "string") return agentName;
   const cwd = nonEmptyString(raw, "cwd");
   if (typeof cwd !== "string") return cwd;
-  const matches = state.sessionRows.some(
-    (r) => r.agentName === agentName && r.cwd === cwd && r.sessionId === sessionId,
-  );
-  if (!matches) return reject("session is not a current row for this agent and cwd");
+  if (!isCurrentSessionRow(state, agentName, cwd, sessionId)) return reject(SESSION_NOT_CURRENT);
   return { agentName, cwd };
 }
 
@@ -174,38 +200,26 @@ export function validateAgentsIntent(raw: unknown, state: AgentsValidatorState):
       };
     }
     case "agents/copy-result": {
-      const agentName = nonEmptyString(raw, "agentName");
-      if (typeof agentName !== "string") return agentName;
-      const cwd = nonEmptyString(raw, "cwd");
-      if (typeof cwd !== "string") return cwd;
-      const sessionId = nonEmptyString(raw, "sessionId");
-      if (typeof sessionId !== "string") return sessionId;
+      const triple = sessionTriple(raw, ["agentName", "cwd", "sessionId"]);
+      if (isVerdict(triple)) return triple;
+      const { agentName, cwd, sessionId } = triple;
       const outcome = raw.outcome;
       if (outcome !== "copied" && outcome !== "copy-failed") return reject("invalid outcome");
       const bad = strictKeys(raw, ["agentName", "cwd", "sessionId", "outcome"]);
       if (bad) return bad;
-      const matches = state.sessionRows.some(
-        (r) => r.agentName === agentName && r.cwd === cwd && r.sessionId === sessionId,
-      );
-      if (!matches) return reject("session is not a current row for this agent and cwd");
+      if (!isCurrentSessionRow(state, agentName, cwd, sessionId)) return reject(SESSION_NOT_CURRENT);
       return { accepted: true, intent: { command, agentName, cwd, sessionId, outcome } };
     }
     case "agents/delete-session":
     case "agents/open-session": {
-      const agentName = nonEmptyString(raw, "agentName");
-      if (typeof agentName !== "string") return agentName;
-      const sessionId = nonEmptyString(raw, "sessionId");
-      if (typeof sessionId !== "string") return sessionId;
-      const cwd = nonEmptyString(raw, "cwd");
-      if (typeof cwd !== "string") return cwd;
+      const triple = sessionTriple(raw, ["agentName", "sessionId", "cwd"]);
+      if (isVerdict(triple)) return triple;
+      const { agentName, cwd, sessionId } = triple;
       const bad = strictKeys(raw, ["agentName", "sessionId", "cwd"]);
       if (bad) return bad;
       // One CURRENT row must carry all three fields. Independent
       // agent/session memberships never authorize an unrepresented combination.
-      const matches = state.sessionRows.some(
-        (r) => r.agentName === agentName && r.cwd === cwd && r.sessionId === sessionId,
-      );
-      if (!matches) return reject("session is not a current row for this agent and cwd");
+      if (!isCurrentSessionRow(state, agentName, cwd, sessionId)) return reject(SESSION_NOT_CURRENT);
       return { accepted: true, intent: { command, agentName, cwd, sessionId } };
     }
   }

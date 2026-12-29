@@ -1,19 +1,17 @@
 // F7: completion after process exit waits a short grace for stderr, then
 // releases a held pipe without letting late output change the crash result.
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { STDERR_CLOSE_GRACE_MS, spawnAgent } from "../src/connection/spawn.js";
 import type { CrashInfo } from "../src/connection/spawnTypes.js";
+import { killGroup } from "./support/pids.js";
+import { delay } from "./support/ticks.js";
 
-function killGroup(child: ChildProcess): void {
-  if (child.pid === undefined) return;
-  try {
-    process.kill(-child.pid, "SIGKILL");
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
-  }
-}
+/** Extra window after the production stderr grace to observe late or duplicate callbacks. */
+const GRACE_MARGIN_MS = 150;
+/** The late-stderr grandchild writes after the grace has already elapsed. */
+const LATE_WRITE_MS = STDERR_CLOSE_GRACE_MS + GRACE_MARGIN_MS;
 
 describe("spawnAgent stderr close grace", () => {
   it("completes after the short grace when a descendant holds stderr, and releases the pipe", async function () {
@@ -37,7 +35,7 @@ describe("spawnAgent stderr close grace", () => {
       assert.ok(elapsed >= STDERR_CLOSE_GRACE_MS - 50, `waited the grace period (${elapsed}ms)`);
       assert.ok(elapsed < 2000, `completed shortly after the grace (${elapsed}ms)`);
       assert.equal(spawned.child.stderr?.destroyed, true, "held stderr pipe was released");
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await delay(STDERR_CLOSE_GRACE_MS + GRACE_MARGIN_MS);
       assert.equal(crashes.length, 1, "completion happens exactly once");
     } finally {
       spawned.forceKill();
@@ -48,7 +46,7 @@ describe("spawnAgent stderr close grace", () => {
 
   it("late stderr after the grace neither throws nor changes the crash result", async function () {
     this.timeout(10_000);
-    const late = "setTimeout(() => { try { require('node:fs').writeSync(2, 'late\\n'); } catch {} }, 400)";
+    const late = `setTimeout(() => { try { require('node:fs').writeSync(2, 'late\\n'); } catch {} }, ${LATE_WRITE_MS})`;
     const script = [
       "const { spawn } = require('node:child_process');",
       "process.stderr.write('early\\n');",
@@ -65,7 +63,7 @@ describe("spawnAgent stderr close grace", () => {
         spawned.onCrash((info) => { crashes.push(info); resolve(info); });
       });
       assert.equal(crash.stderr, "early\n");
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await delay(LATE_WRITE_MS + GRACE_MARGIN_MS);
       assert.deepEqual(uncaught, [], "late stderr does not throw");
       assert.equal(crashes.length, 1, "completion happens exactly once");
       assert.equal(crashes[0]!.stderr, "early\n", "late stderr does not change the result");

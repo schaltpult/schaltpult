@@ -5,7 +5,7 @@
 // I/O limited to committed fixtures.
 
 import { readFileSync } from "node:fs";
-import { createV1TimelineReducer } from "../support/v1Updates.js";
+import { pinnedReducer } from "../support/v1Updates.js";
 import { join } from "node:path";
 import {
   MAX_CHAT_IMAGE_BYTES,
@@ -15,7 +15,7 @@ import {
 } from "../../src/timeline/imageIngress.js";
 import type { TimelineItem } from "../../src/timeline/types.js";
 import { SOAK_IMAGE_GIF_BASE64, SOAK_IMAGE_PNG_BASE64 } from "../mocks/agent.js";
-import { pngWith } from "../support/png.js";
+import { b64, jpegFrom, pngWith, sof0 } from "../support/png.js";
 
 export interface Fixture {
   id: string;
@@ -38,8 +38,6 @@ export function expectedVerdict(fixture: Fixture): ImageBlockVerdict {
   return v;
 }
 
-export const FIXED_NOW = 1_760_000_000_000;
-
 /** Path 1 (live, unit layer): the real reducer ingesting the fixture as an
  * agent_message_chunk image block — the byte source of truth the e2e paths
  * must converge on. */
@@ -47,28 +45,13 @@ export function unitPathItems(fixture: Fixture): TimelineItem[] {
   // 25-01 (FIX-04): one pinned clock — the e2e live path cannot inject a clock
   // (it lives inside ChatAggregate), so replay comparisons strip the stamps; a
   // pinned clock here keeps the unit path itself deterministic.
-  const reducer = createV1TimelineReducer("c", { now: () => FIXED_NOW });
+  const reducer = pinnedReducer();
   reducer.apply({
     sessionUpdate: "agent_message_chunk",
     messageId: "m1",
     content: fixture.block as { type: string },
   });
   return reducer.snapshot();
-}
-
-const b64 = (buf: Uint8Array): string => Buffer.from(buf).toString("base64");
-
-/** SOF0 segment + JPEG wrapper (imageIngress.test.ts builders). */
-function sof0(width: number, height: number): number[] {
-  return [
-    0xff, 0xc0, 0x00, 0x11, 0x08,
-    (height >> 8) & 0xff, height & 0xff,
-    (width >> 8) & 0xff, width & 0xff,
-    3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1,
-  ];
-}
-function jpegFrom(parts: number[][]): Buffer {
-  return Buffer.from([0xff, 0xd8, ...parts.flat(), 0xff, 0xd9]);
 }
 
 /** Accept fixtures — real-encoder bytes only (committed corpus). */

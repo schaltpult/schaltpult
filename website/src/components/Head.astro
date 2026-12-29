@@ -25,16 +25,16 @@ const starlight = `
   --sl-color-gray-5: var(--sp-border);
   --sl-color-gray-6: var(--sp-surface-2);
   --sl-color-gray-7: var(--sp-surface-2);
-  --sl-color-black: var(--sp-surface);
+  --sl-color-black: var(--site-paper);
   --sl-color-accent-low: var(--sp-accent-soft);
   --sl-color-accent: var(--sp-accent);
   --sl-color-accent-high: var(--sp-accent-text);
   --sl-color-text: var(--sp-text);
   --sl-color-text-accent: var(--sp-accent-text);
   --sl-color-text-invert: var(--sp-on-accent);
-  --sl-color-bg: var(--sp-surface);
-  --sl-color-bg-nav: var(--site-deep);
-  --sl-color-bg-sidebar: var(--site-deep);
+  --sl-color-bg: var(--site-paper);
+  --sl-color-bg-nav: var(--site-paper);
+  --sl-color-bg-sidebar: var(--site-paper);
   --sl-color-bg-inline-code: var(--sp-surface-2);
   --sl-color-bg-accent: var(--sp-accent);
   --sl-color-hairline: var(--sp-border);
@@ -62,16 +62,31 @@ const starlight = `
 `;
 
 // Site-only roles: larger colour areas and stronger headings than the app needs.
-// Values are app tokens wherever one fits.
+// Values are app tokens wherever one fits; the literals below are deliberate
+// site-only values (no app token matches their contrast or hue): heading,
+// soft, pill, field, paper, pill-ink, on-ink and caution-code-bg.
 const siteDark = {
   heading: '#eceffc',
   soft: '#bac2de',
+  // Text on the dark ink band and inline code on the pale caution band.
+  'on-ink': '#ffffff',
+  'caution-code-bg': 'rgb(17 17 27 / 0.1)',
   deep: MOCHA['on-accent'],
-  band: MOCHA.bg,
   field: MOCHA['surface-2'],
-  landing: MOCHA['on-accent'],
-  'landing-alt': MOCHA.surface,
-  'shot-shadow': `0 0 0 1px ${MOCHA.border}, 0 24px 60px rgb(0 0 0 / 0.55)`,
+  paper: MOCHA.surface,
+  'paper-alt': MOCHA.bg,
+  // The marker for "you are here": sidebar, video tabs, step numbers.
+  pill: '#eceffc',
+  'pill-ink': MOCHA['on-accent'],
+  'accent-hover': MOCHA['accent-hover'],
+  // Commands and terminals are dark in both schemes.
+  code: MOCHA['on-accent'],
+  'term-text': MOCHA.text,
+  'term-text-2': MOCHA['text-2'],
+  'term-border': MOCHA.border,
+  'term-ok': MOCHA.ok,
+  'term-bad': MOCHA.bad,
+  'term-warn': MOCHA.warn,
   ink: MOCHA['on-accent'],
   caution: MOCHA.warn,
 };
@@ -79,11 +94,12 @@ const siteLight = {
   heading: MOCHA.surface,
   soft: LATTE.text,
   deep: LATTE['surface-2'],
-  band: LATTE.bg,
   field: '#ccd0da',
-  landing: LATTE.surface,
-  'landing-alt': LATTE['surface-2'],
-  'shot-shadow': `0 0 0 1px ${LATTE.border}, 0 24px 60px rgb(76 79 105 / 0.32)`,
+  paper: '#fbfcfe',
+  'paper-alt': LATTE.surface,
+  pill: MOCHA.surface,
+  'pill-ink': '#ffffff',
+  code: MOCHA.surface,
 };
 
 const css = `

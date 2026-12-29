@@ -9,57 +9,19 @@ import { connectTransport } from "../src/connection/transport.js";
 import { client as makeClient } from "@agentclientprotocol/sdk/unstable";
 import { initializeConnection } from "../src/connection/connection.js";
 import {
-  createLogChannels,
   createTrafficConfigHandler,
-  type LogChannel,
   type LogChannels,
 } from "../src/util/logging.js";
 import { TEST_CLIENT_VERSION } from "./support/testInitialize.js";
-
-const CHILD_MOCK = "dist-test/test/child-mock.js";
+import { delay } from "./support/ticks.js";
+import { waitFor } from "./support/waitFor.js";
+import { fakeLogChannel, fakeLogChannels, type FakeLogChannel } from "./support/fakeLogChannels.js";
+import { CHILD_MOCK } from "./support/childMock.js";
+import { loadCompiledExtension as loadCompiledExtensionModule } from "./support/vscodeStub.js";
 
 // --- in-memory channels ------------------------------------------------------
 
-type MemChannel = LogChannel & {
-  lines: string[];
-  shown: number;
-  showArgs: Array<boolean | undefined>;
-};
-
-function memoryChannel(omitShow = false): MemChannel {
-  const lines: string[] = [];
-  const ch: MemChannel = {
-    lines,
-    shown: 0,
-    showArgs: [],
-    appendLine: (l: string) => lines.push(l),
-  };
-  if (!omitShow) {
-    ch.show = (preserveFocus?: boolean) => {
-      ch.shown += 1;
-      ch.showArgs.push(preserveFocus);
-    };
-  }
-  return ch;
-}
-
-function factoryLog(created: string[], byName: Map<string, MemChannel>) {
-  return (name: string): LogChannel => {
-    created.push(name);
-    const ch = memoryChannel();
-    byName.set(name, ch);
-    return ch;
-  };
-}
-
-function makeChannels(createChannel: (name: string) => LogChannel, logTraffic: boolean) {
-  return createLogChannels({
-    createChannel,
-    logTraffic,
-    logLevel: "info",
-    now: () => new Date("2026-12-15T10:00:00.000Z"),
-  });
-}
+type MemChannel = FakeLogChannel;
 
 // --- self-contained VS Code stub ---------------------------------------------
 
@@ -111,7 +73,7 @@ function createVscodeStub(initial: StubConfig) {
     env: { createTelemetryLogger: () => ({ logUsage: () => undefined, logError: () => undefined }) },
     window: {
       createOutputChannel: (name: string) => {
-        const ch = memoryChannel(initial.omitShow);
+        const ch = fakeLogChannel({ omitShow: initial.omitShow === true });
         created.push(name);
         byName.set(name, ch);
         return ch;
@@ -163,28 +125,8 @@ type ExtensionModule = {
 
 function loadCompiledExtension(initial: StubConfig): ReturnType<typeof createVscodeStub> & { ext: ExtensionModule } {
   const stub = createVscodeStub(initial);
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const Module = require("node:module") as { _load: (...args: unknown[]) => unknown };
-  const origLoad = Module._load;
-  Module._load = function (this: unknown, request: string, ...rest: unknown[]) {
-    if (request === "vscode") return stub.vscodeApi;
-    return origLoad.apply(this, [request, ...rest]);
-  } as typeof Module._load;
-  try {
-    const extPath = require.resolve("../src/extension.js");
-    const panelPath = require.resolve("../src/vscode/panel.js");
-    delete require.cache[extPath as keyof typeof require.cache];
-    delete require.cache[panelPath as keyof typeof require.cache];
-    const panelSurfacePath = require.resolve("../src/vscode/panelSurface.js");
-    delete require.cache[panelSurfacePath as keyof typeof require.cache];
-    const panelCommandsPath = require.resolve("../src/vscode/panelCommands.js");
-    delete require.cache[panelCommandsPath as keyof typeof require.cache];
-    const ext = require(extPath) as ExtensionModule;
-    ext.activate(stub.context);
-    return { ...stub, ext };
-  } finally {
-    Module._load = origLoad;
-  }
+  const ext = loadCompiledExtensionModule<ExtensionModule>({ api: stub.vscodeApi, context: stub.context });
+  return { ...stub, ext };
 }
 
 function trafficOf(byName: Map<string, MemChannel>): MemChannel {
@@ -204,9 +146,7 @@ const ISO_LEVEL = (level: string, body: string): RegExp =>
 
 describe("traffic authorization", () => {
   it("suppresses the retained tap in both directions immediately after the production config disable callback", () => {
-    const created: string[] = [];
-    const byName = new Map<string, MemChannel>();
-    const channels = makeChannels(factoryLog(created, byName), true);
+    const { channels, created, byName } = fakeLogChannels({ logTraffic: true });
     const onConfig = createTrafficConfigHandler(channels);
 
     channels.tap("client->agent", "logged-before-disable");
@@ -349,9 +289,7 @@ describe("traffic authorization", () => {
 
     // Negative control: full real handshake through the production seams —
     // spawn, transport tap and initialize diagnostics.
-    const created: string[] = [];
-    const byName = new Map<string, MemChannel>();
-    const channels = makeChannels(factoryLog(created, byName), true);
+    const { channels, byName } = fakeLogChannels({ logTraffic: true });
     const child = spawnAgent(
       { command: process.execPath, args: [CHILD_MOCK], env: { SENTINEL_RECIPE_ENV: SENTINEL_RECIPE } },
       process.cwd(),
@@ -379,27 +317,24 @@ describe("traffic authorization", () => {
         process.cwd(),
         { baseEnv: { ...process.env, MOCK_SCRIPT: "env-echo", SENTINEL_BASE_ENV: SENTINEL_BASE } },
       );
-    const createdOn: string[] = [];
-    const byNameOn = new Map<string, MemChannel>();
-    const on = makeChannels(factoryLog(createdOn, byNameOn), true);
+    const { channels: on, byName: byNameOn } = fakeLogChannels({ logTraffic: true });
     const echoOn = spawnEcho(on);
     try {
       makeClient({ name: "sentinel-test" }).connect(connectTransport(echoOn.child, on.tap));
       await echoOn.exited;
-      await new Promise((r) => setTimeout(r, 50));
+      await waitFor(() => trafficOf(byNameOn).lines.join("\n").includes(SENTINEL_BASE), "the traffic tap to observe the frame", 2_000);
       assert.ok(trafficOf(byNameOn).lines.join("\n").includes(SENTINEL_BASE), "enabled tap must observe the frame");
     } finally {
       await echoOn.kill().catch(() => {});
     }
 
-    const createdOff: string[] = [];
-    const byNameOff = new Map<string, MemChannel>();
-    const off = makeChannels(factoryLog(createdOff, byNameOff), false);
+    const { channels: off, byName: byNameOff } = fakeLogChannels({ logTraffic: false });
     const echoOff = spawnEcho(off);
     try {
       makeClient({ name: "sentinel-test" }).connect(connectTransport(echoOff.child, off.tap));
       await echoOff.exited;
-      await new Promise((r) => setTimeout(r, 50));
+      // Negative window: the child exited, so a frame would already have been flushed.
+      await delay(50);
       assert.ok(!byNameOff.has("Schaltpult Traffic"), "disabled tap creates no channel");
       assert.deepStrictEqual(byNameOff.get("Schaltpult")!.lines, []);
     } finally {

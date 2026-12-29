@@ -2,10 +2,14 @@
 // Each case drives the real HTTP surface over a temporary state root.
 
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startStandalone } from "../src/server/server.js";
+import { loginCookie } from "./support/standaloneApi.js";
+import { tempDirs } from "./support/tempDir.js";
+
+const dirs = tempDirs();
+afterEach(() => dirs.cleanup());
 
 type ProjectRow = {
   id: string;
@@ -22,33 +26,31 @@ type ForgetBody = { ok?: boolean; error?: string };
 
 async function boot(stateDir: string) {
   const runtime = await startStandalone({ port: 0, config: { kind: "path", path: join(stateDir, "agents.json") }, stateDir });
-  const url = new URL(runtime.url);
-  const session = await fetch(`${url.origin}/api/session`, {
-    method: "POST",
-    headers: { origin: url.origin, "content-type": "application/json" },
-    body: JSON.stringify({ token: url.hash.slice(1) }),
-  });
-  assert.equal(session.status, 200);
-  const cookie = session.headers.get("set-cookie")!.split(";")[0];
-  const origin = url.origin;
-  return {
-    runtime,
-    origin,
-    async call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
-      const response = await fetch(`${origin}${path}`, {
-        method: init.method ?? "GET",
-        headers: { origin, cookie, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
-        ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-      });
-      return { status: response.status, body: JSON.parse(await response.text()) as T };
-    },
-  };
+  try {
+    const origin = new URL(runtime.url).origin;
+    const cookie = await loginCookie(origin, runtime.url);
+    return {
+      runtime,
+      origin,
+      async call<T>(path: string, init: { method?: string; body?: unknown } = {}): Promise<{ status: number; body: T }> {
+        const response = await fetch(`${origin}${path}`, {
+          method: init.method ?? "GET",
+          headers: { origin, cookie, ...(init.body !== undefined ? { "content-type": "application/json" } : {}) },
+          ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+        });
+        return { status: response.status, body: JSON.parse(await response.text()) as T };
+      },
+    };
+  } catch (error) {
+    await runtime.dispose().catch(() => {});
+    throw error;
+  }
 }
 
 describe("phase 41 reopen policy gaps", () => {
   it("a moved directory leaves the old row missing and its new path becomes a new project", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-reopen-state-"));
-    const root = await mkdtemp(join(tmpdir(), "acp-reopen-move-"));
+    const stateDir = await dirs.dir("acp-reopen-state-");
+    const root = await dirs.dir("acp-reopen-move-");
     const oldPath = join(root, "project");
     const newPath = join(root, "moved-project");
     await mkdir(oldPath);
@@ -94,8 +96,8 @@ describe("phase 41 reopen policy gaps", () => {
   });
 
   it("a replacement directory at the saved canonical path reopens the same project identity", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-reopen-state-"));
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "acp-reopen-replace-")));
+    const stateDir = await dirs.dir("acp-reopen-state-");
+    const dir = await realpath(await dirs.dir("acp-reopen-replace-"));
     const server = await boot(stateDir);
     try {
       const selected = await server.call<SelectBody>("/api/projects/select", { method: "POST", body: { directory: dir } });
@@ -118,8 +120,8 @@ describe("phase 41 reopen policy gaps", () => {
   });
 
   it("a retargeted alias is listed as missing and is forgettable after restart", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-reopen-state-"));
-    const root = await mkdtemp(join(tmpdir(), "acp-reopen-alias-"));
+    const stateDir = await dirs.dir("acp-reopen-state-");
+    const root = await dirs.dir("acp-reopen-alias-");
     const savedPath = join(root, "project");
     const otherPath = join(root, "other");
     await mkdir(savedPath);
@@ -158,8 +160,8 @@ describe("phase 41 reopen policy gaps", () => {
   });
 
   it("a live project stays in use after its canonical alias is retargeted", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-reopen-state-"));
-    const root = await mkdtemp(join(tmpdir(), "acp-reopen-alias-live-"));
+    const stateDir = await dirs.dir("acp-reopen-state-");
+    const root = await dirs.dir("acp-reopen-alias-live-");
     const savedPath = join(root, "project");
     const otherPath = join(root, "other");
     await mkdir(savedPath);
@@ -186,8 +188,8 @@ describe("phase 41 reopen policy gaps", () => {
   });
 
   it("Unicode display names round-trip verbatim without normalization", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-reopen-state-"));
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "acp-reopen-unicode-")));
+    const stateDir = await dirs.dir("acp-reopen-state-");
+    const dir = await realpath(await dirs.dir("acp-reopen-unicode-"));
     const stored = "Cafe\u0301 项目 <b>&";
     await writeFile(join(stateDir, "projects.json"), JSON.stringify({
       version: 1,
@@ -218,8 +220,8 @@ describe("phase 41 reopen policy gaps", () => {
   });
 
   it("listing saved projects never creates an entry inside a project repository", async () => {
-    const stateDir = await mkdtemp(join(tmpdir(), "acp-reopen-state-"));
-    const dir = await realpath(await mkdtemp(join(tmpdir(), "acp-reopen-write-")));
+    const stateDir = await dirs.dir("acp-reopen-state-");
+    const dir = await realpath(await dirs.dir("acp-reopen-write-"));
     await mkdir(join(dir, "src"));
     const before = await readdir(dir);
     const server = await boot(stateDir);

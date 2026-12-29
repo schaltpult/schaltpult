@@ -17,8 +17,8 @@ const ANCHOR_ID_FIELD = {
   compaction: "compactionId",
 } as const;
 
-export type AnchorType = keyof typeof ANCHOR_ID_FIELD;
-export type CursorAnchor = { type: AnchorType; id: string; position: "before" | "after" };
+type AnchorType = keyof typeof ANCHOR_ID_FIELD;
+type CursorAnchor = { type: AnchorType; id: string; position: "before" | "after" };
 
 /** The timeline as the placement rules read it. */
 export type CursorTimeline = {
@@ -32,7 +32,7 @@ export type CursorTimeline = {
   lastRowOf?(type: AnchorType, id: string): string | undefined;
 };
 
-export type ForkPoint = { cursorId: string; action: ForkAction };
+type ForkPoint = { cursorId: string; action: ForkAction };
 
 type Cursor = { anchor?: CursorAnchor; unplaceable: boolean; fork: boolean; rewind: boolean };
 

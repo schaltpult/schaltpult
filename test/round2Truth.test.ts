@@ -3,35 +3,18 @@
 // shimmering pill. Native output stays byte-identical.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { Element as FakeElement, loadWebviewModule, minimalContext, textOf } from "./support/fakeDom.js";
-import { buildStatusBar, type StatusBarState } from "../src/webview/statusBar.js";
+import type { InteractionCapabilities } from "../src/webview/capabilities.js";
+import { disposeChatMounts, type ChatMountViewHarness } from "./support/chatMountHarness.js";
+import { loadSourceModule, minimalContext, textOf, type Element as FakeElement } from "./support/fakeDom.js";
+import { mountChat as mountChatView } from "./support/webviewHarness.js";
+import type { StatusBarState } from "../src/webview/statusBar.js";
 
-const CHAT_MOUNT = join(__dirname, "..", "src", "webview", "chatMount.js");
+afterEach(disposeChatMounts);
 
-type Mounted = {
-  view: { update(message: unknown): void };
-  root: FakeElement;
-  state: () => Record<string, unknown>;
-};
-
-function mountChat(options: { capabilities?: Record<string, unknown>; state?: Record<string, unknown> } = {}): Mounted {
-  const env = minimalContext();
-  const module = loadWebviewModule(env.context, CHAT_MOUNT);
-  let state: Record<string, unknown> = { ...(options.state ?? {}) };
-  const view = (module.mountChatView as (o: unknown) => { update(message: unknown): void })({
-    root: env.root,
-    bridge: {
-      post: () => undefined,
-      subscribe: () => () => undefined,
-      ready: () => undefined,
-      getState: () => ({ ...state }),
-      setState: (next: unknown) => { state = { ...(next as Record<string, unknown>) }; },
-    },
-    capabilities: options.capabilities ?? {},
-  });
-  return { view, root: env.root, state: () => state };
-}
+const mountChat = (
+  options: { capabilities?: InteractionCapabilities; state?: Record<string, unknown> } = {},
+): ChatMountViewHarness =>
+  mountChatView(minimalContext(), { capabilities: options.capabilities ?? {}, ...(options.state !== undefined ? { state: options.state } : {}) });
 
 const inputOf = (root: FakeElement): FakeElement & { scrollHeight: number } => {
   const input = root.find((el) => el.dataset.role === "composer-input");
@@ -39,7 +22,7 @@ const inputOf = (root: FakeElement): FakeElement & { scrollHeight: number } => {
   return input as FakeElement & { scrollHeight: number };
 };
 
-const showChat = (view: Mounted["view"], composerHeight?: number): void => {
+const showChat = (view: ChatMountViewHarness["view"], composerHeight?: number): void => {
   view.update({
     t: "view",
     view: "show-chat",
@@ -83,24 +66,22 @@ describe("R2-1 truthful small fixes (F3, F4)", () => {
   });
 
   describe("status bar pending pill (F4)", () => {
-    const g = globalThis as { document?: unknown };
     function build(state: Partial<StatusBarState>): FakeElement {
-      const saved = g.document;
-      g.document = { createElement: (tag: string) => new FakeElement(tag) };
-      try {
-        return buildStatusBar(
-          {
-            sessionOptions: null,
-            usage: null,
-            pendingPicks: {},
-            favorites: {},
-            ...state,
-          },
-          { onSelect: () => {}, onToggleFavorite: () => {}, onOpenBackground: () => {}, onOpenOptions: () => {} },
-        ) as unknown as FakeElement;
-      } finally {
-        g.document = saved;
-      }
+      const env = minimalContext();
+      const mod = loadSourceModule<{ buildStatusBar: (s: Partial<StatusBarState>, handlers: unknown) => FakeElement }>(
+        env,
+        "src/webview/statusBar.js",
+      );
+      return mod.buildStatusBar(
+        {
+          sessionOptions: null,
+          usage: null,
+          pendingPicks: {},
+          favorites: {},
+          ...state,
+        },
+        { onSelect: () => {}, onToggleFavorite: () => {}, onOpenBackground: () => {}, onOpenOptions: () => {} },
+      );
     }
 
     it("ready + null options renders no pill (the agent advertises none)", () => {

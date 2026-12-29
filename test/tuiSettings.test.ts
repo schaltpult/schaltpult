@@ -11,6 +11,7 @@ import { createTheme } from "../src/tui/theme.js";
 import { parseTuiSettings, prepareTuiSettings, readTuiSettings } from "../src/tui/tuiSettings.js";
 import { createUnreadLine } from "../src/tui/unreadLine.js";
 import { openViewSettings } from "../src/tui/viewSettings.js";
+import { appendFrame, snapshotFrame, submissionStateFrame, unseenFrame, viewFrame } from "./support/frames.js";
 
 describe("terminal client: own keys and colours", () => {
   const withKeys = (keys: unknown) => parseTuiSettings(JSON.stringify({ keys }));
@@ -105,56 +106,5 @@ describe("terminal client: own keys and colours", () => {
     } finally {
       await rm(dirname(path), { recursive: true });
     }
-  });
-});
-
-describe("terminal client: the message in an editor", () => {
-  it("gives the text in a private file and removes it, also after a failure", async () => {
-    let used = "";
-    const text = await editText("draft", async path => {
-      used = path;
-      assert.equal(await readFile(path, "utf8"), "draft");
-      assert.equal((await stat(path)).mode & 0o777, 0o600);
-      assert.equal((await stat(dirname(path))).mode & 0o777, 0o700);
-      await writeFile(path, "a\nb\n");
-    });
-    assert.equal(text, "a\nb");
-    assert.equal(existsSync(dirname(used)), false);
-    await assert.rejects(editText("draft", async path => { used = path; throw new Error("no editor"); }), /no editor/);
-    assert.equal(existsSync(dirname(used)), false);
-  });
-});
-
-describe("terminal client: the line of new text", () => {
-  const view = (chatId: string) => ({ t: "view", view: "show-chat", chatId }) as never;
-  const snapshot = (firstUnseenItemId: string | null) => ({ t: "snapshot", chatId: "c", rev: 1, items: [], firstUnseenItemId }) as never;
-  const append = (id: string) => ({ t: "op", chatId: "c", rev: 2, op: { kind: "append", item: { id, type: "agent", text: "" } } }) as never;
-
-  it("stays when the server takes its mark away, until the chat is left or answered", () => {
-    const line = createUnreadLine();
-    line.onFrame(view("c"), false);
-    line.onFrame(snapshot("r5"), false);
-    line.onFrame({ t: "unseen", chatId: "c", firstUnseen: null } as never, false);
-    assert.equal(line.row(), "r5");
-    line.onFrame({ t: "submission-state", chatId: "c", state: "accepted" } as never, false);
-    assert.equal(line.row(), undefined);
-    line.onFrame(snapshot("r6"), false);
-    line.onFrame(view("other"), false);
-    assert.equal(line.row(), undefined);
-  });
-
-  it("marks the first row of each absence, not what the user sees arrive", () => {
-    const line = createUnreadLine();
-    line.onFrame(view("c"), false);
-    line.onFrame(snapshot(null), false);
-    line.onFrame(append("r2"), false);
-    assert.equal(line.row(), undefined);
-    line.onFrame(append("r3"), true);
-    line.onFrame(append("r4"), true);
-    assert.equal(line.row(), "r3");
-    line.onFrame(append("r5"), false);
-    assert.equal(line.row(), "r3");
-    line.onFrame(append("r6"), true);
-    assert.equal(line.row(), "r6");
   });
 });

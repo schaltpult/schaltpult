@@ -6,6 +6,8 @@
 // same well-formed envelope while a child is displayed. Pure state-in/verdict-
 // out — no filesystem, no network, no server.
 import assert from "node:assert/strict";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { CHILD_TARGET_REFUSED_REASON, validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
 import { AUTHORITY_COMMANDS } from "../src/protocol/commandTable.js";
@@ -47,9 +49,7 @@ function spy(): Spy {
 }
 
 function facts(overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
-  return {
-    lease: () => "active",
-    tabId: () => tabId,
+  return authorityFacts({
     boundProjectId: () => "p1",
     projectExists: projectId => projectId === "p1",
     chatExists: (projectId, chatId) => projectId === "p1" && chatId === "c1",
@@ -64,20 +64,15 @@ function facts(overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
     timelineRevisionOf: () => 5,
     surfacedChatId: () => "c1",
     ...overrides,
-  };
+  });
 }
 
 /** The richest root-chat host state: every panel command has a live target. */
 function rootState(overrides: Partial<PanelHostState> = {}): PanelHostState {
-  return {
-    view: "show-chat",
+  return panelHostState({
     chatId: "c1",
-    live: true,
     crashed: true,
-    openChatIds: ["c1"],
     pendingCloseChatId: "c1",
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
     authFlow: { chatId: "c1", state: "waiting-pick", methodIds: ["m1"] },
     pendingInteractions: [
       { kind: "permission", interactionId: "pi", options: ["po"], locationCount: 1 },
@@ -105,7 +100,7 @@ function rootState(overrides: Partial<PanelHostState> = {}): PanelHostState {
     pendingRestartChatId: "c1",
     childIdsByChat: { c1: [CHILD] },
     ...overrides,
-  };
+  });
 }
 
 function childState(overrides: Partial<PanelHostState> = {}): PanelHostState {
@@ -176,6 +171,7 @@ const ROOT_ENVELOPES: Record<string, Entry> = {
   "chat/auth-pick": { envelope: { chatId: "c1", methodId: "m1" }, rootOnly: false },
   "chat/auth-cancel": { envelope: { chatId: "c1" }, rootOnly: false },
   "chat/auto-approve-toggle": { envelope: { chatId: "c1", enabled: true }, rootOnly: false },
+  "chat/partial-form": { envelope: { chatId: "c1", interactionId: "fi", values: {} }, rootOnly: false },
   "tool/open-location": { envelope: { chatId: "c1", toolCallId: "t1", locationIndex: 0 }, rootOnly: false },
   // V6 (D9): one advertised item stop. The gate needs a row that currently
   // offers Stop; the handler re-reads the marker at send time.
@@ -345,6 +341,9 @@ describe("child forbidden intents: the root-view matrix", () => {
       if (base.ok) effects.effects += 1;
       assert.equal(effects.effects, 1, `${command} baseline authorizes exactly once`);
 
+      // The child-owned surfaces validate their own child owner instead of the
+      // restricted-target gate.
+      if (CHILD_OWNED_AUTHORITY.has(command)) continue;
       const forged = verdictFor({ command, ...entry.envelope, childId: CHILD }, state);
       assert.equal(forged.ok, false, `${command} with a child target`);
       if (!forged.ok) assert.equal(forged.reason, CHILD_TARGET_REFUSED_REASON, command);

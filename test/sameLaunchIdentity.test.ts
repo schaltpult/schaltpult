@@ -1,7 +1,5 @@
 // 5B (D-6): the consent/accept re-check compares launch identity through the
-// consent store's own structured identity. The table below also runs the old
-// hand-written comparison (command !==, args length, args element-wise) as an
-// oracle so the replacement is shown to agree on every combination.
+// consent store's own structured identity.
 
 import assert from "node:assert/strict";
 import { sameLaunchIdentity } from "../src/discovery/consent.js";

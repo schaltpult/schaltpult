@@ -6,9 +6,9 @@ import type { HostMessage } from "../wire/protocol.js";
 import { CONSENT_LOCAL_CODE_WARNING, CONSENT_NPX_NOTE } from "../discovery/consent.js";
 import type { ConsentLaunchTuple } from "../storage/consentIdentity.js";
 
-export type ConsentViewFrame = Extract<HostMessage, { t: "view"; view: "consent" }>;
+type ConsentViewFrame = Extract<HostMessage, { t: "view"; view: "consent" }>;
 
-export type ConsentViewInput = {
+type ConsentViewInput = {
   chatId: string;
   agentName: string;
   /** Host-resolved display name: the server prefers the live catalog entry, the panel its entry. */

@@ -2,18 +2,15 @@
 // moved bodies are the pre-split text; only module-scope reads became `ctx.*`.
 // No module-scope mutable state.
 
-import type { ClientCommand } from "../../wire/clientCommands.js";
-import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import { messageText } from "../../messages/catalog.js";
 import { icon } from "../../webview/icons.js";
 import { MESSAGE_CAP, tooLongText } from "../../client/composerSubmission.js";
 import { isImeComposing } from "../../webview/ime.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
 import type { CatalogRecord, LauncherCatalogEntry } from "../../client/agentChoices.js";
-import type { EscapeStack } from "../escapeStack.js";
 import { SCOPE_LABELS } from "../../presentation/scopeLabels.js";
 import { cardById } from "../../client/overviewLookup.js";
-import type { ShellController } from "../shell.js";
+import { rovingGroup, syncRoving } from "../roving.js";
 import {
   captureLauncherPrefill,
   chooseLauncherAgent,
@@ -25,36 +22,32 @@ import {
   type LauncherState,
 } from "../launcherState.js";
 import type { ShellNavigation } from "../../client/navigation.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
 import { mintActionId } from "../../client/resumeToken.js";
-type RecentRecord = { id: string; canonicalDir: string; directory: "available" | "missing" | "unreachable" };
-
+import type {
+  ViewPort,
+  HostPort,
+  ConnectionPort,
+  CatalogPort,
+  DrawerPort,
+} from "../featurePorts.js";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. `catalogEntries`/`launcherEntries`/`loadLauncherAgents` are
- * main's project catalog until 8F7; `openAgentManagement` is the configuration
+ * main's project catalog; `openAgentManagement` is the configuration
  * feature's drawer entry. */
-export type LauncherFeatureCtx = {
-  readonly shell: ShellController;
-  readonly escapeStack: EscapeStack;
+type LauncherFeatureCtx = ViewPort & HostPort
+  & Pick<ConnectionPort, "connectionIsUsable" | "lastOverviewSnapshot">
+  & Pick<CatalogPort, "recentRecords" | "catalogEntries" | "launcherEntries">
+  & Pick<DrawerPort, "openDrawer"> & {
   readonly navigation: ShellNavigation;
-  readonly session: Pick<ViewSessionState, "selection" | "currentChatId">;
-  lastOverviewSnapshot(): OverviewSnapshot | undefined;
-  recentRecords(): readonly RecentRecord[];
-  catalogEntries(): { readonly projectId: string; readonly entries: readonly CatalogRecord[] } | undefined;
-  launcherEntries(entries: readonly CatalogRecord[]): LauncherCatalogEntry[];
   loadLauncherAgents(projectId: string, message: HTMLElement | null): Promise<void>;
   scopeForAgent(agentKey: string): "global" | "project" | undefined;
   chatView(): { retire(): void } | undefined;
   setDisplay(state: ChatDisplay): void;
   clearLoadingConversation(): void;
-  postToHost(message: ClientCommand): void;
-  /** A start or open is refused while the connection cannot carry commands. */
-  connectionIsLive(): boolean;
-  openDrawer(key: "projects"): void;
   openAgentManagement(): void;
 };
 
-export type LauncherFeature = {
+type LauncherFeature = {
   mount(): void;
   open(sourceChatId?: string): void;
   close(restoreFocus?: boolean): void;
@@ -233,11 +226,11 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
       });
       launcherCards.replaceChildren(...launcherCardNodes);
     }
-    for (const card of launcherCardNodes) {
-      const checked = card.dataset.agentKey === state.agentKey;
-      card.setAttribute("aria-checked", checked ? "true" : "false");
-      card.tabIndex = checked ? 0 : -1;
-    }
+    syncRoving(
+      launcherCardNodes,
+      launcherCardNodes.findIndex(card => card.dataset.agentKey === state.agentKey),
+      { checked: true },
+    );
     launcherCards.hidden = state.catalog.length === 0;
   }
 
@@ -251,25 +244,15 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
   }
 
   function onLauncherCardKey(event: KeyboardEvent): void {
-    const key = event.key;
-    if (key === "Enter" && !isImeComposing(event)) {
+    if (event.key === "Enter" && !isImeComposing(event)) {
       event.preventDefault();
       startLauncher();
       return;
     }
-    if (key !== "ArrowRight" && key !== "ArrowDown" && key !== "ArrowLeft" && key !== "ArrowUp"
-      && key !== "Home" && key !== "End") return;
-    event.preventDefault();
-    if (launcherCardNodes.length === 0) return;
-    const origin = event.currentTarget as HTMLButtonElement | null;
-    const index = origin === null ? -1 : launcherCardNodes.indexOf(origin);
-    let next = index;
-    if (key === "Home") next = 0;
-    else if (key === "End") next = launcherCardNodes.length - 1;
-    else if (key === "ArrowRight" || key === "ArrowDown") next = (index + 1) % launcherCardNodes.length;
-    else next = (index - 1 + launcherCardNodes.length) % launcherCardNodes.length;
-    const target = launcherCardNodes[next]!;
-    selectLauncherAgent(target.dataset.agentKey ?? "", target);
+    rovingGroup(event, {
+      items: launcherCardNodes,
+      activate: (_, target) => selectLauncherAgent(target?.dataset.agentKey ?? "", target as HTMLButtonElement | undefined),
+    });
   }
 
   function focusLauncherChoice(): void {
@@ -374,7 +357,7 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
       renderLauncher();
       return false;
     }
-    if (!ctx.connectionIsLive()) {
+    if (!ctx.connectionIsUsable()) {
       launcherStatus.textContent = messageText("launch.connection-lost");
       launcherStatus.dataset.result = "refused";
       return false;
@@ -428,7 +411,7 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
   /** Opens with a prefill captured ONCE from the selected card,
    * else the most recent root, else the bound project's canonical directory. */
   function openLauncher(sourceChatId?: string): void {
-    if (!ctx.connectionIsLive()) return;
+    if (!ctx.connectionIsUsable()) return;
     const selection = ctx.session.selection;
     const lastOverviewSnapshot = ctx.lastOverviewSnapshot();
     const catalogEntries = ctx.catalogEntries();
@@ -462,7 +445,7 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
     returnedPrompt = "";
     launcherStatus.textContent = "";
     launcherStatus.dataset.result = "";
-    ctx.escapeStack.open("launcher");
+    ctx.escapeStack.open("launcher", () => closeLauncher(true));
     renderLauncher();
     shell.showSurface("launcher");
     ctx.setDisplay("launcher");
@@ -491,9 +474,13 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
 
   /** A host refusal reopens the SAME captured prefill; nothing is created. */
   function reopenLauncherAfterFailure(reason: string | undefined): boolean {
+    if (launcherState === undefined) {
+      returnPrompts("newest");
+      return false;
+    }
+    // Open first so the returned prompt lands in this form, not a later one.
+    ctx.escapeStack.open("launcher", () => closeLauncher(true));
     returnPrompts("newest");
-    if (launcherState === undefined) return false;
-    ctx.escapeStack.open("launcher");
     renderLauncher();
     shell.showSurface("launcher");
     ctx.setDisplay("launcher");

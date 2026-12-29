@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { activeElement, h, offsetHeight, setText, setTitle, toggleHidden } from "../src/webview/dom.js";
-import { Element } from "./support/fakeDom.js";
+import { Element, installDocument } from "./support/fakeDom.js";
 
 type Writes = { textContent: number; title: number; id: number; className: number };
 
@@ -43,18 +43,16 @@ function dom(node: Element): HTMLElement {
   return node as unknown as HTMLElement;
 }
 
-const GLOBAL = globalThis as { document?: unknown };
-const ORIGINAL_DOCUMENT = GLOBAL.document;
-
 describe("dom helpers", () => {
   // Hooks live inside the suite: top-level hooks would be mocha root hooks and
   // replace `document` for every other test file in the same process.
+  let restoreDocument: () => void;
   beforeEach(() => {
-    GLOBAL.document = { createElement: (tag: string) => tracked(tag) };
+    restoreDocument = installDocument({ createElement: (tag: string) => tracked(tag) });
   });
 
   afterEach(() => {
-    GLOBAL.document = ORIGINAL_DOCUMENT;
+    restoreDocument();
   });
 
   describe("setText", () => {

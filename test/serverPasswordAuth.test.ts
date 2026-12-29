@@ -1,9 +1,8 @@
 import { strict as assert } from "node:assert";
-import http from "node:http";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
-import WebSocket from "ws";
 import { hashPassword, type AuthCredential } from "../src/server/authFile.js";
-import { startIsolatedStandalone, type IsolatedServer } from "./support/isolatedServer.js";
+import { withIsolatedStandalone, type IsolatedServer } from "./support/isolatedServer.js";
+import { httpRequest, wsConnectionStatus, wsUpgradeStatus, type HttpRequestOptions, type HttpResult } from "./support/httpProbe.js";
 
 const PASSWORD = "CorrectHorseBatteryStaple";
 
@@ -15,32 +14,6 @@ before(async function () {
 
 function baseCredential(): AuthCredential {
   return { username: "alice", passwordHash };
-}
-
-type HttpResult = { status: number; headers: http.IncomingHttpHeaders; body: string };
-type RequestOptions = { method?: string; headers?: Record<string, string>; body?: string | Buffer; localAddress?: string };
-
-function requestOn(port: number, path: string, options: RequestOptions = {}): Promise<HttpResult> {
-  return new Promise((resolve, reject) => {
-    const req = http.request({
-      host: "127.0.0.1",
-      port,
-      path,
-      method: options.method ?? "GET",
-      headers: options.headers,
-      ...(options.localAddress === undefined ? {} : { localAddress: options.localAddress }),
-    }, res => {
-      const chunks: Buffer[] = [];
-      res.on("data", chunk => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
-      res.on("end", () => resolve({
-        status: res.statusCode ?? 0,
-        headers: res.headers,
-        body: Buffer.concat(chunks).toString("utf8"),
-      }));
-    });
-    req.on("error", reject);
-    req.end(options.body);
-  });
 }
 
 const originOf = (runtime: IsolatedServer): string => `http://127.0.0.1:${new URL(runtime.url).port}`;
@@ -80,86 +53,33 @@ async function allocateFreePort(host = "127.0.0.1"): Promise<number> {
   }
 }
 
-function upgradeStatus(port: number, headers: Record<string, string>, timeoutMs = 5000): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/stream`, { headers });
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      ws.terminate();
-      reject(new Error("upgrade status timeout"));
-    }, timeoutMs);
-    ws.once("unexpected-response", (req, res) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      res.resume();
-      req.destroy();
-      resolve(res.statusCode ?? 0);
-    });
-    ws.once("open", () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      ws.terminate();
-      reject(new Error("upgrade was admitted"));
-    });
-    ws.once("error", error => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      reject(error);
-    });
-  });
-}
-
-async function firstWsFrame(port: number, headers: Record<string, string>): Promise<Record<string, unknown>> {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/api/stream`, { headers });
-  try {
-    const message = await new Promise<string>((resolve, reject) => {
-      ws.once("message", data => resolve(data.toString()));
-      ws.once("error", reject);
-      ws.once("unexpected-response", (req, res) => {
-        res.resume();
-        req.destroy();
-        reject(new Error(`upgrade refused: ${res.statusCode}`));
-      });
-    });
-    return JSON.parse(message) as Record<string, unknown>;
-  } finally {
-    ws.terminate();
-  }
-}
-
 describe("password auth HTTP surface", () => {
   it("without a credential: loginMethods is [] on GET /api/session, other routes keep the plain 401, password route 404", async () => {
-    const runtime = await startIsolatedStandalone({ port: 0, config: { kind: "default" } });
-    try {
+    await withIsolatedStandalone({ port: 0, config: { kind: "default" } }, async (runtime) => {
       const port = portOf(runtime);
       const origin = originOf(runtime);
       const token = tokenOf(runtime);
 
-      const unauthorized = await requestOn(port, "/api/session");
+      const unauthorized = await httpRequest(port, "/api/session");
       assert.equal(unauthorized.status, 401);
       assert.deepEqual(parsed(unauthorized), { error: "unauthorized", loginMethods: [] });
 
-      const generic = await requestOn(port, "/api/projects");
+      const generic = await httpRequest(port, "/api/projects");
       assert.equal(generic.status, 401);
       assert.deepEqual(parsed(generic), { error: "unauthorized" });
 
-      const logout = await requestOn(port, "/api/logout", { method: "POST", headers: { origin } });
+      const logout = await httpRequest(port, "/api/logout", { method: "POST", headers: { origin } });
       assert.equal(logout.status, 401);
       assert.deepEqual(parsed(logout), { error: "unauthorized" });
 
-      const redeem = await requestOn(port, "/api/session", {
+      const redeem = await httpRequest(port, "/api/session", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
         body: JSON.stringify({ token }),
       });
       assert.equal(redeem.status, 200);
       const cookie = cookiePair(setCookieOf(redeem));
-      const authorized = await requestOn(port, "/api/session", { headers: { cookie } });
+      const authorized = await httpRequest(port, "/api/session", { headers: { cookie } });
       assert.equal(authorized.status, 200);
       assert.deepEqual(parsed(authorized), { ok: true, loginMethods: [] });
 
@@ -169,33 +89,30 @@ describe("password auth HTTP surface", () => {
         { origin, "content-type": "application/json", cookie },
       ];
       for (const headers of headerSets) {
-        const passwordRoute = await requestOn(port, "/api/session/password", { method: "POST", headers, body });
+        const passwordRoute = await httpRequest(port, "/api/session/password", { method: "POST", headers, body });
         assert.equal(passwordRoute.status, 404);
         assert.deepEqual(parsed(passwordRoute), { error: "not found" });
       }
-    } finally {
-      await runtime.dispose();
-    }
+    });
   });
 
   it("advertises password sign-in, returns uniform 401s, and sets the same cookie attributes as token redemption", async () => {
-    const runtime = await startIsolatedStandalone({ port: 0, config: { kind: "default" }, credential: baseCredential(), now: fastClock() });
-    try {
+    await withIsolatedStandalone({ port: 0, config: { kind: "default" }, credential: baseCredential(), now: fastClock() }, async (runtime) => {
       const port = portOf(runtime);
       const origin = originOf(runtime);
       const token = tokenOf(runtime);
-      const postPassword = (username: string, password: string) => requestOn(port, "/api/session/password", {
+      const postPassword = (username: string, password: string) => httpRequest(port, "/api/session/password", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
         body: JSON.stringify({ username, password }),
       });
-      const postToken = (value: string) => requestOn(port, "/api/session", {
+      const postToken = (value: string) => httpRequest(port, "/api/session", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
         body: JSON.stringify({ token: value }),
       });
 
-      const unauthenticated = await requestOn(port, "/api/session");
+      const unauthenticated = await httpRequest(port, "/api/session");
       assert.equal(unauthenticated.status, 401);
       assert.deepEqual(parsed(unauthenticated), { error: "unauthorized", loginMethods: ["password"] });
 
@@ -218,7 +135,7 @@ describe("password auth HTTP surface", () => {
       assert.doesNotMatch(cookieHeader, /Domain=/i);
       const cookie = cookiePair(cookieHeader);
 
-      const authorized = await requestOn(port, "/api/session", { headers: { cookie } });
+      const authorized = await httpRequest(port, "/api/session", { headers: { cookie } });
       assert.equal(authorized.status, 200);
       assert.deepEqual(parsed(authorized), { ok: true, loginMethods: ["password"] });
 
@@ -227,24 +144,21 @@ describe("password auth HTTP surface", () => {
       assert.equal(redeemed.status, 200);
       assert.equal(cookieAttributes(setCookieOf(redeemed)), cookieAttributes(cookieHeader));
       assert.equal((await postToken(token)).status, 401);
-      assert.equal((await requestOn(port, "/api/session", { headers: { cookie } })).status, 200);
-    } finally {
-      await runtime.dispose();
-    }
+      assert.equal((await httpRequest(port, "/api/session", { headers: { cookie } })).status, 200);
+    });
   });
 
   it("supports multiple independent sessions and logout revokes them all plus the token", async () => {
-    const runtime = await startIsolatedStandalone({ port: 0, config: { kind: "default" }, credential: baseCredential(), now: fastClock() });
-    try {
+    await withIsolatedStandalone({ port: 0, config: { kind: "default" }, credential: baseCredential(), now: fastClock() }, async (runtime) => {
       const port = portOf(runtime);
       const origin = originOf(runtime);
       const token = tokenOf(runtime);
-      const signIn = () => requestOn(port, "/api/session/password", {
+      const signIn = () => httpRequest(port, "/api/session/password", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
         body: JSON.stringify({ username: "alice", password: PASSWORD }),
       });
-      const session = (cookie: string) => requestOn(port, "/api/session", { headers: { cookie } });
+      const session = (cookie: string) => httpRequest(port, "/api/session", { headers: { cookie } });
 
       const first = await signIn();
       const second = await signIn();
@@ -256,7 +170,7 @@ describe("password auth HTTP surface", () => {
       assert.equal((await session(cookieOne)).status, 200);
       assert.equal((await session(cookieTwo)).status, 200, "a second sign-in must not invalidate the first");
 
-      const logout = await requestOn(port, "/api/logout", { method: "POST", headers: { origin, cookie: cookieOne } });
+      const logout = await httpRequest(port, "/api/logout", { method: "POST", headers: { origin, cookie: cookieOne } });
       assert.equal(logout.status, 200);
       const cleared = setCookieOf(logout);
       assert.match(cleared, /^schaltpult_session=; /);
@@ -270,7 +184,7 @@ describe("password auth HTTP surface", () => {
         assert.equal(afterLogout.status, 401);
         assert.deepEqual(parsed(afterLogout), { error: "unauthorized", loginMethods: ["password"] });
       }
-      const deadToken = await requestOn(port, "/api/session", {
+      const deadToken = await httpRequest(port, "/api/session", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
         body: JSON.stringify({ token }),
@@ -283,25 +197,22 @@ describe("password auth HTTP surface", () => {
       assert.equal((await session(cookieThree)).status, 200);
       assert.equal((await session(cookieOne)).status, 401, "old sessions stay dead");
 
-      const stillDeadToken = await requestOn(port, "/api/session", {
+      const stillDeadToken = await httpRequest(port, "/api/session", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
         body: JSON.stringify({ token }),
       });
       assert.equal(stillDeadToken.status, 401, "the token stays dead until restart");
       assert.equal((await session(cookieThree)).status, 200);
-    } finally {
-      await runtime.dispose();
-    }
+    });
   });
 
   it("rejects malformed bodies with 400 and wrong Origin/Host with 403 without touching the throttle", async () => {
-    const runtime = await startIsolatedStandalone({ port: 0, config: { kind: "default" }, credential: baseCredential(), now: () => 0 });
-    try {
+    await withIsolatedStandalone({ port: 0, config: { kind: "default" }, credential: baseCredential(), now: () => 0 }, async (runtime) => {
       const port = portOf(runtime);
       const origin = originOf(runtime);
       const post = (body: string | Buffer, headers: Record<string, string> = { origin, "content-type": "application/json" }) =>
-        requestOn(port, "/api/session/password", { method: "POST", headers, body });
+        httpRequest(port, "/api/session/password", { method: "POST", headers, body });
 
       const malformed: Array<{ label: string; body: string | Buffer; headers?: Record<string, string> }> = [
         { label: "wrong content-type", body: JSON.stringify({ username: "alice", password: PASSWORD }), headers: { origin, "content-type": "text/plain" } },
@@ -329,7 +240,7 @@ describe("password auth HTTP surface", () => {
         assert.deepEqual(parsed(result), { error: "invalid request" }, entry.label);
       }
 
-      const forbidden: Array<{ label: string; path: string; options: RequestOptions }> = [
+      const forbidden: Array<{ label: string; path: string; options: HttpRequestOptions }> = [
         {
           label: "wrong origin",
           path: "/api/session/password",
@@ -348,7 +259,7 @@ describe("password auth HTTP surface", () => {
         { label: "evil host on static", path: "/", options: { headers: { host: `evil.example:${port}` } } },
       ];
       for (const entry of forbidden) {
-        const result = await requestOn(port, entry.path, entry.options);
+        const result = await httpRequest(port, entry.path, entry.options);
         assert.equal(result.status, 403, entry.label);
         assert.deepEqual(parsed(result), { error: "forbidden" }, entry.label);
       }
@@ -362,24 +273,21 @@ describe("password auth HTTP surface", () => {
       const correct = await post(JSON.stringify({ username: "alice", password: PASSWORD }));
       assert.equal(correct.status, 200, "the first failure delay is 0, so a correct sign-in succeeds immediately");
       assert.deepEqual(parsed(correct), { ok: true });
-    } finally {
-      await runtime.dispose();
-    }
+    });
   });
 
   it("throttles failures with retryAfterMs, validates bodies before throttling, and resets on success", async () => {
     let clock = 1_000_000;
-    const runtime = await startIsolatedStandalone({
+    await withIsolatedStandalone({
       port: 0,
       config: { kind: "default" },
       credential: baseCredential(),
       now: () => clock,
-    });
-    try {
+    }, async (runtime) => {
       const port = portOf(runtime);
       const origin = originOf(runtime);
       const post = (body: string, headers: Record<string, string> = { origin, "content-type": "application/json" }) =>
-        requestOn(port, "/api/session/password", { method: "POST", headers, body });
+        httpRequest(port, "/api/session/password", { method: "POST", headers, body });
       const wrong = () => post(JSON.stringify({ username: "alice", password: "wrong-password" }));
       const right = () => post(JSON.stringify({ username: "alice", password: PASSWORD }));
 
@@ -409,23 +317,20 @@ describe("password auth HTTP surface", () => {
       const limitedAgain = await wrong();
       assert.equal(limitedAgain.status, 429);
       assert.deepEqual(parsed(limitedAgain), { error: "rate-limited", retryAfterMs: 1000 });
-    } finally {
-      await runtime.dispose();
-    }
+    });
   });
 
   it("throttles failures per remote client address so one client's failures do not lock out another", async () => {
-    const runtime = await startIsolatedStandalone({
+    await withIsolatedStandalone({
       port: 0,
       host: "0.0.0.0",
       config: { kind: "default" },
       credential: baseCredential(),
       now: () => 1_000_000,
-    });
-    try {
+    }, async (runtime) => {
       const port = portOf(runtime);
       const origin = originOf(runtime);
-      const post = (localAddress: string, password: string) => requestOn(port, "/api/session/password", {
+      const post = (localAddress: string, password: string) => httpRequest(port, "/api/session/password", {
         method: "POST",
         localAddress,
         headers: { origin, "content-type": "application/json" },
@@ -446,54 +351,45 @@ describe("password auth HTTP surface", () => {
 
       const stillLimitedA = await post("127.0.0.1", PASSWORD);
       assert.equal(stillLimitedA.status, 429, "client A remains throttled");
-    } finally {
-      await runtime.dispose();
-    }
+    });
   });
 
   it("normalizes login usernames: trailing whitespace and NFD spellings match the stored credential", async () => {
-    const aliceRuntime = await startIsolatedStandalone({
+    await withIsolatedStandalone({
       port: 0,
       config: { kind: "default" },
       credential: baseCredential(),
       now: () => 1_000_000,
-    });
-    try {
-      const post = (username: string) => requestOn(portOf(aliceRuntime), "/api/session/password", {
+    }, async (aliceRuntime) => {
+      const post = (username: string) => httpRequest(portOf(aliceRuntime), "/api/session/password", {
         method: "POST",
         headers: { origin: originOf(aliceRuntime), "content-type": "application/json" },
         body: JSON.stringify({ username, password: PASSWORD }),
       });
       assert.equal((await post("alice ")).status, 200);
-    } finally {
-      await aliceRuntime.dispose();
-    }
+    });
 
-    const unicodeRuntime = await startIsolatedStandalone({
+    await withIsolatedStandalone({
       port: 0,
       config: { kind: "default" },
       credential: { username: "Caf\u00e9", passwordHash },
       now: () => 1_000_000,
-    });
-    try {
-      const post = (username: string) => requestOn(portOf(unicodeRuntime), "/api/session/password", {
+    }, async (unicodeRuntime) => {
+      const post = (username: string) => httpRequest(portOf(unicodeRuntime), "/api/session/password", {
         method: "POST",
         headers: { origin: originOf(unicodeRuntime), "content-type": "application/json" },
         body: JSON.stringify({ username, password: PASSWORD }),
       });
       assert.equal((await post("Cafe\u0301")).status, 200);
-    } finally {
-      await unicodeRuntime.dispose();
-    }
+    });
   });
 
   it("answers a concurrent in-flight sign-in with 429 without counting it as a failure", async function () {
     this.timeout(30_000);
-    const runtime = await startIsolatedStandalone({ port: 0, config: { kind: "default" }, credential: baseCredential(), now: () => 0 });
-    try {
+    await withIsolatedStandalone({ port: 0, config: { kind: "default" }, credential: baseCredential(), now: () => 0 }, async (runtime) => {
       const port = portOf(runtime);
       const origin = originOf(runtime);
-      const signIn = () => requestOn(port, "/api/session/password", {
+      const signIn = () => httpRequest(port, "/api/session/password", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
         body: JSON.stringify({ username: "alice", password: PASSWORD }),
@@ -512,9 +408,7 @@ describe("password auth HTTP surface", () => {
       // The in-flight state cleared with the success; a following sign-in is not stuck.
       const third = await signIn();
       assert.equal(third.status, 200);
-    } finally {
-      await runtime.dispose();
-    }
+    });
   });
 
   it("enforces allowedHosts on a network bind for every route before verification or the throttle", async function () {
@@ -524,35 +418,34 @@ describe("password auth HTTP surface", () => {
     const allowedOrigin = `http://${allowedHost}`;
     const evilHost = `evil.example:${port}`;
     const evilOrigin = `http://${evilHost}`;
-    const runtime = await startIsolatedStandalone({
+    await withIsolatedStandalone({
       port,
       host: "0.0.0.0",
       config: { kind: "default" },
       credential: { ...baseCredential(), allowedHosts: [allowedHost] },
       now: () => 0,
-    });
-    try {
+    }, async (runtime) => {
       const token = tokenOf(runtime);
       const validLogin = JSON.stringify({ username: "alice", password: PASSWORD });
       const wrongLogin = JSON.stringify({ username: "alice", password: "wrong-password" });
 
       const evilRequests: Array<{ label: string; promise: Promise<HttpResult> }> = [
-        { label: "static", promise: requestOn(port, "/", { headers: { host: evilHost, origin: evilOrigin } }) },
-        { label: "static without origin", promise: requestOn(port, "/", { headers: { host: evilHost } }) },
+        { label: "static", promise: httpRequest(port, "/", { headers: { host: evilHost, origin: evilOrigin } }) },
+        { label: "static without origin", promise: httpRequest(port, "/", { headers: { host: evilHost } }) },
         {
           label: "token exchange",
-          promise: requestOn(port, "/api/session", { method: "POST", headers: { host: evilHost, origin: evilOrigin, "content-type": "application/json" }, body: JSON.stringify({ token }) }),
+          promise: httpRequest(port, "/api/session", { method: "POST", headers: { host: evilHost, origin: evilOrigin, "content-type": "application/json" }, body: JSON.stringify({ token }) }),
         },
-        { label: "GET session", promise: requestOn(port, "/api/session", { headers: { host: evilHost } }) },
+        { label: "GET session", promise: httpRequest(port, "/api/session", { headers: { host: evilHost } }) },
         {
           label: "password sign-in",
-          promise: requestOn(port, "/api/session/password", { method: "POST", headers: { host: evilHost, origin: evilOrigin, "content-type": "application/json" }, body: validLogin }),
+          promise: httpRequest(port, "/api/session/password", { method: "POST", headers: { host: evilHost, origin: evilOrigin, "content-type": "application/json" }, body: validLogin }),
         },
         {
           label: "second password sign-in",
-          promise: requestOn(port, "/api/session/password", { method: "POST", headers: { host: evilHost, origin: evilOrigin, "content-type": "application/json" }, body: validLogin }),
+          promise: httpRequest(port, "/api/session/password", { method: "POST", headers: { host: evilHost, origin: evilOrigin, "content-type": "application/json" }, body: validLogin }),
         },
-        { label: "project route", promise: requestOn(port, "/api/projects", { headers: { host: evilHost } }) },
+        { label: "project route", promise: httpRequest(port, "/api/projects", { headers: { host: evilHost } }) },
       ];
       for (const entry of evilRequests) {
         const result = await entry.promise;
@@ -560,19 +453,19 @@ describe("password auth HTTP surface", () => {
         assert.deepEqual(parsed(result), { error: "forbidden" }, entry.label);
       }
       assert.equal(
-        await upgradeStatus(port, { host: evilHost, origin: evilOrigin, cookie: `schaltpult_session=${"A".repeat(43)}` }),
+        await wsUpgradeStatus(port, { host: evilHost, origin: evilOrigin, cookie: `schaltpult_session=${"A".repeat(43)}` }),
         403,
         "WS upgrade",
       );
 
       // Allowed Host and matching Origin work.
-      assert.equal((await requestOn(port, "/", { headers: { host: allowedHost } })).status, 200);
-      const noCookie = await requestOn(port, "/api/session", { headers: { host: allowedHost } });
+      assert.equal((await httpRequest(port, "/", { headers: { host: allowedHost } })).status, 200);
+      const noCookie = await httpRequest(port, "/api/session", { headers: { host: allowedHost } });
       assert.equal(noCookie.status, 401);
       assert.deepEqual(parsed(noCookie), { error: "unauthorized", loginMethods: ["password"] });
 
       // Origin mismatch is still forbidden on an allowed Host.
-      const mismatch = await requestOn(port, "/api/session/password", {
+      const mismatch = await httpRequest(port, "/api/session/password", {
         method: "POST",
         headers: { host: allowedHost, origin: evilOrigin, "content-type": "application/json" },
         body: validLogin,
@@ -581,7 +474,7 @@ describe("password auth HTTP surface", () => {
 
       // The evil attempts did not advance the throttle (frozen clock): a wrong
       // credential on the allowed Host answers 401, not 429.
-      const wrong = await requestOn(port, "/api/session/password", {
+      const wrong = await httpRequest(port, "/api/session/password", {
         method: "POST",
         headers: { host: allowedHost, origin: allowedOrigin, "content-type": "application/json" },
         body: wrongLogin,
@@ -589,7 +482,7 @@ describe("password auth HTTP surface", () => {
       assert.equal(wrong.status, 401);
       assert.deepEqual(parsed(wrong), { error: "unauthorized" });
 
-      const signedIn = await requestOn(port, "/api/session/password", {
+      const signedIn = await httpRequest(port, "/api/session/password", {
         method: "POST",
         headers: { host: allowedHost, origin: allowedOrigin, "content-type": "application/json" },
         body: validLogin,
@@ -598,14 +491,14 @@ describe("password auth HTTP surface", () => {
       assert.deepEqual(parsed(signedIn), { ok: true });
       const cookie = cookiePair(setCookieOf(signedIn));
 
-      const session = await requestOn(port, "/api/session", { headers: { host: allowedHost, cookie } });
+      const session = await httpRequest(port, "/api/session", { headers: { host: allowedHost, cookie } });
       assert.equal(session.status, 200);
       assert.deepEqual(parsed(session), { ok: true, loginMethods: ["password"] });
 
-      const project = await requestOn(port, "/api/projects", { headers: { host: allowedHost, cookie } });
+      const project = await httpRequest(port, "/api/projects", { headers: { host: allowedHost, cookie } });
       assert.equal(project.status, 200);
 
-      const redeemed = await requestOn(port, "/api/session", {
+      const redeemed = await httpRequest(port, "/api/session", {
         method: "POST",
         headers: { host: allowedHost, origin: allowedOrigin, "content-type": "application/json" },
         body: JSON.stringify({ token }),
@@ -613,49 +506,44 @@ describe("password auth HTTP surface", () => {
       assert.equal(redeemed.status, 200, "the evil token request must not have consumed the token");
 
       for (const host of [`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`]) {
-        assert.equal((await requestOn(port, "/", { headers: { host } })).status, 200, `loopback host ${host}`);
+        assert.equal((await httpRequest(port, "/", { headers: { host } })).status, 200, `loopback host ${host}`);
       }
-      assert.equal((await requestOn(port, "/", { headers: { host: `127.0.0.1:${port + 1}` } })).status, 403);
+      assert.equal((await httpRequest(port, "/", { headers: { host: `127.0.0.1:${port + 1}` } })).status, 403);
 
       // A valid cookie does not rescue a rebound Host.
-      const evilSession = await requestOn(port, "/api/session", { headers: { host: evilHost, cookie } });
+      const evilSession = await httpRequest(port, "/api/session", { headers: { host: evilHost, cookie } });
       assert.equal(evilSession.status, 403);
-      assert.equal(await upgradeStatus(port, { host: evilHost, origin: evilOrigin, cookie }), 403);
+      assert.equal(await wsUpgradeStatus(port, { host: evilHost, origin: evilOrigin, cookie }), 403);
 
-      const frame = await firstWsFrame(port, { host: allowedHost, origin: allowedOrigin, cookie });
-      assert.equal(frame.type, "session/status");
-      assert.equal(frame.status, "authorized");
-    } finally {
-      await runtime.dispose();
-    }
+      const probe = await wsConnectionStatus(port, { host: allowedHost, origin: allowedOrigin, cookie });
+      assert.equal(probe.status, 101);
+      assert.equal(probe.frame?.type, "session/status");
+      assert.equal(probe.frame?.status, "authorized");
+    });
   });
 
   it("without allowedHosts a network bind still accepts a rebound Host on the password route (documented residual risk)", async () => {
-    const runtime = await startIsolatedStandalone({ port: 0, host: "0.0.0.0", config: { kind: "default" }, credential: baseCredential() });
-    try {
+    await withIsolatedStandalone({ port: 0, host: "0.0.0.0", config: { kind: "default" }, credential: baseCredential() }, async (runtime) => {
       const port = portOf(runtime);
       const evilHost = `evil.example:${port}`;
-      const result = await requestOn(port, "/api/session/password", {
+      const result = await httpRequest(port, "/api/session/password", {
         method: "POST",
         headers: { host: evilHost, origin: `http://${evilHost}`, "content-type": "application/json" },
         body: JSON.stringify({ username: "alice", password: "wrong-password" }),
       });
       assert.equal(result.status, 401);
       assert.deepEqual(parsed(result), { error: "unauthorized" });
-    } finally {
-      await runtime.dispose();
-    }
+    });
   });
 });
 
 describe("password auth across a reset restart handoff", () => {
   it("carries the credential and sessions to a server started with only the handoff", async () => {
-    const first = await startIsolatedStandalone({ port: 0, config: { kind: "default" }, credential: baseCredential(), now: fastClock() });
-    let handoff: ReturnType<IsolatedServer["server"]["authHandoff"]>;
+    let handoff!: ReturnType<IsolatedServer["server"]["authHandoff"]>;
     let cookie: string;
-    const firstOrigin = originOf(first);
-    try {
-      const signedIn = await requestOn(portOf(first), "/api/session/password", {
+    await withIsolatedStandalone({ port: 0, config: { kind: "default" }, credential: baseCredential(), now: fastClock() }, async (first) => {
+      const firstOrigin = originOf(first);
+      const signedIn = await httpRequest(portOf(first), "/api/session/password", {
         method: "POST",
         headers: { origin: firstOrigin, "content-type": "application/json" },
         body: JSON.stringify({ username: "alice", password: PASSWORD }),
@@ -666,30 +554,27 @@ describe("password auth across a reset restart handoff", () => {
       handoff = first.server.authHandoff();
       assert.deepEqual(handoff.credential, baseCredential());
       assert.equal(handoff.sessions?.includes(cookie.slice("schaltpult_session=".length)), true);
-    } finally {
-      await first.dispose();
-    }
+    });
 
-    const second = await startIsolatedStandalone({ port: 0, config: { kind: "default" }, authHandoff: handoff });
-    try {
+    await withIsolatedStandalone({ port: 0, config: { kind: "default" }, authHandoff: handoff }, async (second) => {
       const port = portOf(second);
       const origin = originOf(second);
-      const unauthenticated = await requestOn(port, "/api/session");
+      const unauthenticated = await httpRequest(port, "/api/session");
       assert.equal(unauthenticated.status, 401);
       assert.deepEqual(parsed(unauthenticated), { error: "unauthorized", loginMethods: ["password"] });
 
-      const oldSession = await requestOn(port, "/api/session", { headers: { cookie } });
+      const oldSession = await httpRequest(port, "/api/session", { headers: { cookie } });
       assert.equal(oldSession.status, 200);
       assert.deepEqual(parsed(oldSession), { ok: true, loginMethods: ["password"] });
 
-      const tokenRedemption = await requestOn(port, "/api/session", {
+      const tokenRedemption = await httpRequest(port, "/api/session", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
         body: JSON.stringify({ token: tokenOf(second) }),
       });
       assert.equal(tokenRedemption.status, 200, "password sessions do not consume the unused token across a handoff");
 
-      const signedIn = await requestOn(port, "/api/session/password", {
+      const signedIn = await httpRequest(port, "/api/session/password", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
         body: JSON.stringify({ username: "alice", password: PASSWORD }),
@@ -697,63 +582,58 @@ describe("password auth across a reset restart handoff", () => {
       assert.equal(signedIn.status, 200);
       const newCookie = cookiePair(setCookieOf(signedIn));
       assert.notEqual(newCookie, cookie);
-      assert.equal((await requestOn(port, "/api/session", { headers: { cookie: newCookie } })).status, 200);
-      assert.equal((await requestOn(port, "/api/session", { headers: { cookie } })).status, 200);
-    } finally {
-      await second.dispose();
-    }
+      assert.equal((await httpRequest(port, "/api/session", { headers: { cookie: newCookie } })).status, 200);
+      assert.equal((await httpRequest(port, "/api/session", { headers: { cookie } })).status, 200);
+    });
   });
 
   it("preserves a revoked token and dead sessions across restart while password sign-in still works", async () => {
-    const first = await startIsolatedStandalone({ port: 0, config: { kind: "default" }, credential: baseCredential(), now: fastClock() });
-    let handoff: ReturnType<IsolatedServer["server"]["authHandoff"]>;
+    let handoff!: ReturnType<IsolatedServer["server"]["authHandoff"]>;
     let cookie: string;
-    const token = tokenOf(first);
-    const firstPort = portOf(first);
-    const firstOrigin = originOf(first);
-    try {
-      const signedIn = await requestOn(firstPort, "/api/session/password", {
+    let token = "";
+    let firstPort = 0;
+    let firstOrigin = "";
+    await withIsolatedStandalone({ port: 0, config: { kind: "default" }, credential: baseCredential(), now: fastClock() }, async (first) => {
+      token = tokenOf(first);
+      firstPort = portOf(first);
+      firstOrigin = originOf(first);
+      const signedIn = await httpRequest(firstPort, "/api/session/password", {
         method: "POST",
         headers: { origin: firstOrigin, "content-type": "application/json" },
         body: JSON.stringify({ username: "alice", password: PASSWORD }),
       });
       assert.equal(signedIn.status, 200);
       cookie = cookiePair(setCookieOf(signedIn));
-      const logout = await requestOn(firstPort, "/api/logout", { method: "POST", headers: { origin: firstOrigin, cookie } });
+      const logout = await httpRequest(firstPort, "/api/logout", { method: "POST", headers: { origin: firstOrigin, cookie } });
       assert.equal(logout.status, 200);
       handoff = first.server.authHandoff();
       assert.equal(handoff.revoked, true);
       assert.deepEqual(handoff.credential, baseCredential());
-    } finally {
-      await first.dispose();
-    }
+    });
 
-    const second = await startIsolatedStandalone({ port: 0, config: { kind: "default" }, authHandoff: handoff });
-    try {
+    await withIsolatedStandalone({ port: 0, config: { kind: "default" }, authHandoff: handoff }, async (second) => {
       const port = portOf(second);
       const origin = originOf(second);
-      const deadToken = await requestOn(port, "/api/session", {
+      const deadToken = await httpRequest(port, "/api/session", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
         body: JSON.stringify({ token }),
       });
       assert.equal(deadToken.status, 401, "the revoked token stays dead after restart");
-      assert.equal((await requestOn(port, "/api/session", { headers: { cookie } })).status, 401, "old sessions stay dead after restart");
+      assert.equal((await httpRequest(port, "/api/session", { headers: { cookie } })).status, 401, "old sessions stay dead after restart");
 
-      const unauthenticated = await requestOn(port, "/api/session");
+      const unauthenticated = await httpRequest(port, "/api/session");
       assert.equal(unauthenticated.status, 401);
       assert.deepEqual(parsed(unauthenticated), { error: "unauthorized", loginMethods: ["password"] });
 
-      const signedIn = await requestOn(port, "/api/session/password", {
+      const signedIn = await httpRequest(port, "/api/session/password", {
         method: "POST",
         headers: { origin, "content-type": "application/json" },
         body: JSON.stringify({ username: "alice", password: PASSWORD }),
       });
       assert.equal(signedIn.status, 200);
       const newCookie = cookiePair(setCookieOf(signedIn));
-      assert.equal((await requestOn(port, "/api/session", { headers: { cookie: newCookie } })).status, 200);
-    } finally {
-      await second.dispose();
-    }
+      assert.equal((await httpRequest(port, "/api/session", { headers: { cookie: newCookie } })).status, 200);
+    });
   });
 });

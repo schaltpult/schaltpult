@@ -6,23 +6,47 @@
 // consent leaf. All strings verbatim from the UI spec.
 
 import { LOADING_MORE_LABEL } from "../agentsView/contract.js";
+import { truncateWithEllipsis } from "../util/truncate.js";
 import type { HistoryEntry } from "../chat/historyStore.js";
 import type { SessionCapabilityRecord } from "../discovery/capabilityCache.js";
 import { canReplay } from "../protocol/peer.js";
 import type { LiveListingState, RemoteSessionInfo } from "../discovery/discoveryListing.js";
 import type { ListingSlot } from "../host/historyDiscoveryCoordinator.js";
 import { basename, relativeTime } from "../util/format.js";
+import { getOwnValue } from "../storage/dictionary.js";
+import {
+  BROWSER_SESSION_TREE_VIEW,
+  NATIVE_SESSION_TREE_VIEW,
+  PAGE_ERROR_LABEL,
+  type HintExtras,
+  type SessionTreeView,
+} from "./browserHints.js";
 
 
 /** Tree label cap — 60 UTF-16 code units, single U+2026 marker. */
 export const TREE_LABEL_CAP = 60;
+
+/** Tree hint labels — the visible copy of the model, shared with its tests. */
+export const SESSION_TREE_COPY = {
+  loading: "Loading…",
+  loadHistoryFailed: "Couldn't load history",
+  authenticationRequired: "Authentication required",
+  noSessionsForFolder: "No sessions for this folder",
+  loadMore: "Load more…",
+  loadingMore: LOADING_MORE_LABEL,
+  pageError: PAGE_ERROR_LABEL,
+  chooseHistoryFolder: "Choose a history folder to list sessions",
+  grantAccess: "Grant access…",
+  historyUnavailable: "History unavailable",
+  noHistoryYet: "No history yet",
+} as const;
 
 /** Human source labels + shared help, appended to row tooltips. */
 const HISTORY_SOURCE_LIVE = "Source: Agent-listed history";
 const HISTORY_SOURCE_LOCAL = "Source: Local history";
 export const HISTORY_HELP = "Local history is stored by this editor; agent-listed history comes from the agent's session list.";
 
-export type SessionTreeAgent = {
+type SessionTreeAgent = {
   name: string;
   displayName: string;
   /** Browser-only: the agent definition executable shown as the agent row description. */
@@ -31,6 +55,11 @@ export type SessionTreeAgent = {
   args?: readonly string[];
 };
 export type OpenSessionRef = { agentName: string; cwd: string; sessionId: string };
+/** Where a session row came from: the local store or the agent's live listing. */
+export type SessionRowSource = "local" | "live";
+/** One session row reference with its typed source — the shared argument of
+ * the history commands and the webview actions. */
+export type SessionRowRef = OpenSessionRef & { source: SessionRowSource };
 
 /** The open-session refs of a chat registry: one per chat with a non-empty
  * session id (a provisional chat has none yet; an empty id is never included). */
@@ -96,23 +125,7 @@ export type SessionTreeAuthMethod = {
 
 /** Tier-2 display source — keyed off the persisted capability
  * cache + consent only; never a probe spawn. */
-export type Tier2Source = "live" | "local" | "consent" | "unavailable" | "cold";
-
-/** Browser agent-row source suffix: only these two sources name
- * themselves; consent, cold and unavailable keep the executable alone. */
-/** Browser-additive hint bodies, declared once. */
-const HINT_DESCRIPTIONS = {
-  cold: "Saved sessions appear here after an agent conversation.",
-  consent: "No local sessions for this folder yet.",
-  unavailable: "This agent does not advertise session listing or reopening.",
-  error: "Retry to load this agent's sessions.",
-  pageError: "The sessions already shown are unchanged. Retry to continue.",
-  auth: "Sign in to list this agent's history.",
-} as const;
-
-const PAGE_ERROR_LABEL = "Couldn't load more";
-const METHOD_DESCRIPTION_FALLBACK = "Sign in with this method.";
-const TERMINAL_METHOD_DESCRIPTION = "Terminal sign-in — run this method outside the browser.";
+type Tier2Source = "live" | "local" | "consent" | "unavailable" | "cold";
 
 export function selectTier2Source(
   caps: SessionCapabilityRecord | undefined,
@@ -179,9 +192,58 @@ export type AgentNode = SessionRow & {
   tier2Source?: Tier2Source;
 };
 
+type SessionHintRow = Extract<SessionRow, { type: "hint" }>;
+type SessionItemRow = Extract<SessionRow, { type: "session" }>;
+
+type HintBase = Pick<SessionHintRow, "id" | "label" | "contextValue" | "icon" | "command" | "tooltip">;
+type HintRowExtras = HintExtras & { readonly args?: unknown[]; readonly methodId?: string };
+
+/** One hint leaf with optional extras; undefined fields are omitted. */
+function hintRow(base: HintBase, extras: HintRowExtras = {}): SessionHintRow {
+  return {
+    type: "hint",
+    ...base,
+    ...(extras.hintKind !== undefined ? { hintKind: extras.hintKind } : {}),
+    ...(extras.description !== undefined ? { description: extras.description } : {}),
+    ...(extras.args !== undefined ? { args: extras.args } : {}),
+    ...(extras.methodId !== undefined ? { methodId: extras.methodId } : {}),
+  };
+}
+
+type SessionRowInput = {
+  readonly source: SessionRowSource;
+  readonly agentName: string;
+  readonly cwd: string;
+  readonly sessionId: string;
+  readonly label: string;
+  readonly open: boolean;
+  readonly description: string;
+  readonly tooltip: string;
+  readonly reopen: "load" | "resume" | "none";
+};
+
+/** One session row, shared by the live-listing and local-store sources. */
+function sessionRowOf(input: SessionRowInput): SessionItemRow {
+  return {
+    type: "session",
+    id: `session:${input.agentName}:${input.cwd}:${input.sessionId}`,
+    agentName: input.agentName,
+    cwd: input.cwd,
+    sessionId: input.sessionId,
+    label: input.open ? `${input.label} (open in Chat)` : input.label,
+    description: input.description,
+    tooltip: input.tooltip,
+    icon: "$(comment-discussion)",
+    contextValue: input.source === "live" ? "acpSession.live" : "acpSession.local",
+    source: input.source,
+    reopen: input.reopen,
+    openInChat: input.open,
+  };
+}
+
 /** Truncate at `cap` UTF-16 code units with a single U+2026 — never ASCII dots. */
 export function truncateLabel(text: string, cap: number = TREE_LABEL_CAP): string {
-  return text.length <= cap ? text : `${text.slice(0, cap - 1)}…`;
+  return truncateWithEllipsis(text, cap);
 }
 
 /** Label precedence: title → firstPrompt (≤60) → `Session {id[0..8]}`. */
@@ -203,9 +265,9 @@ export function forgetConfirmation(label: string): string {
   return `Forget '${label}' from local history? The agent's own record is not deleted.`;
 }
 
-function isOpen(openSessions: OpenSessionRef[], entry: HistoryEntry): boolean {
+function isOpen(openSessions: OpenSessionRef[], agentName: string, cwd: string, sessionId: string): boolean {
   return openSessions.some(
-    (o) => o.agentName === entry.agentName && o.cwd === entry.cwd && o.sessionId === entry.sessionId,
+    (o) => o.agentName === agentName && o.cwd === cwd && o.sessionId === sessionId,
   );
 }
 
@@ -230,10 +292,6 @@ function reopenLimitation(reopen: "load" | "resume" | "none"): string {
   return reopen === "none" ? "\nReopening this session is not supported by this agent." : "";
 }
 
-/** Browser-only: an unknown capability record never claims Cannot reopen. */
-const REOPEN_UNKNOWN_LIMITATION =
-  "\nReopening needs this agent's capabilities, which are not known yet. Start a conversation with it once.";
-
 function liveRows(
   agent: SessionTreeAgent,
   cwd: string,
@@ -241,85 +299,94 @@ function liveRows(
   caps: SessionCapabilityRecord | undefined,
   openSessions: OpenSessionRef[],
   now: number,
-  browser: boolean,
+  view: SessionTreeView,
   authMethods: readonly SessionTreeAuthMethod[] | undefined,
 ): SessionRow[] {
   if (listing.status === "loading" && listing.rows.length === 0) {
-    return [{
-      type: "hint", id: `agent:${agent.name}:loading`, label: "Loading…",
-      contextValue: "acpHint", icon: "$(loading~spin)", command: undefined, tooltip: undefined,
-      ...(browser ? { hintKind: "loading" } : {}),
-    }];
+    return [hintRow({
+      id: `agent:${agent.name}:loading`,
+      label: SESSION_TREE_COPY.loading,
+      contextValue: "acpHint",
+      icon: "$(loading~spin)",
+      command: undefined,
+      tooltip: undefined,
+    }, view.hintExtras("loading"))];
   }
   if (listing.status === "error") {
-    // Browser-only: a page error after rows arrived keeps every accumulated
-    // row and appends one trailing retry leaf. A first-page error keeps the
-    // shipped single-leaf shape.
-    if (browser && listing.rows.length > 0) {
+    // A page error after rows arrived keeps every accumulated row and appends
+    // one trailing retry leaf (browser view); a first-page error stays one leaf.
+    if (view.pageErrorKeepsRows && listing.rows.length > 0) {
       const kept = liveSessionRows(agent, cwd, listing.rows, caps, openSessions, now);
-      kept.push({
-        type: "hint", id: `agent:${agent.name}:error`, label: PAGE_ERROR_LABEL,
-        contextValue: "acpHint", icon: "$(error)", command: "schaltpult.refreshSessions",
-        args: [{ agentName: agent.name, cwd }], tooltip: undefined,
-        hintKind: "pageError", description: HINT_DESCRIPTIONS.pageError,
-      });
+      kept.push(hintRow({
+        id: `agent:${agent.name}:error`,
+        label: view.pageErrorLabel,
+        contextValue: "acpHint",
+        icon: "$(error)",
+        command: "schaltpult.refreshSessions",
+        tooltip: undefined,
+      }, { ...view.hintExtras("pageError"), args: [{ agentName: agent.name, cwd }] }));
       return kept;
     }
-    return [{
-      type: "hint", id: `agent:${agent.name}:error`, label: "Couldn't load history",
-      contextValue: "acpHint", icon: "$(error)", command: "schaltpult.refreshSessions",
-      args: [{ agentName: agent.name, cwd }], tooltip: undefined,
-      ...(browser ? { hintKind: "error", description: HINT_DESCRIPTIONS.error } : {}),
-    }];
+    return [hintRow({
+      id: `agent:${agent.name}:error`,
+      label: SESSION_TREE_COPY.loadHistoryFailed,
+      contextValue: "acpHint",
+      icon: "$(error)",
+      command: "schaltpult.refreshSessions",
+      tooltip: undefined,
+    }, { ...view.hintExtras("error"), args: [{ agentName: agent.name, cwd }] })];
   }
   if (listing.status === "auth") {
-    if (browser) {
-      const intro: SessionRow = {
-        type: "hint", id: `agent:${agent.name}:auth`, label: "Authentication required",
-        contextValue: "acpHint", icon: "$(key)", command: undefined,
-        tooltip: undefined, hintKind: "auth", description: HINT_DESCRIPTIONS.auth,
-      };
+    if (view.authMethodRows) {
+      const intro = hintRow({
+        id: `agent:${agent.name}:auth`,
+        label: SESSION_TREE_COPY.authenticationRequired,
+        contextValue: "acpHint",
+        icon: "$(key)",
+        command: undefined,
+        tooltip: undefined,
+      }, view.hintExtras("auth"));
       const methods = (authMethods ?? []).map((method): SessionRow => {
         if (method.type === "terminal") {
           // Literal executable + agent definition args + method args + cwd + env NAMES.
           const args = [...(agent.args ?? []), ...(method.args ?? [])].join(" ");
           const env = (method.envNames ?? []).join(", ");
-          return {
-            type: "hint",
+          return hintRow({
             id: `agent:${agent.name}:auth-method:${method.id}`,
             label: method.name,
             contextValue: "acpHint",
             icon: "$(key)",
             command: undefined,
-            tooltip:
-              `${agent.executable ?? agent.name}\n${args}\n${cwd}\n${env}`,
+            tooltip: `${agent.executable ?? agent.name}\n${args}\n${cwd}\n${env}`,
+          }, {
             hintKind: "authMethod",
-            description: TERMINAL_METHOD_DESCRIPTION,
-          };
+            description: view.terminalMethodDescription,
+          });
         }
-        return {
-          type: "hint",
+        return hintRow({
           id: `agent:${agent.name}:auth-method:${method.id}`,
           label: method.name,
           contextValue: "acpHint",
           icon: "$(key)",
           command: "schaltpult.treeAuthenticate",
-          args: [{ agentName: agent.name, cwd }],
           tooltip: undefined,
+        }, {
           hintKind: "authMethod",
-          description: method.description !== undefined && method.description.length > 0
-            ? method.description
-            : METHOD_DESCRIPTION_FALLBACK,
+          description: view.methodDescription(method.description),
+          args: [{ agentName: agent.name, cwd }],
           methodId: method.id,
-        };
+        });
       });
       return [intro, ...methods];
     }
-    return [{
-      type: "hint", id: `agent:${agent.name}:auth`, label: "Authentication required",
-      contextValue: "acpHint", icon: "$(key)", command: "schaltpult.treeAuthenticate",
-      args: [{ agentName: agent.name, cwd }], tooltip: undefined,
-    }];
+    return [hintRow({
+      id: `agent:${agent.name}:auth`,
+      label: SESSION_TREE_COPY.authenticationRequired,
+      contextValue: "acpHint",
+      icon: "$(key)",
+      command: "schaltpult.treeAuthenticate",
+      tooltip: undefined,
+    }, { ...view.hintExtras("auth"), args: [{ agentName: agent.name, cwd }] })];
   }
   const rows = liveSessionRows(agent, cwd, listing.rows, caps, openSessions, now);
   // The live-empty hint and the cursor-dependent pagination
@@ -327,24 +394,24 @@ function liveRows(
   // actionable Load more as the final child. When rows arrive only this
   // empty hint disappears (the exclusive live display is preserved).
   if (rows.length === 0) {
-    rows.push({
-      type: "hint", id: `agent:${agent.name}:live-empty`, label: "No sessions for this folder",
-      contextValue: "acpHint", icon: "$(info)", command: undefined, tooltip: undefined,
-      ...(browser ? { hintKind: "live-empty" } : {}),
-    });
+    rows.push(hintRow({
+      id: `agent:${agent.name}:live-empty`,
+      label: SESSION_TREE_COPY.noSessionsForFolder,
+      contextValue: "acpHint",
+      icon: "$(info)",
+      command: undefined,
+      tooltip: undefined,
+    }, view.hintExtras("live-empty")));
   }
   if (listing.nextCursor !== null) {
-    rows.push({
-      type: "hint",
+    rows.push(hintRow({
       id: `agent:${agent.name}:load-more`,
-      label: listing.loadingMore ? LOADING_MORE_LABEL : "Load more…",
+      label: listing.loadingMore ? SESSION_TREE_COPY.loadingMore : SESSION_TREE_COPY.loadMore,
       contextValue: "acpHint",
       icon: "$(chevron-down)",
       command: "schaltpult.loadMoreSessions",
-      args: [{ agentName: agent.name, cwd }],
       tooltip: undefined,
-      ...(browser ? { hintKind: "load-more" } : {}),
-    });
+    }, { ...view.hintExtras("load-more"), args: [{ agentName: agent.name, cwd }] }));
   }
   return rows;
 }
@@ -360,33 +427,28 @@ function liveSessionRows(
 ): SessionRow[] {
   const reopen = reopenOf(caps);
   return infos.map((info: RemoteSessionInfo): SessionRow => {
-    const label = info.title !== undefined && info.title.length > 0
+    const baseLabel = info.title !== undefined && info.title.length > 0
       ? truncateLabel(info.title)
       : `Session ${info.sessionId.slice(0, 8)}`;
-    const open = openSessions.some(
-      (o) => o.agentName === agent.name && o.cwd === cwd && o.sessionId === info.sessionId,
-    );
+    const open = isOpen(openSessions, agent.name, cwd, info.sessionId);
     const rel = info.lastActiveAt !== undefined ? relativeTime(info.lastActiveAt, now) : undefined;
-    const desc = [rel, descriptionSuffix(reopen)].filter((p) => p !== undefined && p !== "").join("");
-    return {
-      type: "session",
-      id: `session:${agent.name}:${cwd}:${info.sessionId}`,
+    const suffix = descriptionSuffix(reopen);
+    const desc = rel === undefined ? suffix.trimStart() : `${rel}${suffix}`;
+    return sessionRowOf({
+      source: "live",
       agentName: agent.name,
       cwd,
       sessionId: info.sessionId,
-      label: open ? `${label} (open in Chat)` : label,
+      label: baseLabel,
+      open,
       description: desc,
       tooltip:
         `${agent.displayName}\n${info.sessionId}\n${cwd}\n` +
         (rel !== undefined ? `Last active ${rel}\n` : "") +
         `${HISTORY_SOURCE_LIVE}\n${HISTORY_HELP}` +
         reopenLimitation(reopen),
-      icon: "$(comment-discussion)",
-      contextValue: "acpSession.live",
-      source: "live",
       reopen,
-      openInChat: open,
-    };
+    });
   });
 }
 
@@ -399,64 +461,49 @@ function localRows(
   caps: SessionCapabilityRecord | undefined,
   openSessions: OpenSessionRef[],
   now: number,
-  browser: boolean,
+  view: SessionTreeView,
 ): SessionRow[] {
   const reopen = reopenOf(caps);
   return entries
     .filter((e) => e.agentName === agent.name && e.cwd === cwd)
     .sort((a, b) => b.lastActiveAt - a.lastActiveAt)
     .map((entry): SessionRow => {
-      const open = isOpen(openSessions, entry);
+      const open = isOpen(openSessions, entry.agentName, entry.cwd, entry.sessionId);
       const rel = relativeTime(entry.lastActiveAt, now);
       // Suffixes assert capability facts — never on unknown-capability rows.
       const suffix = caps !== undefined ? descriptionSuffix(reopen) : "";
-      const limitation = caps !== undefined
-        ? reopenLimitation(reopen)
-        : browser
-          ? REOPEN_UNKNOWN_LIMITATION
-          : "";
-      return {
-        type: "session",
-        id: `session:${agent.name}:${entry.cwd}:${entry.sessionId}`,
+      const limitation = caps !== undefined ? reopenLimitation(reopen) : view.unknownReopenLimitation;
+      return sessionRowOf({
+        source: "local",
         agentName: entry.agentName,
         cwd: entry.cwd,
         sessionId: entry.sessionId,
-        label: open ? `${sessionLabel(entry)} (open in Chat)` : sessionLabel(entry),
+        label: sessionLabel(entry),
+        open,
         description: `${rel}${suffix}`,
         tooltip:
           `${agent.displayName}\n${entry.sessionId}\n${entry.cwd}\n` +
           `Last active ${rel}\n${HISTORY_SOURCE_LOCAL}\n${HISTORY_HELP}` +
           limitation,
-        icon: "$(comment-discussion)",
-        contextValue: "acpSession.local",
-        source: "local",
         reopen,
-        openInChat: open,
-      };
+      });
     });
 }
 
 /** Build the full tree: one tier-1 agent node per catalog agent, each
  * with its tier-2 rows. Pure — same state in, same rows out. */
 export function buildSessionTree(state: SessionTreeState): AgentNode[] {
-  const browser = state.browser === true;
+  const view = state.browser === true ? BROWSER_SESSION_TREE_VIEW : NATIVE_SESSION_TREE_VIEW;
   return state.agents.map((agent): AgentNode => {
-    const caps = state.capabilities[agent.name];
+    const caps = getOwnValue(state.capabilities, agent.name);
     const tooltip =
       `${agent.displayName}\n` +
       (state.historyCwd !== undefined
         ? `History folder: ${state.historyCwd}`
         : "History folder: none selected") +
-      (browser ? "" : `\nRight-click to change the history folder`);
-    const description = browser
-      ? agent.executable !== undefined
-        ? agent.executable
-        : state.historyCwd !== undefined
-          ? shortCwd(state.historyCwd)
-          : undefined
-      : state.historyCwd !== undefined
-        ? shortCwd(state.historyCwd)
-        : undefined;
+      view.agentTooltipExtra;
+    const shortHistoryCwd = state.historyCwd !== undefined ? shortCwd(state.historyCwd) : undefined;
+    const description = view.agentDescription(agent.executable, shortHistoryCwd);
     const node: AgentNode = {
       type: "agent",
       id: `agent:${agent.name}`,
@@ -464,27 +511,26 @@ export function buildSessionTree(state: SessionTreeState): AgentNode[] {
       label: agent.displayName,
       description,
       tooltip,
-      icon: state.refreshing[agent.name] === true ? "$(sync~spin)" : "$(robot)",
+      icon: getOwnValue(state.refreshing, agent.name) === true ? "$(sync~spin)" : "$(robot)",
       contextValue: "acpAgent",
       children: [],
     };
     if (state.historyCwd === undefined) {
-      node.children.push({
-        type: "hint",
+      node.children.push(hintRow({
         id: `${node.id}:no-folder`,
-        label: "Choose a history folder to list sessions",
+        label: SESSION_TREE_COPY.chooseHistoryFolder,
         contextValue: "acpHint",
         icon: "$(info)",
         command: "schaltpult.chooseHistoryFolder",
         tooltip: undefined,
-      });
+      }));
       return node;
     }
-    const consented = state.consented[agent.name] === true;
-    // Browser: capabilities are unknown until the agent has been spawned once,
-    // and the agent cannot be spawned without consent — so ask up front
-    // instead of showing a dead "No history yet" row.
-    const source = browser && !consented && caps === undefined
+    const consented = getOwnValue(state.consented, agent.name) === true;
+    // Capabilities are unknown until the agent has been spawned once, and the
+    // agent cannot be spawned without consent — browser asks up front instead
+    // of showing a dead "No history yet" row.
+    const source = view.askConsentOnUnknown && !consented && caps === undefined
       ? "consent"
       : selectTier2Source(
         caps,
@@ -493,76 +539,91 @@ export function buildSessionTree(state: SessionTreeState): AgentNode[] {
       );
     node.tier2Source = source;
     if (source === "consent") {
-      if (browser) {
+      if (view.consentKeepsLocalRows) {
         // Local metadata stays visible; exactly one trailing consent leaf.
-        const saved = localRows(agent, state.historyCwd, state.entries, caps, state.openSessions, state.now, browser);
-        saved.push({
-          type: "hint", id: `${node.id}:consent`, label: "Grant access…",
-          contextValue: "acpHint", icon: "$(shield)", command: "schaltpult.grantAgentAccess",
-          args: [{ agentName: agent.name }], tooltip: undefined,
-          hintKind: "consent",
-          ...(saved.length === 0 ? { description: HINT_DESCRIPTIONS.consent } : {}),
-        });
+        const saved = localRows(agent, state.historyCwd, state.entries, caps, state.openSessions, state.now, view);
+        saved.push(hintRow({
+          id: `${node.id}:consent`,
+          label: SESSION_TREE_COPY.grantAccess,
+          contextValue: "acpHint",
+          icon: "$(shield)",
+          command: "schaltpult.grantAgentAccess",
+          tooltip: undefined,
+        }, {
+          ...view.hintExtras("consent"),
+          args: [{ agentName: agent.name }],
+          ...(saved.length === 0 && view.consentNoRowsDescription !== undefined
+            ? { description: view.consentNoRowsDescription }
+            : {}),
+        }));
         node.children = saved;
         return node;
       }
-      node.children.push({
-        type: "hint", id: `${node.id}:consent`, label: "Grant access…",
-        contextValue: "acpHint", icon: "$(shield)", command: "schaltpult.grantAgentAccess",
-        args: [{ agentName: agent.name }], tooltip: undefined,
-      });
+      node.children.push(hintRow({
+        id: `${node.id}:consent`,
+        label: SESSION_TREE_COPY.grantAccess,
+        contextValue: "acpHint",
+        icon: "$(shield)",
+        command: "schaltpult.grantAgentAccess",
+        tooltip: undefined,
+      }, { ...view.hintExtras("consent"), args: [{ agentName: agent.name }] }));
       return node;
     }
     if (source === "live") {
-      const listing = state.listings[agent.name];
+      const listing = getOwnValue(state.listings, agent.name);
       // Rows render only from the slot that OWNS the visible folder —
       // a stale-folder slot is treated as absent, never re-labeled.
       if (listing !== undefined && listing.cwd === state.historyCwd) {
         node.children = liveRows(
           agent, listing.cwd, listing.state, caps, state.openSessions, state.now,
-          browser, state.authMethods?.[agent.name],
+          view, state.authMethods === undefined ? undefined : getOwnValue(state.authMethods, agent.name),
         );
         return node;
       }
       // No last-known listing yet: the background refresh renders on arrival.
-      node.children.push({
-        type: "hint", id: `${node.id}:loading`, label: "Loading…",
-        contextValue: "acpHint", icon: "$(loading~spin)", command: undefined, tooltip: undefined,
-      });
+      node.children.push(hintRow({
+        id: `${node.id}:loading`,
+        label: SESSION_TREE_COPY.loading,
+        contextValue: "acpHint",
+        icon: "$(loading~spin)",
+        command: undefined,
+        tooltip: undefined,
+      }));
       return node;
     }
     if (source === "unavailable") {
-      // Browser-only: a known no-capability agent still shows its
-      // saved local rows — visible and inert, never hidden.
-      if (browser) {
-        const saved = localRows(agent, state.historyCwd, state.entries, caps, state.openSessions, state.now, browser);
+      // A known no-capability agent still shows its saved local rows in the
+      // browser view — visible and inert, never hidden.
+      if (view.unavailableKeepsLocalRows) {
+        const saved = localRows(agent, state.historyCwd, state.entries, caps, state.openSessions, state.now, view);
         if (saved.length > 0) {
           node.children = saved;
           return node;
         }
       }
-      node.children.push({
-        type: "hint", id: `${node.id}:unavailable`, label: "History unavailable",
-        contextValue: "acpHint", icon: "$(circle-slash)", command: undefined, tooltip: undefined,
-        ...(browser ? { hintKind: "unavailable", description: HINT_DESCRIPTIONS.unavailable } : {}),
-      });
+      node.children.push(hintRow({
+        id: `${node.id}:unavailable`,
+        label: SESSION_TREE_COPY.historyUnavailable,
+        contextValue: "acpHint",
+        icon: "$(circle-slash)",
+        command: undefined,
+        tooltip: undefined,
+      }, view.hintExtras("unavailable")));
       return node;
     }
-    const rows = localRows(agent, state.historyCwd, state.entries, caps, state.openSessions, state.now, browser);
+    const rows = localRows(agent, state.historyCwd, state.entries, caps, state.openSessions, state.now, view);
     if (rows.length === 0) {
       node.children.push(
-        {
+        hintRow({
           // Cold start: capabilities unknown (probing banned) and the
           // local store empty — a visible hint, never a hidden row.
-          type: "hint",
           id: `${node.id}:cold`,
-          label: "No history yet",
+          label: SESSION_TREE_COPY.noHistoryYet,
           contextValue: "acpHint",
           icon: "$(info)",
           command: undefined,
           tooltip: undefined,
-          ...(browser ? { hintKind: "cold", description: HINT_DESCRIPTIONS.cold } : {}),
-        },
+        }, view.hintExtras("cold")),
       );
       return node;
     }

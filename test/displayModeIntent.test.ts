@@ -3,25 +3,11 @@
 // { kind, mode } payload.
 
 import assert from "node:assert/strict";
+import { panelHostState } from "./support/panelHostState.js";
 import { describe, it } from "mocha";
 import { validatePanelIntent, type PanelHostState } from "../src/wire/intentValidator.js";
 
-const state = (over: Partial<PanelHostState> = {}): PanelHostState => ({
-  view: "show-chat",
-  chatId: "c1",
-  live: true,
-  crashed: false,
-  openChatIds: ["c1"],
-  pendingCloseChatId: undefined,
-  pendingForm: undefined,
-  pendingRemoveAgent: undefined,
-  authFlow: undefined,
-  pendingInteractions: [],
-  toolItems: [],
-  sessionOptions: null,
-  loadInProgressChatId: undefined,
-  ...over,
-});
+const state = (over: Partial<PanelHostState> = {}): PanelHostState => panelHostState({ ...over });
 
 const intent = (over: Record<string, unknown> = {}): Record<string, unknown> =>
   ({ command: "ui/display-mode", kind: "reasoning", mode: "collapsed", ...over });

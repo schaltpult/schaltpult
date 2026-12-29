@@ -63,6 +63,15 @@ describe("palette fuzzy matching (UI refresh stage 7)", () => {
     assert.notEqual(acronym, null);
     assert.deepEqual(acronym!.positions, [0, 1, 3]);
   });
+
+  it("reports positions in the original string when lower-casing expands characters", () => {
+    const match = fuzzyMatch("ist", "İstanbul");
+    assert.notEqual(match, null);
+    assert.deepEqual(match!.positions, [0, 1, 2]);
+    const later = fuzzyMatch("st", "İİstanbul");
+    assert.notEqual(later, null);
+    assert.deepEqual(later!.positions, [2, 3], "several expanding characters before the match shift it back");
+  });
 });
 
 describe("palette ranking (UI refresh stage 7)", () => {
@@ -159,6 +168,34 @@ describe("palette ranking (UI refresh stage 7)", () => {
     const marks = title.querySelectorAll("mark");
     assert.equal(marks.length, 1);
     assert.equal(marks[0]!.textContent, "🚀", "both surrogate halves stay inside the mark");
+    palette.close(false);
+  });
+
+  it("highlights the original characters when lower-casing expands them", () => {
+    const ctx = minimalContext();
+    const module = loadWebviewModule(
+      ctx.context,
+      join(__dirname, "..", "src", "webapp", "commandPalette.js"),
+    ) as {
+      createCommandPalette(options: {
+        entries: () => readonly PaletteEntry[];
+        onActivate: (entry: PaletteEntry) => void;
+        onRequestClose: () => void;
+      }): { element: Element; open(): void; close(restoreFocus?: boolean): void };
+    };
+    const palette = module.createCommandPalette({
+      entries: () => [{ id: "conversation:ist", kind: "conversation", title: "İstanbul" }],
+      onActivate: () => {},
+      onRequestClose: () => {},
+    });
+    palette.open();
+    const input = ctx.document.body.find((el) => el.id === "palette-input")!;
+    input.value = "st";
+    input.dispatch("input");
+    const title = findAll(findAll(palette.element, "palette-option")[0]!, "palette-title")[0]!;
+    const marks = title.querySelectorAll("mark");
+    assert.equal(marks.length, 1);
+    assert.equal(marks[0]!.textContent, "st");
     palette.close(false);
   });
 });

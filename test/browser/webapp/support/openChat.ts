@@ -2,6 +2,7 @@
 // old welcome launch list; specs must not re-implement the consent
 // handshake. Real server + real Chromium only — no shortcuts.
 import { expect, type Page } from "@playwright/test";
+import { collectSentFrames, type WireFrame } from "./frames";
 
 /** Navigate (unless already on the app) and open a project from the Projects drawer. */
 export async function openProject(page: Page, url: string, dir: string): Promise<void> {
@@ -43,7 +44,7 @@ export async function launchAgent(page: Page, agentName = "smoke"): Promise<void
  * host goes straight to the chat, so this path is conditional.
  */
 export async function startAgent(page: Page, agentName = "smoke"): Promise<void> {
-  const cards = page.locator("#running-region .card");
+  const cards = page.locator("#running-region [data-role='running-card']");
   const title = page.locator("#chat-region-title");
   const cardsBefore = await cards.count();
   const titleBefore = await title.textContent().catch(() => null);
@@ -84,14 +85,21 @@ export async function dismissLauncher(page: Page): Promise<void> {
   await cancel.click({ timeout: 2_000 }).catch(() => { /* launcher already closed */ });
 }
 
-/** Present the root at `index` in the running region by choosing it from the launcher. */
+export const cards = (page: Page) => page.locator("#running-region [data-role='running-card']");
+export const card = (page: Page, index = 0) => cards(page).nth(index);
+
+/** Present the root at `index` in the running region: click its visible card directly,
+ *  or fall back to the launcher card list when the rail card is not visible. */
 export async function presentRoot(page: Page, index = 0): Promise<void> {
-  const cards = page.locator("#running-region .card");
+  const roots = cards(page);
   if (await page.locator("#shell-drawer").isVisible()) await page.locator("#shell-drawer-close").click();
-  await openLauncher(page);
-  await expect(page.locator("[data-role='launcher']")).toBeVisible();
-  await expect(cards.nth(index)).toBeVisible();
-  await cards.nth(index).locator(".card-main").click();
+  const target = roots.nth(index).locator("[data-role='card-main']");
+  if (!(await target.isVisible())) {
+    if (await page.locator("[data-role='launcher']").isHidden()) await openLauncher(page);
+    await expect(page.locator("[data-role='launcher']")).toBeVisible();
+    await expect(roots.nth(index)).toBeVisible();
+  }
+  await target.click();
   await dismissLauncher(page);
   await expect(page.locator("[data-role='launcher']")).toBeHidden();
   // Round 3: End/Duplicate belong to a shown conversation, not the launcher.
@@ -99,21 +107,121 @@ export async function presentRoot(page: Page, index = 0): Promise<void> {
 }
 
 /**
- * Start one more smoke root from the rail's "new conversation" button and wait
- * until the rail shows `expectedCards` cards, resolving a consent card on the
- * way. Callers wait for the previous root to settle first (the host refuses a
- * second launch of an agent that is still establishing).
+ * Start one more root from the launcher and wait until the rail shows
+ * `expectedCards` cards, resolving a consent card on the way. Callers wait for
+ * the previous root to settle first: the host refuses a second launch of an
+ * agent that is still establishing. `waitReady` waits for the previous card
+ * and then the new card to be Ready.
  */
-export async function launchSmokeRoot(page: Page, expectedCards: number): Promise<void> {
-  const cards = page.locator("#running-region .card");
+export async function launchSmokeRoot(
+  page: Page,
+  expectedCards: number,
+  options: { agentName?: string; waitReady?: boolean } = {},
+): Promise<void> {
+  const roots = cards(page);
+  if (options.waitReady === true && expectedCards > 1) {
+    await expect(roots.nth(expectedCards - 2).locator("[data-role='card-state']")).toHaveAttribute("data-primary", "ready");
+  }
   await openLauncher(page);
   await expect(page.locator("#launcher-agent")).toBeVisible();
-  await page.locator("#launcher-agent").selectOption("smoke");
+  await page.locator("#launcher-agent").selectOption(options.agentName ?? "smoke");
   await expect(page.locator("#launcher-start")).toBeEnabled();
   await page.locator("#launcher-start").click();
   await expect(async () => {
     const consent = page.locator("#app .consent .btn-primary");
     if (await consent.count() > 0) await consent.click({ timeout: 2_000 }).catch(() => {});
-    await expect(cards).toHaveCount(expectedCards, { timeout: 1_000 });
+    await expect(roots).toHaveCount(expectedCards, { timeout: 1_000 });
   }).toPass({ timeout: 25_000 });
+  if (options.waitReady === true) {
+    await expect(roots.nth(expectedCards - 1).locator("[data-role='card-state']")).toHaveAttribute("data-primary", "ready");
+  }
+}
+
+/** Navigate to `url` and wait for the authorized shell. */
+export async function openAuthorized(page: Page, url: string): Promise<void> {
+  await page.goto(url);
+  await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
+}
+
+/** Wait until the first running root's card is Ready. */
+export async function waitRootReady(page: Page, timeoutMs = 30_000): Promise<void> {
+  await expect(page.locator("#running-region [data-role='running-card']").first().locator("[data-role='card-state']")).toHaveAttribute("data-primary", "ready", { timeout: timeoutMs });
+}
+
+async function closeDrawerIfVisible(page: Page): Promise<void> {
+  if (await page.locator("#shell-drawer").isVisible()) await page.locator("#shell-drawer-close").click();
+}
+
+export type ProjectTabOptions = {
+  /** Runs after `newPage` and before navigation (init scripts, route installs). */
+  install?: (page: Page) => Promise<void>;
+  /** Collect every JSON frame the tab sends into this array (listener before navigation). */
+  sentFrames?: WireFrame[];
+  /** Collect the tab's console errors into this array. */
+  consoleErrors?: string[];
+};
+
+/** A new tab in the same browser context that has selected the project; no chat is presented yet. */
+export async function openProjectTab(
+  context: { newPage(): Promise<Page> },
+  ctx: { server: { url: string }; project: string },
+  options: ProjectTabOptions = {},
+): Promise<Page> {
+  const page = await context.newPage();
+  if (options.install !== undefined) await options.install(page);
+  if (options.sentFrames !== undefined) collectSentFrames(page, options.sentFrames);
+  if (options.consoleErrors !== undefined) {
+    const consoleErrors = options.consoleErrors;
+    page.on("console", message => { if (message.type() === "error") consoleErrors.push(message.text()); });
+  }
+  // The hash token is single-use: a second tab shares this context's session
+  // cookie and must not replay it (a replayed token would 401 on boot).
+  await page.goto(`${new URL(ctx.server.url).origin}/`);
+  await openProject(page, ctx.server.url, ctx.project);
+  return page;
+}
+
+export type JoinChatTabOptions = ProjectTabOptions & {
+  /** Close the Projects drawer after selecting the project. */
+  closeDrawer?: boolean;
+  /** What proves the presented chat is live (default: the composer). */
+  waitReady?: "composer" | "designation";
+};
+
+/** A second tab that presents the project's existing live root through its card. */
+export async function joinChatTab(
+  context: { newPage(): Promise<Page> },
+  ctx: { server: { url: string }; project: string },
+  options: JoinChatTabOptions = {},
+): Promise<Page> {
+  const second = await openProjectTab(context, ctx, options);
+  if (options.closeDrawer === true) await closeDrawerIfVisible(second);
+  await second.locator("#new-conversation").click();
+  await expect(second.locator("#running-region [data-role='running-card']")).toHaveCount(1, { timeout: 30_000 });
+  await second.locator("#running-region [data-role='running-card']").first().locator("[data-role='card-main']").click();
+  await dismissLauncher(second);
+  if (options.waitReady === "designation") {
+    await expect(second.locator("[data-role='child-designation']")).toBeVisible({ timeout: 30_000 });
+  } else {
+    await expect(second.locator("textarea[data-role='composer-input']")).toBeVisible({ timeout: 30_000 });
+  }
+  return second;
+}
+
+export type JoinRunningRootOptions = {
+  /** Close the Projects drawer after selecting the project. */
+  closeDrawer?: boolean;
+};
+
+/** Select the project in `page` and wait for its existing live root. */
+export async function joinRunningRoot(
+  page: Page,
+  ctx: { server: { url: string }; project: string },
+  options: JoinRunningRootOptions = {},
+): Promise<void> {
+  await page.goto(`${new URL(ctx.server.url).origin}/`);
+  await openProject(page, ctx.server.url, ctx.project);
+  if (options.closeDrawer === true) await closeDrawerIfVisible(page);
+  await expect(page.locator("#app [data-role='timeline']")).toHaveCount(1);
+  await expect(page.locator("#stop-chat")).toBeVisible();
 }

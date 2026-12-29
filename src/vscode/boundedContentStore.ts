@@ -2,7 +2,7 @@
  * MAX_CONTENT_ENTRIES entries, oldest evicted first. */
 export const MAX_CONTENT_ENTRIES = 100;
 
-export type BoundedContentStore<T> = {
+type BoundedContentStore<T> = {
   get(token: string): T | undefined;
   set(token: string, value: T): void;
   delete(token: string): void;

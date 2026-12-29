@@ -1,120 +1,42 @@
-// 48-17 (TAB-06): one shared stop across two browser connections.
-// A's stop decision is conversation-scoped, never renewed by B's private
-// draft; every tab retains and recovers only its OWN unsent text; the stop is
-// attributed once to the viewing tab and never to the stopping tab; a stale
-// stop or cancel against retired work has zero effect on a replacement root.
-//
-// Every spawned server/agent is disposed in finally; a failed setup disposes
-// before rethrowing (never leak a child).
-
 import assert from "node:assert/strict";
-import { readFile, writeFile } from "node:fs/promises";
+import {writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { startIsolatedStandalone } from "./support/isolatedServer.js";
-import { createWaitForMarker, waitForChatReady as waitForChatReadyIn, createMarkerReader } from "./support/serverWaits.js";
+import { startStandaloneFixture } from "./support/isolatedServer.js";
 import { connectClient, type Frame, type WsClient } from "./support/wsClient.js";
-import { messageOf, tabNoticesIn } from "./support/tabNotices.js";
+import { launchViaConsent } from "./support/standaloneApi.js";
+import { messageOf } from "./support/tabNotices.js";
 import { delay } from "./support/ticks.js";
-import { SMOKE_AGENT } from "./support/smokeAgents.js";
-
-
-
-type Project = { projectId: string; canonicalDir: string };
+import { SMOKE_AGENT, smokeAgentDefinition } from "./support/smokeAgents.js";
+import { tabHarness } from "./support/tabHarness.js";
 
 async function sharedServer() {
-  let markerPath = "";
-  let projectDir = "";
-  const runtime = await startIsolatedStandalone({
+  const server = await startStandaloneFixture({
     port: 0,
-    config: ({ root }) => ({ kind: "path", path: join(root, "agents.json") }),
-    prepare: async ({ root, projectDir: makeProjectDir }) => {
-      markerPath = join(root, "smoke-marker.log");
-      projectDir = await makeProjectDir();
-      await writeFile(join(root, "agents.json"), JSON.stringify({
-        one: { command: process.execPath, args: [SMOKE_AGENT], displayName: "Agent One", env: { SMOKE_MARKER: markerPath } },
-      }));
-    },
+    agents: (_paths, markerPath) => ({
+      one: smokeAgentDefinition({ script: SMOKE_AGENT, displayName: "Agent One", env: { SMOKE_MARKER: markerPath } }),
+    }),
   });
-  try {
-    const url = new URL(runtime.url);
-    const origin = url.origin;
-    const session = await fetch(`${origin}/api/session`, {
-      method: "POST",
-      headers: { origin, "content-type": "application/json" },
-      body: JSON.stringify({ token: url.hash.slice(1) }),
-    });
-    assert.equal(session.status, 200);
-    const cookie = session.headers.get("set-cookie")!.split(";")[0];
-    const response = await fetch(`${origin}/api/projects/select`, {
-      method: "POST",
-      headers: { origin, cookie, "content-type": "application/json" },
-      body: JSON.stringify({ directory: projectDir }),
-    });
-    assert.equal(response.status, 200);
-    const project = (await response.json()) as Project;
-    const markerLines = createMarkerReader(markerPath);
-    const waitForMarker = createWaitForMarker(markerLines);
-    const chats = () => runtime!.server.projects.get(project.projectId)?.application()?.registry.all() ?? [];
-    const waitForChatReady = (chatId: string): Promise<void> => waitForChatReadyIn(chats, chatId);
-    return { runtime, origin, cookie, project, markerLines, waitForMarker, chats, waitForChatReady, dispose: runtime.dispose };
-  } catch (error) {
-    await runtime.dispose().catch(() => {});
-    throw error;
-  }
+  return {
+    runtime: server.runtime,
+    origin: server.origin,
+    cookie: server.cookie,
+    project: server.project,
+    markerLines: server.markerLines,
+    waitForMarker: server.waitForMarker,
+    chats: server.chats,
+    waitForChatReady: server.waitForChatReady,
+    dispose: server.dispose,
+  };
 }
 
 type Server = Awaited<ReturnType<typeof sharedServer>>;
 
-async function launch(client: WsClient, server: Server): Promise<{ chatId: string }> {
-  const from = client.frames.length;
-  client.send({ command: "welcome/click", projectId: server.project.projectId, name: "one" });
-  // An existing grant launches straight into the chat; the first launch shows
-  // the consent card.
-  const first = await client.waitFor(
-    frame => frame.t === "view" && (frame.view === "consent" || frame.view === "show-chat"),
-    "launch surface",
-    from,
-  );
-  if (first.view === "consent") {
-    const acceptedFrom = client.frames.length;
-    client.send({ command: "consent/accept", projectId: server.project.projectId, chatId: first.chatId });
-    const chat = await client.waitFor(frame => frame.t === "view" && frame.view === "show-chat", "show-chat", acceptedFrom);
-    return { chatId: chat.chatId as string };
-  }
-  const chat = first.chatId;
-  assert.equal(typeof chat, "string");
-  return { chatId: chat as string };
-}
-
-/** Bind this connection to the project's launcher without presenting a root. */
-async function launcherTab(client: WsClient, server: Server): Promise<void> {
-  const from = client.frames.length;
-  client.send({ command: "webview/ready", projectId: server.project.projectId });
-  await client.waitFor(frame => frame.t === "overview", "roots snapshot", from);
-}
-
-const activate = (client: WsClient, server: Server, chatId: string): void =>
-  client.send({ command: "overview/activate", projectId: server.project.projectId, chatId });
-
-const present = async (client: WsClient, server: Server, chatId: string): Promise<void> => {
-  const from = client.frames.length;
-  activate(client, server, chatId);
-  await client.waitFor(
-    frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === chatId,
-    "B presentation",
-    from,
-  );
-};
-
-const draft = (client: WsClient, server: Server, chatId: string, text: string): void =>
-  client.send({ command: "chat/draft", projectId: server.project.projectId, chatId, text });
+const launch = (client: WsClient, server: Server): Promise<{ chatId: string }> =>
+  launchViaConsent(client, server.project.projectId, "one", { acceptGranted: true });
 
 const stopFrames = (client: WsClient, chatId: string, from: number): Frame[] =>
   client.frames.slice(from).filter(frame =>
     typeof frame.t === "string" && frame.t.startsWith("stop/") && frame.chatId === chatId);
-
-const notices = (client: WsClient, from = 0): Frame[] =>
-  tabNoticesIn(client.frames, from);
 
 const kindOf = (frame: Frame): string | undefined => messageOf(frame).code;
 
@@ -128,11 +50,13 @@ describe("cross-tab stop (48-17, TAB-06)", () => {
     try {
       clientA = await connectClient(server.origin, server.cookie);
       clientB = await connectClient(server.origin, server.cookie);
-      await launcherTab(clientB, server);
+      const tabA = tabHarness({ client: clientA, projectId: server.project.projectId });
+      const tabB = tabHarness({ client: clientB, projectId: server.project.projectId });
+      await tabB.launcherTab();
       const root = await launch(clientA, server);
       await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
       await server.waitForChatReady(root.chatId);
-      await present(clientB, server, root.chatId);
+      await tabB.present(root.chatId, { label: "B presentation" });
 
       // A live turn with one pending permission: a stop must ask A.
       const sendFrom = clientA.frames.length;
@@ -145,7 +69,7 @@ describe("cross-tab stop (48-17, TAB-06)", () => {
       );
 
       // B's private draft exists before A asks; it must not change A's decision.
-      draft(clientB, server, root.chatId, DRAFT_B);
+      tabB.draft(root.chatId, DRAFT_B);
       await delay(150);
 
       const askA = clientA.frames.length;
@@ -184,8 +108,8 @@ describe("cross-tab stop (48-17, TAB-06)", () => {
       assert.ok(typeof recordB === "string" && recordB.length > 0, "B owns a retained-work record");
 
       // Exactly one attributed stop notice, and never to the stopping tab.
-      const noticesB = notices(clientB).filter(frame => kindOf(frame) === "tab.stopped");
-      const noticesA = notices(clientA, closeA).filter(frame => kindOf(frame) === "tab.stopped");
+      const noticesB = tabB.notices().filter(frame => kindOf(frame) === "tab.stopped");
+      const noticesA = tabA.notices(closeA).filter(frame => kindOf(frame) === "tab.stopped");
       assert.equal(noticesB.length, 1, "the viewing tab receives exactly one stopped notice");
       assert.equal(noticesA.length, 0, "the stopping tab receives no stopped notice");
       assert.match(messageOf(noticesB[0]!).text ?? "", /^Stopped in another tab: .+\.$/);
@@ -220,14 +144,16 @@ describe("cross-tab stop (48-17, TAB-06)", () => {
     try {
       clientA = await connectClient(server.origin, server.cookie);
       clientB = await connectClient(server.origin, server.cookie);
-      await launcherTab(clientB, server);
+      const tabA = tabHarness({ client: clientA, projectId: server.project.projectId });
+      const tabB = tabHarness({ client: clientB, projectId: server.project.projectId });
+      await tabB.launcherTab();
       const root = await launch(clientA, server);
       await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
       await server.waitForChatReady(root.chatId);
-      await present(clientB, server, root.chatId);
+      await tabB.present(root.chatId, { label: "B presentation" });
 
       // B's draft alone creates a pending decision; the chat itself is idle.
-      draft(clientB, server, root.chatId, DRAFT_B);
+      tabB.draft(root.chatId, DRAFT_B);
       await delay(150);
       const askB = clientB.frames.length;
       clientB.send({ command: "chat/stop", projectId: server.project.projectId, chatId: root.chatId });
@@ -246,8 +172,8 @@ describe("cross-tab stop (48-17, TAB-06)", () => {
       const stoppedB = await clientB.waitFor(frame => frame.t === "stop/stopped" && frame.chatId === root.chatId, "B stopped", stopB);
       await clientB.waitFor(frame => frame.t === "stop/ended" && frame.chatId === root.chatId, "B ended", stopB);
       assert.deepEqual(stoppedB.draft, { kind: "present" }, "B retains its draft privately");
-      assert.equal(notices(clientB).filter(frame => kindOf(frame) === "tab.stopped").length, 1, "B is told once");
-      assert.equal(notices(clientA).filter(frame => kindOf(frame) === "tab.stopped").length, 0, "A is not told");
+      assert.equal(tabB.notices().filter(frame => kindOf(frame) === "tab.stopped").length, 1, "B is told once");
+      assert.equal(tabA.notices().filter(frame => kindOf(frame) === "tab.stopped").length, 0, "A is not told");
       assert.equal(JSON.stringify(clientA.frames).includes(DRAFT_B), false, "A never sees B's draft");
     } finally {
       clientA?.ws.terminate();
@@ -264,11 +190,13 @@ describe("cross-tab stop (48-17, TAB-06)", () => {
     try {
       clientA = await connectClient(server.origin, server.cookie);
       clientB = await connectClient(server.origin, server.cookie);
-      await launcherTab(clientB, server);
+      const tabA = tabHarness({ client: clientA, projectId: server.project.projectId });
+      const tabB = tabHarness({ client: clientB, projectId: server.project.projectId });
+      await tabB.launcherTab();
       const retired = await launch(clientA, server);
       await server.waitForMarker(lines => lines.includes("initialize"), "agent initialized");
       await server.waitForChatReady(retired.chatId);
-      await present(clientB, server, retired.chatId);
+      await tabB.present(retired.chatId, { label: "B presentation" });
 
       // A live turn supplies the captured cancel identity.
       const turnFrom = clientA.frames.length;
@@ -336,12 +264,12 @@ describe("cross-tab stop (48-17, TAB-06)", () => {
 
       assert.deepEqual(stopFrames(clientA, retired.chatId, replayFromA), [], "no stop frame answers a retired chat");
       assert.deepEqual(
-        notices(clientA, replayFromA).filter(frame => kindOf(frame) === "tab.stopped"),
+        tabA.notices(replayFromA).filter(frame => kindOf(frame) === "tab.stopped"),
         [],
         "a replay mints no notice",
       );
       assert.deepEqual(
-        notices(clientB, replayFromB).filter(frame => kindOf(frame) === "tab.stopped"),
+        tabB.notices(replayFromB).filter(frame => kindOf(frame) === "tab.stopped"),
         [],
         "B sees no stale attribution",
       );

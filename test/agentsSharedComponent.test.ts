@@ -7,6 +7,12 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import type { AgentsIntent, AgentsPermittedAction, AgentsRowView, AgentsSnapshot } from "../src/agentsView/contract.js";
 import { loadWebviewModule, minimalContext, textOf, type Element } from "./support/fakeDom.js";
+import {
+  actionLabels,
+  agentRow as agentRowFixture,
+  agentsSnapshot,
+  localSessionRow as localSessionRowFixture,
+} from "./support/agentsViewFixtures.js";
 
 type Mount = {
   mountAgentsView(options: {
@@ -23,20 +29,12 @@ type Mount = {
 const mountModule = (ctx: ReturnType<typeof minimalContext>): Mount =>
   loadWebviewModule(ctx.context, resolve(__dirname, "../src/webview/agentsMount.js")) as Mount;
 
-const agentRow: AgentsRowView = {
-  id: "agent:claude", type: "agent", level: 1, label: "Claude",
-  expanded: false, agentName: "claude",
-};
-const localSessionRow: AgentsRowView = {
-  id: "session:claude:/ws:s1", type: "session", level: 2,
-  label: "Refactor", source: "local",
-  agentName: "claude", cwd: "/ws", sessionId: "s1",
-};
+const agentRow: AgentsRowView = agentRowFixture({ expanded: false });
+const localSessionRow: AgentsRowView = localSessionRowFixture({
+  id: "session:claude:/ws:s1", label: "Refactor", description: undefined,
+});
 const snapshotOf = (rev: number, rows: readonly AgentsRowView[], extra: Partial<AgentsSnapshot> = {}): AgentsSnapshot =>
-  ({ rev, rows, focusedRowId: null, ...extra });
-
-const actionLabels = (root: Element, rowId: string): Array<string | null> =>
-  root.find((el) => el.dataset.rowId === rowId)!.querySelectorAll(".icon-btn").map((b) => b.getAttribute("aria-label"));
+  agentsSnapshot({ rev, rows, ...extra });
 
 function harness() {
   const ctx = minimalContext();
@@ -162,6 +160,20 @@ describe("agents shared component", () => {
 
     mounted.view.update(snapshotOf(4, [agentRow]));
     assert.equal(empty.hasAttribute("hidden"), true, "rows hide the empty state");
+  });
+
+  it("a stale snapshot does not replace the accepted permitted actions", () => {
+    const ctx = minimalContext();
+    const mount = mountModule(ctx);
+    const root = ctx.mountPoint("agents-mount");
+    const h = harness();
+    const mounted = mount.mountAgentsView({ root, bridge: h.bridge });
+    mounted.view.update(snapshotOf(5, [agentRow, localSessionRow], { permittedActions: ["toggle-expand"] }));
+    root.find((el) => el.dataset.rowId === localSessionRow.id)!.dispatch("click");
+    assert.equal(h.sent.length, 0, "open-session is not permitted");
+    mounted.view.update(snapshotOf(4, [agentRow, localSessionRow]));
+    root.find((el) => el.dataset.rowId === localSessionRow.id)!.dispatch("click");
+    assert.equal(h.sent.length, 0, "the stale snapshot did not widen permissions");
   });
 
   it("losing the last agent while focus is inside a row does not throw", () => {

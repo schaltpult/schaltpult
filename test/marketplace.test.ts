@@ -6,17 +6,10 @@ import { createRequire } from "node:module";
 import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-
-interface MarketplaceApi {
-  readonly MARKETPLACE_SHOTS: readonly { surface: string; id: string; name: string }[];
-  readonly MARKETPLACE_VIDEO: string;
-  readonly MARKETPLACE_TOUR_VIDEO: string;
-  readonly MARKETPLACE_TOUR_POSTER: string;
-  syncMarketplace(root?: string): Promise<string[]>;
-}
+import type * as MarketplaceApi from "../scripts/screenshots/marketplace.mjs";
 
 // Plain ESM outside the TypeScript build; Node 24 loads it through require(esm).
-const api = createRequire(__filename)("../../scripts/screenshots/marketplace.mjs") as MarketplaceApi;
+const api = createRequire(__filename)("../../scripts/screenshots/marketplace.mjs") as typeof MarketplaceApi;
 
 const SHOTS = [
   { surface: "vscode", id: "01-chat", name: "vscode-chat.png" },

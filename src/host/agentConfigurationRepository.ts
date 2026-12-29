@@ -34,7 +34,7 @@ export type AgentConfigurationHost = {
   ): Promise<void>;
 };
 
-export type AgentWritePlan = {
+type AgentWritePlan = {
   name: string;
   agentDefinition: AgentDefinition;
   deleteOldKey?: string;
@@ -44,16 +44,16 @@ export type AgentWritePlan = {
   folderResource?: unknown;
 };
 
-export type WriteApplyResult =
+type WriteApplyResult =
   | { status: "applied"; target: ScopeName }
   | { status: "refused"; reason: string };
 
-export type RemovalApplyResult =
+type RemovalApplyResult =
   | { status: "applied"; target: ScopeName; reveals?: ScopeName }
   | { status: "stale"; reason: string }
   | { status: "refused"; reason: string };
 
-export type PlannedRemoval = RemovalPlan & { folderResource?: unknown };
+type PlannedRemoval = RemovalPlan & { folderResource?: unknown };
 
 export class AgentConfigurationRepository {
   constructor(

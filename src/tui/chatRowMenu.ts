@@ -1,7 +1,7 @@
 // The context menu of a row of the chat list.
 
 import type { ClientCommand } from "../wire/clientCommands.js";
-import { cardActions, type CardActionId } from "../agentOverview/cardActions.js";
+import { MARK_ALL_READ_LABEL, anyUnread, cardActions, type CardActionId } from "../agentOverview/cardActions.js";
 import type { MenuEntry, MenuHost, MenuPage } from "./chatMenu.js";
 import type { TuiClient } from "./client.js";
 import { createQuestions } from "./questions.js";
@@ -52,9 +52,13 @@ export function chatRowMenu(client: TuiClient, theme: Theme, host: RowMenuHost, 
     title: cleanLine(card()?.title ?? "Chat"), empty: "This chat is closed.",
     entries: () => {
       const shown = card();
-      return shown === undefined ? [] : cardActions(shown)
-        .filter(({ id }) => id !== "next-input" || host.waiting() > 0)
-        .map(({ id, label }) => ({ id, label, ...does[id]() }));
+      if (shown === undefined) return [];
+      return [
+        ...cardActions(shown)
+          .filter(({ id }) => id !== "next-input" || host.waiting() > 0)
+          .map(({ id, label }) => ({ id, label, ...does[id]() })),
+        ...(anyUnread(client.cards()) ? [{ id: "mark-all-read", label: MARK_ALL_READ_LABEL, run: client.markAllRead }] : []),
+      ];
     },
   };
 }

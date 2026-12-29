@@ -15,9 +15,10 @@ import { createTabLifecycleFeature } from "../src/client/tabLifecycle.js";
 import type { ViewSessionState } from "../src/client/viewSessionState.js";
 import type { UserMessage } from "../src/messages/model.js";
 import { createEmitter } from "../src/util/emitter.js";
+import { receiptsFeatureCtx } from "./support/receiptsFeatureFixture.js";
+import { settle } from "./support/ticks.js";
 
 type Frame = Record<string, unknown>;
-const settle = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
 class FakeSocket {
   readyState = SOCKET_OPEN;
@@ -62,16 +63,30 @@ function setup() {
   bridge.on(frame => { rendered.push(frame as Frame); });
   const show = (state: "connecting" | "authorized" | "unauthorized" | "disconnected"): void => { connection.state = state; shown.push(state); };
   const noop = (): void => {};
-  const receipts = createReceiptsFeature({
+  const navigation = createNavigation();
+  let restoreRow: (chatId: string, actionId: string) => void = noop;
+  let clearRestoringCalls = 0;
+  const rejectedRows: unknown[] = [];
+  const receipts = createReceiptsFeature(receiptsFeatureCtx({
     messages, session, localStatus, sessionStorage, bridge,
-    createViews: () => ({ renderDelivery: noop, renderRejected: noop, clearRestoring: noop }),
+    createViews: onRestore => {
+      restoreRow = onRestore;
+      return {
+        renderDelivery: noop,
+        renderRejected: rows => { rejectedRows.push(...rows); },
+        clearRestoring: () => { clearRestoringCalls += 1; },
+      };
+    },
     composer: { text: () => composer, focusEnd: noop },
     showEnded: () => noop,
+    navigation,
     lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
-    setDisplay: noop, setSelectionTitle: noop, requestRootActivation: () => true, disposeChatView: noop, forgetRevision: noop,
+    setDisplay: noop, setSelectionTitle: noop,
+    requestRootActivation: chatId => { navigation.request(chatId); return true; },
+    disposeChatView: noop, forgetRevision: noop,
     postToHost: message => commands.postToHost(message),
     deliverLocal: message => commands.deliverLocal(message),
-  });
+  }));
   receipts.mount();
   const commands = createCommandBridge({
     shell: { drawerKey: () => undefined }, localStatus, pendingAuthority: new Map(), localDraft,
@@ -94,7 +109,7 @@ function setup() {
     chatMounted: () => session.currentChatId !== undefined,
     openSocket: () => client.openSocket(), setDisplay: noop, clearStoredChat: noop, clearStoredProject: noop,
     postToHost: message => commands.postToHost(message),
-    applyConnectionGating: noop, refreshQueueGating: noop, refreshFailedGating: noop, resetTransientUi: noop,
+    applyConnectionGating: noop, refreshFailedGating: noop, resetTransientUi: noop,
     clearProbeFailures: () => client.clearProbeFailures(), noteReceiptsConnectionState: receipts.onConnectionState,
     filesConnectionRestored: noop, showResumeEnded: receipts.showResumeEnded, forgetChat: noop,
     refreshDuplicateButtonState: noop, onCloneTicket: noop, onCloneResult: noop, onCloneExpired: noop,
@@ -103,7 +118,6 @@ function setup() {
     applyConfigurationPreselect: noop, refreshConfiguration: async () => {}, settingsOpen: () => false,
     requestSettingsRead: noop, noteDraft: noop, applyRestoredDraft: noop,
   });
-  const navigation = createNavigation();
   const client = createConnection({
     http, session, connection, receipts, localDraft, localStatus, show, tabLifecycle: tab,
     timers: {
@@ -113,7 +127,13 @@ function setup() {
     },
     openClientSocket: events => { const socket = new FakeSocket(events); sockets.push(socket); return socket; },
     composerPresented: () => composer !== undefined, onSocketClosed: noop, onDisconnected: noop,
-    SHELL_FRAME_HANDLERS: new Map([...tab.frames, ...receipts.frames]),
+    SHELL_FRAME_HANDLERS: new Map([
+      ...tab.frames,
+      ...receipts.frames,
+      ["stop/stopped", { stage: "early", handle: (frame: Record<string, unknown>) => {
+        if (session.currentChatId === frame.chatId) session.currentChatId = undefined;
+      } }],
+    ]),
     agentsListeners: { emit: noop }, overviewListeners: { emit: noop }, bridgeListeners: bridge,
     applyShellSelection: noop, clearStoredChat: noop, announceOverview: noop, showRefusedNotice: noop,
     search: { renderResults: noop, focusAfterRootReveal: noop }, hostMessages: { apply: () => false }, shell: { messages },
@@ -122,14 +142,31 @@ function setup() {
     navigation,
     launcher: { isStarting: () => false, hasPendingStart: () => false, setStarting: noop, reopenAfterFailure: () => true },
     chatView: () => session.currentChatId,
-    viewPresentation: { present: record => { if (record.view === "show-chat") session.currentChatId = String(record.chatId); return "continue"; } },
+    viewPresentation: {
+      present: record => {
+        if (record.view === "show-chat") {
+          navigation.settle(String(record.chatId));
+          session.currentChatId = String(record.chatId);
+          return "continue";
+        }
+        if (record.view === "welcome") {
+          if (!session.currentChatId) return "stop";
+          session.currentChatId = undefined;
+          session.currentChildId = undefined;
+          return "continue";
+        }
+        return "continue";
+      },
+    },
     revisionHandoff: createRevisionHandoff({ revisions: createRevisionTracker(), childFrames: createChildFrameClassifier() }),
     postToHost: message => commands.postToHost(message),
     chatHead: { noteFrame: noop, syncControls: noop, bindTranscriptEdge: noop },
   });
   const socket = (): FakeSocket => sockets.at(-1)!;
   return {
-    connection, session, sockets, rendered, shown, bar, commands, client, socket, navigation,
+    connection, session, sockets, rendered, shown, bar, commands, client, socket, navigation, rejectedRows,
+    restore: (chatId: string, actionId: string) => restoreRow(chatId, actionId),
+    clearRestoringCalls: () => clearRestoringCalls,
     setComposer: (text: string) => { composer = text; },
     setSessionStatus: (status: number) => { sessionStatus = status; },
     advance(ms: number) {
@@ -250,5 +287,163 @@ describe("shared client connection without a DOM", () => {
     t.advance(60_000);
     assert.equal(t.shown.at(-1), "unauthorized");
     assert.equal(t.sockets.length, 1);
+  });
+
+  it("installs the base for an early stopped frame and applies the queued receipts push", () => {
+    const t = setup();
+    t.connect();
+    t.socket().receive({ t: "stop/stopped", chatId: "c1" });
+    assert.equal(t.client.connectionIsLive(), true, "the stopped surface installs the connection");
+    t.socket().receive({ t: "receipts", receipts: [], rejected: [{ chatId: "c1", actionId: "a2", sequence: 1, count: 1 }] });
+    assert.ok(
+      t.rejectedRows.some(row => (row as { actionId?: string }).actionId === "a2"),
+      "the push arrives after the install and applies",
+    );
+  });
+
+  it("the stop of another chat before the displayed one is back installs nothing", async () => {
+    const t = setup();
+    t.connect();
+    t.present();
+    t.socket().drop(1006);
+    await settle();
+    t.advance(500);
+    t.connect();
+    t.socket().receive({ t: "stop/stopped", chatId: "other" });
+    assert.equal(t.client.connectionIsLive(), false, "the displayed chat has no base yet");
+    t.present();
+    assert.equal(t.client.connectionIsLive(), true);
+  });
+
+  it("installs the base for a welcome without a mounted chat", () => {
+    const t = setup();
+    t.connect();
+    t.socket().receive({ t: "view", view: "welcome" });
+    assert.equal(t.client.connectionIsLive(), true, "the launcher surface installs the connection");
+    t.socket().receive({ t: "receipts", receipts: [], rejected: [{ chatId: "c1", actionId: "a3", sequence: 1, count: 1 }] });
+    assert.ok(
+      t.rejectedRows.some(row => (row as { actionId?: string }).actionId === "a3"),
+      "the push arrives after the install and applies",
+    );
+  });
+
+  it("cancels a pending restore when another root is activated and does not fire on a later presentation", () => {
+    const t = setup();
+    t.connect();
+    t.present();
+    t.socket().receive({ t: "overview", snapshot: { cards: [{ chatId: "c2", title: "Two" }] } });
+    t.socket().receive({ t: "receipts", receipts: [], rejected: [{ chatId: "c2", actionId: "a1", sequence: 1, count: 1 }] });
+    t.restore("c2", "a1");
+    assert.equal(t.navigation.requestedChatId(), "c2");
+    const clears = t.clearRestoringCalls();
+    t.navigation.request("c9");
+    assert.ok(t.clearRestoringCalls() > clears, "the row leaves its restoring state");
+    const from = t.socket().sent.length;
+    t.setComposer("");
+    t.socket().receive({ t: "view", view: "show-chat", chatId: "c2" });
+    assert.equal(
+      t.socket().sent.slice(from).some(message => message.command === "receipt/restore"),
+      false,
+      "a later presentation does not fire the superseded restore",
+    );
+  });
+
+  it("cancels a pending restore when its activation is refused", () => {
+    const t = setup();
+    t.connect();
+    t.present();
+    t.socket().receive({ t: "overview", snapshot: { cards: [{ chatId: "c2", title: "Two" }] } });
+    t.socket().receive({ t: "receipts", receipts: [], rejected: [{ chatId: "c2", actionId: "a1", sequence: 1, count: 1 }] });
+    t.restore("c2", "a1");
+    const clears = t.clearRestoringCalls();
+    t.socket().receive({ t: "notice", code: "chat.previous-not-live" });
+    assert.ok(t.clearRestoringCalls() > clears, "the refused activation releases the row");
+    const from = t.socket().sent.length;
+    t.setComposer("");
+    t.socket().receive({ t: "view", view: "show-chat", chatId: "c2" });
+    assert.equal(
+      t.socket().sent.slice(from).some(message => message.command === "receipt/restore"),
+      false,
+      "the refused activation never restores later",
+    );
+  });
+
+  it("keeps the normal restore path when the requested root is presented", () => {
+    const t = setup();
+    t.connect();
+    t.present();
+    t.socket().receive({ t: "overview", snapshot: { cards: [{ chatId: "c2", title: "Two" }] } });
+    t.socket().receive({ t: "receipts", receipts: [], rejected: [{ chatId: "c2", actionId: "a2", sequence: 1, count: 1 }] });
+    t.restore("c2", "a2");
+    const from = t.socket().sent.length;
+    t.setComposer("");
+    t.socket().receive({ t: "view", view: "show-chat", chatId: "c2" });
+    assert.ok(
+      t.socket().sent.slice(from).some(message =>
+        message.command === "receipt/restore" && message.chatId === "c2" && message.actionId === "a2"),
+      "the confirmed root runs its restore",
+    );
+  });
+
+  it("keeps a pending restore across an in-place root snapshot of the displayed chat", () => {
+    const t = setup();
+    t.connect();
+    t.present();
+    t.socket().receive({ t: "overview", snapshot: { cards: [{ chatId: "c2", title: "Two" }] } });
+    t.socket().receive({ t: "receipts", receipts: [], rejected: [{ chatId: "c2", actionId: "a1", sequence: 1, count: 1 }] });
+    t.restore("c2", "a1");
+    assert.equal(t.navigation.requestedChatId(), "c2");
+    const clears = t.clearRestoringCalls();
+    t.socket().receive({ t: "snapshot", chatId: "c1", rev: 4, items: [] });
+    assert.equal(t.clearRestoringCalls(), clears, "the displayed chat's root snapshot is not another root presentation");
+    const from = t.socket().sent.length;
+    t.setComposer("");
+    t.socket().receive({ t: "view", view: "show-chat", chatId: "c2" });
+    assert.ok(
+      t.socket().sent.slice(from).some(message =>
+        message.command === "receipt/restore" && message.chatId === "c2" && message.actionId === "a1"),
+      "the deferred restore still runs when its root is presented",
+    );
+  });
+
+  it("cancels a pending restore when a non-target root presentation arrives", () => {
+    const t = setup();
+    t.connect();
+    t.present();
+    t.socket().receive({ t: "overview", snapshot: { cards: [{ chatId: "c2", title: "Two" }] } });
+    t.socket().receive({ t: "receipts", receipts: [], rejected: [{ chatId: "c2", actionId: "a1", sequence: 1, count: 1 }] });
+    t.restore("c2", "a1");
+    const clears = t.clearRestoringCalls();
+    t.socket().receive({ t: "view", view: "show-chat", chatId: "c3" });
+    assert.ok(t.clearRestoringCalls() > clears, "another root presentation cancels the pending restore");
+    const from = t.socket().sent.length;
+    t.setComposer("");
+    t.socket().receive({ t: "view", view: "show-chat", chatId: "c2" });
+    assert.equal(
+      t.socket().sent.slice(from).some(message => message.command === "receipt/restore"),
+      false,
+      "a cancelled restore never fires later",
+    );
+  });
+
+  it("keeps a pending restore when a welcome leaves no chat presented", () => {
+    const t = setup();
+    t.connect();
+    t.present();
+    t.socket().receive({ t: "overview", snapshot: { cards: [{ chatId: "c2", title: "Two" }] } });
+    t.socket().receive({ t: "receipts", receipts: [], rejected: [{ chatId: "c2", actionId: "a1", sequence: 1, count: 1 }] });
+    t.restore("c2", "a1");
+    const clears = t.clearRestoringCalls();
+    t.socket().receive({ t: "view", view: "welcome" });
+    assert.equal(t.session.currentChatId, undefined, "the welcome clears the presented chat");
+    assert.equal(t.clearRestoringCalls(), clears, "a welcome with no chat presented keeps the pending restore");
+    const from = t.socket().sent.length;
+    t.setComposer("");
+    t.socket().receive({ t: "view", view: "show-chat", chatId: "c2" });
+    assert.ok(
+      t.socket().sent.slice(from).some(message =>
+        message.command === "receipt/restore" && message.chatId === "c2" && message.actionId === "a1"),
+      "the restore runs when the requested root is presented after the welcome",
+    );
   });
 });

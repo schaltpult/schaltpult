@@ -6,7 +6,7 @@ import { h } from "./dom.js";
 
 export const TURN_RECEIPT_CLASS = "turn-receipt";
 
-export type TurnReceiptRows = {
+type TurnReceiptRows = {
   /** Show exactly these; `before` answers what a receipt precedes, null for the
    * end. True when a line came, went or moved: runs of rows can differ now. */
   sync(receipts: readonly TurnReceipt[], before: (receipt: TurnReceipt) => HTMLElement | null): boolean;

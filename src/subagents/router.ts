@@ -7,7 +7,7 @@
 
 import type { ChildNode } from "./childNode.js";
 
-export type RouteTarget =
+type RouteTarget =
   | { kind: "root" }
   | { kind: "child"; node: ChildNode }
   | { kind: "unknown" };

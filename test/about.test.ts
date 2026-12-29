@@ -1,7 +1,7 @@
 // QUICK-ABOUT-01: the About surface is built from packaged extension metadata.
 // Pure-module coverage: no `vscode` mock, no filesystem reads for the metadata.
 
-import assert from "node:assert";
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import {

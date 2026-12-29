@@ -1,7 +1,7 @@
 // Shared keyboard navigation and popup ARIA state. Leaf module: no vscode,
 // no node imports.
 
-export type NavigationKey = "ArrowDown" | "ArrowUp" | "Home" | "End";
+type NavigationKey = "ArrowDown" | "ArrowUp" | "Home" | "End";
 
 const NAVIGATION_KEYS: ReadonlySet<string> = new Set<NavigationKey>([
   "ArrowDown", "ArrowUp", "Home", "End",
@@ -11,7 +11,7 @@ export function isNavigationKey(key: string): key is NavigationKey {
   return NAVIGATION_KEYS.has(key);
 }
 
-export interface StepIndexOptions {
+interface StepIndexOptions {
   /** Wrap past the ends; false clamps to the first/last index. */
   wrap: boolean;
 }
@@ -41,7 +41,7 @@ export function stepIndex(
   return opts.wrap ? (current - 1 + length) % length : Math.max(current - 1, 0);
 }
 
-export interface PopupStateOptions {
+interface PopupStateOptions {
   input: HTMLElement;
   /** When supplied, setOpen also toggles the list's `hidden` attribute. */
   list?: HTMLElement;

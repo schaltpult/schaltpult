@@ -7,10 +7,10 @@
 
 import type { ProjectRuntime } from "./projectTypes.js";
 import { createSnapshotDelivery, showChatFrame, type createChatViewPresenter } from "../presentation/chatViewPresenter.js";
-import { projectChatCommands, projectChatOptions, projectQueuedPrompts, projectSessionMeta, sendNowFactsOf } from "../presentation/chatSemantics.js";
-import type { SlashCommandView, SessionOptionsView } from "../domain/acpProjection.js";
+import { projectQueuedPrompts, sendNowFactsOf, sessionMetaFrame } from "../presentation/chatSemantics.js";
 import type { ChatHeaderView, HostMessage } from "../wire/protocol.js";
 import type { ChatRegistryEntry } from "../chat/chatRegistry.js";
+import type { ServerSessionMetaFacts } from "./connectionProjections.js";
 import type { StandaloneAuthDescription } from "./standaloneAuth.js";
 import { clearResync } from "./confirmationState.js";
 import type { ConnectionState, ChatOpMessage, OpDelivery } from "./connectionState.js";
@@ -18,7 +18,7 @@ import type { ChatApplication } from "../application/chatApplication.js";
 import type { ConnectionAccess } from "./connectionAccess.js";
 import type { PresentationStart } from "./presentationStart.js";
 
-export type ChatSurfacePresentationCtx = {
+type ChatSurfacePresentationCtx = {
   /** The facts this connection shares with its handler modules (N-2). */
   readonly conn: ConnectionState;
   readonly deliveries: Map<string, OpDelivery>;
@@ -27,10 +27,7 @@ export type ChatSurfacePresentationCtx = {
   post(message: HostMessage): void;
   draftOfChat(chatId: string): { kind: "absent"; revision: number } | { kind: "present"; text: string; revision: number };
   headerOf(chatId: string): ChatHeaderView | null;
-  cachedOptionsFor(runtime: ProjectRuntime | undefined, chatId: string): SessionOptionsView | undefined;
-  cachedCommandsFor(runtime: ProjectRuntime | undefined, chatId: string): SlashCommandView[] | undefined;
-  hiddenOptionsOf(runtime: ProjectRuntime | undefined, chatId: string): readonly string[] | undefined;
-  favoritesFor(runtime: ProjectRuntime, entry: ChatRegistryEntry): Record<string, readonly string[]>;
+  sessionMetaFacts(runtime: ProjectRuntime | undefined, chatId: string, entry: ChatRegistryEntry | undefined): ServerSessionMetaFacts;
   openInFlight(chatId: string): boolean;
   openLabelOf(chatId: string): string;
   postInteractions(chatId: string, childId?: string): readonly { kind: string; requestId?: unknown }[] | undefined;
@@ -46,7 +43,7 @@ export type ChatSurfacePresentationCtx = {
 export function createChatSurfacePresentation(ctx: ChatSurfacePresentationCtx) {
   const {
     conn, deliveries, presenter, seenOpenInFlight, post, beginPresentation,
-    draftOfChat, viewportExtras, headerOf, cachedOptionsFor, cachedCommandsFor, hiddenOptionsOf, favoritesFor, openInFlight,
+    draftOfChat, viewportExtras, headerOf, sessionMetaFacts, openInFlight,
     openLabelOf, postInteractions, postAuthCard, publishRoots, pendingRuntime, postFailedWork, postRecovery,
     postRestart, postAttachments, postTurnHealthNow,
   } = ctx;
@@ -68,24 +65,24 @@ export function createChatSurfacePresentation(ctx: ChatSurfacePresentationCtx) {
     chatId: string,
     delivery: OpDelivery,
     viewport?: ReturnType<ConnectionAccess["viewportExtras"]>,
+    meta?: ServerSessionMetaFacts,
   ): void {
     const snapshot = application.facts.snapshot(chatId);
-    presenter.postSnapshot(
+    presenter.postSnapshot({
       delivery,
-      m => post(m),
-      () => {},
+      post: m => post(m),
+      install: () => {},
       chatId,
-      { rev: snapshot?.rev ?? 0, items: snapshot?.items ?? [] },
-      conn.rootsPresentation?.firstUnseen(chatId)?.itemId ?? null,
-      undefined,
+      snapshot: { rev: snapshot?.rev ?? 0, items: snapshot?.items ?? [] },
+      firstUnseenItemId: conn.rootsPresentation?.firstUnseen(chatId)?.itemId ?? null,
       viewport,
-    );
+    });
     const state = application.facts.chat(chatId)?.state;
     if (state) presenter.replayTurn(chatId, state, headerOf(chatId)?.stateWord ?? null, () => {}, m => post(m));
     postInteractions(chatId);
     // A full card replacement, so a reload never shows a stale sign-in state.
     postAuthCard(chatId, runtime.auth()?.describe(chatId));
-    postMetaTail(chatId);
+    postMetaTail(chatId, meta);
   }
 
   /** Present one existing live chat of this project to this
@@ -99,7 +96,7 @@ export function createChatSurfacePresentation(ctx: ChatSurfacePresentationCtx) {
     application.service.claimDraft(chatId, conn.viewContext.displayStore);
     const retainedDraft = draftOfChat(chatId);
     const entry = application.registry.get(chatId);
-    const chat = entry?.chat;
+    const meta = sessionMetaFacts(runtime, chatId, entry);
     post(showChatFrame({
       chatId,
       cwd: facts?.cwd ?? "",
@@ -111,13 +108,7 @@ export function createChatSurfacePresentation(ctx: ChatSurfacePresentationCtx) {
       // The complete root capability set rides the same tail —
       // a reload reconstructs options/usage/title/commands without a second
       // session round-trip.
-      usage: chat?.latestUsage() ?? null,
-      bannerTitle: conn.rootsPresentation?.titleOf(chatId) ?? "",
-      header: headerOf(chatId),
-      autoApprove: chat?.autoApprove() ?? false,
-      availableCommands: projectChatCommands(chat, cachedCommandsFor(runtime, chatId)),
-      sessionOptions: projectChatOptions(chat, cachedOptionsFor(runtime, chatId), hiddenOptionsOf(runtime, chatId)),
-      modelFavorites: entry === undefined ? {} : favoritesFor(runtime, entry),
+      ...meta,
       // The load overlay rides the view frame, so a reload during
       // the load reconstructs it from host facts.
       ...(openInFlight(chatId) ? { loadInProgress: true as const, loadLabel: openLabelOf(chatId) } : {}),
@@ -125,7 +116,7 @@ export function createChatSurfacePresentation(ctx: ChatSurfacePresentationCtx) {
     // Remember that this connection's view says the overlay is up, so
     // the host-side settle can lift it even when the opener's socket is gone.
     if (openInFlight(chatId)) seenOpenInFlight.add(chatId);
-    postChatContent(runtime, application, chatId, delivery);
+    postChatContent(runtime, application, chatId, delivery, undefined, meta);
     publishRoots();
   }
 
@@ -152,22 +143,15 @@ export function createChatSurfacePresentation(ctx: ChatSurfacePresentationCtx) {
   /** The meta frames every presentation tail carries, projected
    * from live facts (session options/commands/usage/title/header, favorites,
    * queue and turn health). Native panel producers are untouched. */
-  function postMetaTail(chatId: string): void {
+  function postMetaTail(chatId: string, precomputed?: ServerSessionMetaFacts): void {
     const runtime = pendingRuntime();
     const application = runtime?.application();
     const entry = application?.registry.get(chatId);
     const chat = entry?.chat;
     if (application === undefined || chat === undefined) return;
-    post(projectSessionMeta(
-      chatId,
-      chat,
-      conn.rootsPresentation?.titleOf(chatId) ?? "",
-      headerOf(chatId),
-      cachedOptionsFor(runtime, chatId),
-      cachedCommandsFor(runtime, chatId),
-      hiddenOptionsOf(runtime, chatId),
-    ));
-    post({ t: "model-favorites", chatId, favorites: runtime === undefined || entry === undefined ? {} : favoritesFor(runtime, entry) });
+    const meta = precomputed ?? sessionMetaFacts(runtime, chatId, entry);
+    post(sessionMetaFrame(chatId, meta));
+    post({ t: "model-favorites", chatId, favorites: meta.modelFavorites });
     const queue = chat.queuedProjection();
     post(projectQueuedPrompts(chatId, queue, sendNowFactsOf(chat)));
     // Failed work rides the tail after the queue and before

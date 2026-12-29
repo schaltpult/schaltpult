@@ -2,63 +2,26 @@
 // driven in the browser; truncated fields refuse copy; outcomes are scoped and
 // keyed. Uses the SHARED fake DOM — never a private Element stub.
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { findAll, loadWebviewModule, minimalContext, type Element } from "./support/fakeDom.js";
+import { allElements, byText, findAll, loadSourceModule, minimalContext, plain, type Element } from "./support/fakeDom.js";
+import { showChildFrame } from "./support/childViewFrame.js";
 import { manualPorts } from "./support/manualTimer.js";
+import { mountChatViewHarness } from "./support/chatMountHarness.js";
+import { loadToolRowModule, mountChat as mountSharedChat, rowEnv as baseRowEnv, type FakeToolRowHandle } from "./support/webviewHarness.js";
+import type { ToolRowEnv } from "../src/webview/toolRowTypes.js";
+import type { PendingCapturedBodies } from "../src/client/capturedPending.js";
 
 type Ctx = ReturnType<typeof minimalContext>;
 type Outcome = "copied" | "missing" | "no-adapter" | "failed";
 
-interface RowHandleShape {
-  root: Element;
-  update(item: Record<string, unknown>): void;
-  setCopyOutcome(field: "input" | "output", outcome: Outcome): void;
-  dispose(): void;
-}
-
-interface HostShape {
-  build(item: Record<string, unknown>): Element;
-  update(id: string, item: Record<string, unknown>): boolean;
-  copyOutcome(chatId: string, toolCallId: string, field: "input" | "output", outcome: Outcome): boolean;
-  dispose(id: string): boolean;
-  disposeAll(): void;
-}
-
-interface EnvShape {
-  chatId(): string;
-  scope(): string;
-  prefs: unknown;
-  emit(intent: Record<string, unknown>): void;
-  hostConfirmedCopy?: boolean;
-}
-
-function load(ctx: Ctx): {
-  mountToolRow: (item: Record<string, unknown>, env: EnvShape) => RowHandleShape;
-  createToolRowHost: (env: EnvShape) => HostShape;
-  ViewPreferences: new () => unknown;
-  CAPTURED_PENDING_DEADLINE_MS: number;
-} {
-  const prefs = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/viewPreferences.js")) as { ViewPreferences: new () => unknown };
-  const mod = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/toolRow.js")) as {
-    mountToolRow: (item: Record<string, unknown>, env: EnvShape) => RowHandleShape;
-    createToolRowHost: (env: EnvShape) => HostShape;
-  };
-  const disclosure = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/toolDisclosure.js")) as { CAPTURED_PENDING_DEADLINE_MS: number };
-  return { ...mod, CAPTURED_PENDING_DEADLINE_MS: disclosure.CAPTURED_PENDING_DEADLINE_MS, ViewPreferences: prefs.ViewPreferences };
-}
-
-function rowEnv(ctx: Ctx, overrides: Partial<EnvShape> = {}): EnvShape & { sent: Record<string, unknown>[] } {
-  const sent: Record<string, unknown>[] = [];
+function load(ctx: Ctx) {
   return {
-    chatId: () => "c1",
-    scope: () => "root",
-    prefs: new (load(ctx).ViewPreferences)(),
-    emit(intent) { sent.push(intent); },
-    hostConfirmedCopy: true,
-    sent,
-    ...overrides,
+    ...loadToolRowModule(ctx),
+    ...loadSourceModule<{ CAPTURED_PENDING_DEADLINE_MS: number }>(ctx, "src/webview/toolDisclosure.js"),
   };
 }
+
+const rowEnv = (ctx: Ctx, overrides: Partial<ToolRowEnv> = {}) =>
+  baseRowEnv(ctx, { hostConfirmedCopy: true, ...overrides });
 
 function item(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -69,21 +32,9 @@ function item(overrides: Record<string, unknown> = {}): Record<string, unknown> 
   };
 }
 
-/** Finds the first descendant whose textContent equals the given string. */
-function byText(el: Element, text: string): Element {
-  const walk = (n: Element): Element | undefined =>
-    n.textContent === text ? n : n.children.map(walk).find(Boolean);
-  const hit = el.children.map(walk).find(Boolean);
-  assert.ok(hit, `element with text ${text} exists`);
-  return hit;
-}
-
 function statusLine(el: Element): Element | undefined {
   return findAll(el, "copy-status")[0];
 }
-
-/** vm-realm objects fail cross-realm deepEqual; compare via JSON round-trip. */
-function plain<T>(value: unknown): T { return JSON.parse(JSON.stringify(value)) as T; }
 
 describe("tool row copy state machine (54-03)", () => {
   it("click emits only the bounded copy intent and shows Copy… pending on the browser path", () => {
@@ -170,13 +121,12 @@ describe("tool row copy state machine (54-03)", () => {
     const handle = load(ctx).mountToolRow(item(), env);
     const copy = byText(handle.root, "Copy");
     copy.dispatch("click");
-    (copy as unknown as Record<string, unknown>).__mark = true;
     const focusTarget = byText(handle.root, "Details — raw input");
     focusTarget.focus();
     const before = ctx.document.activeElement;
     handle.update(item({ html: "<p>v2</p>" }));
     const after = findAll(handle.root, "copy-btn")[0]!;
-    assert.equal((after as unknown as Record<string, unknown>).__mark, true, "same button node");
+    assert.equal(after, copy, "same button node");
     assert.equal(after.textContent, "Copy…", "pending survives patch");
     handle.setCopyOutcome("input", "copied");
     assert.equal(ctx.document.activeElement, before, "outcome does not move focus");
@@ -213,26 +163,10 @@ describe("chatMount copy-outcome frame routing (54-03)", () => {
   }
 
   function mountChat(): Mounted {
-    const ctx = minimalContext();
-    const module = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/chatMount.js"));
-    const mount = module.mountChatView as (options: {
-      root: HTMLElement;
-      bridge: { post(message: Record<string, unknown>): void; subscribe(listener: (message: unknown) => void): () => void; ready(): void };
-      capabilities?: Record<string, unknown>;
-    }) => { update(message: unknown): void; dispose(): void };
-    const sent: Record<string, unknown>[] = [];
-    const view = mount({
-      root: ctx.root as unknown as HTMLElement,
-      bridge: {
-        post: (message) => { sent.push(plain<Record<string, unknown>>(message)); },
-        subscribe: () => () => undefined,
-        ready: () => undefined,
-      },
-      capabilities: { hostConfirmedCopy: true },
-    });
-    view.update({ t: "view", view: "show-chat", chatId: "c1", cwd: "/ws" });
-    view.update({ t: "op", chatId: "c1", rev: 1, op: { kind: "append", item: { ...item(), type: "tool" } } });
-    return { root: ctx.root, update: (message) => view.update(message), document: ctx.document, sent };
+    const mounted = mountSharedChat(minimalContext(), { capabilities: { hostConfirmedCopy: true } });
+    mounted.update({ t: "view", view: "show-chat", chatId: "c1", cwd: "/ws" });
+    mounted.update({ t: "op", chatId: "c1", rev: 1, op: { kind: "append", item: { ...item(), type: "tool" } } });
+    return { root: mounted.root, update: mounted.update, document: mounted.document, sent: mounted.sent };
   }
 
   it("a presented-chat outcome patches the keyed row, a foreign chat changes nothing", () => {
@@ -251,23 +185,17 @@ describe("chatMount copy-outcome frame routing (54-03)", () => {
 
 /** The refusal sentences now live in the catalog (4F); the row itself shows none. */
 function childView(): Record<string, unknown> {
-  return {
-    t: "view", view: "show-child", chatId: "c1", childId: "child", cwd: "/ws", draft: null,
-    designation: "Subagent · Researcher", breadcrumb: [{ label: "Root", chatId: "c1" }],
-    pinnedNotice: "Assigned by Root.", cancelPermitted: true, cancelPending: false,
-    historical: false, usage: null, usageHistorical: false, dirs: {},
-  };
-}
-
-function nodes(el: Element): Element[] {
-  const out: Element[] = [];
-  const walk = (n: Element): void => { out.push(n); for (const c of n.children) walk(c); };
-  walk(el);
-  return out;
+  return showChildFrame("c1", "child", {
+    designation: "Subagent · Researcher",
+    breadcrumb: [{ label: "Root", chatId: "c1" }],
+    pinnedNotice: "Assigned by Root.",
+    cancelPermitted: true,
+    draft: null,
+  });
 }
 
 describe("captured pending deadline (54-10)", () => {
-  function timed(itemObj: Record<string, unknown>, envOverrides: Partial<EnvShape> = {}) {
+  function timed(itemObj: Record<string, unknown>, envOverrides: Partial<ToolRowEnv> = {}) {
     const ctx = minimalContext();
     const ports = manualPorts();
     // The module reads the ambient timers when it is evaluated in this sandbox.
@@ -290,7 +218,7 @@ describe("captured pending deadline (54-10)", () => {
     assert.equal(copy.getAttribute("data-copy-state"), "failed", "failed state");
     assert.equal(copy.disabled, false, "retry enabled");
     assert.equal(statusLine(handle.root)?.textContent, "Copy failed", "no host message exists for a timeout, so the row announces it");
-    assert.equal(nodes(handle.root).some(n => n.textContent === "Copied"), false, "never optimistic Copied");
+    assert.equal(allElements(handle.root).some(n => n.textContent === "Copied"), false, "never optimistic Copied");
     assert.deepEqual(ports.scheduled, [], "the deadline consumed itself");
     handle.dispose();
   });
@@ -335,7 +263,7 @@ describe("captured pending deadline (54-10)", () => {
     const ports = manualPorts();
     ctx.context.setTimeout = (run: () => void, ms: number) => ports.timer.schedule(ms, run);
     ctx.context.clearTimeout = (handle: unknown) => ports.timer.cancel(handle as object);
-    let handle: RowHandleShape | undefined;
+    let handle: FakeToolRowHandle | undefined;
     const env = rowEnv(ctx, {
       emit() { handle!.setCopyOutcome("input", "failed"); },
     });
@@ -385,36 +313,21 @@ describe("chatMount captured copy round trip (54-07)", () => {
 
   function mountChat(options: { copyText?: CopyBridge } = {}): Mounted {
     const ctx = minimalContext();
-    const pendingModule = loadWebviewModule(ctx.context, join(__dirname, "../src/client/capturedPending.js")) as {
-      PendingCapturedBodies: new () => Mounted["store"];
-    };
+    const pendingModule = loadSourceModule<{ PendingCapturedBodies: new () => PendingCapturedBodies }>(ctx, "src/client/capturedPending.js");
     const store = new pendingModule.PendingCapturedBodies();
-    const module = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/chatMount.js"));
-    const mount = module.mountChatView as (options: {
-      root: HTMLElement;
-      bridge: { post(message: Record<string, unknown>): void; subscribe(listener: (message: unknown) => void): () => void; ready(): void };
-      capabilities?: Record<string, unknown>;
-      pendingBodies?: Mounted["store"];
-    }) => { update(message: unknown): void; dispose(): void };
-    const sent: Record<string, unknown>[] = [];
     const copied: string[] = [];
     const bridge = options.copyText;
-    const view = mount({
-      root: ctx.root as unknown as HTMLElement,
-      bridge: {
-        post: (message) => { sent.push(plain<Record<string, unknown>>(message)); },
-        subscribe: () => () => undefined,
-        ready: () => undefined,
-      },
+    const mounted = mountChatViewHarness({
+      env: ctx,
       capabilities: {
         hostConfirmedCopy: true,
         ...(bridge === undefined ? {} : { copyText: (text: string) => { copied.push(text); return bridge(text); } }),
       },
       pendingBodies: store,
     });
-    view.update({ t: "view", view: "show-chat", chatId: "c1", cwd: "/ws" });
-    view.update({ t: "op", chatId: "c1", rev: 1, op: { kind: "append", item: { ...item(), type: "tool" } } });
-    return { root: ctx.root, update: (message) => view.update(message), dispose: () => view.dispose(), sent, copied, store };
+    mounted.update({ t: "view", view: "show-chat", chatId: "c1", cwd: "/ws" });
+    mounted.update({ t: "op", chatId: "c1", rev: 1, op: { kind: "append", item: { ...item(), type: "tool" } } });
+    return { root: mounted.root, update: mounted.update, dispose: mounted.dispose, sent: mounted.sent, copied, store };
   }
 
   function answer(m: Mounted, overrides: Record<string, unknown> = {}): void {
@@ -506,7 +419,7 @@ describe("chatMount captured copy round trip (54-07)", () => {
     copyTextFrame(m);
     await ticks();
     assert.equal(byText(m.root, "Copy…").textContent, "Copy…", "a completed clipboard write is not a success claim");
-    assert.equal(nodes(m.root).some(n => n.textContent === "Copied"), false, "no optimistic Copied anywhere");
+    assert.equal(allElements(m.root).some(n => n.textContent === "Copied"), false, "no optimistic Copied anywhere");
     outcome(m, "copied");
     assert.equal(byText(m.root, "Copied").textContent, "Copied", "the host frame completes the row");
     m.dispose();

@@ -6,6 +6,7 @@
 // this module computes.
 
 import type { CardPrimaryState } from "../agentOverview/contract.js";
+import { isWaitingState } from "../agentOverview/projection.js";
 
 /** One descendant (subagent) node's attention-relevant host records. */
 export type DescendantAttention = {
@@ -32,7 +33,7 @@ export type RootAttentionInput = {
 
 /** Subtree rollup of one descendant node — each request counts once at every
  * ancestor level by construction (the fold never visits a node twice). */
-export type DescendantRollup = { pendingRequests: number; unreadChildren: number };
+type DescendantRollup = { pendingRequests: number; unreadChildren: number };
 
 /** Owner of an unresolved request: the root itself, or root → child path. */
 export type RequestOwner = { chatId: string; childId?: string };
@@ -69,7 +70,7 @@ export function clearChildUnread(
 /** The root itself needs input: an unresolved request, a waiting turn, or a
  * sign-in gate — strict root scope, never a descendant record. */
 function rootNeedsInput(r: RootAttentionInput): boolean {
-  return r.ownPendingRequests > 0 || r.ownPrimary === "needs-input" || r.ownPrimary === "sign-in-required";
+  return r.ownPendingRequests > 0 || isWaitingState(r.ownPrimary);
 }
 
 /** Owners of the input one root is waiting on, in stable order: the root
@@ -108,7 +109,7 @@ export function nextInputOwner(
   return owners[(at + 1) % owners.length];
 }
 
-export type RevalidatedOpen =
+type RevalidatedOpen =
   | { status: "open"; owner: RequestOwner }
   | { status: "inert" };
 

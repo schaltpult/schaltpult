@@ -4,6 +4,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startIsolatedStandalone, type IsolatedServer } from "./support/isolatedServer.js";
+import { openHostSession } from "./support/standaloneApi.js";
 
 describe("local request policy", () => {
   it("permits only public top-level document navigation with fetch-site none", async () => {
@@ -122,16 +123,9 @@ describe("pagehide beacon (49 D-01)", () => {
     let runtime: IsolatedServer | undefined;
     try {
       runtime = await startIsolatedStandalone({ port: 0, config: { kind: "default" } });
-      const url = new URL(runtime.url);
-      const session = await fetch(`${url.origin}/api/session`, { method: "POST", headers: { origin: url.origin }, body: JSON.stringify({ token: url.hash.slice(1) }) });
-      const cookie = session.headers.get("set-cookie")!.split(";")[0];
-      const select = await fetch(`${url.origin}/api/projects/select`, {
-        method: "POST",
-        headers: { origin: url.origin, cookie, "content-type": "application/json" },
-        body: JSON.stringify({ directory }),
-      });
-      const projectId = (JSON.parse(await select.text()) as { projectId: string }).projectId;
-      return { runtime, origin: url.origin, cookie, projectId, directory };
+      const host = await openHostSession(runtime);
+      const selected = await host.selectProject(directory);
+      return { runtime, origin: host.origin, cookie: host.cookie, projectId: selected.projectId, directory };
     } catch (error) {
       await release(runtime);
       throw error;
@@ -160,10 +154,10 @@ describe("pagehide beacon (49 D-01)", () => {
 
   it("refuses malformed and oversized bodies without revealing the token", async function () {
     this.timeout(30_000);
+    const { runtime, origin, cookie, projectId, directory } = await beaconServer();
     const captured: string[] = [];
     const original = console.error;
     console.error = (...args: unknown[]) => { captured.push(args.map(part => String(part)).join(" ")); };
-    const { runtime, origin, cookie, projectId, directory } = await beaconServer();
     try {
       const token = "B".repeat(22);
       const url = `${origin}/api/tab/pagehide`;

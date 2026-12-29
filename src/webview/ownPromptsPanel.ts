@@ -2,9 +2,9 @@
 
 import { OWN_PROMPTS_COPY, ownPrompts, positionText, searchOwnPrompts, type OwnPrompt } from "../presentation/ownPrompts.js";
 import { h } from "./dom.js";
-import { createPickPanel, type PickPanel } from "./pickPanel.js";
+import { createPickPanel, pickNote, type PickPanel } from "./pickPanel.js";
 
-export type OwnPromptsEnv = {
+type OwnPromptsEnv = {
   items(): readonly object[];
   goTo(id: string): void;
   transcript: HTMLElement;
@@ -26,9 +26,12 @@ export function createOwnPromptsPanel(container: HTMLElement, env: OwnPromptsEnv
       about.textContent = positionText(prompt);
       return [text, about];
     },
-    note: ({ found, shown, total }) => total === 0 ? OWN_PROMPTS_COPY.empty
-      : found === 0 ? OWN_PROMPTS_COPY.noMatch
-        : found > shown ? `The newest ${shown} of ${found} are shown.` : `${found} ${found === 1 ? "message" : "messages"}`,
+    note: count => pickNote(count, {
+      noun: { one: "message", many: "messages" },
+      order: "newest",
+      empty: () => OWN_PROMPTS_COPY.empty,
+      noMatch: () => OWN_PROMPTS_COPY.noMatch,
+    }),
     choose: prompt => env.goTo(prompt.id),
     transcript: env.transcript,
     restoreFocus: env.restoreFocus,

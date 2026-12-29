@@ -1,81 +1,66 @@
 // R2-3 (F1/F13/D3/D8): the refreshed chat head — one band at desktop, two at
 // 390px, the state chip fed by the same projected word as the banner, the
 // shared visibility pair re-parented into the View menu, and the neutral "End".
+import { READY } from "../support/copy.js";
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import { agentServer } from "./support/agentServer";
-import { openChat } from "./support/openChat";
+import { launchSmokeRoot, openChat } from "./support/openChat";
 import { test } from "./support/serverHarness";
-import { expectNoStatus, expectStatusNot, statusLine } from "../support/messageBar";
+import { expectNoStatus, expectStatusNot } from "../support/messageBar";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { box } from "./support/geometry";
+import { typePrompt } from "./support/composer";
+import { nextFrames } from "../support/waits.js";
 
 
 const smokeServer = () => agentServer({
   configPrefix: "acp-r2-head-",
   projectPrefix: "acp-r2-head-project-",
   cleanup: false,
-  agents: [{ key: "smoke", displayName: "Smoke Agent", args: [SMOKE_AGENT] }],
+  agents: [{ key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT] }],
 });
 
 type Ctx = Awaited<ReturnType<typeof smokeServer>>;
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
-const railState = (page: Page) => page.locator("#running-region .card .card-state");
+const railState = (page: Page) => page.locator("#running-region [data-role='running-card'] [data-role='card-state']");
 const stateChip = (page: Page) => page.locator("#chat-state-chip");
 const viewToggle = (page: Page) => page.locator("#chat-view-toggle");
 const viewMenu = (page: Page) => page.locator("#chat-view-menu");
-const cards = (page: Page) => page.locator("#running-region .card");
+const cards = (page: Page) => page.locator("#running-region [data-role='running-card']");
 const LOADING_CONVERSATION = "Loading conversation…";
 
-async function prompt(page: Page, text: string): Promise<void> {
-  await expect(composer(page)).toBeEnabled({ timeout: 30_000 });
-  await composer(page).fill(text);
-  await composer(page).press("Enter");
-}
-
-/** Start one more root of the same agent definition from the live shell. */
-async function launchRoot(page: Page, expectedCards: number): Promise<void> {
-  await page.locator("#new-conversation").click();
-  await expect(page.locator("#launcher-agent")).toBeVisible();
-  await page.locator("#launcher-agent").selectOption("smoke");
-  await page.locator("#launcher-start").click();
-  await expect(async () => {
-    const consent = page.locator("#app .consent .btn-primary");
-    if (await consent.count() > 0) await consent.click({ timeout: 2_000 }).catch(() => {});
-    await expect(cards(page)).toHaveCount(expectedCards, { timeout: 1_000 });
-  }).toPass({ timeout: 25_000 });
-}
 
 test("at 1440 the chat head is one band, the banner has no visible row, and the subtitle names only the current project's agent", async ({ page }) => {
   const ctx: Ctx = await smokeServer();
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
     await openChat(page, ctx.server.url, ctx.project);
-    await expect(railState(page)).toHaveText("Ready", { timeout: 30_000 });
-    await expect(stateChip(page)).toHaveText("Ready");
+    await expect(railState(page)).toHaveText(READY, { timeout: 30_000 });
+    await expect(stateChip(page)).toHaveText(READY);
 
+    const headBox = await box(page, "#chat-region-head");
     const geometry = await page.evaluate(() => {
-      const head = document.getElementById("chat-region-head") as HTMLElement;
       const banner = document.querySelector("#chat-mount .banner") as HTMLElement | null;
       const title = document.querySelector("[data-role='banner-title']") as HTMLElement | null;
       const sub = document.querySelector("[data-role='banner-sub']") as HTMLElement | null;
       return {
-        headHeight: head.getBoundingClientRect().height,
         bannerHeight: banner?.getBoundingClientRect().height ?? 0,
         titleDisplay: title === null ? "missing" : getComputedStyle(title).display,
         subDisplay: sub === null ? "missing" : getComputedStyle(sub).display,
       };
     });
-    expect(geometry.headHeight, "one 44px band at 1440").toBeLessThanOrEqual(44);
+    expect(headBox.height, "one 44px band at 1440").toBeLessThanOrEqual(44);
     expect(geometry.bannerHeight, "the hidden banner contributes no row").toBeLessThanOrEqual(1);
     expect(geometry.titleDisplay).toBe("none");
     expect(geometry.subDisplay).toBe("none");
     // The renderer's state span stays in the DOM for the existing assertions.
     await expect(page.locator("[data-role='banner-state']")).toHaveCount(1);
-    await expect(page.locator("[data-role='banner-state']")).toHaveText("Ready");
+    await expect(page.locator("[data-role='banner-state']")).toHaveText(READY);
 
     await expect(page.locator("#chat-subtitle")).toBeVisible();
-    await expect(page.locator("#chat-subtitle")).toContainText("Smoke Agent");
+    await expect(page.locator("#chat-subtitle")).toContainText(SMOKE_AGENT_NAME);
     // The conversation's project is the current project (already in the top bar): omit it.
     await expect(page.locator("#chat-subtitle")).not.toContainText(basename(ctx.project));
     await expect(page.locator("#chat-subtitle .chat-subtitle-project")).toBeHidden();
@@ -86,9 +71,9 @@ test("the View menu holds the shared toggles, changes both preferences and Escap
   const ctx: Ctx = await smokeServer();
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await prompt(page, "corpus: view menu");
+    await typePrompt(page, "corpus: view menu");
     await expect(page.locator("#app .row.thought")).toHaveCount(1, { timeout: 30_000 });
-    await expect(page.locator("#app .row.tool")).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-tool']")).toHaveCount(1);
 
     // The pair left the banner; the banner rows are hidden but the state
     // element is still the renderer's projection.
@@ -104,8 +89,8 @@ test("the View menu holds the shared toggles, changes both preferences and Escap
       viewMenu(page).locator(`[data-role='visibility-option'][data-kind='${kind}'][data-mode='${mode}']`);
     const groups = viewMenu(page).locator("[data-role='visibility-group']");
     await expect(groups).toHaveCount(2);
-    await expect(groups.nth(0)).toHaveAttribute("aria-label", "Reasoning");
-    await expect(groups.nth(1)).toHaveAttribute("aria-label", "Tool calls");
+    await expect(viewMenu(page).locator("[data-role='visibility-group'][aria-label='Reasoning']")).toHaveCount(1);
+    await expect(viewMenu(page).locator("[data-role='visibility-group'][aria-label='Tool calls']")).toHaveCount(1);
     await expect(option("reasoning", "auto")).toHaveAttribute("aria-checked", "true");
     await expect(option("tool", "auto")).toHaveAttribute("aria-checked", "true");
     await expect(option("reasoning", "auto")).toBeFocused();
@@ -120,11 +105,11 @@ test("the View menu holds the shared toggles, changes both preferences and Escap
 
     // Tool calls: Collapsed folds, Show expands, Hide unmounts the tool row.
     await option("tool", "collapsed").click();
-    await expect(page.locator("#app .row.tool .tool-body")).toBeHidden();
+    await expect(page.locator("#app [data-role='row-tool'] [data-role='tool-body']")).toBeHidden();
     await option("tool", "show").click();
-    await expect(page.locator("#app .row.tool .tool-body")).toBeVisible();
+    await expect(page.locator("#app [data-role='row-tool'] [data-role='tool-body']")).toBeVisible();
     await option("tool", "hide").click();
-    await expect(page.locator("#app .row.tool")).toHaveCount(0);
+    await expect(page.locator("#app [data-role='row-tool']")).toHaveCount(0);
 
     await page.keyboard.press("Escape");
     await expect(viewMenu(page)).toBeHidden();
@@ -184,7 +169,7 @@ test("the View menu closes from its own toggle and survives a press on an inert 
     await viewToggle(page).click();
     await expect(viewMenu(page)).toBeHidden();
     await expect(viewToggle(page)).toBeFocused();
-    await page.waitForTimeout(200);
+    await nextFrames(page, 2);
     await expect(viewMenu(page)).toBeHidden();
 
     // Pressing a group label (not focusable) must not close the menu, and an
@@ -213,29 +198,29 @@ test("the state chip follows the rail card and Sending… clears when the turn i
   const ctx: Ctx = await smokeServer();
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await expect(railState(page)).toHaveText("Ready", { timeout: 30_000 });
-    await expect(stateChip(page)).toHaveText("Ready");
+    await expect(railState(page)).toHaveText(READY, { timeout: 30_000 });
+    await expect(stateChip(page)).toHaveText(READY);
 
     // The permission prompt streams a row, then keeps the turn running while
     // the card waits — the one moment F1 called out.
-    await prompt(page, "please permission");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 1." })).toBeVisible({ timeout: 30_000 });
+    await typePrompt(page, "please permission");
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1." })).toBeVisible({ timeout: 30_000 });
     await expect(railState(page)).toHaveText("Needs input");
     await expect(stateChip(page)).toHaveText("Needs input");
     // The accepted receipt line yields to the visible turn.
     await expectStatusNot(page, "Sending…");
 
-    const card = page.locator("#app .permission-card").filter({ hasText: "Smoke permission" }).first();
+    const card = page.locator("#app [data-role='permission-card']").filter({ hasText: "Smoke permission" }).first();
     await expect(card).toBeVisible({ timeout: 30_000 });
     await card.getByRole("button", { name: "Allow", exact: true }).click();
-    await expect(railState(page)).toHaveText("Ready", { timeout: 30_000 });
-    await expect(stateChip(page)).toHaveText("Ready");
+    await expect(railState(page)).toHaveText(READY, { timeout: 30_000 });
+    await expect(stateChip(page)).toHaveText(READY);
 
     // A completed turn keeps the two surfaces equal too.
-    await prompt(page, "please stream again");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 1." })).toHaveCount(2, { timeout: 30_000 });
-    await expect(railState(page)).toHaveText("Ready", { timeout: 30_000 });
-    await expect(stateChip(page)).toHaveText("Ready");
+    await typePrompt(page, "please stream again");
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 1." })).toHaveCount(2, { timeout: 30_000 });
+    await expect(railState(page)).toHaveText(READY, { timeout: 30_000 });
+    await expect(stateChip(page)).toHaveText(READY);
   } finally { await ctx.dispose(); }
 });
 
@@ -246,18 +231,18 @@ test("switching back to a Working conversation clears the pending-switch line", 
   const ctx: Ctx = await smokeServer();
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await expect(railState(page)).toHaveText("Ready", { timeout: 30_000 });
+    await expect(railState(page)).toHaveText(READY, { timeout: 30_000 });
     // A holds its turn open, so the target chat is genuinely Working.
-    await prompt(page, "hold this turn");
-    await expect(page.locator("#app .row.md", { hasText: "Smoke stream 2." })).toBeVisible({ timeout: 30_000 });
+    await typePrompt(page, "hold this turn");
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "Smoke stream 2." })).toBeVisible({ timeout: 30_000 });
     await expect(railState(page)).toHaveText("Working", { timeout: 30_000 });
     await expect(stateChip(page)).toHaveText("Working");
 
     // A second root starts and is presented; then the user switches back.
-    await launchRoot(page, 2);
+    await launchSmokeRoot(page, 2);
     await expect(page.locator("#stop-chat")).toBeVisible({ timeout: 30_000 });
-    await expect(cards(page).nth(0).locator(".card-main")).toBeVisible();
-    await cards(page).nth(0).locator(".card-main").click();
+    await expect(cards(page).nth(0).locator("[data-role='card-main']")).toBeVisible();
+    await cards(page).nth(0).locator("[data-role='card-main']").click();
 
     await expect(page.locator("#chat-region-title")).toHaveText("Conversation 1");
     await expect(page.locator("#chat-region")).toHaveAttribute("data-display", "live");
@@ -271,8 +256,8 @@ test("the launcher and a fresh conversation never keep the pending-switch line",
   const ctx: Ctx = await smokeServer();
   try {
     await openChat(page, ctx.server.url, ctx.project);
-    await expect(railState(page)).toHaveText("Ready", { timeout: 30_000 });
-    await prompt(page, "hold this turn");
+    await expect(railState(page)).toHaveText(READY, { timeout: 30_000 });
+    await typePrompt(page, "hold this turn");
     await expect(railState(page)).toHaveText("Working", { timeout: 30_000 });
 
     // The launcher replaces the chat surface: no switch is pending there.

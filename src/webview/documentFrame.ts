@@ -3,7 +3,7 @@
 // so the list (not the document) owns scrolling. Not used by the standalone
 // webapp, which composes the scoped RULES.
 
+import documentFrame from "./documentFrame.css";
+
 export const DOCUMENT_FRAME_RESET = `
-html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; }
-#app { height: 100%; }
-`;
+${documentFrame}`;

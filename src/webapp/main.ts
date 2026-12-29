@@ -23,6 +23,7 @@ import { createShortcutsFeature } from "./features/shortcutsFeature.js";
 import { createReadAckFeature } from "./features/readAckFeature.js";
 import { createReceiptsFeature } from "../client/receipts.js";
 import { createSearchFeature } from "./features/searchFeature.js";
+import { createPendingRequestsFeature } from "./features/pendingRequestsFeature.js";
 import { createDuplicateFeature } from "./features/duplicateFeature.js";
 import { createDisplayModesFeature } from "./features/displayModesFeature.js";
 import { createFailedWorkFeature } from "./features/failedWorkFeature.js";
@@ -35,7 +36,7 @@ import { createViewPresentationFeature } from "../client/viewPresentation.js";
 import { createRevisionHandoff } from "../client/revisionHandoff.js";
 import { createChatHeadFeature } from "./features/chatHeadFeature.js";
 import { createChatMountFeature, type ChatView } from "./features/chatMountFeature.js";
-import { createCommandBridge } from "../client/commandBridge.js";
+import { createCommandBridge, type LocalHostMessage } from "../client/commandBridge.js";
 import { createEmptySurfaceFeature } from "./features/emptySurfaceFeature.js";
 import { createProjectsFeature } from "./features/projectsFeature.js";
 import { createTabLifecycleFeature } from "../client/tabLifecycle.js";
@@ -46,12 +47,15 @@ import { createHostMessageFeed } from "../client/hostMessages.js";
 import type { ShellFrameHandler, ShellFrames } from "../client/frameHandler.js";
 import { icon } from "../webview/icons.js";
 import { readResumeToken } from "../client/resumeToken.js";
-import { parseFragment } from "../client/cloneBootstrap.js";
-import { takeSwitchTarget, type SwitchTarget } from "../client/switchTarget.js";
+import type { SwitchTarget } from "../client/switchTarget.js";
+import { clearChatHint, clearProjectHint, writeChatHint, writeProjectHint } from "../client/tabHints.js";
+import { bootTarget, clearBootAddress } from "./bootTarget.js";
+import { resumeBeaconBody, sendResumeBeacon, type ResumeBeaconTransport } from "./resumeBeacon.js";
+import { safeGet, safeSet } from "./safeStorage.js";
 import { createProjectSwitchFeature } from "./features/projectSwitchFeature.js";
 import { createConnectionRecord } from "../client/connection.js";
 import type { SurfaceState } from "../client/ports.js";
-import { createAppScope } from "./appScope.js";
+import { createAppScope, type Feature } from "./appScope.js";
 import { holdPicture, startPage, type Handover, type Page, type PageApp } from "./page.js";
 import { createInputRound, waitingEntries } from "../client/nextInput.js";
 import { createRunningGroupsFeature } from "./features/runningGroupsFeature.js";
@@ -77,6 +81,9 @@ import { createSectionMessages } from "./sectionMessages.js";
 import { createLocalStatus, LOCAL_KEYS } from "../client/localMessages.js";
 import { fieldsOf } from "../util/guards.js";
 import type { ViewSessionState } from "../client/viewSessionState.js";
+import type { CatalogPort, ConnectionPort, DrawerPort, HostPort, ViewPort } from "./featurePorts.js";
+
+type ConnectionFeature = ReturnType<typeof createConnectionFeature>;
 
 export type WebappApp = PageApp & { show(state: SurfaceState): void };
 
@@ -102,7 +109,6 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
    * there. "System" resolves through the OS media query and stays live. */
   const appearance = createAppearanceFeature({ appRoot, systemPrefersDark, applyTheme, applyDensity });
   appearance.begin();
-  scope.onDispose(() => appearance.dispose());
   /** The shell frame is built once; surfaces mount inside its regions and
    * a selection change never recreates it. */
   const escapeStack = createEscapeStack();
@@ -123,6 +129,12 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     awaitingNextInput: false,
   };
   const connection = createConnectionRecord();
+  /** Assigned once the last feature is built; the facade below reads it late. */
+  let connectionFeature: ConnectionFeature | undefined;
+  function connectionFeatureNow(): ConnectionFeature {
+    if (connectionFeature === undefined) throw new Error("connection feature read before construction");
+    return connectionFeature;
+  }
   /** Built once the frames and the git branch have a source. */
   let sidebar: ChatSidebarFeature | undefined;
   const shell = createShell({
@@ -158,7 +170,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
         onHostAction: (message, actionId) => postToHost({ command: "message/action", key: message.key, actionId }),
         // The open list is one local surface on the shared Escape stack.
         onOpenChange: open => {
-          if (open) escapeStack.open("messages");
+          if (open) escapeStack.open("messages", () => shell.messages.close());
           else escapeStack.close("messages");
         },
         onChange: () => {
@@ -171,16 +183,27 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
       onStop: (chatId: string) => postToHost({ command: "chat/stop", chatId }),
       // The View menu is one local surface on the shared Escape stack.
       onViewMenu: (open: boolean) => {
-        if (open) escapeStack.open("menu");
+        if (open) escapeStack.open("menu", () => shell.closeViewMenu(true));
         else escapeStack.close("menu");
       },
     },
   });
-  scope.onDispose(() => {
-    shell.dispose();
-    // What features wrote on the root. The next app sets its own.
-    for (const name of Object.keys(root.dataset)) delete root.dataset[name];
-  });
+  /** One instance of each shared port; features compose what they need. */
+  const viewPort: ViewPort = { shell, session, escapeStack };
+  const hostPort: HostPort = { postToHost };
+  const connectionPort: ConnectionPort = {
+    connectionState: () => connection.state,
+    connectionIsLive: () => connectionFeatureNow().connectionIsLive(),
+    connectionIsUsable: () => connectionFeatureNow().connectionIsUsable(),
+    socketOpen: () => connectionFeatureNow().socketOpen(),
+    lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
+  };
+  const catalogPort: CatalogPort = {
+    recentRecords: () => projects.recentRecords(),
+    catalogEntries: () => projects.catalogEntries(),
+    launcherEntries: entries => projects.launcherEntries(entries),
+  };
+  const drawerPort: DrawerPort = { openDrawer: openShellDrawer, closeDrawer: closeShellDrawer };
   /** Host-owned messages (the host MessageCenter) live in the window's bar next to the local ones. */
   const hostMessages = createHostMessageFeed(shell.messages, () => Date.now());
   /** The browser's own facts (connection, the local clone ticket) raise here (4C). */
@@ -205,11 +228,9 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   // column. Every host string reaches it through textContent; the client only
   // ever asks for project-relative paths and never carries an authority path.
   const files = createFilesFeature({
-    shell,
-    session,
-    postToHost,
-    openDrawer: openShellDrawer,
-    closeDrawer: () => closeShellDrawer(true),
+    ...viewPort,
+    ...hostPort,
+    ...drawerPort,
   });
   files.mount();
   /** Hidden home for drawer content: the shell moves the same element into
@@ -217,7 +238,6 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   const drawerHome = document.createElement("div");
   drawerHome.hidden = true;
   document.body.append(drawerHome);
-  scope.onDispose(() => drawerHome.remove());
   /** One clipboard/safe-link implementation for the whole
    * shell — the auth card capability, the URL opener and report copy. */
   const browserActions = createBrowserActions();
@@ -226,7 +246,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   function setDisplay(state: ChatDisplay): void {
     if (shell.regions.chat.dataset.display === state) return;
     shell.setDisplay(state);
-    search.renderPendingStrip();
+    pendingRequests.renderPendingStrip();
     ack.scheduleMeasure();
   }
 
@@ -241,11 +261,10 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   // The gate, its listeners and the rAF-coalesced measurement live in the feature;
   // this composition root wires the live shell state and the files visibility half.
   const ack = createReadAckFeature({
+    ...viewPort,
+    ...hostPort,
     signal: scope.signal,
-    shell,
-    session,
     reconnectState: () => connection.reconnect?.state(),
-    postToHost,
     onVisibilityChange: () => files.onVisibilityChange(),
     forgetChildFrame: (chatId, childId) => childFrames.forget({ chatId, childId }),
     forgetChildResync: key => revisionHandoff.forgetChildResync(key),
@@ -254,16 +273,13 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   /** The shared chat renderer, mounted once per admitted browser
    * context; its bridge forwards typed intents over the same WebSocket. */
   let chatView: ChatView | undefined;
-  scope.onDispose(() => chatView?.dispose());
   /** The Duplicate action. It opens the tab inside the gesture
    * and owns the busy copy; the host frames below drive every outcome. */
   const duplicate = createDuplicateFeature({
-    shell,
-    session,
+    ...viewPort,
+    ...connectionPort,
     socket: () => connection.socket,
     flushChatAnchor: () => chatView?.flushAnchor(),
-    connectionState: () => connection.state,
-    connectionIsLive: () => connectionFeature.connectionIsLive(),
     localStatus,
   });
   duplicate.mount();
@@ -290,7 +306,6 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
       }
       : undefined,
   });
-  scope.onDispose(() => displayModes.dispose());
   /** The composer text that never reached the host. */
   const localDraft = createLocalDraft();
   /** The installed revision per presented root. */
@@ -334,6 +349,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
       return () => { if (focusedInMount) document.getElementById("new-conversation")?.focus(); };
     },
     session,
+    navigation,
     lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
     setDisplay,
     setSelectionTitle: title => shell.setSelection(undefined, title),
@@ -350,18 +366,11 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   const LAST_CHAT_KEY = "schaltpult.lastChat"; // tab-local (sessionStorage): refresh restore hint
   // The selected project hint survives refresh independently of a chat.
   const LAST_PROJECT_KEY = "schaltpult.lastProject";
-  /** Read once, so that no later start of this tab follows it again. */
-  const storedTarget = takeSwitchTarget(sessionStorage);
   // The address names a project, and maybe a chat of it. With a chat, or in a
   // sign-in link, that is where to go; otherwise the project is only suggested.
-  const bootParams = new URLSearchParams(location.search);
-  const bootProject = bootParams.get("project");
-  const bootChat = bootParams.get("chat") || undefined;
-  const signsIn = parseFragment(location.hash.slice(1)).kind === "token";
-  const addressTarget: SwitchTarget | undefined = bootProject && (bootChat !== undefined || signsIn)
-    ? { projectId: bootProject, ...(bootChat === undefined ? {} : { chatId: bootChat }) } : undefined;
-  const switchTarget = addressTarget ?? (bootProject === null ? storedTarget : undefined);
-  if (addressTarget !== undefined) history.replaceState(null, "", location.pathname + location.hash);
+  const boot = bootTarget(location.search, location.hash, sessionStorage);
+  const switchTarget = boot.target;
+  if (boot.fromAddress) clearBootAddress(history, location);
   // Answer authority learned from the host's interaction facts — the
   // typed wire owner id and the owning generation, echoed verbatim on answer.
   // The same facts carry the host-pushed URL target for the gesture-bound
@@ -371,82 +380,68 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
 
   let groupsReady = false;
   const attention = createAttentionFeature({
-    shell,
+    ...viewPort,
+    ...hostPort,
     pendingAuthority,
-    session,
-    postToHost,
     navigation,
     waiting: () => groupsReady ? { own: runningGroups.model().waiting - runningGroups.model().waitingElsewhere, elsewhere: runningGroups.model().waitingElsewhere } : { own: 0, elsewhere: 0 },
     nextElsewhere: () => nextElsewhere(),
   });
   attention.mount();
-  scope.onDispose(() => { document.title = PAGE_TITLE; });
 
   const launcher = createLauncherFeature({
-    shell,
-    escapeStack,
+    ...viewPort,
+    ...hostPort,
+    ...connectionPort,
+    ...catalogPort,
+    ...drawerPort,
     navigation,
-    session,
-    lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
-    recentRecords: () => projects.recentRecords(),
-    catalogEntries: () => projects.catalogEntries(),
-    launcherEntries: entries => projects.launcherEntries(entries),
     loadLauncherAgents: (projectId, message) => projects.loadLauncherAgents(projectId, message),
     scopeForAgent: agentKey => configuration.scopeForAgent(agentKey),
     chatView: () => chatView,
     setDisplay,
     clearLoadingConversation,
-    postToHost,
-    connectionIsLive: () => connectionFeature.connectionIsUsable(),
-    openDrawer: openShellDrawer,
     openAgentManagement: () => configuration.open(),
   });
   launcher.mount();
 
   const stop = createStopFeature({
-    shell,
-    session,
+    ...viewPort,
+    ...hostPort,
     applyShellSelection,
     forgetDisplayedChild: ack.forgetDisplayedChild,
     setDisplay,
     clearStoredChat,
     clearLoadingConversation,
-    postToHost,
     announce: text => failed.announce(text),
     endReceiptOwner: chatId => receipts.endOwner(chatId),
     forgetChat: chatId => files.forgetChat(chatId),
-    installed: () => connection.reconnect?.installed(),
     retireChatView: () => chatMount.retireStopped(),
     resumeEndedTitle: () => receipts.resumeEndedTitle(),
   });
   stop.mount();
 
   const failed = createFailedWorkFeature({
-    shell,
-    escapeStack,
+    ...viewPort,
+    ...hostPort,
+    ...connectionPort,
     recoveredText: () => stop.recoveredText(),
-    session,
     stoppedChatId: () => stop.stoppedChatId(),
-    lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
     presentedComposer,
     requestRootActivation,
-    postToHost,
     deliverLocal,
-    connectionIsLive: () => connectionFeature.connectionIsLive(),
     renderRecovered: message => stop.renderRecovered(message),
   });
   failed.mount();
   receipts.mount();
 
   const diagnostics = createDiagnosticsFeature({
-    shell,
+    ...viewPort,
+    ...hostPort,
+    ...connectionPort,
+    ...catalogPort,
     drawerHome,
     browserActions,
-    session,
-    recentRecords: () => projects.recentRecords(),
-    lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
-    postToHost,
-    socketOpen: () => connectionFeature.socketOpen(),
   });
   diagnostics.mount();
 
@@ -462,16 +457,8 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     if (current !== undefined) closeShellDrawer(false);
     // Open (and capture the invoking control as focus-restore target) before
     // side effects that move focus into a section's own controls.
-    escapeStack.open("drawer");
+    escapeStack.open("drawer", () => closeShellDrawer(true));
     shell.openDrawer(key);
-    if (key === "projects") {
-      projects.syncProjectFormState();
-      void projects.loadRecents(); // another client may have changed the catalog
-    }
-    if (key === "files" && shell.rightTab() === "files") files.openInDrawer();
-    if (key === "settings" && !settings.isOpen()) settings.open();
-    if (key === "diagnostics") diagnostics.open();
-    if (key === "agent-management") configuration.openInDrawer();
     shell.regions.drawerClose.focus();
     ack.scheduleMeasure();
   }
@@ -484,19 +471,11 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     diagnostics.focusEntry(ref, wasOpen);
   }
 
-  function closeShellDrawer(restoreFocus: boolean, reason: "close" | "widen" = "close"): void {
+  function closeShellDrawer(restoreFocus = true, reason: "close" | "widen" = "close"): void {
     const key = shell.drawerKey();
     if (key === undefined) return;
-    if (key === "files") {
-      // Widening returns the region to the shell column while the shell
-      // keeps filesOpen true, so the view must stay open too — otherwise a later
-      // project switch never re-lists. Only a user close retires the region.
-      files.closeFromDrawer(reason);
-    }
-    if (key === "settings") settings.close();
-    if (key === "diagnostics") diagnostics.close();
     escapeStack.close("drawer");
-    shell.closeDrawer(restoreFocus);
+    shell.closeDrawer(restoreFocus, reason);
     // A programmatic widening crossing always returns focus to the
     // Files toggle, never to whatever happened to be active when it opened.
     if (reason === "widen" && key === "files") (shell.rightTab() === "chat" ? shell.regions.sidebarToggle : shell.regions.filesToggle).focus();
@@ -504,21 +483,27 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   }
 
   const search = createSearchFeature({
+    ...viewPort,
+    ...hostPort,
+    lastOverviewSnapshot: connectionPort.lastOverviewSnapshot,
     otherProjects: () => otherProjects(projectFeed.state().groups, session.selection.kind === "present" ? session.selection.projectId : undefined),
     openOther: target => runningGroups.pane.open(target),
-    shell,
-    escapeStack,
-    lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
-    session,
-    connectionState: () => connection.state,
-    connectionIsLive: () => connectionFeature.connectionIsLive(),
-    pendingStripFocusChatId: () => connection.pendingStripFocusChatId,
+    requestRootActivation,
+    closeLauncher: restoreFocus => launcher.close(restoreFocus),
+  });
+  search.mount();
+
+  /** The pending-request strip: its own surface from the same roots snapshot. */
+  const pendingRequests = createPendingRequestsFeature({
+    ...viewPort,
+    ...hostPort,
+    ...connectionPort,
+    otherProjects: () => otherProjects(projectFeed.state().groups, session.selection.kind === "present" ? session.selection.projectId : undefined),
+    openOther: target => runningGroups.pane.open(target),
     setPendingStripFocusChatId: next => { connection.pendingStripFocusChatId = next; },
     requestRootActivation,
     closeLauncher: restoreFocus => launcher.close(restoreFocus),
-    postToHost,
   });
-  search.mount();
 
   /** Going to a chat leaves the open launcher, also when that chat is behind it already. */
   function leaveLauncher(): void {
@@ -530,7 +515,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
    * Nothing here answers, launches, closes or sends a session frame. */
   function requestRootActivation(chatId: string): boolean {
     // Not "live": in a project that shows no chat yet, this makes it live.
-    if (!connectionFeature.connectionIsUsable()) return false;
+    if (!connectionPort.connectionIsUsable()) return false;
     leaveLauncher();
     navigation.request(chatId);
     postToHost({ command: "overview/activate", chatId });
@@ -563,25 +548,19 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),
     now: () => Date.now(),
   });
-  scope.onDispose(() => reset.dispose());
   reset.showBootNotice();
 
   const shortcuts = createShortcutsFeature({ signal: scope.signal, escapeStack });
-  scope.onDispose(() => shortcuts.dispose());
   const palette = createPaletteFeature({
+    ...viewPort,
+    ...connectionPort,
+    ...catalogPort,
+    ...drawerPort,
     openShortcuts: () => shortcuts.open(),
     signal: scope.signal,
     otherProjects: () => otherProjects(projectFeed.state().groups, session.selection.kind === "present" ? session.selection.projectId : undefined),
     openOther: target => runningGroups.pane.open(target),
     openReset: () => reset.open(),
-    shell,
-    escapeStack,
-    session,
-    lastOverviewSnapshot: () => connection.lastOverviewSnapshot,
-    recentRecords: () => projects.recentRecords(),
-    catalogEntries: () => projects.catalogEntries(),
-    launcherEntries: entries => projects.launcherEntries(entries),
-    connectionIsLive: () => connectionFeature.connectionIsUsable(),
     chatIsLive,
     openSavedPrompts: () => chatView?.openSavedPrompts(),
     requestRootActivation,
@@ -589,11 +568,9 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     openLauncher: sourceChatId => launcher.open(sourceChatId),
     selectLauncherAgent: (agentKey, card) => launcher.selectAgent(agentKey, card),
     focusLauncherChoice: () => launcher.focusChoice(),
-    openDrawer: openShellDrawer,
     setThemeChoice: next => appearance.setThemeChoice(next),
   });
   palette.mount();
-  scope.onDispose(() => palette.dispose());
 
   document.addEventListener("keydown", event => {
     if (isImeComposing(event)) return;
@@ -602,19 +579,11 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     if (surface === undefined) return;
     event.preventDefault();
     event.stopPropagation();
-    if (surface === "palette") palette.close(true);
-    else if (surface === "shortcuts") shortcuts.close();
-    else if (surface === "messages") shell.messages.close();
-    else if (surface === "drawer") closeShellDrawer(true);
-    else if (surface === "launcher") launcher.close(true);
-    else if (surface === "search") search.close();
-    else if (surface === "menu") shell.closeViewMenu(true);
-    else if (surface === "inline-decision") {
-      failed.escapeInlineDecision();
-    }
-    // Component-local rename/confirm keep their own listeners and never register
-    // here today; drop a stray entry so it cannot pin Escape.
-    else if (surface === "rename" || surface === "confirm") escapeStack.close(surface);
+    const closeTopmost = escapeStack.topmostClose();
+    // A reserved surface opened without a callback (rename/confirm) is dropped
+    // so it cannot pin Escape.
+    if (closeTopmost === undefined) escapeStack.close(surface);
+    else closeTopmost();
   }, { signal: scope.signal });
 
   /** A reconnect closes the transient local surfaces with no
@@ -669,7 +638,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
 
   /** Deliver a host-shaped message to the mounted renderer without a
    * server round-trip (the local URL-open failure path). */
-  function deliverLocal(message: Record<string, unknown>): void {
+  function deliverLocal(message: LocalHostMessage): void {
     commandBridge.deliverLocal(message);
     chatMount.noteAnswer(message);
   }
@@ -697,29 +666,28 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   let attached = false;
   const agentProjects = createAgentProjects({
     memory: agentsMemory,
-    isOwnReady: () => attached && connectionFeature.connectionIsUsable(),
+    isOwnReady: () => attached && connectionPort.connectionIsUsable(),
     sendOwn: postToHost,
     http: scope.http, timers: scope.timers, openSocket: scope.openSocket,
     openProjectId: () => session.selection.kind === "present" ? session.selection.projectId : opening?.projectId,
     changed: agentsChanged,
     opened: target => goToProject(target),
   });
-  scope.onDispose(() => agentProjects.dispose());
   const projectBranch = createProjectBranch({
     http: scope.http, timers: scope.timers,
     projectId: () => session.selection.kind === "present" && document.visibilityState === "visible" ? session.selection.projectId : undefined,
     changed: () => { shell.setBranch(projectBranch.text()); sidebar?.refresh(); },
   });
   sidebar = createChatSidebarFeature({
-    signal: scope.signal, shell, session, files, storage: browserStorage(),
+    ...viewPort,
+    ...hostPort,
+    signal: scope.signal, files, storage: browserStorage(),
     card: chatId => connection.lastOverviewSnapshot === undefined ? undefined : cardById(connection.lastOverviewSnapshot.cards, chatId),
     branch: () => projectBranch.text(),
     goToRow: (rowId, terminalId) => chatView?.goToRow(rowId, terminalId) === true,
     closeDrawer: () => closeShellDrawer(false),
-    postToHost,
   });
   bridgeListeners.on(frame => { if (typeof frame === "object" && frame !== null) sidebar?.noteFrame(frame as Record<string, unknown>); });
-  scope.onDispose(() => projectBranch.dispose());
   document.addEventListener("visibilitychange", () => projectBranch.refresh(), { signal: scope.signal });
   let ownAgents: AgentsSnapshot | undefined;
   function agentsChanged(): void {
@@ -741,7 +709,6 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
         : { projectId: selection.projectId, name: projectDisplayName(projects.recentRecords(), selection.projectId, selection.canonicalDir) };
     },
   });
-  scope.onDispose(() => agentGroups.dispose());
   const agentsMount = mountAgentsView({
     root: agentGroups.own,
     scrollHost: agentGroups.scrollHost,
@@ -776,7 +743,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     groupsChanged();
     agentProjects.noteProjects((projectFeed.state().groups ?? []).map(group => group.projectId));
     search.renderResults();
-    search.renderPendingStrip();
+    pendingRequests.renderPendingStrip();
   }, handover?.groups);
   function groupsChanged(): void {
     runningGroups.refresh();
@@ -808,7 +775,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     const next = inputRound.next(waitingEntries(model), displayed);
     if (next === undefined) return false;
     if (selection.kind !== "present" || next.projectId !== selection.projectId) runningGroups.pane.open(next);
-    else search.openPendingRequest(next.chatId, next.childId);
+    else pendingRequests.openPendingRequest(next.chatId, next.childId);
     return true;
   }
   /** Leave for another project; the user hears why when that fails. */
@@ -863,33 +830,29 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     },
   });
 
-  scope.onDispose(() => overviewMount.dispose());
 
   // Severity glyphs on the Running rows point at the bar; the bar's own changes
   // (see `onChange` above) and the rail's re-renders keep them current.
   pointers = createMessagePointers({ messages: () => shell.messages.entries(), rows: shell.regions.runningMount });
   pointers.sync();
-  scope.onDispose(() => pointers?.dispose());
 
   /** The delivery, rejected-work and failed-work forms stay; the bar points at them. */
   const sectionMessages = createSectionMessages({ shell, session });
-  scope.onDispose(() => sectionMessages.dispose());
 
   /** The chat renderer mount and its switch/retire lifecycle. */
   const chatMount = createChatMountFeature({
+    ...viewPort,
+    ...hostPort,
     focusFirstChat: switchTarget !== undefined && switchTarget.launcher !== true,
-    shell,
-    escapeStack,
     bridge: bridgeListeners,
     browserActions,
-    session,
     chatView: () => chatView,
     setChatView: next => { chatView = next; },
     revisions,
     setDisplay,
     openLauncher: sourceChatId => launcher.open(sourceChatId),
-    postToHost,
     localStatus,
+    storage: browserStorage(),
     decorateHostFrame: displayModes.stamp,
   });
   refreshChatMarkers = () => chatMount.refreshMarkers();
@@ -911,7 +874,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     }
     sidebar?.refresh();
     // The presented root's own requests are never strip rows.
-    search.renderPendingStrip();
+    pendingRequests.renderPendingStrip();
     // The form sections point at the presented chat (setSelection refreshed the bar's view).
     sectionMessages.sync();
     // Only the open Projects drawer shows the lock; skip layout work otherwise.
@@ -954,7 +917,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     http: scope.http,
     storage: sessionStorage,
     session,
-    connectionIsUsable: () => connectionFeature.connectionIsUsable(),
+    connectionIsUsable: connectionPort.connectionIsUsable,
     hasUnsavedEdits: () => configuration.hasUnsavedEdits() || settings.hasUnsavedEdits(),
     confirm: question => window.confirm(question),
     flushChatAnchor: () => chatView?.flushAnchor(),
@@ -967,14 +930,13 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
         if (focused instanceof HTMLElement && chat.contains(focused)) focused.focus();
       };
     },
-    release: projectId => connectionFeature.release(projectId),
+    release: projectId => connectionFeatureNow().release(projectId),
     rememberProject,
     forgetStoredChat() {
-      let stored: string | null = null;
-      try { stored = sessionStorage.getItem(LAST_CHAT_KEY); } catch { /* storage is a hint only */ }
+      const stored = safeGet(sessionStorage, LAST_CHAT_KEY);
       clearStoredChat();
       return () => {
-        try { if (stored !== null) sessionStorage.setItem(LAST_CHAT_KEY, stored); } catch { /* storage is a hint only */ }
+        if (stored !== null) safeSet(sessionStorage, LAST_CHAT_KEY, stored);
       };
     },
     restart: (target, canonicalDir) => {
@@ -985,22 +947,20 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   });
 
   const projects = createProjectsFeature({
+    ...viewPort,
+    ...hostPort,
+    ...connectionPort,
+    ...drawerPort,
     http: scope.http,
-    shell,
     localStatus,
     drawerHome,
     root: appRoot,
-    session,
     chatView: () => chatView,
     chatIsLive,
     /** A tab that showed this project before gets that place back. */
     leavesProjectFor: projectId => session.selection.kind === "present" && session.selection.projectId !== projectId
       && (chatIsLive() || readResumeToken(sessionStorage, projectId) !== undefined),
     switchProject: target => projectSwitch.switchProject(target),
-    connectionIsLive: () => connectionFeature.connectionIsUsable(),
-    postToHost,
-    openDrawer: openShellDrawer,
-    closeDrawer: restoreFocus => closeShellDrawer(restoreFocus),
     openLauncher: () => launcher.open(),
     renderChatEmpty: () => empty.render(),
     syncFilesProject: () => { files.syncProject(); projectBranch.refresh(); },
@@ -1014,6 +974,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     clearLoadingConversation,
     rememberProject,
     lastProjectKey: LAST_PROJECT_KEY,
+    storage: sessionStorage,
     relativeTimeLabel,
     freshBootstrap: () => tabLifecycle.freshBootstrap(),
     bootProjectHint: () => bootProjectHint,
@@ -1022,24 +983,22 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   projects.mount();
 
   const configuration = createConfigurationFeature({
+    ...viewPort,
+    ...hostPort,
+    ...drawerPort,
     http: scope.http,
-    shell,
     drawerHome,
-    session,
-    postToHost,
     showRefusal: reason => projects.showRefusal(reason),
     refreshLauncher: () => projects.refreshLauncher(),
-    openDrawer: openShellDrawer,
   });
   configuration.mount();
 
   const settings = createSettingsFeature({
+    ...viewPort,
+    ...hostPort,
+    ...connectionPort,
     openReset: () => reset.open(),
-    shell,
     drawerHome,
-    session,
-    postToHost,
-    connectionIsLive: () => connectionFeature.connectionIsUsable(),
   });
   settings.mount();
   appearance.mountPanel(settings.settingsShell);
@@ -1048,7 +1007,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
 
   /** The request this document was opened with, captured before any
    * replaceState. It outranks the tab's stored project hint. */
-  const bootProjectHint = addressTarget !== undefined ? null : bootProject;
+  const bootProjectHint = boot.projectHint;
 
   /** N-7: boot, the refresh restore, the clone-ticket and resume state, the
    * authorized handshake and the `tab/*` lifecycle frames. */
@@ -1086,16 +1045,15 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     setReconnect: machine => { connection.reconnect = machine; },
     chatMounted: () => chatView !== undefined,
     show,
-    openSocket: () => connectionFeature.openSocket(),
+    openSocket: () => connectionFeatureNow().openSocket(),
     setDisplay,
     clearStoredChat,
     clearStoredProject,
     postToHost,
-    applyConnectionGating: state => connectionFeature.applyConnectionGating(state),
-    refreshQueueGating: () => connectionFeature.refreshQueueGating(),
+    applyConnectionGating: state => connectionFeatureNow().applyConnectionGating(state),
     refreshFailedGating: () => failed.refreshGating(),
     resetTransientUi,
-    clearProbeFailures: () => connectionFeature.clearProbeFailures(),
+    clearProbeFailures: () => connectionFeatureNow().clearProbeFailures(),
     noteReceiptsConnectionState: state => receipts.onConnectionState(state),
     filesConnectionRestored: () => files.connectionRestored(),
     showResumeEnded: (chatId, title) => receipts.showResumeEnded(chatId, title),
@@ -1104,13 +1062,13 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     onCloneTicket: ticket => duplicate.onTicket(ticket),
     onCloneResult: (outcome, reason) => duplicate.onResult(outcome, reason),
     onCloneExpired: () => duplicate.onExpired(),
-    renderPendingStrip: () => search.renderPendingStrip(),
+    renderPendingStrip: () => pendingRequests.renderPendingStrip(),
     scheduleAckMeasure: () => ack.scheduleMeasure(),
     applySelectionState: (projectId, canonicalDir) => {
       projects.applySelectionState(projectId, canonicalDir);
       runningGroups.refresh();
     },
-    loadLauncherAgents: projectId => projects.loadLauncherAgents(projectId, document.getElementById("project-message")),
+    loadLauncherAgents: projectId => projects.loadLauncherAgentsReporting(projectId),
     renderNoConversationSurface: () => { settlePresented(); projects.renderNoConversationSurface(); },
     showRefusal: reason => { settlePresented(); projects.showRefusal(reason); },
     applyConfigurationPreselect: () => configuration.applyPreselect(),
@@ -1164,16 +1122,14 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   /** 6.1/UI-SPEC §10: the one no-conversation surface. It reads the live
    * catalog and selection through ctx at render time; no DOM state of its own. */
   const empty = createEmptySurfaceFeature({
-    shell,
-    session,
+    ...viewPort,
+    ...catalogPort,
+    ...drawerPort,
     preselection: () => projects.preselection(),
-    catalogEntries: () => projects.catalogEntries(),
-    recentRecords: () => projects.recentRecords(),
     directoryAvailable: directory => launcher.directoryAvailable(directory),
     openRecent: (projectId, trigger) => projects.openRecent(projectId, trigger),
     openLauncher: () => launcher.open(),
     openAgentManagement: () => configuration.open(),
-    openDrawer: openShellDrawer,
     submitProjectDirectory: (input, button, message) => projects.submitProjectDirectory(input, button, message),
     relativeTimeLabel,
     opening: () => opening,
@@ -1251,40 +1207,35 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
         localStatus.raise(code, { kind: "app" }, undefined, { key: LOCAL_KEYS.connection });
       }
     }
-    search.renderPendingStrip();
+    pendingRequests.renderPendingStrip();
     // The action is only usable on an authorized, project-bound tab.
     duplicate.syncAvailability();
   }
   function clearStoredChat(): void {
-    try { sessionStorage.removeItem(LAST_CHAT_KEY); } catch { /* storage is a hint only */ }
+    clearChatHint(sessionStorage, LAST_CHAT_KEY);
   }
   function clearStoredProject(): void {
-    try { sessionStorage.removeItem(LAST_PROJECT_KEY); } catch { /* storage is a hint only */ }
+    clearProjectHint(sessionStorage, LAST_PROJECT_KEY);
   }
   function rememberProject(projectId: string, canonicalDir: string): void {
-    try {
-      sessionStorage.setItem(LAST_PROJECT_KEY, JSON.stringify({ projectId, canonicalDir }));
-    } catch { /* storage is a hint only */ }
+    writeProjectHint(sessionStorage, { projectId, canonicalDir }, LAST_PROJECT_KEY);
   }
   function rememberChat(chatId: string): void {
     if (session.selection.kind !== "present") return;
-    try {
-      sessionStorage.setItem(LAST_CHAT_KEY, JSON.stringify({
-        projectId: session.selection.projectId,
-        canonicalDir: session.selection.canonicalDir,
-        chatId,
-      }));
-    } catch { /* storage is a hint only */ }
+    writeChatHint(sessionStorage, {
+      projectId: session.selection.projectId,
+      canonicalDir: session.selection.canonicalDir,
+      chatId,
+    }, LAST_CHAT_KEY);
   }
 
-  scope.onDispose(() => {
-    // Stop reporting clipboard results once the view can no longer carry them.
-    agentsBridge.dispose();
-    agentsMount.dispose();
-  });
   /** The unload mark that makes this tab's context resumable.
    * sendBeacon survives the unload; a refused beacon falls back to a keepalive
    * fetch. Never carries draft or form text. */
+  const resumeBeaconTransport: ResumeBeaconTransport = {
+    sendBeacon: (url, data) => navigator.sendBeacon(url, data),
+    fetch: (url, init) => fetch(url, init),
+  };
   window.addEventListener("pagehide", (event) => {
     // A page entering the back/forward cache is paused, not destroyed, and is
     // restored with this same document: disposing there would leave a dead app.
@@ -1298,24 +1249,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     if (session.selection.kind !== "present") return;
     const token = readResumeToken(sessionStorage, session.selection.projectId);
     if (token === undefined) return;
-    // Name this document's connection so a late beacon cannot mark a
-    // context that a newer owner already holds.
-    const body = JSON.stringify({
-      projectId: session.selection.projectId,
-      token,
-      ...(tabLifecycle.ownTabId() === undefined ? {} : { tabId: tabLifecycle.ownTabId() }),
-    });
-    try {
-      if (navigator.sendBeacon("/api/tab/pagehide", new Blob([body], { type: "application/json" }))) return;
-    } catch { /* fall through to the keepalive request */ }
-    try {
-      void fetch("/api/tab/pagehide", {
-        method: "POST",
-        keepalive: true,
-        headers: { "Content-Type": "application/json" },
-        body,
-      });
-    } catch { /* the page is going away; the beacon is best effort */ }
+    sendResumeBeacon(resumeBeaconBody(session.selection.projectId, token, tabLifecycle.ownTabId()), resumeBeaconTransport);
   }
 
 
@@ -1338,7 +1272,6 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     failed,
     projects,
     chatView: () => chatView,
-    reconnect: () => connection.reconnect,
     session,
     rememberChat,
     clearStoredChat,
@@ -1349,7 +1282,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   });
 
   /** The one connection feature: sockets, session probe, gating and install. */
-  const connectionFeature = createConnectionFeature({
+  connectionFeature = createConnectionFeature({
     projectFeed,
     root,
     shell,
@@ -1371,7 +1304,10 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     tabLifecycle,
     viewPresentation,
     navigation,
-    search,
+    search: {
+      renderResults: () => search.renderResults(),
+      focusAfterRootReveal: () => chatMount.focusAfterRootReveal(),
+    },
     ack,
     attention,
     launcher,
@@ -1395,11 +1331,46 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     announceOverview,
   });
 
-  scope.onDispose(() => {
-    connection.reconnect?.dispose();
-    connectionFeature.dispose();
-    files.dispose();
-  });
+
+  /** One explicit cleanup order: the reverse of this list runs on dispose. */
+  const features: Feature[] = [
+    appearance,
+    {
+      dispose: () => {
+        shell.dispose();
+        // What features wrote on the root. The next app sets its own.
+        for (const name of Object.keys(root.dataset)) delete root.dataset[name];
+      },
+    },
+    { dispose: () => drawerHome.remove() },
+    { dispose: () => chatView?.dispose() },
+    displayModes,
+    { dispose: () => { document.title = PAGE_TITLE; } },
+    reset,
+    shortcuts,
+    palette,
+    agentProjects,
+    projectBranch,
+    agentGroups,
+    overviewMount,
+    { dispose: () => pointers?.dispose() },
+    sectionMessages,
+    {
+      dispose: () => {
+        // Stop reporting clipboard results once the view can no longer carry them.
+        agentsBridge.dispose();
+        agentsMount.dispose();
+      },
+    },
+    {
+      dispose: () => {
+        connection.reconnect?.dispose();
+        connectionFeatureNow().dispose();
+        files.dispose();
+      },
+    },
+  ];
+  for (const feature of features) scope.adopt(feature);
 
   if (handover !== undefined) {
     // Before the picture changes: the side column looks as it did.

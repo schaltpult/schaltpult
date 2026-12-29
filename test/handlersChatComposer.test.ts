@@ -6,8 +6,7 @@ import assert from "node:assert/strict";
 import { createByteOwnership } from "../src/application/byteOwnership.js";
 import { projectReceipts } from "../src/application/submissionReceipts.js";
 import { createViewContext } from "../src/application/viewContext.js";
-import type { MessageCenter } from "../src/messages/messageCenter.js";
-import type { UserMessage } from "../src/messages/model.js";
+import { createFakeMessageCenter, type MessageRaiseCall } from "./support/fakeMessageCenter.js";
 import type { ModelFavoriteSetInput, ModelFavoritesStore } from "../src/server/modelFavoritesStore.js";
 import { createProjectEvents, type ProjectTabOriginEvent } from "../src/server/projectEvents.js";
 import { createUploadIngress } from "../src/server/uploadIngress.js";
@@ -17,9 +16,10 @@ import {
   createChatComposerHandlers,
   type ChatComposerHandlers,
 } from "../src/server/handlers/chatComposer.js";
+import type { ActionIdMint } from "../src/application/submissionAcceptance.js";
 import type { ChatComposerHandlersCtx } from "../src/server/handlers/chatComposerCtx.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 const PROJECT = "p1";
 const CHAT = { kind: "chat" as const, projectId: PROJECT, chatId: "chat-1" };
@@ -28,13 +28,13 @@ type FixtureOptions = {
   roots?: readonly FakeRoot[];
   modelFavorites?: boolean;
   maxPromptFrameBytes?: number;
-  mintActionId?: () => string;
+  mintActionId?: () => ActionIdMint;
 };
 
 type Fixture = {
   handlers: ChatComposerHandlers;
   frames: unknown[];
-  raised: UserMessage[];
+  raised: MessageRaiseCall[];
   cleared: string[];
   logs: string[];
   ingressPosts: unknown[];
@@ -56,15 +56,7 @@ function fixture(options: FixtureOptions = {}): Fixture {
   const tabContext = createTabContextStore({ projectId: PROJECT }).mint();
   const bytes = createByteOwnership({ runtimeTag: "8e2c0de1" });
   const frames: unknown[] = [];
-  const raised: UserMessage[] = [];
-  const cleared: string[] = [];
-  const center = {
-    raise: (code: string, scope: unknown, params: unknown, opts: { key?: string } | undefined) => {
-      raised.push({ code, scope, text: "", key: opts?.key ?? code } as unknown as UserMessage);
-      return undefined;
-    },
-    clear: (key: string) => { cleared.push(key); return true; },
-  } as unknown as MessageCenter;
+  const center = createFakeMessageCenter();
   const logs: string[] = [];
   const ingressPosts: unknown[] = [];
   const refusals: string[] = [];
@@ -90,7 +82,7 @@ function fixture(options: FixtureOptions = {}): Fixture {
     hasChat: () => true,
     capabilities: () => null,
     post: message => { ingressPosts.push(message); },
-    log: collectLog((line) => { logs.push(`ingress: ${line}`); }),
+    log: sinkLog((line) => { logs.push(`ingress: ${line}`); }),
   });
   const runtimeOf = (projectId: string) => {
     const runtime = projects.get(projectId);
@@ -107,11 +99,11 @@ function fixture(options: FixtureOptions = {}): Fixture {
     ingress,
     send: message => { frames.push(message); },
     post: message => { frames.push(message); },
-    log: collectLog((line) => { logs.push(line); }),
+    log: sinkLog((line) => { logs.push(line); }),
     runSafely: (_label, work) => { pending.push(work); },
     authorizedRuntime: runtimeOf,
     publishRoots: () => { publishes += 1; },
-    state: { rootsPresentation: undefined as never, viewContext, context: tabContext, lease: "active", focusedChatId: "chat-1" },
+    state: { rootsPresentation: undefined, viewContext, context: tabContext, lease: "active", focusedChatId: "chat-1" },
     favoritesFor: () => ({}),
     centerOf: () => center,
     tabId: "tab-composer",
@@ -126,8 +118,8 @@ function fixture(options: FixtureOptions = {}): Fixture {
   return {
     handlers: createChatComposerHandlers(ctx),
     frames,
-    raised,
-    cleared,
+    raised: center.raised,
+    cleared: center.cleared,
     logs,
     ingressPosts,
     refusals,
@@ -217,7 +209,7 @@ describe("8E2 chatComposer handlers", () => {
     assert.deepEqual(fx.frames, [{ t: "attachment-refused", chatId: "chat-1", reason: "uri-only" }]);
     const message = fx.raised.find((m) => m.code === "attachment.uri-only")!;
     assert.deepEqual(message.scope, { kind: "field", chatId: "chat-1", field: "composer" });
-    assert.equal(message.key, "attachment-refused:chat-1:tab:tab-composer", "keyed for the acting tab");
+    assert.equal(message.opts?.key, "attachment-refused:chat-1:tab:tab-composer", "keyed for the acting tab");
   });
 
   it("a refused paste stays until the next attach retires it", () => {
@@ -366,7 +358,7 @@ describe("8E2 chatComposer handlers", () => {
     }, {});
     assert.deepEqual(unknown.refusals, ["unknown-chat"]);
 
-    const exhausted = fixture({ mintActionId: () => "counter-exhausted" });
+    const exhausted = fixture({ mintActionId: () => ({ kind: "exhausted" }) });
     exhausted.handlers.handle({
       command: "chat/send",
       target: CHAT,

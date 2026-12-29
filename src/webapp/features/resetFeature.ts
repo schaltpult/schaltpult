@@ -6,15 +6,17 @@
 import { APP_RESET_ALL_COMMAND, isResetPhrase, RESET_PHRASE } from "../../wire/resetPhrase.js";
 import { WEB_RESET_COPY } from "../../presentation/standaloneResetCopy.js";
 import { isImeComposing } from "../../webview/ime.js";
+import { element } from "../../webview/dom.js";
 import { framesOf, type ShellFrames } from "../../client/frameHandler.js";
 import type { HostMessage } from "../../wire/protocol.js";
 import { clearResetBrowserKeys, RESET_NOTICE_KEY } from "../resetKeys.js";
+import { safeGet, safeRemove } from "../safeStorage.js";
 
 export const RESET_COMMAND_TITLE = "Schaltpult: Reset Settings and State...";
 const RESET_PROBE_TIMEOUT_MS = 15_000;
 const RESET_PROBE_INTERVAL_MS = 500;
 
-export type ResetFeatureCtx = {
+type ResetFeatureCtx = {
   /** Send one raw frame on the live socket; false when it is not open. */
   sendRaw(frame: Record<string, unknown>): boolean;
   /** Stop the reconnect machine and close the socket: no reconnect loop after a reset. */
@@ -49,21 +51,34 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
   /** Releases the pending dialog when the socket that sent the request drops. */
   let releasePendingReset: (() => void) | undefined;
 
-  function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
-    const node = Object.assign(document.createElement(tag), props);
-    node.append(...children);
-    return node;
-  }
-
-  function modal(label: string): { backdrop: HTMLElement; dialog: HTMLElement } {
-    const back = el("div", { className: "reset-backdrop" });
+  /** One reset dialog: backdrop + alertdialog, a heading, text lines, optional
+   * extra content and the action row. */
+  function dialog(
+    label: string,
+    title: string,
+    lines: readonly string[],
+    actions: readonly HTMLButtonElement[],
+    options: { screen?: boolean; extra?: readonly Node[]; headingId?: string } = {},
+  ): { backdrop: HTMLElement; dialog: HTMLElement; heading: HTMLElement } {
+    const back = element("div", { className: options.screen === true ? "reset-backdrop reset-screen" : "reset-backdrop" });
     back.dataset.role = "reset-dialog";
-    const dialog = el("div", { className: "reset-dialog" });
-    dialog.setAttribute("role", "alertdialog");
-    dialog.setAttribute("aria-modal", "true");
-    dialog.setAttribute("aria-label", label);
-    back.append(dialog);
-    return { backdrop: back, dialog };
+    const shell = element("div", { className: "reset-dialog" });
+    shell.setAttribute("role", "alertdialog");
+    shell.setAttribute("aria-modal", "true");
+    shell.setAttribute("aria-label", label);
+    back.append(shell);
+    const heading = element("h2", { textContent: title });
+    if (options.headingId !== undefined) {
+      heading.id = options.headingId;
+      shell.setAttribute("aria-labelledby", options.headingId);
+    }
+    shell.append(
+      heading,
+      ...lines.map(text => element("p", { textContent: text })),
+      ...(options.extra ?? []),
+    );
+    if (actions.length > 0) shell.append(element("div", { className: "reset-actions" }, ...actions));
+    return { backdrop: back, dialog: shell, heading };
   }
 
   function close(): void {
@@ -78,28 +93,25 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
     if (backdrop !== undefined) return;
     invoker = document.activeElement;
     const copy = WEB_RESET_COPY;
-    const { backdrop: back, dialog } = modal(copy.title);
-    const heading = el("h2", { textContent: copy.title });
-    heading.id = "reset-heading";
-    dialog.setAttribute("aria-labelledby", "reset-heading");
     const paragraphs = copy.body.split("\n").filter((line) => line !== "" && !line.startsWith("To confirm") && !line.startsWith("The phrase has"));
-    const list = paragraphs.map((text) => el("p", { textContent: text }));
-    const phrase = el("code", { className: "reset-phrase", textContent: RESET_PHRASE });
+    const phrase = element("code", { className: "reset-phrase", textContent: RESET_PHRASE });
     phrase.style.whiteSpace = "pre";
-    const phraseLine = el("p", {}, "To confirm, type: ", phrase);
-    const note = el("p", { className: "settings-hint", textContent: 'The phrase has two spaces between "want" and "to". Type it exactly, including capitals and punctuation.' });
-    const input = el("input", { type: "text", autocomplete: "off", spellcheck: false });
+    const phraseLine = element("p", {}, "To confirm, type: ", phrase);
+    const note = element("p", { className: "settings-hint", textContent: 'The phrase has two spaces between "want" and "to". Type it exactly, including capitals and punctuation.' });
+    const input = element("input", { type: "text", autocomplete: "off", spellcheck: false });
     input.setAttribute("aria-label", "Confirmation phrase");
     input.setAttribute("autocomplete", "off");
     input.setAttribute("spellcheck", "false");
     input.value = "";
-    const status = el("p", { className: "reset-status" });
+    const status = element("p", { className: "reset-status" });
     status.setAttribute("role", "status");
-    const cancel = el("button", { type: "button", textContent: "Cancel" });
-    const confirm = el("button", { type: "button", textContent: "Reset settings and state", className: "reset-confirm" });
+    const cancel = element("button", { type: "button", textContent: "Cancel" });
+    const confirm = element("button", { type: "button", textContent: "Reset settings and state", className: "reset-confirm" });
     confirm.disabled = true;
-    const actions = el("div", { className: "reset-actions" }, cancel, confirm);
-    dialog.append(heading, ...list, phraseLine, note, input, status, actions);
+    const { backdrop: back } = dialog(copy.title, copy.title, paragraphs, [cancel, confirm], {
+      extra: [phraseLine, note, input, status],
+      headingId: "reset-heading",
+    });
     let sent = false;
     let outcomeUnknown = false;
     const sync = (): void => { confirm.disabled = sent || !isResetPhrase(input.value); };
@@ -145,27 +157,26 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
 
   function setScreen(text: string, detail?: string): HTMLElement {
     backdrop?.remove();
-    const { backdrop: back, dialog } = modal("Schaltpult reset");
-    back.classList.add("reset-screen");
-    dialog.append(el("h2", { textContent: text }));
-    if (detail !== undefined) dialog.append(el("p", { textContent: detail }));
+    const { backdrop: back, dialog: shell } = dialog("Schaltpult reset", text, detail === undefined ? [] : [detail], [], { screen: true });
     backdrop = back;
     document.body.append(back);
-    return dialog;
+    return shell;
   }
 
   async function blockingFailures(failures: readonly { path: string; reason: string }[]): Promise<void> {
     await new Promise<void>((resolve) => {
       backdrop?.remove();
-      const { backdrop: back, dialog } = modal("Schaltpult reset failed");
-      dialog.append(el("h2", { textContent: "Reset finished with errors" }));
-      dialog.append(el("p", { textContent: "These items could not be removed. The server restarts anyway; run the reset again to retry." }));
-      const list = el("ul");
-      for (const failure of failures) list.append(el("li", { textContent: `${failure.path}: ${failure.reason}` }));
-      dialog.append(list);
-      const ok = el("button", { type: "button", textContent: "OK" });
+      const ok = element("button", { type: "button", textContent: "OK" });
       ok.addEventListener("click", () => { back.remove(); resolve(); });
-      dialog.append(el("div", { className: "reset-actions" }, ok));
+      const list = element("ul");
+      for (const failure of failures) list.append(element("li", { textContent: `${failure.path}: ${failure.reason}` }));
+      const { backdrop: back } = dialog(
+        "Schaltpult reset failed",
+        "Reset finished with errors",
+        ["These items could not be removed. The server restarts anyway; run the reset again to retry."],
+        [ok],
+        { extra: [list] },
+      );
       backdrop = back;
       document.body.append(back);
       ok.focus();
@@ -208,11 +219,9 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
     awaitingVerdict = false;
     releasePendingReset = undefined;
     backdrop.remove();
-    const { backdrop: back, dialog } = modal("Schaltpult reset refused");
-    dialog.append(el("h2", { textContent: "Reset refused" }), el("p", { textContent: `Nothing was changed: ${reason}.` }));
-    const ok = el("button", { type: "button", textContent: "OK" });
+    const ok = element("button", { type: "button", textContent: "OK" });
     ok.addEventListener("click", () => { back.remove(); backdrop = undefined; });
-    dialog.append(el("div", { className: "reset-actions" }, ok));
+    const { backdrop: back } = dialog("Schaltpult reset refused", "Reset refused", [`Nothing was changed: ${reason}.`], [ok]);
     backdrop = back;
     document.body.append(back);
     ok.focus();
@@ -228,12 +237,11 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
   );
 
   function showBootNotice(): void {
-    let notice: string | null = null;
-    try { notice = ctx.sessionStorage.getItem(RESET_NOTICE_KEY); } catch { notice = null; }
+    const notice = safeGet(ctx.sessionStorage, RESET_NOTICE_KEY);
     if (notice === null) return;
-    try { (ctx.sessionStorage as Storage).removeItem(RESET_NOTICE_KEY); } catch { /* ignore */ }
+    safeRemove(ctx.sessionStorage, RESET_NOTICE_KEY);
     if (notice !== "other") return;
-    const bar = el("div", { className: "reset-notice", textContent: "Schaltpult was reset from another tab" });
+    const bar = element("div", { className: "reset-notice", textContent: "Schaltpult was reset from another tab" });
     bar.setAttribute("role", "status");
     bar.addEventListener("click", () => bar.remove());
     document.body.append(bar);

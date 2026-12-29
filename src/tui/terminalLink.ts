@@ -11,6 +11,11 @@ export function linksInEveryTerminal(env: NodeJS.ProcessEnv = process.env): void
   setCapabilities({ ...getCapabilities(), hyperlinks: env.PI_HYPERLINKS !== "0" });
 }
 
+/** Whether links are drawn as OSC 8 (`PI_HYPERLINKS=0` turns them off). */
+export function linksShown(): boolean {
+  return getCapabilities().hyperlinks;
+}
+
 /** `label` is cleaned; it leads to `address` when that is http or https. */
 export function terminalLink(label: string, address: string): string {
   // The parsed form has no control characters, whatever the agent sent.

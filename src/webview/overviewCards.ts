@@ -1,131 +1,60 @@
 // Card and child-row builders of the overview component, split out of
 // overviewComponent.ts. The factory takes the component's mutable UI state
-// record and the inner functions the builders call; nothing is owned here.
+// record and its callbacks; nothing is owned here.
 // Shared by both hosts (VS Code overview webview and the browser rail).
 
 import type {
+  CardConfirmation,
   CardSummary,
   ChildRowSummary,
-  OverviewSnapshot,
 } from "../agentOverview/contract.js";
 import { cardActions, type CardActionId } from "../agentOverview/cardActions.js";
 import { cardFolderLabel, PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
-import { backgroundTaskText } from "../presentation/backgroundText.js";
+import { backgroundRunningText, backgroundTaskText, queuedLossText } from "../presentation/backgroundText.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
-import { createActionMenu, type ActionMenu } from "./actionMenu.js";
+import { relativeTime } from "../util/format.js";
+import { createActionMenu } from "./actionMenu.js";
 import { icon } from "./icons.js";
 import { h, setText, toggleHidden } from "./dom.js";
 import { reconcileKeyed } from "./reconcile.js";
-import type { OverviewIntents } from "./overviewComponent.js";
+import {
+  childConfirmKey,
+  matchesChildConfirm,
+  type CardEls,
+  type ChildConfirmKey,
+  type ChildRowEls,
+  type OverviewCardsPort,
+} from "./overviewTypes.js";
 
-export type CardEls = {
-  item: HTMLElement;
-  /** Head flex row wrapping the activation button, disclosure, and menu. */
-  head: HTMLElement;
-  button: HTMLButtonElement;
-  title: HTMLElement;
-  agentLine: HTMLElement;
-  /** Compact `[dot] state [Draft]` row wrapping the state cluster. */
-  statusRow: HTMLElement;
-  state: HTMLElement;
-  /** Conditional unread dot — hidden unless card.unread (identity stable). */
-  unreadDot: HTMLElement;
-  detail: HTMLElement;
-  /** Independent "possibly stalled" health text; empty when healthy. */
-  health: HTMLElement;
-  /** Browser-only bordered alert row holding `.card-health` + its X; absent
-   * on the native mount, where health stays inside the activation button. */
-  alert?: HTMLElement;
-  alertDismiss?: HTMLButtonElement;
-  /** sr-only "New activity" text; empty when not unread. */
-  unreadText: HTMLElement;
-  /** "Draft" badge text; empty when no draft. */
-  pinnedText: HTMLElement;
-  draftText: HTMLElement;
-  /** "N queued" badge; empty/hidden at 0. */
-  queuedText: HTMLElement;
-  /** "N background tasks" badge; empty/hidden at 0. */
-  backgroundText: HTMLElement;
-  menuButton: HTMLButtonElement;
-  /** The card-level disclosure chevron — only when children exist. */
-  disclosure?: HTMLButtonElement;
-  /** Nested child rows, keyed by childId (identity survives snapshots). */
-  childRows: Map<string, ChildRowEls>;
-  /** The card-owned container the child rows render into. */
-  children: HTMLElement;
-  /** Browser-only stable id for `aria-controls` (per-component
-   * counter; never host-derived). Empty on the native mount. */
-  childrenId: string;
-  /** The additive descendant-summary detail line. */
-  descSummary: HTMLElement;
-  /** The card's absolute activity time; absent when no truthful stamp. */
-  time?: HTMLTimeElement;
-  local: HTMLElement;
-  /** The question `local` shows, as data; undefined: none. */
-  localDrawn?: string | undefined;
-};
+export type { CardEls, ChildRowEls, OverviewCardsPort, OverviewUiState } from "./overviewTypes.js";
 
-export type ChildRowEls = {
-  item: HTMLElement;
-  button: HTMLButtonElement;
-  title: HTMLElement;
-  /** Absent on the idle-group row (it has no separate work state). */
-  state?: HTMLElement;
-  unreadDot: HTMLElement;
-  inputDot: HTMLElement;
-  /** The idle-group row's own chevron (absent on ordinary rows). */
-  disclosure?: HTMLButtonElement;
-  cancel?: HTMLButtonElement;
-};
-
-/** Mutable state of one overview component; owned by createOverview. */
-export interface OverviewUiState {
-  /** Per-component counter for browser-only children-container ids. */
-  childrenSeq: number;
-  lastRev: number;
-  lastSnapshotJson: string;
-  /** Selection of the snapshot currently applied (click-time reveal source). */
-  lastSelection: OverviewSnapshot["selection"];
-  /** Host surface of the applied snapshot; "browser" suppresses every
-   * row-level cancel (the browser authority refuses overview/child-cancel). */
-  appliedSurface: OverviewSnapshot["surface"];
-  /** One-shot reveal: the click-time selection JSON, bounded to the next
-   * non-stale snapshot that still reports an input target. */
-  revealRequest: string | null;
-  /** The card with an open rename input; its focus/value survive snapshots. */
-  renamingChatId: string | null;
-  menuOpener: HTMLButtonElement | null;
-  openActionMenu: ActionMenu | null;
-  /** Chat whose Stop-and-close approval was sent and not yet settled. */
-  confirmStopPending: string | null;
-  /** `chatId/childId` of the row with an open cancel confirmation. */
-  childConfirmKey: string | null;
-  /** Is any overview-local UI (menu/rename/confirm) open? */
-  localUiOpen: boolean;
-  /** The snapshot currently being applied (menu actions read permitted hints). */
-  pendingCards: readonly CardSummary[];
-  disposed: boolean;
-}
-
-export interface OverviewCardsPort {
-  readonly ui: OverviewUiState;
-  readonly intents: OverviewIntents;
-  readonly cards: Map<string, CardEls>;
-  refreshLocalUi(): void;
-  walkKeys(e: KeyboardEvent, el: HTMLElement): boolean;
-  activationKeys(e: KeyboardEvent, chatId: string, el: HTMLElement): void;
-  focusChainEl(el: HTMLElement): void;
-  startRename(chatId: string): void;
-  closeMenu(): void;
-  cardAriaLabel(card: CardSummary, selected: boolean, healthVisible: boolean): string;
-  healthText(health: CardSummary["health"]): string;
-  /** Browser-only: current project directory for the card's agent line. */
-  currentProjectDirectory?: () => string | undefined;
+export interface CardPatchContext {
+  readonly isNew: boolean;
+  readonly confirmation?: CardConfirmation;
 }
 
 export interface OverviewCards {
   buildCard(card: CardSummary, selected: boolean): CardEls;
+  patchCard(els: CardEls, card: CardSummary, selected: boolean, ctx: CardPatchContext): void;
+  patchCardTime(els: CardEls, card: CardSummary): void;
   renderChildren(els: CardEls, card: CardSummary): void;
+  renderConfirmation(els: CardEls, card: CardSummary, conf: CardConfirmation | undefined): void;
+}
+
+/** The card's activity label: relative to `now` ("5m ago"), with the absolute
+ *  local timestamp in `title` and the ISO stamp in `datetime`. Pure, so the
+ *  boundaries are unit-tested without a DOM. Invalid input renders nothing. */
+export function formatActivityTime(at: number, now: number): { label: string; title: string; iso: string } | undefined {
+  if (!Number.isFinite(at)) return undefined;
+  const date = new Date(at);
+  if (Number.isNaN(date.getTime())) return undefined;
+  const pad = (n: number): string => String(n).padStart(2, "0");
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+  return {
+    label: relativeTime(at, now),
+    title: `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`,
+    iso: date.toISOString(),
+  };
 }
 
 /** The card's agent line; the browser option omits the project label when the
@@ -139,57 +68,73 @@ export function cardAgentLineText(
 }
 
 export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
+  const { ui, intents, cards, callbacks, currentProjectDirectory } = port;
   const {
-    ui, intents, cards, refreshLocalUi, walkKeys, activationKeys, focusChainEl, startRename, closeMenu,
-    cardAriaLabel, healthText, currentProjectDirectory,
-  } = port;
+    refreshLocalUi, walkKeys, activationKeys, focusChainEl, focusCard, startRename, closeMenu,
+    cardAriaLabel, healthText, announceTransition, now, ensureTimeRefresh,
+  } = callbacks;
 
   function buildCard(card: CardSummary, selected: boolean): CardEls {
     const item = h("div", "card");
     item.setAttribute("role", "listitem");
+    item.dataset.role = "running-card";
     item.dataset.chatId = card.chatId;
+    item.dataset.selected = selected ? "true" : "false";
     if (selected) item.classList.add("selected");
 
     const button = h("button", "card-main") as HTMLButtonElement;
+    button.dataset.role = "card-main";
     button.type = "button";
     button.setAttribute("tabindex", "-1");
     button.setAttribute("aria-label", cardAriaLabel(card, selected, !!card.health && !card.health.dismissed));
     const title = h("span", "card-title");
+    title.dataset.role = "card-title";
     title.textContent = card.title;
     const agentLine = h("span", "card-agent");
+    agentLine.dataset.role = "card-agent";
     agentLine.textContent = cardAgentLineText(card, currentProjectDirectory);
     agentLine.title = card.directoryFull; // full path survives the ellipsis
     const unreadDot = h("span", "unread-dot");
+    unreadDot.dataset.role = "unread-dot";
     unreadDot.setAttribute("aria-hidden", "true");
     toggleHidden(unreadDot, !card.unread);
     const state = h("span", "card-state");
+    state.dataset.role = "card-state";
     state.textContent = PRIMARY_STATE_LABELS[card.primary];
     state.dataset.primary = card.primary;
     const unreadText = h("span", "sr-only");
     unreadText.textContent = card.unread ? "New activity" : "";
     const pinnedText = h("span", "card-pinned");
+    pinnedText.dataset.role = "card-pinned";
     pinnedText.textContent = "Pinned";
     toggleHidden(pinnedText, card.pinned !== true);
     const draftText = h("span", "card-draft");
+    draftText.dataset.role = "card-draft";
     draftText.textContent = card.draft ? "Draft" : "";
     toggleHidden(draftText, !card.draft);
     const statusRow = h("span", "card-status");
+    statusRow.dataset.role = "card-status";
     // The queued badge joins after the [Draft] slot.
     const queuedText = h("span", "card-queued");
+    queuedText.dataset.role = "card-queued";
     const queuedLabel = queuedBadgeLabel(card.queued ?? 0);
     queuedText.textContent = queuedLabel ?? "";
     toggleHidden(queuedText, queuedLabel === undefined);
     const backgroundText = h("span", "card-background");
+    backgroundText.dataset.role = "card-background";
     backgroundText.textContent = backgroundTaskText(card.background ?? 0);
     toggleHidden(backgroundText, (card.background ?? 0) === 0);
     statusRow.append(unreadDot, unreadText, state, pinnedText, draftText, queuedText, backgroundText);
     const detail = h("span", "card-detail");
+    detail.dataset.role = "card-detail";
     detail.textContent = card.detail ?? "";
     toggleHidden(detail, !(card.detail ?? ""));
     const health = h("span", "card-health");
+    health.dataset.role = "card-health";
     health.textContent = healthText(card.health);
     toggleHidden(health, !card.health);
     const descSummary = h("span", "card-descendant");
+    descSummary.dataset.role = "card-descendant";
     toggleHidden(descSummary, true);
     button.append(title, agentLine, statusRow, detail, descSummary);
     if (ui.appliedSurface !== "browser") {
@@ -209,6 +154,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     }
 
     const menuButton = h("button", "card-menu") as HTMLButtonElement;
+    menuButton.dataset.role = "card-menu";
     menuButton.type = "button";
     menuButton.setAttribute("aria-label", `More actions for ${card.title}`);
     menuButton.setAttribute("aria-haspopup", "true");
@@ -247,6 +193,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     item.appendChild(local);
 
     const children = h("div", "card-children");
+    children.dataset.role = "card-children";
     item.appendChild(children);
     // The browser mount exposes the rows as a list and lets its
     // disclosures point at this container. Native stays byte-identical.
@@ -265,10 +212,151 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     };
   }
 
+  function applyHealth(els: CardEls, card: CardSummary): void {
+    const visible = !!card.health && !card.health.dismissed;
+    setText(els.health, healthText(card.health));
+    toggleHidden(els.health, !visible);
+    if (els.alert !== undefined) toggleHidden(els.alert, !visible);
+  }
+
+  function applyCardTime(els: CardEls, card: CardSummary): void {
+    const at = card.lastActivityAt;
+    const formatted = at === undefined ? undefined : formatActivityTime(at, now());
+    if (formatted === undefined) {
+      if (els.time !== undefined) {
+        els.time.remove();
+        els.time = undefined;
+      }
+      return;
+    }
+    ensureTimeRefresh();
+    if (els.time === undefined) {
+      els.time = h("time", "card-time") as HTMLTimeElement;
+      els.statusRow.appendChild(els.time);
+    }
+    els.time.setAttribute("datetime", formatted.iso);
+    els.time.setAttribute("title", formatted.title);
+    setText(els.time, formatted.label);
+  }
+
+  function patchCard(els: CardEls, card: CardSummary, selected: boolean, ctx: CardPatchContext): void {
+    if (!ctx.isNew) {
+      const prevPrimary = els.state.dataset.primary as CardSummary["primary"] | undefined;
+      announceTransition(card, prevPrimary);
+      setText(els.title, card.title);
+      setText(els.agentLine, cardAgentLineText(card, currentProjectDirectory));
+      els.agentLine.title = card.directoryFull;
+      setText(els.state, PRIMARY_STATE_LABELS[card.primary]);
+      els.state.dataset.primary = card.primary;
+      els.menuButton.setAttribute("aria-label", `More actions for ${card.title}`);
+      els.alertDismiss?.setAttribute("aria-label", `Dismiss inactivity warning for ${card.title}`);
+      els.item.classList.toggle("selected", selected);
+      els.item.dataset.selected = selected ? "true" : "false";
+    }
+    applyCardTime(els, card);
+    toggleHidden(els.unreadDot, !card.unread);
+    setText(els.detail, card.detail ?? "");
+    toggleHidden(els.detail, !(card.detail ?? ""));
+    applyHealth(els, card);
+    els.button.setAttribute(
+      "aria-label",
+      cardAriaLabel(card, selected, !!card.health && !card.health.dismissed),
+    );
+    setText(els.unreadText, card.unread ? "New activity" : "");
+    toggleHidden(els.pinnedText, card.pinned !== true);
+    setText(els.draftText, card.draft ? "Draft" : "");
+    toggleHidden(els.draftText, !card.draft);
+    // Host-computed count only — never renderer-derived.
+    const queuedLabel = queuedBadgeLabel(card.queued ?? 0);
+    setText(els.queuedText, queuedLabel ?? "");
+    toggleHidden(els.queuedText, queuedLabel === undefined);
+    setText(els.backgroundText, backgroundTaskText(card.background ?? 0));
+    toggleHidden(els.backgroundText, (card.background ?? 0) === 0);
+    setText(els.descSummary, card.descendantSummary ?? "");
+    toggleHidden(els.descSummary, !card.descendantSummary);
+    // The full counts ride the accessible
+    // description; nothing stale survives the collapse.
+    if (card.descendantSummary !== undefined) {
+      els.descSummary.setAttribute("aria-description", card.descendantSummary);
+    } else {
+      els.descSummary.removeAttribute("aria-description");
+    }
+    renderConfirmation(els, card, ctx.confirmation);
+  }
+
+  function renderConfirmation(els: CardEls, card: CardSummary, conf: CardConfirmation | undefined): void {
+    // Conversation-scoped, inside the affected card only. An unchanged question
+    // stays as it is, with the focus.
+    const content = conf === undefined ? undefined
+      : JSON.stringify([
+        card.chatId, card.title, card.agentDisplayName, conf.hasDraft,
+        conf.background ?? 0, conf.queued ?? 0, conf.queueNext ?? 0,
+      ]);
+    // Prefer the host's question number; older snapshots fall back to content.
+    const identity = conf === undefined ? undefined
+      : conf.question !== undefined ? `question:${conf.question}` : `content:${content}`;
+    const pending = ui.confirmStopPending?.chatId === card.chatId ? ui.confirmStopPending : null;
+    // A settled question (confirmation gone) or a changed one needs a fresh approval.
+    if (pending !== null && pending.identity !== identity) ui.confirmStopPending = null;
+    const approved = identity !== undefined
+      && ui.confirmStopPending?.chatId === card.chatId
+      && ui.confirmStopPending.identity === identity;
+    const drawn = conf === undefined ? undefined
+      : JSON.stringify([content, identity, approved]);
+    if (drawn !== undefined && els.localDrawn === drawn) return;
+    els.localDrawn = drawn;
+    const focusedButton = Array.from(els.local.querySelectorAll("button")).findIndex(button => button === document.activeElement);
+    els.local.textContent = "";
+    if (!conf) {
+      ui.confirmedCards.delete(card.chatId);
+      // Focus returns to the card only when it was inside the removed confirmation.
+      if (focusedButton >= 0 && !ui.disposed) focusCard(card.chatId);
+      refreshLocalUi();
+      return;
+    }
+    ui.confirmedCards.add(card.chatId);
+    const box = h("div", "card-confirm");
+    const text = h("div", "card-confirm-text");
+    const running = backgroundRunningText(conf.background ?? 0);
+    const queued = queuedLossText(conf.queued ?? 0, conf.queueNext ?? 0);
+    text.textContent = (conf.hasDraft
+      ? `Stop ${card.title} (${card.agentDisplayName})? The unsent draft will be lost.`
+      : `Stop ${card.title} (${card.agentDisplayName})? The agent process will be terminated.`)
+      + (queued !== undefined ? ` ${queued}` : "")
+      + (running !== undefined ? ` ${running}.` : "");
+    const stop = h("button", "card-confirm-stop") as HTMLButtonElement;
+    stop.dataset.role = "card-confirm-stop";
+    stop.type = "button";
+    stop.textContent = "Stop and close";
+    // Once approval was sent, repeat destructive clicks stay disabled
+    // for the same question; a renewed question is usable again.
+    stop.disabled = approved;
+    stop.addEventListener("click", () => {
+      ui.confirmStopPending = { chatId: card.chatId, identity: identity! };
+      intents.closeConfirm(card.chatId);
+    });
+    const keep = h("button", "card-confirm-keep") as HTMLButtonElement;
+    keep.type = "button";
+    keep.textContent = "Keep open";
+    keep.addEventListener("click", () => intents.closeCancel(card.chatId));
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        intents.closeCancel(card.chatId); // one host-owned confirmation decision
+      }
+    });
+    box.append(text, stop, keep);
+    els.local.appendChild(box);
+    if (focusedButton >= 0) (stop.disabled ? keep : [stop, keep][focusedButton])?.focus();
+    refreshLocalUi();
+  }
+
   /** The card-level chevron — toggling posts one overview/toggle-expand
    * per IMMEDIATE child branch (host-owned state; the snapshot is the truth). */
   function buildDisclosure(card: CardSummary, activation: HTMLButtonElement): HTMLButtonElement {
     const disclosure = h("button", "card-disclosure") as HTMLButtonElement;
+    disclosure.dataset.role = "card-disclosure";
     disclosure.type = "button";
     disclosure.setAttribute("tabindex", "-1");
     disclosure.setAttribute("aria-label", `Subagents of ${card.title}`);
@@ -324,6 +412,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
    * destructive intent fires from the confirmation's Cancel button. */
   function buildChildCancel(chatId: string, childId: string): HTMLButtonElement {
     const cancel = h("button", "child-cancel") as HTMLButtonElement;
+    cancel.dataset.role = "child-cancel";
     cancel.type = "button";
     cancel.textContent = "Cancel current work";
     cancel.addEventListener("click", () => {
@@ -331,10 +420,12 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
       const row = cards.get(chatId)?.childRows.get(childId);
       if (row === undefined || row.cancel === undefined) return;
       if (ui.childConfirmKey !== null) closeChildConfirm(ui.childConfirmKey);
-      ui.childConfirmKey = `${chatId}/${childId}`;
+      ui.childConfirmKey = childConfirmKey(chatId, childId);
       const btn = row.cancel;
       row.cancel = undefined;
-      btn.replaceWith(buildChildConfirm(chatId, childId));
+      const box = buildChildConfirm(chatId, childId);
+      btn.replaceWith(box);
+      row.confirmBox = box;
       refreshLocalUi();
     });
     return cancel;
@@ -343,29 +434,30 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
   /** The inline confirmation (§10.4 pattern at child scope). */
   function buildChildConfirm(chatId: string, childId: string): HTMLElement {
     const box = h("div", "child-cancel-confirm");
+    box.dataset.role = "child-cancel-confirm";
     const text = h("div", "child-cancel-confirm-text");
+    text.dataset.role = "child-cancel-confirm-text";
     text.textContent = "Cancel current work?";
     const stop = h("button", "child-cancel-confirm-stop") as HTMLButtonElement;
+    stop.dataset.role = "child-cancel-confirm-stop";
     stop.type = "button";
     stop.textContent = "Cancel";
     stop.addEventListener("click", () => {
-      const key = `${chatId}/${childId}`;
-      if (ui.childConfirmKey === key) closeChildConfirm(key);
+      if (matchesChildConfirm(ui.childConfirmKey, chatId, childId)) closeChildConfirm(childConfirmKey(chatId, childId));
       intents.cancelChild(chatId, childId);
     });
     const keep = h("button", "child-cancel-confirm-keep") as HTMLButtonElement;
+    keep.dataset.role = "child-cancel-confirm-keep";
     keep.type = "button";
     keep.textContent = "Keep";
     keep.addEventListener("click", () => {
-      const key = `${chatId}/${childId}`;
-      if (ui.childConfirmKey === key) closeChildConfirm(key);
+      if (matchesChildConfirm(ui.childConfirmKey, chatId, childId)) closeChildConfirm(childConfirmKey(chatId, childId));
     });
     box.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        const key = `${chatId}/${childId}`;
-        if (ui.childConfirmKey === key) closeChildConfirm(key);
+        if (matchesChildConfirm(ui.childConfirmKey, chatId, childId)) closeChildConfirm(childConfirmKey(chatId, childId));
       }
     });
     box.append(text, stop, keep);
@@ -373,17 +465,17 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
   }
 
   /** Closes the confirmation named by `key` and restores the cancel button. */
-  function closeChildConfirm(key: string): void {
-    const slash = key.indexOf("/");
-    const chatId = key.slice(0, slash);
-    const childId = key.slice(slash + 1);
+  function closeChildConfirm(key: ChildConfirmKey): void {
     ui.childConfirmKey = null;
-    const row = cards.get(chatId)?.childRows.get(childId);
-    const box = row?.item.querySelector(".child-cancel-confirm");
-    if (box) {
-      const btn = buildChildCancel(chatId, childId);
+    const row = cards.get(key.chatId)?.childRows.get(key.childId);
+    const box = row?.confirmBox;
+    if (box !== undefined) {
+      const btn = buildChildCancel(key.chatId, key.childId);
       box.replaceWith(btn);
-      if (row) row.cancel = btn;
+      if (row !== undefined) {
+        row.cancel = btn;
+        row.confirmBox = undefined;
+      }
     }
     refreshLocalUi();
   }
@@ -393,7 +485,11 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
   function buildChildRow(chatId: string, row: ChildRowSummary): ChildRowEls {
     const item = h("div", `child-row indent-${Math.min(row.depth, 3)}${row.errorTag ? " error" : ""}${row.historical ? " historical" : ""}`);
     item.setAttribute("role", "listitem");
+    item.dataset.role = "child-row";
     item.dataset.childId = row.childId;
+    item.dataset.depth = String(row.depth);
+    if (row.errorTag) item.dataset.error = "true";
+    if (row.historical) item.dataset.historical = "true";
     item.setAttribute("aria-level", String(row.depth + 1));
     // Tooltip + accessible description: the full ancestor path.
     const path = [...row.ancestorTitles, row.title].join(" › ");
@@ -401,20 +497,25 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     item.setAttribute("aria-description", path);
 
     const button = h("button", "child-row-main") as HTMLButtonElement;
+    button.dataset.role = "child-row-main";
     button.type = "button";
     button.setAttribute("tabindex", "-1");
     button.setAttribute("aria-label", childAriaLabel(row));
     const unreadDot = h("span", "unread-dot");
+    unreadDot.dataset.role = "unread-dot";
     unreadDot.setAttribute("aria-hidden", "true");
     toggleHidden(unreadDot, !row.unread);
     const inputDot = h("span", "child-input-dot");
+    inputDot.dataset.role = "child-input-dot";
     inputDot.setAttribute("aria-hidden", "true");
     toggleHidden(inputDot, !row.needsInput);
     const title = h("span", "child-title");
+    title.dataset.role = "child-title";
     title.textContent = row.title;
     let state: HTMLElement | undefined;
     if (row.stateLabel !== undefined) {
       state = h("span", "child-state");
+      state.dataset.role = "child-state";
       state.textContent = row.stateLabel;
       button.append(unreadDot, inputDot, title, state);
     } else {
@@ -483,6 +584,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
    * grouped-row hidden facts, never renderer state. */
   function buildGroupDisclosure(chatId: string, row: ChildRowSummary): HTMLButtonElement {
     const chevron = h("button", "child-row-disclosure") as HTMLButtonElement;
+    chevron.dataset.role = "child-row-disclosure";
     chevron.type = "button";
     chevron.setAttribute("tabindex", "-1");
     chevron.setAttribute("aria-label", row.idleGroup?.label ?? row.title);
@@ -582,6 +684,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
           if (k.stateLabel !== undefined) {
             if (row.state === undefined) {
               row.state = h("span", "child-state");
+              row.state.dataset.role = "child-state";
               row.button.append(row.state);
             }
             setText(row.state, k.stateLabel);
@@ -594,16 +697,23 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
           row.item.title = path;
           row.item.setAttribute("aria-description", path);
           row.item.setAttribute("aria-level", String(k.depth + 1));
+          row.item.dataset.depth = String(k.depth);
+          if (k.errorTag) row.item.dataset.error = "true";
+          else delete row.item.dataset.error;
+          if (k.historical) row.item.dataset.historical = "true";
+          else delete row.item.dataset.historical;
           row.item.className = `child-row indent-${Math.min(k.depth, 3)}${k.errorTag ? " error" : ""}${k.historical ? " historical" : ""}`;
           // dm5: cancelPermitted gates BOTH the button and any lingering
           // confirmation; an open confirmation survives an unchanged snapshot.
-          const key = `${card.chatId}/${k.childId}`;
           if (k.cancelPermitted && ui.appliedSurface !== "browser") {
-            if (row.cancel === undefined && ui.childConfirmKey !== key) {
+            if (row.cancel === undefined && !matchesChildConfirm(ui.childConfirmKey, card.chatId, k.childId)) {
               row.cancel = buildChildCancel(card.chatId, k.childId);
-              const box = row.item.querySelector(".child-cancel-confirm");
-              if (box) box.replaceWith(row.cancel); // stale confirm (key cleared elsewhere)
-              else row.item.append(row.cancel);
+              if (row.confirmBox !== undefined && row.item.contains(row.confirmBox)) {
+                row.confirmBox.replaceWith(row.cancel); // stale confirm (key cleared elsewhere)
+              } else {
+                row.item.append(row.cancel);
+              }
+              row.confirmBox = undefined;
             }
           } else {
             // Browser surface (or a withdrawn grant): no control may survive; an
@@ -612,10 +722,11 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
               row.cancel.remove();
               row.cancel = undefined;
             }
-            const box = row.item.querySelector(".child-cancel-confirm");
-            if (box) {
-              box.remove();
-              if (ui.childConfirmKey === key) {
+            if (row.confirmBox !== undefined) {
+              const attached = row.item.contains(row.confirmBox);
+              row.confirmBox.remove();
+              row.confirmBox = undefined;
+              if (attached && matchesChildConfirm(ui.childConfirmKey, card.chatId, k.childId)) {
                 ui.childConfirmKey = null;
                 refreshLocalUi();
               }
@@ -654,7 +765,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
           const row = els.childRows.get(cid);
           if (row === undefined) continue;
           // dm5: the child left the snapshot — its open confirmation goes too.
-          if (ui.childConfirmKey === `${card.chatId}/${cid}`) {
+          if (matchesChildConfirm(ui.childConfirmKey, card.chatId, cid)) {
             ui.childConfirmKey = null;
             refreshLocalUi();
           }
@@ -686,10 +797,11 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     for (const [childId, row] of els.childRows) {
       const on = childId === selectedChildId;
       row.item.classList.toggle("selected", on);
+      row.item.dataset.selected = on ? "true" : "false";
       if (on) row.button.setAttribute("aria-current", "true");
       else row.button.removeAttribute("aria-current");
     }
   }
 
-  return { buildCard, renderChildren };
+  return { buildCard, patchCard, patchCardTime: applyCardTime, renderChildren, renderConfirmation };
 }

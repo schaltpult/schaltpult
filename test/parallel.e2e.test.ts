@@ -21,9 +21,10 @@ import { isAuthRequired } from "../src/util/errors.js";
 import { spawnAgent } from "../src/connection/spawn.js";
 import type { SpawnedAgent } from "../src/connection/spawnTypes.js";
 import { connectTransport } from "../src/connection/transport.js";
-import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
+import { testV1Connection } from "./support/testInitialize.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { noopLog } from "../src/util/log.js";
+import { waitFor } from "./support/waitFor.js";
 
 
 const CHILD_MOCK = "dist-test/test/child-mock.js";
@@ -86,13 +87,6 @@ function makeChat(
     agentDefinition: { command: process.execPath, args: [CHILD_MOCK] }, deps,
   });
   return { chatId, envelopes, frames, spawned, aggregate: chat };
-}
-
-async function waitFor(predicate: () => boolean, label: string): Promise<void> {
-  for (let i = 0; i < 100 && !predicate(); i++) {
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  assert.ok(predicate(), label);
 }
 
 describe("parallel chats e2e (two real child mock agents)", () => {

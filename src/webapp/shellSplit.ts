@@ -20,12 +20,14 @@ export type ShellSizes = {
 };
 
 /** The resolved Files layout for one viewport state. */
-export type FilesShellState = { mode: FilesLayoutMode; width: number };
+type FilesShellState = { mode: FilesLayoutMode; width: number };
 
 export const RAIL_DEFAULT = 300;
 export const RAIL_MIN = 240;
 export const RAIL_MAX = 1600;
 export const REGION_MIN = 160;
+/** The chat width the right column leaves beside itself before opening by default. */
+export const RIGHT_DEFAULT_MIN_CHAT = 560;
 
 const RAIL_MODEL = createSplitterModel({
   min: RAIL_MIN,
@@ -88,6 +90,16 @@ export function filesShellState(
     mode: filesLayoutMode(sizes.filesOpen, viewportWidth, railWidth),
     width: clampFilesWidth(sizes.filesWidth, viewportWidth, railWidth),
   };
+}
+
+/** The right column opens by default only while the chat keeps a readable width beside it. */
+export function rightColumnOpensByDefault(
+  sizes: Pick<ShellSizes, "railWidth" | "filesWidth">,
+  viewportWidth: number,
+): boolean {
+  const railWidth = clampRailWidth(sizes.railWidth, viewportWidth);
+  const filesWidth = clampFilesWidth(sizes.filesWidth, viewportWidth, railWidth);
+  return viewportWidth - railWidth - filesWidth - SEPARATOR_SIZE * 2 >= RIGHT_DEFAULT_MIN_CHAT;
 }
 
 /** Separator keys route through filesState.stepFiles. */

@@ -24,13 +24,13 @@ type ArgumentListElement = {
   remove(): void;
 };
 
-export type ArgumentListEditorOptions = {
+type ArgumentListEditorOptions = {
   /** Element factory — defaults to the ambient document (browser bundle). */
   createElement?: (tag: string) => ArgumentListElement;
 };
 
 /** Anything that can hold the editor's root node (real or fake DOM). */
-export type ArgumentListHost = {
+type ArgumentListHost = {
   appendChild(child: unknown): unknown;
 };
 

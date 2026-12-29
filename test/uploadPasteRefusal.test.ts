@@ -6,9 +6,10 @@ import assert from "node:assert/strict";
 import { renderer, type Element as FakeElement } from "./support/fakeDom.js";
 import { barLine } from "./support/messageBarDom.js";
 import { composeMessage } from "../src/messages/compose.js";
+import { messageText } from "../src/messages/catalog.js";
+import { flushTurns } from "./support/ticks.js";
 
-const SENTENCE =
-  "Image not attached: file paths copied from a file manager can't be attached here. Choose the file again with Attach files.";
+const SENTENCE = messageText("attachment.uri-only");
 
 /** What the server raises for `attachment-refused` reason `uri-only` (4F). */
 function uriOnly(chatId: string): Record<string, unknown> {
@@ -37,11 +38,6 @@ function chips(r: ReturnType<typeof renderer>): FakeElement[] {
   return row === undefined ? [] : row.children.filter(e => e.classList.contains("attachment-chip"));
 }
 
-const flush = async (): Promise<void> => {
-  await new Promise(resolve => setTimeout(resolve, 0));
-  await new Promise(resolve => setTimeout(resolve, 0));
-};
-
 describe("55-04 composer URI refusal note", () => {
   it("raises the locked sentence on the message bar without touching text or chips", () => {
     const r = renderer(false);
@@ -53,7 +49,7 @@ describe("55-04 composer URI refusal note", () => {
       t: "chat-attachments", chatId: "c", attachments: [
         { id: "up-1", name: "one.png", size: 10, image: true },
       ], notices: [], supported: true,
-    } as never);
+    });
     assert.equal(chips(r).length, 1, "one chip before the refusal");
     r.receive(uriOnly("c"));
     assert.equal(barLine(r.root)?.text, SENTENCE);
@@ -85,7 +81,7 @@ describe("55-04 composer URI refusal note", () => {
         }],
       },
     });
-    await flush();
+    await flushTurns();
     assert.ok(r.sent.some(m => m.command === "chat/attach-paste-image"), "a real image still emits a paste intent");
     assert.equal(note(r).textContent, "", "accepted paste clears the note");
   });
@@ -102,7 +98,7 @@ describe("55-04 composer URI refusal note", () => {
         }],
       },
     });
-    await flush();
+    await flushTurns();
     const uris = r.sent.filter(m => m.command === "chat/attach-paste-uri");
     assert.equal(uris.length, 1);
     assert.equal(uris[0].uri, "file:///ws/photo.png");
@@ -120,10 +116,51 @@ describe("55-04 composer URI refusal note", () => {
         }],
       },
     });
-    await flush();
+    await flushTurns();
     const uris = r.sent.filter(m => m.command === "chat/attach-paste-uri");
     assert.equal(uris.length, 1);
     assert.equal(uris[0].fileName, "b.png");
+  });
+
+  it("an http(s) text/uri-list is left to the native paste", async () => {
+    const r = renderer(false);
+    chat(r);
+    const input = r.root.find(e => e.dataset.role === "composer-input")!;
+    input.value = "https://example.com/cat.png";
+    input.dispatch("input");
+    input.dispatch("paste", {
+      clipboardData: {
+        items: [{
+          kind: "string", type: "text/uri-list",
+          getAsString: (cb: (text: string) => void) => cb("https://example.com/cat.png\r\n"),
+        }],
+      },
+    });
+    await flushTurns();
+    assert.equal(r.sent.some(m => m.command === "chat/attach-paste-uri"), false, "no URI intent for an http URL");
+    assert.equal(input.value, "https://example.com/cat.png", "the pasted URL stays in the composer");
+    assert.equal(note(r).textContent, "", "no image note for an ordinary URL paste");
+  });
+
+  it("a mixed text/uri-list still takes its file:// image entry and strips only it", async () => {
+    const r = renderer(false);
+    chat(r);
+    const input = r.root.find(e => e.dataset.role === "composer-input")!;
+    input.value = "https://example.com/cat.png\nfile:///ws/photo.png";
+    input.dispatch("input");
+    input.dispatch("paste", {
+      clipboardData: {
+        items: [{
+          kind: "string", type: "text/uri-list",
+          getAsString: (cb: (text: string) => void) => cb("https://example.com/cat.png\r\nfile:///ws/photo.png\r\n"),
+        }],
+      },
+    });
+    await flushTurns();
+    const uris = r.sent.filter(m => m.command === "chat/attach-paste-uri");
+    assert.equal(uris.length, 1);
+    assert.equal(uris[0].uri, "file:///ws/photo.png");
+    assert.equal(input.value, "https://example.com/cat.png", "only the file:// line is stripped");
   });
 
   it("ordinary prose mentioning a file:// URL emits no URI intent", async () => {
@@ -140,7 +177,7 @@ describe("55-04 composer URI refusal note", () => {
       },
       preventDefault: () => { prevented = true; },
     } as Record<string, unknown>);
-    await flush();
+    await flushTurns();
     assert.equal(r.sent.some(m => m.command === "chat/attach-paste-uri"), false);
     assert.equal(prevented, false);
   });

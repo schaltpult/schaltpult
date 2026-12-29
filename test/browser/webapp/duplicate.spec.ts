@@ -3,23 +3,24 @@
 // context: the pop-up handle, the one-use ticket, the copied selection/anchor/
 // draft/partial values and every refusal cross every layer. Linux/Chromium
 // evidence only; native browser duplication is never the subject.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
-import { mkdtemp, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openChat } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
+import { test } from "./support/serverHarness";
 import { statusGlyph, statusLine } from "../support/messageBar";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { composer } from "./support/composer";
+import { SHORT, STANDARD, MEDIUM } from "./support/timeouts";
 
 const FORM_AGENT = join(process.cwd(), "test/browser/webapp/support/elicitationSmokeAgent.ts");
 const SHORT_TICKET_SERVER = join(process.cwd(), "test/browser/webapp/support/shortTicketServer.ts");
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 const timeline = (page: Page) => page.locator("[data-role='timeline']");
 const duplicate = (page: Page) => page.locator("#duplicate-tab");
 const status = (page: Page) => statusLine(page);
-const formCard = (page: Page) => page.locator("#app .elicitation-card").filter({ hasText: "Agent asks" }).first();
+const formCard = (page: Page) => page.locator("#app [data-role='elicitation-card']").filter({ hasText: "Agent asks" }).first();
 const spawned = (server: { stderr(): string[] }): string[] =>
   server.stderr().filter(line => /standalone ports: spawned agent/.test(line));
 const originOf = (url: string): string => new URL(url).origin;
@@ -83,26 +84,18 @@ async function recordSockets(context: BrowserContext, gate: Gate = {}) {
 }
 
 /** A real standalone server with a configurable clone-ticket TTL. */
-async function duplicateServer(ttlMs = 60_000) {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-duplicate-"));
-  const configPath = join(configDir, "agents.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-duplicate-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: { command: process.execPath, args: [SMOKE_AGENT], displayName: "Smoke Agent" },
-    form: {
-      command: process.execPath,
-      args: [FORM_AGENT],
-      displayName: "Form Agent",
-      env: { SMOKE_MARKER: join(configDir, "form.log") },
-    },
-  }));
-  const server = await startServerWith({
-    script: SHORT_TICKET_SERVER,
-    scriptArgs: ["--port", "0", "--elicit", "form"],
-    env: { SCHALTPULT_CONFIG: configPath, ACP_CLONE_TTL_MS: String(ttlMs) },
-  });
-  return { server, project, dispose: async () => { await server.dispose(); } };
-}
+const duplicateServer = (ttlMs = 60_000) => agentServer({
+  configPrefix: "acp-duplicate-",
+  projectPrefix: "acp-duplicate-project-",
+  script: SHORT_TICKET_SERVER,
+  scriptArgs: ["--port", "0", "--elicit", "form"],
+  env: { ACP_CLONE_TTL_MS: String(ttlMs) },
+  markers: { form: { fileName: "form.log", envName: "SMOKE_MARKER" } },
+  agents: [
+    { key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT] },
+    { key: "form", displayName: "Form Agent", args: [FORM_AGENT] },
+  ],
+});
 
 /** The row id at the top of the viewport, computed the way the renderer's
  * anchorFromViewport does: first child whose bottom is below the scroll top. */
@@ -120,10 +113,8 @@ const firstVisibleRowId = (page: Page): Promise<string | null> => page.evaluate(
 });
 
 test("activation keeps focus, reports busy and sends exactly one request", async ({ page, context }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(SHORT);
   const ctx = await duplicateServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const gate: Gate = { holdDuplicate: true };
   const sockets = await recordSockets(context, gate);
   try {
@@ -148,20 +139,17 @@ test("activation keeps focus, reports busy and sends exactly one request", async
     await expect(status(page)).toHaveText("Opened a duplicate tab.");
     await expect(duplicate(page)).toHaveAttribute("data-state", "idle");
     await clone.close();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("the clone restores selection, anchor, draft and pending form values and submits nothing", async ({ browser }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(MEDIUM);
   const ctx = await duplicateServer();
   const context = await browser.newContext({ viewport: { width: 900, height: 360 } });
-  const errors: string[] = [];
   const gate: Gate = { holdCloneResult: true };
   const sockets = await recordSockets(context, gate);
   try {
     const source = await context.newPage();
-    source.on("pageerror", error => errors.push(error.message));
     await openChat(source, ctx.server.url, ctx.project, "form");
     const spawnedBefore = spawned(ctx.server);
 
@@ -199,7 +187,6 @@ test("the clone restores selection, anchor, draft and pending form values and su
     await duplicate(source).click({ force: true });
     const clone = await opened;
     const sessionPosts: string[] = [];
-    clone.on("pageerror", error => errors.push(error.message));
     clone.on("request", request => {
       if (request.method() === "POST" && new URL(request.url()).pathname === "/api/session") sessionPosts.push(request.url());
     });
@@ -252,7 +239,6 @@ test("the clone restores selection, anchor, draft and pending form values and su
     await expect(source.locator("[data-role='launcher']")).toBeVisible();
     await expect(clone.locator("#chat-region")).toHaveAttribute("data-display", "live");
     await clone.close();
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
     await context.close();
@@ -260,10 +246,8 @@ test("the clone restores selection, anchor, draft and pending form values and su
 });
 
 test("a reused or forged ticket leaves the new tab at the no-project state", async ({ page, context }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(STANDARD);
   const ctx = await duplicateServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const sockets = await recordSockets(context);
   try {
     await openChat(page, ctx.server.url, ctx.project);
@@ -277,7 +261,6 @@ test("a reused or forged ticket leaves the new tab at the no-project state", asy
     await clone.close();
 
     const reused = await context.newPage();
-    reused.on("pageerror", error => errors.push(error.message));
     await reused.goto(`${originOf(ctx.server.url)}/#clone=${ticket!}`);
     await expect(statusLine(reused)).toHaveText("This duplicate request was already used. Nothing was copied.");
     await expect(statusGlyph(reused)).toHaveAttribute("data-severity", "error");
@@ -286,7 +269,6 @@ test("a reused or forged ticket leaves the new tab at the no-project state", asy
     expect(await reused.evaluate(() => location.hash)).toBe("");
 
     const forged = await context.newPage();
-    forged.on("pageerror", error => errors.push(error.message));
     await forged.goto(`${originOf(ctx.server.url)}/#clone=${"A".repeat(43)}`);
     await expect(statusLine(forged)).toHaveText("This duplicate request was already used. Nothing was copied.");
     await expect(forged.locator("#app")).toHaveAttribute("data-project", "");
@@ -296,15 +278,12 @@ test("a reused or forged ticket leaves the new tab at the no-project state", asy
     await expect(duplicate(page)).toHaveAttribute("data-state", "idle");
     await reused.close();
     await forged.close();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("an unconsumed ticket expires: the source settles and a late tab says so", async ({ page, context }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(STANDARD);
   const ctx = await duplicateServer(1_500);
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const gate: Gate = { blockClone: true };
   const sockets = await recordSockets(context, gate);
   try {
@@ -319,20 +298,16 @@ test("an unconsumed ticket expires: the source settles and a late tab says so", 
     // A late page presenting the same ticket gets the new-tab expired copy.
     gate.blockClone = false;
     const late = await context.newPage();
-    late.on("pageerror", error => errors.push(error.message));
     await late.goto(`${originOf(ctx.server.url)}/#clone=${sockets.ticket()!}`);
     await expect(statusLine(late)).toHaveText("The duplicate request expired. Duplicate the tab again from the original tab.");
     await expect(late.locator("#app")).toHaveAttribute("data-project", "");
     await late.close();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("a blocked pop-up reports it and sends no duplicate request", async ({ page, context }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(SHORT);
   const ctx = await duplicateServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   const sockets = await recordSockets(context);
   try {
     await openChat(page, ctx.server.url, ctx.project);
@@ -344,15 +319,12 @@ test("a blocked pop-up reports it and sends no duplicate request", async ({ page
     await expect(duplicate(page)).toHaveAttribute("aria-disabled", "false");
     expect(sockets.sent.filter(record => record.frame.command === "tab/duplicate")).toEqual([]);
     expect(await page.evaluate(() => document.activeElement?.id)).toBe("duplicate-tab");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("the action row stays in bounds at 320/375/480/600 (mobile chat menu) and keeps the forced-colors border", async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(SHORT);
   const ctx = await duplicateServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await openChat(page, ctx.server.url, ctx.project);
     for (const width of [320, 375, 480, 600]) {
@@ -389,6 +361,5 @@ test("the action row stays in bounds at 320/375/480/600 (mobile chat menu) and k
       return [document.body.innerText, ...titles, ...labels].join("\n");
     });
     expect(claims).not.toMatch(/native\s+(browser\s+)?(tab\s+)?duplicat/i);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

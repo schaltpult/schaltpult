@@ -16,7 +16,7 @@ import type { UploadIngress } from "./uploadIngress.js";
 import type { TabContext, TabOwner } from "./tabContext.js";
 import type { ConnectionAccess } from "./connectionAccess.js";
 
-export type ChatPostersCtx = {
+type ChatPostersCtx = {
   readonly conn: ConnectionState;
   readonly deps: { readonly runtimeId: string };
   readonly ingress: UploadIngress;

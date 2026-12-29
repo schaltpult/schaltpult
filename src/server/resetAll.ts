@@ -12,24 +12,18 @@ import {
   type ResetOutcome,
   type ResetSurface,
 } from "../application/resetAll.js";
-import {
-  STATE_DIR_RESET_FILES,
-  normalizeStateDir,
-  type StateDirInput,
-} from "./agentDefinitionStoreSupport.js";
+import { STATE_DIR_RESET_FILES } from "./agentDefinitionStoreSupport.js";
+import { normalizeStateDir, type StateDirInput } from "../storage/atomicDocumentFile.js";
 import { settingsPathFor } from "./settingsStore.js";
 import type { Log } from "../util/log.js";
+import { errorMessage } from "../util/errorMessage.js";
 
 /** A child that wants the wrapper to respawn it exits with this code. */
 export const RESET_RESTART_EXIT_CODE = 75;
 /** The restart failed; the data reset itself has happened. */
 export const RESET_STOPPED_EXIT_CODE = 76;
 
-/** The browser keys' reset copy (host-specific scope text for the shared builder). */
-export const SERVER_RESET_UP_FRONT =
-  "The Schaltpult server restarts at the end. If the restart fails, the server stops and you have to start it again.";
-
-export type ResetTargets = {
+type ResetTargets = {
   /** [directory, file name] pairs, deleted by name only. */
   files: ReadonlyArray<{ dir: string; name: string }>;
   /** Present when the state dir could not be resolved. */
@@ -112,7 +106,7 @@ export function createFileSurface(targets: ResetTargets, log: Log): ResetSurface
   };
 }
 
-export type ServerResetDeps = {
+type ServerResetDeps = {
   targets: ResetTargets;
   /** Step 1: one-way persistence latch (writes are dropped from now on). */
   latch(): void;
@@ -129,7 +123,7 @@ export type ServerResetDeps = {
   log: Log;
 };
 
-export type ServerResetRefusal = "reset in progress" | "phrase mismatch";
+type ServerResetRefusal = "reset in progress" | "phrase mismatch";
 
 export type ServerReset = {
   /** The server is the guard: re-checks the phrase with the shared function. */
@@ -168,7 +162,7 @@ export function createServerReset(deps: ServerResetDeps): ServerReset {
       }).then(
         (outcome) => {
           if (restartError !== undefined) {
-            deps.stop(restartError instanceof Error ? restartError.message : String(restartError));
+            deps.stop(errorMessage(restartError));
           }
           return outcome;
         },

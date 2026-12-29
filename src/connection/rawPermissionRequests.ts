@@ -9,7 +9,7 @@ const METHOD = "session/request_permission";
 /** Requests the SDK refused are never taken; the oldest go first. */
 const MAX_KEPT = 64;
 
-export type RawPermissionRequests<S> = {
+type RawPermissionRequests<S> = {
   stream: S;
   /** The raw params of this request, once; undefined when they are not known for certain. */
   take(requestId: unknown): unknown;

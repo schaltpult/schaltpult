@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { createTranscript } from "../src/client/transcript.js";
-import type { TimelineItem } from "../src/timeline/types.js";
+import type { UserItem } from "../src/timeline/types.js";
 import { createTheme } from "../src/tui/theme.js";
 import { TranscriptView } from "../src/tui/views/transcriptView.js";
 
@@ -11,9 +11,9 @@ const WIDTH = 60;
 
 function view(): { rows: TranscriptView; draw(): string[] } {
   const transcript = createTranscript();
-  const items = ["one", "two"].map(name => ({
+  const items: UserItem[] = ["one", "two"].map(name => ({
     id: name, type: "user", text: Array.from({ length: 20 }, (_, line) => `${name} ${line}`).join("\n"),
-  })) as unknown as TimelineItem[];
+  }));
   transcript.replace({ items });
   const rows = new TranscriptView(transcript, { theme: createTheme({}), mode: () => "show", copy: () => {} });
   return { rows, draw: () => [...rows.render(WIDTH)] };

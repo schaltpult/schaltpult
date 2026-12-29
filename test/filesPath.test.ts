@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 
 import { isContained, validateRelPath } from "../src/files/filesPath.js";
+import { isWirePath, MAX_WIRE_PATH_LENGTH } from "../src/files/contract.js";
 
 describe("filesPath.validateRelPath", () => {
   it("accepts the project root and normal relative segments", () => {
@@ -45,5 +46,27 @@ describe("filesPath.isContained", () => {
     assert.equal(isContained("C:\\Foo", "C:\\FooBar\\x.txt", path.win32), false);
     assert.equal(isContained("C:\\Foo", "D:\\Foo\\x.txt", path.win32), false);
     assert.equal(isContained("C:\\Foo", "C:\\Foo", path.win32), false);
+  });
+});
+
+describe("contract.isWirePath", () => {
+  it("table: only project-relative, forward-slash, traversal-free paths within the cap pass", () => {
+    const max = "a".repeat(MAX_WIRE_PATH_LENGTH);
+    const cases: { label: string; value: unknown; expected: boolean }[] = [
+      { label: "empty", value: "", expected: false },
+      { label: "non-string", value: 42, expected: false },
+      { label: "NUL", value: "a\u0000b", expected: false },
+      { label: "backslash", value: "a\\b", expected: false },
+      { label: "drive", value: "C:/x", expected: false },
+      { label: "POSIX absolute", value: "/a", expected: false },
+      { label: "trailing slash", value: "a/", expected: false },
+      { label: "empty segment", value: "a//b", expected: false },
+      { label: "dot segment", value: "a/./b", expected: false },
+      { label: "traversal", value: "a/../b", expected: false },
+      { label: "at cap", value: max, expected: true },
+      { label: "over cap", value: `${max}a`, expected: false },
+      { label: "nested path", value: "src/http/client.ts", expected: true },
+    ];
+    for (const c of cases) assert.equal(isWirePath(c.value), c.expected, c.label);
   });
 });

@@ -19,7 +19,7 @@ import { noStopFlow, type StopFlow } from "../src/server/stopFlowState.js";
 import { createTabContextStore } from "../src/server/tabContext.js";
 import { createFakeProject, createFakeProjects, type FakeProject } from "./support/fakeRootChannel.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 
 type OverviewFamilyCommand =
@@ -29,6 +29,7 @@ type OverviewFamilyCommand =
   | "overview/toggle-expand"
   | "overview/toggle-idle-group"
   | "overview/rename"
+  | "overview/mark-all-read"
   | "overview/next-input"
   | "overview/start"
   | "overview/close-request"
@@ -108,7 +109,7 @@ function harness(): Harness {
     tabId: "tab-1",
     send: message => { sent.push(message); },
     post: message => { posted.push(message); },
-    log: collectLog(line => { logs.push(line); }),
+    log: sinkLog(line => { logs.push(line); }),
     runSafely: (_label, promise) => { work.push(promise); },
     childExpansion: createExpansionState(),
     idleGroupExpansion: createIdleGroupExpansionState(),
@@ -156,6 +157,7 @@ function attentionPresentation(attention: RootAttentionInput[]): RootsPresentati
     childFirstUnseen: () => undefined,
     markUnread: () => false,
     opened: () => false,
+    markAllRead: () => [],
     markStopping: () => {},
     settleStopping: () => {},
     order: () => [],
@@ -179,6 +181,19 @@ describe("overviewRoots handlers (8E3)", () => {
     assert.equal(h.posted.length, 1);
     assert.equal((h.posted[0] as { t?: string }).t, "unseen");
     assert.equal(h.scheduled, 1);
+  });
+
+  it("overview/mark-all-read clears both kinds of mark, of chats and subagents, until something new comes", () => {
+    const h = harness();
+    h.presentation.noteAppend("chat-1", 5, "item-5");
+    h.presentation.markUnread("chat-2");
+    h.presentation.noteChildAppend("chat-1", "child", 3, "c-3");
+    h.handle({ command: "overview/mark-all-read", target: { kind: "project", projectId: "p1" }, intent: { command: "overview/mark-all-read" } });
+    assert.deepEqual(h.posted, [{ t: "unseen", chatId: "chat-1", firstUnseen: null }]);
+    assert.equal(h.presentation.firstUnseen("chat-1"), undefined);
+    assert.equal(h.presentation.childFirstUnseen("chat-1", "child"), undefined);
+    assert.equal(h.published, 1);
+    assert.deepEqual(h.presentation.noteAppend("chat-1", 6, "item-6").firstUnseen, { itemId: "item-6", revision: 6 });
   });
 
   it("roots/ack is silent without a roots presentation", () => {

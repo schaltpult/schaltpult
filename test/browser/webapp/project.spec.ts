@@ -1,26 +1,16 @@
 // 40-09-01: authorized project selection + catalog inspection, zero spawning.
 import { expect } from "@playwright/test";
-import { mkdtemp, writeFile, realpath } from "node:fs/promises";
+import { writeFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { request } from "node:http";
-import { startServer, startServerWith, test } from "./support/serverHarness";
+import { startServer, test, tempDir } from "./support/serverHarness";
+import { demoAgentServer } from "./support/demoAgentServer";
 import { openProject } from "./support/openChat";
-
-async function demoAgentServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-config-"));
-  const config = join(configDir, "agents.json");
-  await writeFile(config, JSON.stringify({
-    "demo-agent": { command: "demo-agent", args: ["--acp"] },
-  }));
-  return startServerWith({ env: { SCHALTPULT_CONFIG: config } });
-}
 
 test("selecting a valid absolute directory shows canonical path and agent definitions without spawning", async ({ page }) => {
   const server = await demoAgentServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  const dir = await mkdtemp(join(tmpdir(), "acp-project-"));
+  const dir = await tempDir("acp-project-");
   try {
     await page.goto(server.url);
     const app = page.locator("#app");
@@ -37,15 +27,12 @@ test("selecting a valid absolute directory shows canonical path and agent defini
     await expect(page.locator("[data-agent], [data-chat], [data-session]")).toHaveCount(0);
     // the launcher's explicit Start is the consent-gated replacement for #launch
     await expect(page.locator("#launcher-start")).toBeEnabled();
-    expect(errors).toEqual([]);
   } finally { await server.dispose(); }
 });
 
 test("relative, missing and file paths visibly refuse and leave the selection unchanged", async ({ page }) => {
   const server = await startServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
-  const dir = await mkdtemp(join(tmpdir(), "acp-project-"));
+  const dir = await tempDir("acp-project-");
   const file = join(dir, "not-a-directory.txt");
   await writeFile(file, "x");
   try {
@@ -66,13 +53,12 @@ test("relative, missing and file paths visibly refuse and leave the selection un
       await expect(page.locator("#canonical-dir")).toHaveText(canonical!);
       await expect(app).toHaveAttribute("data-project", projectId!);
     }
-    expect(errors).toEqual([]);
   } finally { await server.dispose(); }
 });
 
 test("selecting a canonical alias deduplicates to the same project identity", async ({ page }) => {
   const server = await startServer();
-  const dir = await mkdtemp(join(tmpdir(), "acp-project-"));
+  const dir = await tempDir("acp-project-");
   try {
     await page.goto(server.url);
     const app = page.locator("#app");

@@ -4,6 +4,7 @@
 // the only byte copy. Trust boundary: renderer name/mime/size are untrusted.
 
 import assert from "node:assert/strict";
+import { panelHostState } from "./support/panelHostState.js";
 import { appendClientFile, resolveClientFileKind } from "../src/attachments/clientFile.js";
 import {
   MAX_ATTACHMENTS_PER_CHAT,
@@ -16,33 +17,17 @@ import {
   type AttachmentDraft,
 } from "../src/attachments/attachmentDraft.js";
 import { validatePanelIntent, type PanelHostState } from "../src/wire/intentValidator.js";
-import { clearedMessageKeys, lastPostedMessage, loadHostPanel, postedMessages, startChat, waitFor } from "./support/panelHostHarness.js";
+import { clearedMessageKeys, lastAttachments, lastPostedMessage, loadHostPanel, postedMessages, startChat, waitForValue } from "./support/panelHostHarness.js";
 import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
+import { b64, PNG_1X1, pngOf } from "./support/png.js";
 
-const PNG_1X1 = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-  "base64",
-);
 const TXT = Buffer.from("hello client-side file\n", "utf8");
 const MP3_MAGIC = Buffer.concat([Buffer.from([0x49, 0x44, 0x33]), Buffer.alloc(64)]);
 const WAV_MAGIC = Buffer.concat([Buffer.from("RIFF\x24\x00\x00\x00WAVEfmt "), Buffer.alloc(32)]);
-const pngOf = (n: number): Buffer => Buffer.concat([PNG_1X1, Buffer.alloc(Math.max(0, n - PNG_1X1.length))]);
 
-const b64 = (buf: Uint8Array): string => Buffer.from(buf).toString("base64");
 
-const state = (over: Partial<PanelHostState> = {}): PanelHostState => ({
-  view: "show-chat",
-  chatId: "c1",
-  live: true,
-  crashed: false,
-  openChatIds: ["c1", "c2"],
-  pendingCloseChatId: undefined,
-  pendingForm: undefined,
-  pendingRemoveAgent: undefined,
-  authFlow: undefined,
-  pendingInteractions: [],
-  ...over,
-});
+const state = (over: Partial<PanelHostState> = {}): PanelHostState =>
+  panelHostState({ openChatIds: ["c1", "c2"], ...over });
 
 describe("clientFile: host acceptance (D9-10/D9-12, T-9-14)", () => {
   it("accepts bytes into a host-held draft, recomputing size from bytes.length", () => {
@@ -71,17 +56,17 @@ describe("clientFile: host acceptance (D9-10/D9-12, T-9-14)", () => {
     assert.equal(MAX_CLIENT_IMAGE_BYTES, 8 * 1024 * 1024);
     assert.equal(MAX_CLIENT_FILE_TOTAL_BYTES, 20 * 1024 * 1024);
     const existing: AttachmentDraft[] = Array.from({ length: MAX_ATTACHMENTS_PER_CHAT }, () =>
-      ({ id: "x", name: "f", size: 1, kind: "file", bytes: new Uint8Array(1) }) as never,
+      ({ id: "x", name: "f", size: 1, kind: "file", bytes: new Uint8Array(1) }),
     );
     const capped = appendClientFile(existing, { bytes: TXT, fileName: "one.txt" });
     assert.equal(capped.list.length, MAX_ATTACHMENTS_PER_CHAT);
     assert.match(capped.rejection ?? "", /Only 20 attachments per chat/);
 
     // 20 MiB already HELD as bytes: any further file misses the total even
-    // under the per-file cap. No `size` field — the total counts host-held
-    // bytes, never a declared size.
+    // under the per-file cap. A declared size of 1 — the total counts
+    // host-held bytes, never the declared size.
     const held: AttachmentDraft[] = [
-      { id: "x", name: "f", kind: "file", bytes: new Uint8Array(MAX_CLIENT_FILE_TOTAL_BYTES) } as never,
+      { id: "x", name: "f", size: 1, kind: "file", bytes: new Uint8Array(MAX_CLIENT_FILE_TOTAL_BYTES) },
     ];
     const overTotal = appendClientFile(held, { bytes: Buffer.alloc(1024 * 1024, 0x63), fileName: "b.bin" });
     assert.equal(overTotal.accepted, undefined);
@@ -270,11 +255,6 @@ type AttachDto = {
   notices?: { id: string; text: string }[];
 };
 
-function lastAttachments(h: ReturnType<typeof loadHostPanel>, chatId: string): AttachDto {
-  const posts = h.posts.filter((p): p is AttachDto => p.t === "chat-attachments" && p.chatId === chatId);
-  return posts[posts.length - 1] ?? { chatId, attachments: [] };
-}
-
 describe("panel: chat/attach-client-file end-to-end (host acceptance)", () => {
   it("decodes the intent into a host draft chip; the DTO carries id/name/size only — never path, mime or bytes", async () => {
     const h = loadHostPanel();
@@ -342,7 +322,7 @@ describe("client-file bytes to the wire (09-05 Task 2)", () => {
     await h.receive({ command: "chat/send", chatId, text: "read this", attachmentIds: [chip.id] });
     // The send pipeline has awaited hops — wait for the observable frame
     // instead of a fixed flush count (cf. attachments.test.ts 06.3-12).
-    const frame = await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1))!;
+    const frame = await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1))!;
     assert.deepEqual(frame.prompt, [
       { type: "text", text: "read this" },
       { type: "resource", resource: { uri: `attachment://${chip.id}/notes.txt`, text: TXT.toString("utf8") } },
@@ -363,7 +343,7 @@ describe("client-file bytes to the wire (09-05 Task 2)", () => {
     });
     const chip = lastAttachments(h, chatId).attachments[0]!;
     await h.receive({ command: "chat/send", chatId, text: "see", attachmentIds: [chip.id] });
-    const frame = await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1))!;
+    const frame = await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1))!;
     assert.deepEqual(frame.prompt, [
       { type: "text", text: "see" },
       { type: "image", data: b64(PNG_1X1), mimeType: "image/png" },
@@ -378,7 +358,7 @@ describe("client-file bytes to the wire (09-05 Task 2)", () => {
     const chip = lastAttachments(h, chatId).attachments[0]!;
     await h.receive({ command: "chat/send", chatId, text: "see", attachmentIds: [chip.id] });
     // Wait for the settled abort (error posted), then assert no frame ever left.
-    const err = await waitFor(() => h.posts.find((p) => p.t === "prompt-error") as { draft?: string } | undefined);
+    const err = await waitForValue(() => h.posts.find((p) => p.t === "prompt-error") as { draft?: string } | undefined);
     assert.equal(h.rpcCount(), rpcBefore, "zero initialize/new/prompt frames for the aborted send");
     assert.equal(err.draft, "see", "draft restored verbatim");
     const dto = lastAttachments(h, chatId);

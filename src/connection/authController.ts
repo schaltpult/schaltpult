@@ -14,7 +14,7 @@ import type { Log } from "../util/log.js";
 /** What the controller needs from the owning chat. */
 export type AuthChatHandle = AuthFlowHandle & Required<Pick<AuthFlowHandle, "reconnect" | "close">>;
 
-export type AuthControllerDeps = {
+type AuthControllerDeps = {
   isAuthIntent(error: unknown): boolean;
   log: Log;
   createTerminal(launch: TerminalLaunch): AuthTerminal;
@@ -68,6 +68,7 @@ export function createAuthController(deps: AuthControllerDeps): AuthController {
       },
       manualGuidance: false,
       onFailure: "close-unless-retained",
+      cancel: "fail-unless-retained",
       autoRetryAfterSignIn: true,
     },
   );
@@ -81,29 +82,16 @@ export function createAuthController(deps: AuthControllerDeps): AuthController {
       core.select(chatId, methodId);
     },
 
-    cancel(chatId) {
-      const flow = core.flowOf(chatId);
-      if (!flow) return;
-      core.releaseAutoRetry(chatId);
-      const running = flow.state === "agent-running" || flow.state === "terminal-waiting";
-      if (flow.state === "waiting-pick" || (flow.offered && !running)) {
-        core.retire(chatId);
-        return;
-      }
-      // Cancellation of a running flow = auth failure; after a setup failure
-      // no terminal is running, so the same explicit outcome applies without
-      // a disposal race.
-      core.fail(flow);
-    },
+    cancel: core.cancel,
 
     retire: core.retire,
 
     state(chatId) {
-      return core.flowOf(chatId)?.state;
+      return core.describe(chatId)?.state;
     },
 
     describe(chatId) {
-      const flow = core.flowOf(chatId);
+      const flow = core.describe(chatId);
       return flow ? project(flow) : undefined;
     },
   };

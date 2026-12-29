@@ -3,9 +3,9 @@
 
 import type { FilesEntryView } from "../files/contract.js";
 import { applyFileMatch, createFileMatcher, typedFilePath, type FileMatch, type FileMatcher } from "../presentation/fileReferences.js";
+import { createListboxPopup, stepListboxKey } from "./composerListbox.js";
 import { h } from "./dom.js";
 import { isImeComposing } from "./ime.js";
-import { createPopupState, stepIndex } from "./keyNav.js";
 
 export type FilePopup = {
   readonly open: boolean;
@@ -34,10 +34,8 @@ export function createFilePopup(env: {
   popupClosed(): void;
 }): FilePopup {
   const { input } = env;
-  const id = `file-opt-${++nextId}`;
-  const state = createPopupState({ input, closed: "remove" });
+  const idPrefix = `file-opt-${++nextId}`;
   let disposed = false;
-  let popup: HTMLElement | undefined;
   let matches: readonly FileMatch[] = [];
   let active = 0;
   /** Only the newest question counts. */
@@ -70,12 +68,9 @@ export function createFilePopup(env: {
   };
 
   function hide(): void {
-    if (popup === undefined) return;
-    popup.remove();
-    popup = undefined;
+    if (!listbox.open) return;
     matches = [];
-    state.setOpen(false);
-    env.popupClosed();
+    listbox.hide();
   }
 
   /** The token is done or given up. */
@@ -89,32 +84,7 @@ export function createFilePopup(env: {
   }
 
   function render(): void {
-    const opened = popup === undefined;
-    popup?.remove();
-    const el = h("div");
-    el.dataset.role = "file-popup";
-    el.setAttribute("role", "listbox");
-    el.setAttribute("aria-label", "Files");
-    for (const [index, match] of matches.entries()) {
-      const row = h("div", index === active ? "slash-opt active" : "slash-opt");
-      row.id = `${id}-${index}`;
-      row.setAttribute("role", "option");
-      row.setAttribute("aria-selected", String(index === active));
-      const name = h("span", "slash-name");
-      name.textContent = match.name;
-      row.append(name);
-      row.addEventListener("mousedown", (event: Event) => event.preventDefault()); // the message keeps the focus
-      row.addEventListener("click", () => choose(match));
-      el.append(row);
-    }
-    const at = env.anchor();
-    if (at === null) return;
-    popup = el;
-    at.parent.insertBefore(el, at.ref);
-    state.setOpen(true);
-    state.setActive(`${id}-${active}`);
-    if (opened) env.popupOpened();
-    el.children[active]?.scrollIntoView?.({ block: "nearest" });
+    listbox.show(matches, active);
   }
 
   function refresh(): void {
@@ -142,13 +112,30 @@ export function createFilePopup(env: {
     env.changed(); // goes on inside a chosen directory
   }
 
+  const listbox = createListboxPopup<FileMatch>({
+    role: "file-popup",
+    ariaLabel: "Files",
+    idPrefix,
+    input: () => input,
+    anchor: () => env.anchor(),
+    ariaSelected: true,
+    row: (match) => {
+      const name = h("span", "slash-name");
+      name.textContent = match.name;
+      return [name];
+    },
+    choose: (match) => choose(match),
+    onOpened: () => env.popupOpened(),
+    onClosed: () => env.popupClosed(),
+  });
+
   return {
-    get open() { return popup !== undefined; },
+    get open() { return listbox.open; },
     handleKeydown(event) {
-      if (disposed || popup === undefined || isImeComposing(event)) return false;
+      if (disposed || !listbox.open || isImeComposing(event)) return false;
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
-        active = stepIndex(event.key, active, matches.length, { wrap: true }) ?? active;
+        active = stepListboxKey(event.key, active, matches.length) ?? active;
         render();
         return true;
       }

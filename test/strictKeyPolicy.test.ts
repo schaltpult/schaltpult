@@ -1,8 +1,7 @@
-// FIX-25 (T-30-03): table-driven unknown-key policy over EVERY command of
-// every surface. Each row drives the real compiled validator with one extra
-// unknown key (rejection must name the key) and one known-key control
-// (must not fail with an unexpected-field reason). Pure node — no DOM,
-// no child processes.
+// FIX-25 (T-30-03): table-driven unknown-key policy over the commands of
+// every surface. The known-key control drives every command's real compiled
+// validator; the extra-key rows are a curated per-surface subset that must
+// reject and name the key. Pure node — no DOM, no child processes.
 import assert from "node:assert/strict";
 import { PANEL_COMMANDS, AGENTS_COMMANDS, OVERVIEW_COMMANDS } from "../src/protocol/intentSurface.js";
 import { validatePanelIntent, type PanelHostState } from "../src/wire/intentValidator.js";
@@ -11,6 +10,7 @@ import { validateOverviewIntent, type OverviewHostState } from "../src/agentOver
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
 
+const TAB_ID = "0123456789abcdef";
 const UNKNOWN_KEY = "forgedExtraField";
 const NON_FIELD_VALUE = "forged-value";
 
@@ -34,6 +34,7 @@ const panelState = (): PanelHostState =>
     crashed: true,
     openChatIds: ["chat-1"],
     pendingCloseChatId: "chat-1",
+    pendingForm: undefined,
     pendingRemoveAgent: "agent-a",
     authFlow: { chatId: "chat-1", state: "waiting-pick", methodIds: ["m1"] },
     pendingInteractions: [
@@ -58,7 +59,26 @@ const panelState = (): PanelHostState =>
     pendingRestartChatId: "chat-1",
     launcher: { cwdDir: null, returnChatId: "chat-1" },
     childIdsByChat: { "chat-1": ["child-1"] },
-  }) as unknown as PanelHostState;
+  });
+
+/** The live facts an authority check reads; only the varying ones are passed. */
+function authorityFacts(
+  overrides: Partial<Pick<AuthorityFacts, "boundProjectId" | "chatExists" | "generationOf">> = {},
+): AuthorityFacts {
+  return {
+    lease: () => "active",
+    tabId: () => TAB_ID,
+    boundProjectId: () => undefined,
+    projectExists: projectId => projectId === "p1",
+    chatExists: () => false,
+    generationOf: () => undefined,
+    turnTokenOf: () => undefined,
+    requestOwnerOf: () => "unknown",
+    authRetryable: () => false,
+    authFlowState: () => undefined,
+    ...overrides,
+  };
+}
 
 /** One recognized payload body per command (the keys its validator branch reads). */
 function payloadFor(command: string): Record<string, unknown> {
@@ -69,7 +89,7 @@ function payloadFor(command: string): Record<string, unknown> {
       return { command, name: "agent-a" };
     case "welcome/change-folder":
     case "welcome/launcher-cancel":
-      return { ...panelState().launcher === undefined ? { command } : { command } };
+      return { command };
     case "consent/accept":
     case "consent/decline":
       return withChat;
@@ -201,6 +221,9 @@ const ROWS: Row[] = [
   ...OVERVIEW_COMMANDS.map(overviewRow),
 ];
 
+// Curated rejection subset: at least one row per surface; the control above
+// runs every command's known-key payload. Extend here when a validator branch
+// gains its own strict-key path.
 const KEPT_ROWS: Row[] = [
   panelRow("chat/send"),
   panelRow("chat/queue-show"),
@@ -232,7 +255,6 @@ describe("strict unknown-key policy over every command (FIX-25)", () => {
       payload[UNKNOWN_KEY] = NON_FIELD_VALUE;
       const verdict = validate({ ...payload });
       assert.ok(!verdict.accepted, `${surface}/${command} accepted a payload carrying "${UNKNOWN_KEY}"`);
-      assert.ok(!verdict.accepted);
       if (verdict.accepted) return;
       assert.strictEqual(verdict.reason, `unexpected field: ${UNKNOWN_KEY}`);
     });
@@ -253,20 +275,9 @@ describe("strict unknown-key policy over every command (FIX-25)", () => {
 // authority chain strips it before the shared strict-key validator, so the
 // handshake passes while any forged key is still named and refused.
 describe("authority resumeToken key policy (49-07)", () => {
-  const tabId = "0123456789abcdef";
-  const welcomeState = { ...panelState(), view: "welcome", chatId: "" } as unknown as PanelHostState;
-  const facts = (): AuthorityFacts => ({
-    lease: () => "active",
-    tabId: () => tabId,
-    boundProjectId: () => undefined,
-    projectExists: projectId => projectId === "p1",
-    chatExists: () => false,
-    generationOf: () => undefined,
-    turnTokenOf: () => undefined,
-    requestOwnerOf: () => "unknown",
-    authRetryable: () => false,
-    authFlowState: () => undefined,
-  });
+  const tabId = TAB_ID;
+  const welcomeState: PanelHostState = { ...panelState(), view: "welcome", chatId: "" };
+  const facts = (): AuthorityFacts => authorityFacts();
 
   it("webview/ready accepts resumeToken and refuses a forged key", () => {
     const accepted = validateCommandAuthority(
@@ -323,22 +334,16 @@ describe("authority resumeToken key policy (49-07)", () => {
 // identity rides the envelope — a payload, an outcome claim or a draft is an
 // unknown key, and a malformed action id is refused before any lookup.
 describe("authority receipt key policy (49-11)", () => {
-  const tabId = "0123456789abcdef";
-  const chatState = { ...panelState(), view: "show-chat", chatId: "chat-1" } as unknown as PanelHostState;
-  const facts = (): AuthorityFacts => ({
-    lease: () => "active",
-    tabId: () => tabId,
+  const tabId = TAB_ID;
+  const chatState: PanelHostState = { ...panelState(), view: "show-chat", chatId: "chat-1" };
+  const facts = (): AuthorityFacts => authorityFacts({
     boundProjectId: () => "p1",
-    projectExists: projectId => projectId === "p1",
     chatExists: (projectId, chatId) => projectId === "p1" && chatId === "chat-1",
     generationOf: () => 1,
-    turnTokenOf: () => undefined,
-    requestOwnerOf: () => "unknown",
-    authRetryable: () => false,
-    authFlowState: () => undefined,
   });
 
-  for (const command of ["receipt/read"]) {
+  const command = "receipt/read";
+
     it(`${command} accepts the five identity keys and refuses a forged one`, () => {
       const accepted = validateCommandAuthority(
         { command, projectId: "p1", tabId, chatId: "chat-1", actionId: "act-1" },
@@ -385,5 +390,4 @@ describe("authority receipt key policy (49-11)", () => {
         if (!verdict.ok) assert.equal(verdict.reason, `${command} without a bounded chat id`);
       }
     });
-  }
 });

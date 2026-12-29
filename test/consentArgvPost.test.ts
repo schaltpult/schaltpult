@@ -2,7 +2,7 @@
 // host log line ever receives an argument value (T-36-02).
 
 import assert from "node:assert/strict";
-import { flushTwice, loadHostPanel } from "./support/panelHostHarness.js";
+import { denyConsent, disposeHost, flushTwice, loadHostPanel } from "./support/panelHostHarness.js";
 import type { CatalogEntry } from "../src/discovery/catalog.js";
 import { consentViewFrame } from "../src/host/consentView.js";
 
@@ -30,7 +30,7 @@ describe("consent argv post", () => {
   it("posts the exact ordered agent definition argv and no log line carries a value", async () => {
     const h = loadHostPanel(undefined, undefined, {
       catalog: CATALOG,
-      consent: { has: () => false, grant: () => undefined, revoke: () => {}, flush: async () => undefined },
+      consent: denyConsent(),
     });
     try {
       await h.receive({ command: "welcome/click", name: SENTINEL_ENTRY.name });
@@ -45,8 +45,7 @@ describe("consent argv post", () => {
         }
       }
     } finally {
-      for (const entry of h.registry.all()) entry.chat.dispose();
-      h.dispose();
+      await disposeHost(h);
     }
   });
 
@@ -54,12 +53,9 @@ describe("consent argv post", () => {
     const grants: { name: string; agentDefinition: { command: string; args?: string[] } }[] = [];
     const h = loadHostPanel(undefined, undefined, {
       catalog: CATALOG,
-      consent: {
-        has: () => false,
+      consent: denyConsent({
         grant: (name, agentDefinition) => { grants.push({ name, agentDefinition }); },
-        revoke: () => {},
-        flush: async () => undefined,
-      },
+      }),
     });
     try {
       await h.receive({ command: "welcome/click", name: SENTINEL_ENTRY.name });
@@ -79,15 +75,14 @@ describe("consent argv post", () => {
       assert.equal(grants[0]!.agentDefinition.command, post.command, "same command");
       assert.deepEqual(grants[0]!.agentDefinition.args, post.args, "granted tuple matches the disclosed argv");
     } finally {
-      for (const entry of h.registry.all()) entry.chat.dispose();
-      h.dispose();
+      await disposeHost(h);
     }
   });
 
   it("dispose and retry produce no additional argv-bearing post", async () => {
     const h = loadHostPanel(undefined, undefined, {
       catalog: CATALOG,
-      consent: { has: () => false, grant: () => undefined, revoke: () => {}, flush: async () => undefined },
+      consent: denyConsent(),
     });
     try {
       await h.receive({ command: "welcome/click", name: SENTINEL_ENTRY.name });
@@ -98,8 +93,7 @@ describe("consent argv post", () => {
       await h.receive({ command: "welcome/click", name: SENTINEL_ENTRY.name });
       assert.equal(consentPosts(h).length, before, "no duplicate consent post after dispose");
     } finally {
-      for (const entry of h.registry.all()) entry.chat.dispose();
-      h.dispose();
+      await disposeHost(h);
     }
   });
 
@@ -139,7 +133,7 @@ describe("consent argv post", () => {
     } as CatalogEntry;
     const h = loadHostPanel(undefined, undefined, {
       catalog: [entry],
-      consent: { has: () => false, grant: () => undefined, revoke: () => {}, flush: async () => undefined },
+      consent: denyConsent(),
     });
     try {
       await h.receive({ command: "welcome/click", name: entry.name });
@@ -148,8 +142,7 @@ describe("consent argv post", () => {
       assert.equal(JSON.stringify(post).includes("SENTINEL_ENV"), false, "env values never reach the webview");
       for (const line of h.log) assert.ok(!line.includes("SENTINEL_ENV"), `log line carried an env value: ${line}`);
     } finally {
-      for (const entry of h.registry.all()) entry.chat.dispose();
-      h.dispose();
+      await disposeHost(h);
     }
   });
 });

@@ -6,7 +6,7 @@
 import { expect, type Page } from "@playwright/test";
 import { openProject, startAgent } from "../../test/browser/webapp/support/openChat";
 import { test } from "../../test/browser/webapp/support/serverHarness";
-import { FIRST_PROMPT, MOBILE_CSS_VIEWPORT, MOBILE_SCALE, MOBILE_VIEWPORT, SECOND_PROMPT, saveShot, scrubText, writeManifest, type Scheme, type Shot } from "./shared";
+import { FIRST_PROMPT, MOBILE_CSS_VIEWPORT, MOBILE_SCALE, MOBILE_VIEWPORT, SECOND_PROMPT, capturePage, scrollRowToTop, writeManifest, type Scheme, type Shot } from "./shared";
 import { openWebappGallery } from "./webappSession";
 
 const SHOTS: readonly Shot[] = [
@@ -23,23 +23,8 @@ const SHOTS: readonly Shot[] = [
 
 test.beforeAll(async () => { await writeManifest("mobile", SHOTS, MOBILE_VIEWPORT); });
 
-async function capture(page: Page, scheme: Scheme, id: string, root: string, keepFocus = false): Promise<void> {
-  await page.mouse.move(2, 2);
-  await page.evaluate(async blur => {
-    if (blur && document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    await document.fonts.ready;
-  }, !keepFocus);
-  await scrubText(page, root);
-  await saveShot(page, "mobile", scheme, id);
-}
-
-/** Put a transcript row at the top of the scroller. */
-async function scrollRowToTop(page: Page, rowSelector: string): Promise<void> {
-  await page.locator(rowSelector).first().evaluate(row => {
-    const scroller = row.closest("[data-role='timeline']") as HTMLElement;
-    const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    scroller.scrollTop = Math.max(0, top - 8);
-  });
+function capture(page: Page, scheme: Scheme, id: string, root: string, keepFocus = false): Promise<void> {
+  return capturePage(page, "mobile", scheme, id, { root, keepFocus });
 }
 
 for (const scheme of ["dark", "light"] as const) {

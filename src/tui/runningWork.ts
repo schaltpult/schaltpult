@@ -6,7 +6,7 @@ export function hasWork(card: CardSummary): boolean {
     || (card.background ?? 0) > 0 || (card.queued ?? 0) > 0;
 }
 
-export type QuitQuestion = {
+type QuitQuestion = {
   readonly own: boolean;
   readonly running: number;
   readonly scheduled: number;

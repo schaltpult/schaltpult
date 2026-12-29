@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { renderer, type Element as FakeElement } from "./support/fakeDom.js";
+import { showChat } from "./support/messageBarDom.js";
 
 const OPTIONS = {
   source: "configOptions",
@@ -13,10 +14,7 @@ const OPTIONS = {
 };
 
 function chat(r: ReturnType<typeof renderer>, chatId = "c"): void {
-  r.receive({
-    t: "view", view: "show-chat", chatId, cwd: "/ws", bannerTitle: "demo-agent",
-    sessionOptions: OPTIONS,
-  });
+  showChat(r, { chatId, sessionOptions: OPTIONS });
 }
 
 const timelineOf = (r: ReturnType<typeof renderer>): FakeElement =>

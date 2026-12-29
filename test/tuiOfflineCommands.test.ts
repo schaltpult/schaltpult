@@ -66,7 +66,7 @@ function setup(initialText = "", shown = true) {
     onFrame: (frame: HostMessage) => { composerFrames.push(frame); },
     remember: () => {},
     chatClosed: () => {},
-  } as unknown as ComposerPort;
+  } satisfies ComposerPort;
   const options: TuiClientOptions = {
     link,
     storage: createMemoryStore(),
@@ -265,5 +265,44 @@ describe("terminal client: offline commands and pending picks", () => {
     const h = setup("DRAFT");
     h.first.events.message(JSON.stringify({ t: "tab/ended", chatId: "c", title: "Conversation 1" }));
     assert.deepEqual(h.kept, [{ title: "Conversation 1", text: "DRAFT" }]);
+  });
+
+  it("an early stopped surface installs the connection so a later receipts push applies", () => {
+    const h = setup("", false);
+    h.first.events.message(JSON.stringify({ type: "session/status", status: "authorized" }));
+    h.first.events.message(JSON.stringify({ t: "stop/stopped", chatId: "c" }));
+    assert.equal(h.client.connection(), "live", "the stopped surface is a base install");
+    h.first.events.message(JSON.stringify({
+      t: "receipts",
+      receipts: [],
+      rejected: [{ chatId: "c", actionId: "a1", sequence: 1, count: 1 }],
+    }));
+    assert.deepEqual(h.client.unsent().map(row => row.actionId), ["a1"]);
+  });
+
+  it("a welcome without a chat installs the connection so a later receipts push applies", () => {
+    const h = setup("", false);
+    h.first.events.message(JSON.stringify({ type: "session/status", status: "authorized" }));
+    h.first.events.message(JSON.stringify({ t: "view", view: "welcome" }));
+    assert.equal(h.client.connection(), "live", "the launcher surface is a base install");
+    h.first.events.message(JSON.stringify({
+      t: "receipts",
+      receipts: [],
+      rejected: [{ chatId: "c", actionId: "a2", sequence: 1, count: 1 }],
+    }));
+    assert.deepEqual(h.client.unsent().map(row => row.actionId), ["a2"]);
+  });
+
+  it("a no-chat overview installs the connection through the shared step", () => {
+    const h = setup("", false);
+    h.first.events.message(JSON.stringify({ type: "session/status", status: "authorized" }));
+    h.first.events.message(JSON.stringify({ t: "overview", snapshot: { cards: [] } }));
+    assert.equal(h.client.connection(), "live");
+    h.first.events.message(JSON.stringify({
+      t: "receipts",
+      receipts: [],
+      rejected: [{ chatId: "c", actionId: "a3", sequence: 1, count: 1 }],
+    }));
+    assert.deepEqual(h.client.unsent().map(row => row.actionId), ["a3"]);
   });
 });

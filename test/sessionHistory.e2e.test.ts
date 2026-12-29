@@ -8,7 +8,7 @@ import assert from "node:assert";
 import { client, RequestError, type SessionUpdate, type InitializeResponse } from "@agentclientprotocol/sdk/unstable";
 import type { ChildProcess } from "node:child_process";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
-import type { ChatAggregateDeps, OutEnvelope } from "../src/chat/chatTypes.js";
+import type { ChatAggregate, ChatAggregateDeps, OutEnvelope } from "../src/chat/chatTypes.js";
 import { createChatRegistry } from "../src/chat/chatRegistry.js";
 import { initializeConnection } from "../src/connection/connection.js";
 import type { AuthMethodView, InitializeResult } from "../src/connection/initializeTypes.js";
@@ -24,9 +24,11 @@ import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE, type MockAgentOverrides }
 import type { DiscoveryTarget } from "../src/discovery/discoveryIdentity.js";
 import { TEST_CLIENT_VERSION, testV1Peer } from "./support/testInitialize.js";
 import { connectMockAgent, mockSpawnedAgent } from "./support/agentFixtures.js";
-import { settle } from "./support/serverWaits.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
+import { settleTicks } from "./support/ticks.js";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { noopLog } from "../src/util/log.js";
+import { chunk as sessionChunk, toolCallUpdate } from "./support/sessionUpdates.js";
 
 const MOCK_AGENT_DEFINITION: AgentDefinition = { command: "mock", args: [] };
 const mockTarget = (cwd = "/ws"): DiscoveryTarget => ({
@@ -47,17 +49,12 @@ const LOAD_RESUME_CAPS: InitializeResponse = {
 };
 
 const chunk = (text: string, messageId = "m1"): SessionUpdate =>
-  ({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text } }) as SessionUpdate;
+  sessionChunk("agent", messageId, text) as unknown as SessionUpdate;
 
-const toolCall = (toolCallId: string): SessionUpdate =>
-  ({
-    sessionUpdate: "tool_call",
-    toolCallId,
-    title: "run",
-    kind: "other",
-    status: "in_progress",
-    content: [{ type: "content", content: { type: "text", text: "" } }],
-  } as unknown as SessionUpdate);
+const openChats: ChatAggregate[] = [];
+afterEach(async () => {
+  while (openChats.length > 0) await openChats.pop()!.dispose();
+});
 
 /** Real ChatAggregate + real in-memory SDK pair, session-capable by default. */
 function loadFixture(overrides: MockAgentOverrides = {}, initialize = SESSION_CAPS) {
@@ -66,7 +63,7 @@ function loadFixture(overrides: MockAgentOverrides = {}, initialize = SESSION_CA
   const mock = createMockAgent({ initialize, ...overrides });
   const deps: ChatAggregateDeps = {
     spawnAgent: () => mockSpawnedAgent(),
-    createConnection: connectMockAgent(mock, "session-history-test", "raw"),
+    createConnection: connectMockAgent(mock, "session-history-test", { legacyRequestHandler: "raw" }),
     initialize: (peer: AcpPeer) => peer.initialize(),
     isAuthIntent: isAuthRequired,
     isAuthRequired,
@@ -76,6 +73,7 @@ function loadFixture(overrides: MockAgentOverrides = {}, initialize = SESSION_CA
     onStateChange: () => {},
   };
   const chat = createChatAggregate({ agentDefinition: { command: "mock", args: [] }, cwd: "/ws", chatId: "c1", deps });
+  openChats.push(chat);
   return { chat, mock, deps, envelopes, gone };
 }
 
@@ -84,12 +82,12 @@ describe("sessionHistory e2e (06-02, HIST-08/HIST-05)", () => {
     const f = loadFixture({
       loadSession: async () => {
         f.mock.emitSessionUpdate("sess-1", chunk("replayed-text"));
-        await settle(3);
+        await settleTicks(3);
         return {};
       },
     });
     const pending = f.chat.loadExisting("sess-1");
-    await settle(4); // replay frames arrive while the load RPC is still open
+    await settleTicks(4); // replay frames arrive while the load RPC is still open
     const duringLoad = f.chat.snapshot();
     assert.ok(
       duringLoad.items.some((i) => i.type === "agent" && i.text.includes("replayed-text")),
@@ -101,21 +99,19 @@ describe("sessionHistory e2e (06-02, HIST-08/HIST-05)", () => {
     assert.strictEqual(f.chat.state().sessionId, "sess-1");
     assert.strictEqual(f.mock.received.load.length, 1);
     assert.deepStrictEqual(f.mock.received.load[0], { sessionId: "sess-1", cwd: "/ws", mcpServers: [] });
-    await f.chat.dispose();
   });
 
   it("replayed history is not observed activity (E2)", async () => {
     const f = loadFixture({
       loadSession: async () => {
         f.mock.emitSessionUpdate("sess-1", chunk("history only"));
-        await settle(3);
+        await settleTicks(3);
         return {};
       },
     });
     await f.chat.loadExisting("sess-1");
     assert.strictEqual(f.chat.state().lastActivityAt, undefined,
       "a load replay never becomes a restore/reload time");
-    await f.chat.dispose();
   });
 
   it("a replayed session_info_update still carries the agent's own updatedAt (E2)", async () => {
@@ -126,21 +122,20 @@ describe("sessionHistory e2e (06-02, HIST-08/HIST-05)", () => {
           title: "Saved title",
           updatedAt: "2026-10-01T10:00:00Z",
         } as SessionUpdate);
-        await settle(3);
+        await settleTicks(3);
         return {};
       },
     });
     await f.chat.loadExisting("sess-1");
     assert.strictEqual(f.chat.state().lastActivityAt, Date.parse("2026-10-01T10:00:00Z"),
       "the agent's metadata timestamp is activity, unlike the replay itself");
-    await f.chat.dispose();
   });
 
   it("failed load retains newly identified observations and reports the failure", async () => {
     const f = loadFixture({
       loadSession: async () => {
         f.mock.emitSessionUpdate("sess-1", chunk("half-a-transcript"));
-        await settle(2);
+        await settleTicks(2);
         throw new RequestError(-32001, "boom");
       },
     });
@@ -154,7 +149,6 @@ describe("sessionHistory e2e (06-02, HIST-08/HIST-05)", () => {
       "Couldn't load this session: boom. Some observed updates may have been retained.",
     );
     assert.strictEqual((items[1] as { tone?: string }).tone, "error");
-    await f.chat.dispose();
   });
 
   it("session-gone: the local history entry is pruned (onSessionGone) and the surfaced copy says so (HIST-05)", async () => {
@@ -171,7 +165,6 @@ describe("sessionHistory e2e (06-02, HIST-08/HIST-05)", () => {
       (items[0] as { text: string }).text,
       "This session no longer exists on the agent side. It was removed from local history.",
     );
-    await f.chat.dispose();
   });
 
   it("session-gone: a spec-conformant -32002 with the attempted data.sessionId prunes (FIX-12)", async () => {
@@ -188,14 +181,13 @@ describe("sessionHistory e2e (06-02, HIST-08/HIST-05)", () => {
       (items[0] as { text: string }).text,
       "This session no longer exists on the agent side. It was removed from local history.",
     );
-    await f.chat.dispose();
   });
 
   it("no-prune: parameter-shaped wording surfaces the generic notice and retains observed updates (FIX-12, T-27-07)", async () => {
     const f = loadFixture({
       loadSession: async () => {
         f.mock.emitSessionUpdate("sess-1", chunk("half-a-transcript"));
-        await settle(2);
+        await settleTicks(2);
         throw new RequestError(-32001, "unknown session option schema");
       },
     });
@@ -205,14 +197,13 @@ describe("sessionHistory e2e (06-02, HIST-08/HIST-05)", () => {
     assert.ok(items.some((item) => item.type === "agent" && item.text === "half-a-transcript"));
     const notice = items.find((item) => item.type === "notice") as { text: string };
     assert.match(notice.text, /^Couldn't load this session: unknown session option schema\./);
-    await f.chat.dispose();
   });
 
   it("no-prune: a -32002 naming a different session id is not this session's failure (FIX-12, T-27-06)", async () => {
     const f = loadFixture({
       loadSession: async () => {
         f.mock.emitSessionUpdate("sess-1", chunk("half-a-transcript"));
-        await settle(2);
+        await settleTicks(2);
         throw new RequestError(-32002, "Resource not found", { sessionId: "sess-2" });
       },
     });
@@ -222,7 +213,6 @@ describe("sessionHistory e2e (06-02, HIST-08/HIST-05)", () => {
     assert.ok(items.some((item) => item.type === "agent" && item.text === "half-a-transcript"));
     const notice = items.find((item) => item.type === "notice") as { text: string };
     assert.match(notice.text, /^Couldn't load this session: Resource not found\./);
-    await f.chat.dispose();
   });
 
   it("no-prune: session-gone prose on a non-RequestError does not prune (FIX-12)", async () => {
@@ -233,7 +223,6 @@ describe("sessionHistory e2e (06-02, HIST-08/HIST-05)", () => {
     });
     await assert.rejects(() => f.chat.loadExisting("sess-1"));
     assert.deepStrictEqual(f.gone, [], "only RequestError shapes are considered");
-    await f.chat.dispose();
   });
 
   it("two simultaneous opens of one session spawn exactly one process: one loadSession, one shared entry", async () => {
@@ -253,7 +242,7 @@ describe("sessionHistory e2e (06-02, HIST-08/HIST-05)", () => {
     ]);
     assert.strictEqual(a.chatId, b.chatId);
     assert.strictEqual(f.mock.received.load.length, 1, "exactly one session/load hit the agent");
-    await a.chat.dispose();
+    openChats.push(a.chat);
   });
 
   it("resume starts an empty timeline with the 'Earlier messages unavailable' notice and never expects replay", async () => {
@@ -267,7 +256,6 @@ describe("sessionHistory e2e (06-02, HIST-08/HIST-05)", () => {
     assert.strictEqual(notice.subLine, "This session resumed without a transcript. The agent still has the context.");
     assert.strictEqual(f.chat.state().sessionId, "sess-1");
     assert.deepStrictEqual(f.mock.received.resume[0], { sessionId: "sess-1", cwd: "/ws", mcpServers: [] });
-    await f.chat.dispose();
   });
 
   it("the load call site gates on THIS connection's capability record: unadvertised load fails visibly (CROSS-06)", async () => {
@@ -290,23 +278,22 @@ describe("sessionHistory e2e (06-02, HIST-08/HIST-05)", () => {
         }),
     });
     const pending = f.chat.loadExisting("sess-1");
-    await settle(3);
+    await settleTicks(3);
     f.mock.emitSessionUpdate("sess-1", chunk("partial"));
-    await settle(2);
+    await settleTicks(2);
     f.chat.cancelLoad();
     await pending; // cancellation resolves (never rejects)
     const items = f.chat.snapshot().items;
     assert.strictEqual(items.length, 2);
     assert.strictEqual((items[1] as { text: string }).text, "Load cancelled");
     assert.notStrictEqual((items[1] as { tone?: string }).tone, "error");
-    await f.chat.dispose();
   });
 
   it("a successful load closes open runs — replayed tool_call rows never stay running (no phantom rows)", async () => {
     const f = loadFixture({
       loadSession: async () => {
-        f.mock.emitSessionUpdate("sess-1", toolCall("tool-1"));
-        await settle(2);
+        f.mock.emitSessionUpdate("sess-1", toolCallUpdate("tool-1"));
+        await settleTicks(2);
         return {};
       },
     });
@@ -314,7 +301,6 @@ describe("sessionHistory e2e (06-02, HIST-08/HIST-05)", () => {
     const tools = f.chat.snapshot().items.filter((i) => i.type === "tool") as { status: string }[];
     assert.strictEqual(tools.length, 1);
     assert.notStrictEqual(tools[0]!.status, "running", "replayed tool row settled on success");
-    await f.chat.dispose();
   });
 });
 
@@ -338,16 +324,7 @@ function discoveryFixture(overrides: MockAgentOverrides = {}, initialize: Initia
     hasConsent: () => true,
     spawnAgent: () => {
       spawnCount += 1;
-      return {
-        child: {} as ChildProcess,
-        mechanism: "posix" as const,
-        exited: new Promise<never>(() => {}),
-        kill: async () => {},
-        // Required force signature ahead of the public contract (28-05).
-        forceKill() {},
-        onStderrLine: () => {},
-        onCrash: () => {},
-      } satisfies SpawnedAgent & { forceKill(): void };
+      return fakeSpawned();
     },
     connect: (_child: ChildProcess) => {
       const app = client({ name: "discovery-test" });
@@ -419,7 +396,7 @@ describe("discovery listing (06-03, D-00/D-07/D-10)", () => {
     });
     const a = f.listing.expand(mockTarget(), MOCK_AGENT_DEFINITION);
     const b = f.listing.expand(mockTarget(), MOCK_AGENT_DEFINITION);
-    await settle(1);
+    await settleTicks(1);
     releaseInitialize?.();
     const [oa, ob] = await Promise.all([a, b]);
     assert.strictEqual(f.spawnCount(), 1, "exactly one spawn for two expands");
@@ -543,7 +520,7 @@ describe("discovery listing (06-03, D-00/D-07/D-10)", () => {
     const f = realStallFixture();
     try {
       const pending = f.listing.expand(mockTarget(), MOCK_AGENT_DEFINITION);
-      await settle(2);
+      await settleTicks(2);
       f.listing.closeBranch("mock", "/ws");
       assert.deepStrictEqual(await pending, { status: "cancelled" });
       assert.ok(f.events.some((e) => e.type === "cancelled"));
@@ -628,20 +605,24 @@ describe("discovery listing (06-03, D-00/D-07/D-10)", () => {
     // Rebuild the listing against the patched onEvent — the fixture closure
     // captured the original, so drive a fresh service.
     const listing = createDiscoveryListing(f.deps);
-    const out = await listing.expand(mockTarget(), MOCK_AGENT_DEFINITION);
-    assert.strictEqual(out.status, "ok");
-    assert.equal(state.rows.length, 1, "page 1 appended, cursor pending");
-    const more = await listing.loadMore("mock", "/ws");
-    assert.strictEqual(more.status, "ok");
-    assert.equal(state.rows.length, 2, "pages appended in agent order");
-    assert.equal(state.nextCursor, null);
-    assert.equal(state.status, "rows");
-    assert.deepEqual(
-      store.entriesFor("mock", "/ws").map((e) => e.sessionId).sort(),
-      ["r-1"],
-      "'stale-local' pruned ONLY after the complete, error-free, cwd-filtered sweep (reconcile prunes; it never adds remote rows)",
-    );
-    await listing.dispose();
+    try {
+      const out = await listing.expand(mockTarget(), MOCK_AGENT_DEFINITION);
+      assert.strictEqual(out.status, "ok");
+      assert.equal(state.rows.length, 1, "page 1 appended, cursor pending");
+      const more = await listing.loadMore("mock", "/ws");
+      assert.strictEqual(more.status, "ok");
+      assert.equal(state.rows.length, 2, "pages appended in agent order");
+      assert.equal(state.nextCursor, null);
+      assert.equal(state.status, "rows");
+      assert.deepEqual(
+        store.entriesFor("mock", "/ws").map((e) => e.sessionId).sort(),
+        ["r-1"],
+        "'stale-local' pruned ONLY after the complete, error-free, cwd-filtered sweep (reconcile prunes; it never adds remote rows)",
+      );
+    } finally {
+      await listing.dispose();
+      await store.dispose();
+    }
   });
 });
 
@@ -660,7 +641,7 @@ describe("staged restoration — session history matrix (06.2-05, B03/A01/T03)",
       initialize: LOAD_ONLY,
       prompt: async () => {
         f.mock.emitSessionUpdate("s1", chunk("retained-original", "m1"));
-        await settle(1);
+        await settleTicks(1);
         return { stopReason: "end_turn" };
       },
       ...overrides,
@@ -675,13 +656,13 @@ describe("staged restoration — session history matrix (06.2-05, B03/A01/T03)",
     const f = reconnectFixture({
       prompt: async () => {
         f.mock.emitSessionUpdate("s1", chunk("retained-original", "m1"));
-        await settle(1);
+        await settleTicks(1);
         return { stopReason: "end_turn" };
       },
       loadSession: async () => {
         f.mock.emitSessionUpdate("s1", chunk("replayed-original", "m1"));
         f.mock.emitSessionUpdate("s1", chunk("replayed-extra", "m2"));
-        await settle(2);
+        await settleTicks(2);
         return {};
       },
     });
@@ -696,7 +677,6 @@ describe("staged restoration — session history matrix (06.2-05, B03/A01/T03)",
     await f.chat.prompt("after restore");
     assert.strictEqual(f.chat.state().sessionId, "s1");
     assert.strictEqual(f.mock.received.sessionNew.length, 1, "no unintended session/new");
-    await f.chat.dispose();
   });
 
   it("failed staged load retains the pre-replay timeline AND title — a replayed meta frame cannot survive the rollback", async () => {
@@ -707,7 +687,7 @@ describe("staged restoration — session history matrix (06.2-05, B03/A01/T03)",
           sessionUpdate: "session_info_update",
           title: "Replayed Title",
         } as never);
-        await settle(2);
+        await settleTicks(2);
         throw new RequestError(-32001, "restore boom");
       },
     });
@@ -717,7 +697,7 @@ describe("staged restoration — session history matrix (06.2-05, B03/A01/T03)",
       sessionUpdate: "session_info_update",
       title: "Retained Title",
     } as never);
-    await settle(1);
+    await settleTicks(1);
     assert.strictEqual(f.chat.sessionTitle(), "Retained Title");
     await f.chat.reconnect();
     assert.ok(texts(f).join("\n").includes("retained-original"), "retained transcript survived the rollback");
@@ -725,7 +705,6 @@ describe("staged restoration — session history matrix (06.2-05, B03/A01/T03)",
     assert.strictEqual(f.chat.sessionTitle(), "Retained Title", "replayed title did not survive the failed restoration");
     await assert.rejects(() => f.chat.prompt("after failure"), /restore|reconnect|new chat/i, "explicit recovery blocks the silent fall-through");
     assert.strictEqual(f.mock.received.sessionNew.length, 1);
-    await f.chat.dispose();
   });
 
   it("Cancel Load during restoration: identical rollback, cancelled notice, restore intent retained", async () => {
@@ -738,9 +717,9 @@ describe("staged restoration — session history matrix (06.2-05, B03/A01/T03)",
     await f.chat.start();
     await f.chat.prompt("first turn");
     const reconnecting = f.chat.reconnect();
-    await settle(3);
+    await settleTicks(3);
     f.mock.emitSessionUpdate("s1", chunk("partial-restore", "m8"));
-    await settle(2);
+    await settleTicks(2);
     f.chat.cancelLoad();
     await reconnecting;
     assert.ok(texts(f).join("\n").includes("retained-original"), "timeline intact after the cancelled restoration");
@@ -750,7 +729,6 @@ describe("staged restoration — session history matrix (06.2-05, B03/A01/T03)",
     assert.ok(notice, "a distinct restoration-cancelled notice is visible");
     await assert.rejects(() => f.chat.prompt("blocked"), /awaiting restoration|restore/i, "the restore intent is retained, not dropped to provisional");
     assert.strictEqual(f.mock.received.sessionNew.length, 1);
-    await f.chat.dispose();
   });
 
   it("a late session/update after a failed restoration cannot mutate the rolled-back timeline (background isolation)", async () => {
@@ -763,9 +741,8 @@ describe("staged restoration — session history matrix (06.2-05, B03/A01/T03)",
     await f.chat.prompt("first turn");
     await f.chat.reconnect();
     f.mock.emitSessionUpdate("s1", chunk("late-frame", "m7"));
-    await settle(2);
+    await settleTicks(2);
     assert.ok(!texts(f).join("\n").includes("late-frame"), "the unbound owner cannot admit frames for the rejected session");
-    await f.chat.dispose();
   });
 
   it("restore on reconnect: a -32002 naming THIS session prunes through onSessionGone (FIX-12)", async () => {
@@ -780,7 +757,6 @@ describe("staged restoration — session history matrix (06.2-05, B03/A01/T03)",
     assert.deepStrictEqual(f.gone, ["s1"], "the restore call site must pass the attempted id and prune");
     const notice = f.chat.snapshot().items.find((i) => i.type === "notice") as { text?: string };
     assert.match(notice.text ?? "", /no longer exists.*removed from local history/);
-    await f.chat.dispose();
   });
 
   it("restore on reconnect: a -32002 naming a DIFFERENT session does not prune (FIX-12)", async () => {
@@ -796,6 +772,5 @@ describe("staged restoration — session history matrix (06.2-05, B03/A01/T03)",
     assert.ok(texts(f).join("\n").includes("retained-original"), "the retained transcript is intact");
     const notice = f.chat.snapshot().items.find((i) => i.type === "notice") as { text?: string };
     assert.match(notice.text ?? "", /^Couldn't restore the previous session: Resource not found\./);
-    await f.chat.dispose();
   });
 });

@@ -3,10 +3,11 @@
 // lifetime and dismissal come from the code's catalog entry, never from its text.
 
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import path from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { messageText } from "../src/messages/catalog.js";
 import { NOTICE_KEY, noticeFrame, noticeMessage } from "../src/messages/noticeFrames.js";
+import { PROJECT_ROOT, relativeToRoot, sourceFiles } from "./support/sourceScan.js";
 
 const T = 12_345;
 
@@ -58,24 +59,16 @@ describe("notice frames (N-8)", () => {
   });
 });
 
-function sourceFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const full = path.join(dir, name);
-    if (statSync(full).isDirectory()) return sourceFiles(full);
-    return full.endsWith(".ts") ? [full] : [];
-  });
-}
 
 describe("notice codes (N-8 catalog)", () => {
 
   it("no producer writes a notice frame with its own sentence: every frame is built by noticeFrame", () => {
-    const root = path.resolve(__dirname, "..", "..");
     const offenders: string[] = [];
-    for (const file of sourceFiles(path.join(root, "src"))) {
-      if (file.endsWith(path.join("messages", "noticeFrames.ts"))) continue;
-      if (/\bt:\s*["']notice["']/.test(readFileSync(file, "utf8"))) offenders.push(path.relative(root, file));
+    for (const file of sourceFiles(join(PROJECT_ROOT, "src"))) {
+      if (file.endsWith(join("messages", "noticeFrames.ts"))) continue;
+      if (/\bt:\s*["']notice["']/.test(readFileSync(file, "utf8"))) offenders.push(relativeToRoot(file));
     }
     // The wire type declares the frame; every other file builds it through noticeFrame.
-    assert.deepEqual(offenders, [path.join("src", "wire", "protocol.ts")]);
+    assert.deepEqual(offenders, [relativeToRoot(join(PROJECT_ROOT, "src", "wire", "protocol.ts"))]);
   });
 });

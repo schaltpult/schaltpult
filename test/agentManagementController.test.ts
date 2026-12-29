@@ -18,7 +18,8 @@ import type {
   LiteralFormErrors,
 } from "../src/discovery/agentConfig.js";
 import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
+import { REMOVE_AGENT_LABEL, removalConfirmText } from "../src/presentation/agentManagement.js";
 
 const DEMO_AGENT: CatalogEntry = { name: "demo-agent", agentDefinition: { command: "mock" } };
 const MY: CatalogEntry = {
@@ -123,7 +124,7 @@ function makePorts(catalog: CatalogEntry[] = [DEMO_AGENT, MY]): PortTrace {
       notify: ((code: string, params?: unknown) => {
         t.notices.push({ code, params });
       }) as unknown as import("../src/messages/catalog.js").CommandNotice,
-      log: collectLog((line) => {
+      log: sinkLog((line) => {
         calls.push(`log:${line}`);
       }),
     },
@@ -534,7 +535,7 @@ describe("06.2-23 R02/R07 agentManagementController — removal workflow", () =>
     t.confirmAnswer = false;
     const declined = await mgmt.requestRemoveAgent("myagent");
     assert.equal(declined.status, "cancelled");
-    assert.ok(t.calls.some((c) => c.startsWith("confirm:Remove agent:Removing myagent stops its 2 running chats.")));
+    assert.ok(t.calls.some((c) => c.startsWith(`confirm:${REMOVE_AGENT_LABEL}:${removalConfirmText("myagent", 2)}`)));
     assert.ok(!t.calls.some((c) => c.startsWith("teardown")));
 
     t.confirmAnswer = true;

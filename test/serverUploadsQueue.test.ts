@@ -5,24 +5,28 @@
 // Real server + real stdio agent; every child is disposed in finally.
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
-import { attachmentsOf, attachmentsFrame, startUploadServer, type UploadClient, type UploadFrame } from "./support/uploadServerHarness.js";
+import {
+  attachText,
+  attachmentsFrame,
+  attachmentsOf,
+  promptBlocks,
+  storeOf,
+  waitForAttachmentSupport,
+  withUploadServer,
+  type UploadClient,
+  type UploadFrame,
+} from "./support/uploadServerHarness.js";
+import { delay } from "./support/ticks.js";
+import { waitFor } from "./support/waitFor.js";
 
 const BODY = "queued bytes";
 const BASE64_BODY = Buffer.from(BODY).toString("base64");
-
-type ByteOwner = { kind: string; tabId?: string; chatId?: string; actionId?: string };
-type ByteStore = { size(): number; ownerOf(id: string): ByteOwner | undefined };
 
 const queuedFrame = (chatId: string) => (frame: UploadFrame): boolean =>
   frame.t === "queued-prompts" && frame.chatId === chatId;
 
 const queuedItems = (frame: UploadFrame): Array<Record<string, unknown>> =>
   (frame.items as Array<Record<string, unknown>> | undefined) ?? [];
-
-const blocksLines = (lines: string[]): Array<Array<Record<string, unknown>>> =>
-  lines
-    .filter(line => line.startsWith("prompt-blocks "))
-    .map(line => JSON.parse(line.slice("prompt-blocks ".length)) as Array<Record<string, unknown>>);
 
 const receiptFrames = (client: UploadClient, actionId: string, from: number): UploadFrame[] =>
   client.frames.slice(from).filter(frame => frame.t === "receipt" && frame.actionId === actionId);
@@ -31,26 +35,6 @@ const failedRowsFrames = (client: UploadClient, from: number): UploadFrame[] =>
   client.frames
     .slice(from)
     .filter(frame => frame.t === "failed-work" && Array.isArray(frame.rows) && (frame.rows as unknown[]).length > 0);
-
-/** Attach one host-held file and return its opaque id. */
-async function attachFile(client: UploadClient, chatId: string, projectId: string): Promise<string> {
-  const from = client.frames.length;
-  client.send({
-    command: "chat/attach-client-file",
-    projectId,
-    chatId,
-    bytesBase64: BASE64_BODY,
-    name: "notes.txt",
-    mimeType: "text/plain",
-  });
-  const frame = await client.waitFor(
-    candidate => attachmentsFrame(chatId)(candidate) && attachmentsOf(candidate).length === 1,
-    "one attachment chip",
-    from,
-    30_000,
-  );
-  return String(attachmentsOf(frame)[0]!.id);
-}
 
 /** Start a held turn so every later send is accepted into the FIFO. */
 async function holdTurn(client: UploadClient, projectId: string, chatId: string): Promise<void> {
@@ -64,32 +48,19 @@ async function holdTurn(client: UploadClient, projectId: string, chatId: string)
   assert.equal(accepted.outcome, "accepted");
 }
 
-const byteStore = (server: Awaited<ReturnType<typeof startUploadServer>>): ByteStore => {
-  const runtime = server.runtime.server.projects.get(server.project.projectId)! as unknown as {
-    bytes(): ByteStore;
-  };
-  return runtime.bytes();
-};
-
 describe("55-05 queued byte ownership (real server, real agent)", () => {
   it("queues a send with its bytes, delivers the same block later and releases after sent", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer();
-    const client = await server.connect();
-    try {
+    await withUploadServer({}, async server => {
+      const client = await server.connect();
       const { chatId } = await server.launch(client);
       const projectId = server.project.projectId;
-      await client.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
+      await waitForAttachmentSupport(client, chatId);
 
       await holdTurn(client, projectId, chatId);
       await server.waitForMarker(lines => lines.includes("prompt-text hold one"), "held turn started");
 
-      const attachedId = await attachFile(client, chatId, projectId);
+      const attachedId = String((await attachText(client, { projectId, chatId, bytesBase64: BASE64_BODY })).id);
 
       const from = client.frames.length;
       client.send({
@@ -122,7 +93,7 @@ describe("55-05 queued byte ownership (real server, real agent)", () => {
         from,
       );
 
-      const bytes = byteStore(server);
+      const bytes = storeOf(server);
       assert.equal(bytes.size(), 1, "the queued submission owns the bytes");
       assert.equal(typeof bytes.ownerOf, "function", "the store exposes the owner tuple");
       assert.deepEqual(
@@ -141,33 +112,24 @@ describe("55-05 queued byte ownership (real server, real agent)", () => {
       );
       assert.equal(bytes.size(), 0, "a sent submission releases its bytes");
 
-      const blocks = blocksLines(await server.markerLines());
+      const blocks = promptBlocks(await server.markerLines());
       const delivered = blocks[blocks.length - 1]!;
       assert.deepEqual(delivered.map(block => block.type), ["text", "resource"]);
       assert.equal(delivered[1]!.textLength, Buffer.byteLength(BODY));
       assert.equal(bytes.ownerOf(attachedId), undefined);
-    } finally {
-      client.ws.terminate();
-      await server.dispose();
-    }
+    });
   });
 
   it("Remove releases exactly the dropped item with no receipt, tombstone or failed row", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer();
-    const client = await server.connect();
-    try {
+    await withUploadServer({}, async server => {
+      const client = await server.connect();
       const { chatId } = await server.launch(client);
       const projectId = server.project.projectId;
-      await client.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
+      await waitForAttachmentSupport(client, chatId);
       await holdTurn(client, projectId, chatId);
       await server.waitForMarker(lines => lines.includes("prompt-text hold one"), "held turn started");
-      const attachedId = await attachFile(client, chatId, projectId);
+      const attachedId = String((await attachText(client, { projectId, chatId, bytesBase64: BASE64_BODY })).id);
 
       const queuedFrom = client.frames.length;
       client.send({
@@ -185,7 +147,7 @@ describe("55-05 queued byte ownership (real server, real agent)", () => {
         30_000,
       );
       const itemId = String(queuedItems(queued)[0]!.id);
-      const bytes = byteStore(server);
+      const bytes = storeOf(server);
       assert.equal(bytes.size(), 1, "the queued item owns its bytes");
 
       const from = client.frames.length;
@@ -213,28 +175,19 @@ describe("55-05 queued byte ownership (real server, real agent)", () => {
         false,
         "the agent never received the removed prompt",
       );
-    } finally {
-      client.ws.terminate();
-      await server.dispose();
-    }
+    });
   });
 
   it("Clear releases every dropped item with no failed row", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer();
-    const client = await server.connect();
-    try {
+    await withUploadServer({}, async server => {
+      const client = await server.connect();
       const { chatId } = await server.launch(client);
       const projectId = server.project.projectId;
-      await client.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
+      await waitForAttachmentSupport(client, chatId);
       await holdTurn(client, projectId, chatId);
       await server.waitForMarker(lines => lines.includes("prompt-text hold one"), "held turn started");
-      const attachedId = await attachFile(client, chatId, projectId);
+      const attachedId = String((await attachText(client, { projectId, chatId, bytesBase64: BASE64_BODY })).id);
 
       const queuedFrom = client.frames.length;
       client.send({
@@ -251,7 +204,7 @@ describe("55-05 queued byte ownership (real server, real agent)", () => {
         "two queued rows",
         queuedFrom,
       );
-      const bytes = byteStore(server);
+      const bytes = storeOf(server);
       assert.equal(bytes.size(), 1, "only the file-carrying item owns bytes");
 
       const from = client.frames.length;
@@ -272,28 +225,19 @@ describe("55-05 queued byte ownership (real server, real agent)", () => {
       const lines = await server.markerLines();
       assert.equal(lines.includes("prompt-text queued with file"), false);
       assert.equal(lines.includes("prompt-text queued text only"), false);
-    } finally {
-      client.ws.terminate();
-      await server.dispose();
-    }
+    });
   });
 
   it("replaying a queued action id keeps one owner, one receipt identity and one prompt", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer();
-    const client = await server.connect();
-    try {
+    await withUploadServer({}, async server => {
+      const client = await server.connect();
       const { chatId } = await server.launch(client);
       const projectId = server.project.projectId;
-      await client.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
+      await waitForAttachmentSupport(client, chatId);
       await holdTurn(client, projectId, chatId);
       await server.waitForMarker(lines => lines.includes("prompt-text hold one"), "held turn started");
-      const attachedId = await attachFile(client, chatId, projectId);
+      const attachedId = String((await attachText(client, { projectId, chatId, bytesBase64: BASE64_BODY })).id);
 
       const queuedFrom = client.frames.length;
       client.send({
@@ -309,7 +253,7 @@ describe("55-05 queued byte ownership (real server, real agent)", () => {
         "one queued row",
         queuedFrom,
       );
-      const bytes = byteStore(server);
+      const bytes = storeOf(server);
       assert.equal(bytes.size(), 1);
 
       // The retry carries the same action id and the same host-minted handle.
@@ -322,8 +266,8 @@ describe("55-05 queued byte ownership (real server, real agent)", () => {
         attachmentIds: [attachedId],
         actionId: "queue-replay-1",
       });
-      // Give the replay time to be handled before reading the window.
-      await new Promise(resolve => setTimeout(resolve, 300));
+      // The barrier proves the replay was handled before reading the window.
+      await client.sync();
       assert.deepEqual(
         client.frames.slice(replayFrom).filter(frame => frame.t === "submission-refused"),
         [],
@@ -356,30 +300,20 @@ describe("55-05 queued byte ownership (real server, real agent)", () => {
         1,
         "the agent receives the prompt exactly once",
       );
-    } finally {
-      client.ws.terminate();
-      await server.dispose();
-    }
+    });
   });
 
   it("a disconnect keeps queued bytes and the resumed context still delivers them", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer();
-    const first = await server.connect();
-    let resumed: UploadClient | undefined;
-    try {
+    await withUploadServer({}, async server => {
+      const first = await server.connect();
       const token = await server.bindFresh(first);
       const { chatId } = await server.launch(first);
       const projectId = server.project.projectId;
-      await first.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
+      await waitForAttachmentSupport(first, chatId);
       await holdTurn(first, projectId, chatId);
       await server.waitForMarker(lines => lines.includes("prompt-text hold one"), "held turn started");
-      const attachedId = await attachFile(first, chatId, projectId);
+      const attachedId = String((await attachText(first, { projectId, chatId, bytesBase64: BASE64_BODY })).id);
       const queuedFrom = first.frames.length;
       first.send({
         command: "chat/send",
@@ -394,15 +328,19 @@ describe("55-05 queued byte ownership (real server, real agent)", () => {
         "one queued row",
         queuedFrom,
       );
-      const bytes = byteStore(server);
+      const bytes = storeOf(server);
       assert.equal(bytes.size(), 1);
 
       first.ws.terminate();
-      await new Promise(resolve => setTimeout(resolve, 250));
+      await waitFor(
+        () => server.runtime.server.projects.get(server.project.projectId)!.tabContexts().get(token)?.owner === undefined,
+        "the first tab to disconnect",
+        5_000,
+      );
       assert.equal(bytes.size(), 1, "a disconnect releases no queued bytes");
       assert.deepEqual(bytes.ownerOf(attachedId), { kind: "submission", chatId, actionId: "queue-disconnect-1" });
 
-      resumed = await server.connect();
+      const resumed = await server.connect();
       await server.resumeWith(resumed, token);
       const presentFrom = resumed.frames.length;
       resumed.send({ command: "overview/activate", projectId, chatId });
@@ -415,31 +353,21 @@ describe("55-05 queued byte ownership (real server, real agent)", () => {
 
       await writeFile(server.releasePath, "");
       await server.waitForMarker(lines => lines.includes("prompt-text queued with file"), "queued prompt delivered");
-      await new Promise(resolve => setTimeout(resolve, 250));
+      await waitFor(() => bytes.size() === 0, "the sent settle releases the bytes once", 5_000);
       assert.equal(bytes.size(), 0, "the sent settle releases the bytes once");
-    } finally {
-      first.ws.terminate();
-      resumed?.ws.terminate();
-      await server.dispose();
-    }
+    });
   });
 
   it("stopping the chat releases its queued item's bytes with no failed row and one clearance statement", async function () {
     this.timeout(120_000);
-    const server = await startUploadServer();
-    const client = await server.connect();
-    try {
+    await withUploadServer({}, async server => {
+      const client = await server.connect();
       const { chatId } = await server.launch(client);
       const projectId = server.project.projectId;
-      await client.waitFor(
-        frame => attachmentsFrame(chatId)(frame) && frame.supported === true,
-        "attachment support",
-        0,
-        30_000,
-      );
+      await waitForAttachmentSupport(client, chatId);
       await holdTurn(client, projectId, chatId);
       await server.waitForMarker(lines => lines.includes("prompt-text hold one"), "held turn started");
-      const attachedId = await attachFile(client, chatId, projectId);
+      const attachedId = String((await attachText(client, { projectId, chatId, bytesBase64: BASE64_BODY })).id);
       const queuedFrom = client.frames.length;
       client.send({
         command: "chat/send",
@@ -454,7 +382,7 @@ describe("55-05 queued byte ownership (real server, real agent)", () => {
         "one queued row",
         queuedFrom,
       );
-      const bytes = byteStore(server);
+      const bytes = storeOf(server);
       assert.equal(bytes.size(), 1);
 
       const stopFrom = client.frames.length;
@@ -488,9 +416,74 @@ describe("55-05 queued byte ownership (real server, real agent)", () => {
         [],
         "a stop writes no receipt for the cleared queued item",
       );
-    } finally {
-      client.ws.terminate();
-      await server.dispose();
-    }
+    });
+  });
+
+  it("replaying an acknowledged send with attachments is inert and a changed id list stays a conflict", async function () {
+    this.timeout(120_000);
+    await withUploadServer({}, async server => {
+      const client = await server.connect();
+      const { chatId } = await server.launch(client);
+      const projectId = server.project.projectId;
+      await waitForAttachmentSupport(client, chatId);
+      const attachedId = String((await attachText(client, { projectId, chatId, bytesBase64: BASE64_BODY })).id);
+      const sentFrom = client.frames.length;
+      client.send({
+        command: "chat/send",
+        projectId,
+        chatId,
+        text: "acked with file",
+        attachmentIds: [attachedId],
+        actionId: "acked-replay-1",
+      });
+      const sent = await client.waitFor(
+        frame => frame.t === "receipt" && frame.actionId === "acked-replay-1" && frame.outcome === "sent",
+        "sent receipt",
+        sentFrom,
+        20_000,
+      );
+      assert.equal(sent.outcome, "sent");
+      client.send({ command: "receipt/ack", projectId, chatId, actionId: "acked-replay-1" });
+      await client.sync();
+      const promptsBefore = (await server.markerLines()).filter(line => line.startsWith("prompt-text ")).length;
+
+      // The same acknowledged action with the same attachment ids replays inert.
+      const replayFrom = client.frames.length;
+      client.send({
+        command: "chat/send",
+        projectId,
+        chatId,
+        text: "acked with file",
+        attachmentIds: [attachedId],
+        actionId: "acked-replay-1",
+      });
+      await client.sync();
+      assert.deepEqual(
+        client.frames.slice(replayFrom).filter(frame =>
+          frame.t === "submission-refused" || frame.t === "prompt-error" || frame.t === "receipt"),
+        [],
+        "a tombstoned replay with attachments is neither refused nor receipted",
+      );
+      assert.equal(
+        (await server.markerLines()).filter(line => line.startsWith("prompt-text ")).length,
+        promptsBefore,
+        "the replay sends no second prompt",
+      );
+
+      // A changed attachment id list is a changed payload.
+      client.send({
+        command: "chat/send",
+        projectId,
+        chatId,
+        text: "acked with file",
+        actionId: "acked-replay-1",
+      });
+      const conflict = await client.waitFor(
+        frame => frame.t === "submission-refused" && frame.actionId === "acked-replay-1",
+        "changed attachment ids conflict",
+        replayFrom,
+      );
+      assert.equal(conflict.reason, "action-conflict");
+    });
   });
 });

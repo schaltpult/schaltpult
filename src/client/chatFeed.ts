@@ -22,19 +22,21 @@ import {
   createChatModel,
   dropForeignRecovery,
   frameInScope,
+  headerPatchOf,
   noteCrashRow,
   presentChat,
   presentChild,
   type ChatModel,
   type HostFrame,
 } from "./chatModel.js";
+import { setPresentedChat } from "./presentedChat.js";
 import { createTranscript, type Transcript, type TranscriptChange } from "./transcript.js";
 
 /** What the presented view is; `setup` is a consent or add-agent screen. */
 export type ChatSurface = "none" | "chat" | "child" | "setup";
 
 /** Questions the host asks outside the interaction cards. */
-export type ChatPrompts = {
+type ChatPrompts = {
   consent: Extract<HostMessage, { t: "view"; view: "consent" }> | undefined;
   auth: HostFrame<"auth"> | undefined;
   /** Closing needs a decision; the host's reason, if it gave one. */
@@ -42,7 +44,7 @@ export type ChatPrompts = {
 };
 
 /** The displayed subagent. `unavailable`: nothing of it was kept. */
-export type ChildFacts = ChildFactsView & { unavailable?: true; recovery?: string };
+type ChildFacts = ChildFactsView & { unavailable?: true; recovery?: string };
 
 export type ChatFeed = {
   readonly model: ChatModel;
@@ -83,18 +85,18 @@ export function createChatFeed(): ChatFeed {
     if (frame.view === "show-chat") {
       surface = "chat";
       header = frame.header ?? null;
-      model.session.childSelection = null;
+      setPresentedChat({ model }, { chatId: frame.chatId, childId: undefined });
       presentChat(model, frame.chatId, chatSeedOf(frame));
       dropForeignRecovery(model, frame.chatId);
     } else if (frame.view === "show-child") {
       surface = "child";
       header = null;
+      setPresentedChat({ model }, { chatId: frame.chatId, childId: frame.childId });
       presentChild(model, frame.chatId, frame.childId);
     } else {
       surface = frame.view === "welcome" ? "none" : "setup";
       header = null;
-      model.session.childSelection = null;
-      model.session.currentChatId = "";
+      setPresentedChat({ model }, undefined);
     }
     // The snapshot that follows replaces the rows; keeping them until then
     // spares a same-chat re-presentation an empty frame.
@@ -122,18 +124,12 @@ export function createChatFeed(): ChatFeed {
     switch (frame.t) {
       case "session-meta":
         if (applySessionMeta(model, frame) === undefined) return;
-        model.session.bannerText = frame.bannerTitle;
         if (frame.header !== undefined && frame.header !== null) header = frame.header;
         else patchHeader({ title: frame.bannerTitle });
         return;
       case "turn":
         if (applyTurn(model, frame) === undefined) return;
-        patchHeader({
-          ...(typeof frame.stateWord === "string" ? { stateWord: frame.stateWord } : {}),
-          ...(frame.account === undefined ? {} : { account: frame.account }),
-          ...(frame.quota === undefined ? {} : { quota: frame.quota }),
-          ...(frame.forkOffered === undefined ? {} : { forkOffered: frame.forkOffered }),
-        });
+        patchHeader(headerPatchOf(frame));
         return;
       case "background":
         if (frameInScope(model, frame)) patchHeader({ backgroundText: frame.text, backgroundItems: frame.items ?? [] });
@@ -177,8 +173,7 @@ export function createChatFeed(): ChatFeed {
     prompts.consent = undefined;
     prompts.auth = undefined;
     prompts.close = undefined;
-    model.session.childSelection = null;
-    model.session.currentChatId = "";
+    setPresentedChat({ model }, undefined);
     return transcript.clear();
   }
 

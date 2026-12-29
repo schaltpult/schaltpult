@@ -1,15 +1,15 @@
 // 55-08 (UP-05, UI-SPEC §11 backstop rows E2/E4): the additive byte states
 // must not break the shipped one-line chip. Real Chromium proves the 240
 // geometry for every chip kind, a 256-character name and two error chips.
-import { test, expect } from "@playwright/test";
-import { openRenderer } from "./support/rendererHarness.js";
+import { expect, testWithOptions } from "./support/fixtures.js";
+
 import {
   PENDING_COPY_SENTENCE,
   RESTART_UNAVAILABLE_SENTENCE,
   SNAPSHOT_UNAVAILABLE_SENTENCE,
 } from "../../src/webview/attachmentChips.js";
 
-const WIDTHS = [240] as const;
+const WIDTH = 240;
 const LONG_NAME = `${"a".repeat(252)}.txt`;
 const ERROR = `Couldn't attach broken.txt: the file could not be read at send time (ENOENT).`;
 
@@ -84,45 +84,38 @@ const KINDS: Kind[] = [
   },
 ];
 
-for (const width of WIDTHS) {
-  test(`chip states hold their one-line geometry at ${width}px`, async ({ browser }) => {
-    const ctx = await browser.newContext({ viewport: { width, height: 600 } });
-    const r = await openRenderer(ctx);
-    try {
-      await r.showChat({ chatId: "c1" });
-      for (const kind of KINDS) {
-        await r.receive({
-          t: "chat-attachments",
-          chatId: "c1",
-          supported: true,
-          attachments: kind.attachments,
-        });
-        await expect(r.page.locator(".attachment-chip")).toHaveCount(kind.attachments.length);
-        const m = await r.page.evaluate(measure);
-        expect(m.viewport).toBe(width);
-        expect(m.pageOverflow, `${kind.label}: no horizontal page scroll`).toBeLessThanOrEqual(1);
-        expect(m.chips).toHaveLength(kind.attachments.length);
-        for (const chip of m.chips) {
-          expect(chip.chipScrollWidth, `${kind.label}: chip content fits`).toBeLessThanOrEqual(chip.chipClientWidth + 1);
-          expect(chip.name.width, `${kind.label}: name keeps non-zero width`).toBeGreaterThan(0);
-          expect(chip.remove.width, `${kind.label}: Remove keeps its 20px target`).toBeGreaterThanOrEqual(19);
-          expect(chip.remove.left, `${kind.label}: Remove starts inside the chip`).toBeGreaterThanOrEqual(chip.chip.left - 1);
-          expect(chip.remove.right, `${kind.label}: Remove ends inside the chip`).toBeLessThanOrEqual(chip.chip.right + 1);
-          expect(chip.remove.right, `${kind.label}: Remove ends inside the viewport`).toBeLessThanOrEqual(m.viewport + 1);
-          if (kind.span === null) {
-            expect(chip.state).toBeNull();
-          } else {
-            expect(chip.state, `${kind.label}: state span rendered`).not.toBeNull();
-            expect(chip.state!.text).toBe(kind.span);
-            expect(chip.state!.title).toBe(kind.spanTitle === undefined ? kind.span : kind.spanTitle);
-            expect(chip.state!.right, `${kind.label}: span ends inside the chip`).toBeLessThanOrEqual(chip.chip.right + 1);
-            if (kind.spanInLabel !== false) expect(chip.label ?? "", `${kind.label}: full text in aria-label`).toContain(kind.span);
-          }
-        }
+testWithOptions(`chip states hold their one-line geometry at ${WIDTH}px`, { viewport: { width: WIDTH, height: 600 } }, async ({ renderer: r }) => {
+  await r.showChat({ chatId: "c1" });
+  for (const kind of KINDS) {
+    await r.receive({
+      t: "chat-attachments",
+      chatId: "c1",
+      supported: true,
+      attachments: kind.attachments,
+    });
+    await expect(r.page.locator(".attachment-chip")).toHaveCount(kind.attachments.length);
+    const m = await r.page.evaluate(measure);
+    expect(m.viewport).toBe(WIDTH);
+    expect(m.pageOverflow, `${kind.label}: no horizontal page scroll`).toBeLessThanOrEqual(1);
+    expect(m.chips).toHaveLength(kind.attachments.length);
+    for (const chip of m.chips) {
+      expect(chip.chipScrollWidth, `${kind.label}: chip content fits`).toBeLessThanOrEqual(chip.chipClientWidth + 1);
+      expect(chip.name.width, `${kind.label}: name keeps non-zero width`).toBeGreaterThan(0);
+      expect(chip.remove.width, `${kind.label}: Remove keeps its 20px target`).toBeGreaterThanOrEqual(19);
+      expect(chip.remove.left, `${kind.label}: Remove starts inside the chip`).toBeGreaterThanOrEqual(chip.chip.left - 1);
+      expect(chip.remove.right, `${kind.label}: Remove ends inside the chip`).toBeLessThanOrEqual(chip.chip.right + 1);
+      expect(chip.remove.right, `${kind.label}: Remove ends inside the viewport`).toBeLessThanOrEqual(m.viewport + 1);
+      if (kind.span === null) {
+        expect(chip.state).toBeNull();
+      } else {
+        expect(chip.state, `${kind.label}: state span rendered`).not.toBeNull();
+        expect(chip.state!.text).toBe(kind.span);
+        expect(chip.state!.title).toBe(kind.spanTitle === undefined ? kind.span : kind.spanTitle);
+        expect(chip.state!.right, `${kind.label}: span ends inside the chip`).toBeLessThanOrEqual(chip.chip.right + 1);
+        if (kind.spanInLabel !== false) expect(chip.label ?? "", `${kind.label}: full text in aria-label`).toContain(kind.span);
       }
-      expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
-    } finally {
-      await ctx.close();
     }
-  });
-}
+  }
+  expect(r.pageErrors(), r.pageErrors().join("\n")).toEqual([]);
+
+});

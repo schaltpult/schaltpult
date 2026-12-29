@@ -1,22 +1,16 @@
 import { strict as assert } from "node:assert";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AuthCredential } from "../src/server/authFile.js";
 import { networkExposureWarning, resolveStartupCredential, startupAuthNotices } from "../src/server/startupAuth.js";
+import { withTempDir } from "./support/tempDir.js";
 
 const CREDENTIAL: AuthCredential = { username: "alice", passwordHash: `scrypt$${"A".repeat(22)}$${"A".repeat(43)}` };
 const TOKEN = "T".repeat(43);
 
 describe("standalone startup auth resolution", () => {
-  async function withTempRoot<T>(run: (root: string) => Promise<T>): Promise<T> {
-    const root = await mkdtemp(join(tmpdir(), "acp-startup-auth-"));
-    try {
-      return await run(root);
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  }
+  const withTempRoot = <T>(run: (root: string) => Promise<T>): Promise<T> =>
+    withTempDir("acp-startup-auth-", run);
 
   it("a restart handoff carries the credential and never reads explicit or default auth files", async () => {
     let explicitCalls = 0;

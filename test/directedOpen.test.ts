@@ -3,29 +3,26 @@
 // panelHarness plus validator-level shape rows.
 
 import assert from "node:assert/strict";
-import { loadHostPanel, startChat, waitFor as waitForHost, flushTwice } from "./support/panelHostHarness.js";
+import { panelHostState } from "./support/panelHostState.js";
+import { disposeHost, loadHostPanel, startChat, flushTwice, waitForValue, waitUntil } from "./support/panelHostHarness.js";
 import { validatePanelIntent, type PanelHostState } from "../src/wire/intentValidator.js";
 import { MAX_CHILD_ID_LENGTH } from "../src/subagents/restrictedActions.js";
+import { MAX_TOOL_CALL_ID_LENGTH } from "../src/domain/acpProjection.js";
 import { DIRECTED_LINK_TITLES } from "../src/subagents/directedMessages.js";
+import type { ChatAggregate } from "../src/chat/chatTypes.js";
+import type { DirectedMessageItem } from "../src/timeline/types.js";
 
 function validatorState(over: Partial<PanelHostState> = {}): PanelHostState {
-  return {
-    view: "show-chat",
-    chatId: "c",
-    live: true,
-    crashed: false,
-    openChatIds: ["c"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
-    pendingInteractions: [],
-    ...over,
-  };
+  return panelHostState({ chatId: "c", openChatIds: ["c"], ...over });
 }
 
 const lastOf = (posts: Record<string, unknown>[], pred: (p: Record<string, unknown>) => boolean) =>
   [...posts].reverse().find(pred);
+
+const findDirectedMessage = (chat: ChatAggregate, messageId: string): DirectedMessageItem | undefined =>
+  chat.snapshot().items.find(
+    (item): item is DirectedMessageItem => item.type === "sessionMessage" && item.messageId === messageId,
+  );
 
 async function linkedRootFixture() {
   const h = loadHostPanel();
@@ -33,9 +30,9 @@ async function linkedRootFixture() {
     const chatId = await startChat(h);
     const tools = h.toolsFor(chatId);
     await h.receive({ command: "chat/send", chatId, text: "root turn" }); // session s1 settles
-    await waitForHost(() => tools.mock.received.prompt.length === 1);
+    await waitUntil(() => tools.mock.received.prompt.length === 1);
     tools.mock.announceSubagent("s1", "child-1", { title: "Researcher" });
-    const childId = await waitForHost(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
+    const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
     // Linked root-side entry: known sender (announced child), known recipient
     // (root session), distinct reference ids → references.state "linked".
     tools.mock.emitSessionMessage("s1", {
@@ -46,19 +43,12 @@ async function linkedRootFixture() {
       recipientMessageId: "rm-1",
       content: [{ type: "text", text: "peer report" }],
     });
-    const item = await waitForHost(() => {
-      const entry = h.registry.get(chatId)!.chat as never as {
-        snapshot(): { items: Record<string, unknown>[] };
-      };
-      return entry.snapshot().items.find(
-        (i) => i.type === "sessionMessage" && i.messageId === "dm-nav",
-      );
-    });
-    assert.equal((item.references as Record<string, unknown>).state, "linked");
+    const item = await waitForValue(() => findDirectedMessage(h.registry.get(chatId)!.chat, "dm-nav"));
+    assert.equal(item.references.state, "linked");
     assert.deepEqual(item.link, { linkable: true, linkTitle: "" }, "anchored root↔child stays a live link");
     return { h, chatId, tools, childId };
   } catch (err) {
-    await h.dispose();
+    await disposeHost(h);
     throw err;
   }
 }
@@ -81,12 +71,12 @@ describe("directed/open host-trace (35-03)", () => {
         recipientSessionId: "s1",
         content: [{ type: "text", text: "one frame" }],
       });
-      await waitForHost(() => opPosts().length === 1);
+      await waitUntil(() => opPosts().length === 1);
       await flushTwice();
       assert.equal(opPosts().length, 1, "exactly one op post for the frame");
       assert.equal(viewOrSnapshotBefore(), baseline, "no view or snapshot re-post for an op-only frame");
     } finally {
-      await h.dispose();
+      await disposeHost(h);
     }
   });
 
@@ -96,10 +86,10 @@ describe("directed/open host-trace (35-03)", () => {
       const chatId = await startChat(h);
       const tools = h.toolsFor(chatId);
       await h.receive({ command: "chat/send", chatId, text: "root turn" });
-      await waitForHost(() => tools.mock.received.prompt.length === 1);
+      await waitUntil(() => tools.mock.received.prompt.length === 1);
       tools.mock.announceSubagent("s1", "child-1", { title: "Researcher" });
       tools.mock.announceSubagent("s1", "child-2", { title: "Writer" });
-      await waitForHost(() => (h.panel.overview.childIdsByChat()[chatId] ?? []).length === 2);
+      await waitUntil(() => (h.panel.overview.childIdsByChat()[chatId] ?? []).length === 2);
       tools.mock.emitSessionMessage("s1", {
         messageId: "dm-peer",
         senderSessionId: "child-1",
@@ -108,15 +98,8 @@ describe("directed/open host-trace (35-03)", () => {
         recipientMessageId: "c2-m",
         content: [{ type: "text", text: "peer note" }],
       });
-      const item = await waitForHost(() => {
-        const entry = h.registry.get(chatId)!.chat as never as {
-          snapshot(): { items: Record<string, unknown>[] };
-        };
-        return entry.snapshot().items.find(
-          (i) => i.type === "sessionMessage" && i.messageId === "dm-peer",
-        );
-      });
-      assert.equal((item.references as Record<string, unknown>).state, "linked");
+      const item = await waitForValue(() => findDirectedMessage(h.registry.get(chatId)!.chat, "dm-peer"));
+      assert.equal(item.references.state, "linked");
       assert.deepEqual(item.link, { linkable: false, linkTitle: DIRECTED_LINK_TITLES.unlinked },
         "child↔child on the root renders the muted inert label, never a live button");
       // Fail-closed at click time too: even a forged directed/open for the
@@ -128,7 +111,7 @@ describe("directed/open host-trace (35-03)", () => {
       assert.equal(lastOf(h.posts, (p) => p.t === "view"), viewBefore, "no view switch");
       assert.equal(h.rpcCount(), framesBefore, "stays local");
     } finally {
-      await h.dispose();
+      await disposeHost(h);
     }
   });
 
@@ -143,7 +126,7 @@ describe("directed/open host-trace (35-03)", () => {
       assert.equal(view.childId, childId, "the counterpart child's view");
       assert.equal(h.rpcCount(), framesBefore, "navigation sent zero ACP RPCs");
     } finally {
-      await h.dispose();
+      await disposeHost(h);
     }
   });
 
@@ -164,7 +147,7 @@ describe("directed/open host-trace (35-03)", () => {
         "no diagnostic row",
       );
     } finally {
-      await h.dispose();
+      await disposeHost(h);
     }
   });
 
@@ -187,9 +170,17 @@ describe("directed/open host-trace (35-03)", () => {
     assert.equal(validatePanelIntent({ command: "directed/open", chatId: "c", messageId: 5 }, validatorState()).accepted, false);
     assert.equal(validatePanelIntent({ command: "directed/open", chatId: "c", messageId: "" }, validatorState()).accepted, false);
     assert.equal(
-      validatePanelIntent({ command: "directed/open", chatId: "c", messageId: "x".repeat(MAX_CHILD_ID_LENGTH + 1) }, validatorState()).accepted,
+      validatePanelIntent({ command: "directed/open", chatId: "c", messageId: "x".repeat(MAX_TOOL_CALL_ID_LENGTH + 1) }, validatorState()).accepted,
       false,
       "oversized messageId rejected",
+    );
+  });
+
+  it("validator: an agent messageId longer than the child id bound is accepted up to the tool call id bound", () => {
+    const messageId = "x".repeat(MAX_CHILD_ID_LENGTH + 1);
+    assert.deepEqual(
+      validatePanelIntent({ command: "directed/open", chatId: "c", messageId }, validatorState()),
+      { accepted: true, intent: { command: "directed/open", chatId: "c", messageId } },
     );
   });
 });

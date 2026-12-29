@@ -37,7 +37,7 @@ export type ClientResponse = {
   json(): Promise<unknown>;
 };
 
-export type ClientRequest = {
+type ClientRequest = {
   method?: "GET" | "POST";
   /** Sent as a JSON body. */
   json?: unknown;
@@ -52,6 +52,31 @@ export type ClientTimers = {
   now(): number;
   schedule(delayMs: number, run: () => void): unknown;
   cancel(handle: unknown): void;
+};
+
+/** Search results projected from the latest overview snapshot. */
+export type SearchPort = {
+  renderResults(): void;
+  focusAfterRootReveal(): void;
+};
+
+/** Answer/attention focus signals read before and after the renderer sees a frame. */
+export type AttentionPort = {
+  /** Runs before the renderer sees the frame; the result runs after it. */
+  noteFrame(message: Record<string, unknown>): () => void;
+  takeFocusAfterOtherAnswer(chatId: string): boolean;
+  /** The removed card left focus nowhere; false when the user moved it. */
+  focusIsStranded(): boolean;
+  focusLosingAnswerTarget?(): void;
+};
+
+/** The launcher's in-flight start state. */
+export type LauncherPort = {
+  isStarting(): boolean;
+  hasPendingStart(): boolean;
+  setStarting(starting: boolean): void;
+  /** False when the form is gone: the notice is shown like any other. */
+  reopenAfterFailure(reason: string): boolean;
 };
 
 /** The one message bar of a window or terminal. */

@@ -22,6 +22,17 @@ import { createPasteHandler, fileSizeCap, isImageFile, toBase64 } from "./compos
 import type { SubmissionMode } from "../wire/protocol.js";
 import type { QueuedPromptsView } from "../client/chatModel.js";
 import { SEND_LATER_COPY } from "../presentation/sendLater.js";
+import {
+  ADD_TO_QUEUE_LABEL,
+  COMPOSER_HELP_TEXT,
+  ATTACH_UNSUPPORTED_NOTE,
+  IMAGE_UNSUPPORTED_NOTE,
+  NOT_READY_NOTE,
+  QUEUE_LABEL,
+  SEND_NOW_LABEL,
+  STOP_HINT,
+  TOO_LONG_HINT,
+} from "../presentation/composerCopy.js";
 import { createSendLaterForm, type SendLaterForm } from "./sendLaterForm.js";
 import { createComposerQueue, EMPTY_QUEUED_VIEW } from "./composerQueue.js";
 import { pressed } from "./shortcuts.js";
@@ -41,15 +52,6 @@ const ACTION_ICONS = {
   "Cancelling…": ["loader", 16],
 } as const;
 
-const COMPOSER_HELP_ESCAPE = "Esc stops the running agent turn.";
-const COMPOSER_HELP_TEXT = `Enter to send; Shift+Enter for a new line; While the agent works, Alt+Enter does the opposite of Enter: send now or queue. Type / for commands and @ for files. ${COMPOSER_HELP_ESCAPE}`;
-const NOT_READY_NOTE = "Files were not attached because the composer is not ready.";
-const TOO_LONG_HINT = "Shorten it to send it. Only the beginning is saved as a draft.";
-const STOP_HINT = "Stop agent turn (Esc)";
-
-const SEND_NOW_LABEL = "Send now";
-const QUEUE_LABEL = "Queue";
-const ADD_TO_QUEUE_LABEL = "Add to queue";
 
 
 export interface ComposerState {
@@ -80,9 +82,6 @@ export interface ComposerState {
    * never renderer-derived (the host owns every queue fact). */
   queued: QueuedPromptsView;
 }
-
-/** Persistent sr-only copy — never a silent no-op. */
-const IMAGE_UNSUPPORTED_NOTE = "This agent does not support image attachments — remove the image to send your message.";
 
 export interface ComposerIntents {
   /** Send rides with the current attachments' opaque ids and the explicit mode. */
@@ -118,13 +117,15 @@ export interface ComposerIntents {
   limitDismiss(): void;
   /** Ask for the files of a directory; false without a connection. */
   listFiles(path: string): boolean;
+  /** Scroll the open request card into view and focus its first control. */
+  revealQuestion?(): void;
 }
 
 /** The host's answer to the pending send. */
 export type { SubmissionState };
 
 /** What a rebuild of the same chat's view must not lose. */
-export interface ComposerCarryOver {
+interface ComposerCarryOver {
   /** The user's own text; null when the field only mirrors the host (or a
    * send is unanswered, whose outcome the host owns). */
   edit: string | null;
@@ -154,7 +155,6 @@ export interface Composer {
   restore(carried: ComposerCarryOver, hostDraft: string): void;
   /** Host-mirrored height — applies without persisting. */
   applyHeight(px: number): void;
-  refreshPlaceholder(): void;
   onPromptError(draft: string): void;
   /** The acceptance boundary's host answer (sharedQueue only). */
   acceptance(state: SubmissionState): void;
@@ -206,8 +206,11 @@ export function createComposer(opts: {
   longTexts?: Map<string, string>;
   /** The chat's send and its answer; it outlives this view. */
   submission?: Submission;
+  /** Wall clock; production uses Date.now. */
+  now?: () => number;
 }): Composer {
   const { chatId, intents } = opts;
+  const now = opts.now ?? (() => Date.now());
   const instanceId = ++composerInstance;
   let disposed = false;
   let state: ComposerState = {
@@ -231,6 +234,7 @@ export function createComposer(opts: {
   };
   /** Stage 4: the field follows its content until a user resize. */
   let autoHeight = opts.heightSaved !== true;
+  let autoMin = COMPOSER_AUTO_MIN_PX;
   let height = autoHeight ? COMPOSER_AUTO_MIN_PX : clampHeight(opts.initialHeight);
   /** The emitted send and its answer. A text-only slash command keeps the chips. */
   const submission = opts.submission ?? createSubmission();
@@ -278,51 +282,10 @@ export function createComposer(opts: {
   let reasonMode: "empty" | "text" | "link" = "empty";
   let reasonShown = "";
 
-  const tagOf = (el: Element): string => {
-    const tag = (el as { tagName?: string }).tagName ?? (el as unknown as { tag?: string }).tag;
-    return typeof tag === "string" ? tag.toLowerCase() : "";
-  };
-  const isControlDisabled = (el: Element): boolean =>
-    (el as HTMLButtonElement).disabled === true || el.hasAttribute("disabled") || el.getAttribute("aria-disabled") === "true";
-  const isHiddenNode = (el: Element): boolean =>
-    el.hasAttribute("hidden") || (el as HTMLElement).hidden === true;
-  const isPendingCard = (el: Element): el is HTMLElement =>
-    (el.classList.contains("permission-card") || el.classList.contains("elicitation-card"))
-    && !el.classList.contains("frozen") && !isHiddenNode(el)
-    && (el.hasAttribute("data-interaction-id") || (el as HTMLElement).dataset.interactionId !== undefined);
-  const findPendingCard = (parent: Element): HTMLElement | null => {
-    for (const child of Array.from(parent.children) as Element[]) {
-      if (isPendingCard(child)) return child;
-      const nested = findPendingCard(child);
-      if (nested !== null) return nested;
-    }
-    return null;
-  };
-  const firstControlOf = (card: Element): HTMLElement | null => {
-    for (const child of Array.from(card.children) as Element[]) {
-      const tag = tagOf(child);
-      if ((tag === "button" || tag === "input" || tag === "select" || tag === "textarea" || tag === "a")
-        && !isControlDisabled(child) && !isHiddenNode(child)) {
-        return child as HTMLElement;
-      }
-      const nested = firstControlOf(child);
-      if (nested !== null) return nested;
-    }
-    return null;
-  };
   /** Scroll the open request card into view and focus its first control. */
   function activateOpenRequest(): void {
     if (disposed) return;
-    const doc = root.ownerDocument;
-    let scope: Element | null = (doc as Document & { getElementById?(id: string): HTMLElement | null }).getElementById?.("app") ?? null;
-    if (scope === null) {
-      scope = root;
-      while (scope.parentElement !== null && scope.parentElement !== undefined) scope = scope.parentElement;
-    }
-    const card = findPendingCard(scope);
-    if (card === null) return;
-    if (typeof card.scrollIntoView === "function") card.scrollIntoView({ block: "center" });
-    firstControlOf(card)?.focus();
+    intents.revealQuestion?.();
   }
 
   function setReason(projected: ComposerReason | null): void {
@@ -429,6 +392,7 @@ export function createComposer(opts: {
     intents,
     getState: () => state,
     isDisposed: () => disposed,
+    now,
     ...(opts.connectionLive !== undefined ? { connectionLive: opts.connectionLive } : {}),
   });
   // The alternate-mode send action is mounted only while the host offers it
@@ -465,6 +429,7 @@ export function createComposer(opts: {
     if (!inputEligible()) return;
     const form = createSendLaterForm({
       confirm: SEND_LATER_COPY.confirm,
+      now,
       submit({ at }) {
         if (input.value.trim() === "" && chips.ids().length === 0) return SEND_LATER_COPY.empty;
         if (tooLong()) return tooLongText(input.value.length);
@@ -570,7 +535,6 @@ export function createComposer(opts: {
   }
 
   const chips = createAttachmentChips({
-    chatId,
     // UI-SPEC: the chip strip is a subordinate band directly above the textarea.
     getAnchor: () => {
       const parent = input.parentElement;
@@ -581,7 +545,6 @@ export function createComposer(opts: {
   });
 
   const slash = createSlashController({
-    chatId,
     getInput: () => (disposed ? undefined : input),
     getCommands: () => (disposed ? null : state.commands),
     getAnchor: () => {
@@ -618,11 +581,26 @@ export function createComposer(opts: {
     if (input.style) input.style.height = `${height}px`;
   }
 
+  /** The floor of auto-grow. A style sheet may set another one (`--composer-auto-min`). */
+  function readAutoMin(): number {
+    if (typeof getComputedStyle !== "function") return COMPOSER_AUTO_MIN_PX;
+    const styled = Number.parseFloat(getComputedStyle(input).getPropertyValue("--composer-auto-min"));
+    return Number.isFinite(styled) ? styled : COMPOSER_AUTO_MIN_PX;
+  }
+
+  /** The styled floor is known once the field is in the page, and it can change
+   *  while nobody types. Both change the field's box. */
+  const floorWatch = typeof ResizeObserver === "function"
+    ? new ResizeObserver(() => { if (autoHeight && readAutoMin() !== autoMin) syncAutoHeight(); })
+    : undefined;
+  floorWatch?.observe(input);
+
   /** Stage 4: auto-grow — the field follows its content up to the cap.
    *  The 0px probe is what makes `scrollHeight` report the content: with a bare
    *  `height: auto` the textarea's intrinsic rows mask a short value. */
   function syncAutoHeight(): void {
     if (!autoHeight || disposed) return;
+    autoMin = readAutoMin();
     if (tooLong()) {
       // Such a text always fills the box; measuring it makes typing slow.
       height = COMPOSER_MAX_PX;
@@ -631,7 +609,7 @@ export function createComposer(opts: {
     }
     if (input.style) input.style.height = "0px";
     const content = input.scrollHeight;
-    height = Math.min(COMPOSER_MAX_PX, Math.max(COMPOSER_AUTO_MIN_PX, content));
+    height = Math.min(COMPOSER_MAX_PX, Math.max(autoMin, content));
     if (input.style) input.style.height = `${height}px`;
   }
 
@@ -1010,7 +988,7 @@ export function createComposer(opts: {
     else attachBtn.setAttribute("hidden", ""); // hidden, not disabled
     attachNote.textContent =
       state.attachSupported === false && state.sessionReady
-        ? "This agent does not support file attachments."
+        ? ATTACH_UNSUPPORTED_NOTE
         : "";
     // Persists across re-pushes while any image draft exists on a
     // promptImage=false chat — clears only when the chip goes or a send lands.
@@ -1122,6 +1100,7 @@ export function createComposer(opts: {
     disposed = true;
     slash.dispose();
     files.dispose();
+    floorWatch?.disconnect();
     input.removeEventListener("keydown", onKeydown);
     input.removeEventListener("input", onInput);
     input.removeEventListener("paste", onPaste);
@@ -1156,7 +1135,6 @@ export function createComposer(opts: {
     carryOver,
     restore,
     applyHeight,
-    refreshPlaceholder,
     onPromptError,
     acceptance,
     queuedTextResult: queue.queuedTextResult,

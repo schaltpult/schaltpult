@@ -69,6 +69,11 @@ describe("appearance preferences (UI refresh stage 7, round 2 themes)", () => {
     writeDensity(storage, "comfortable");
     assert.equal(storage.entries.get(DENSITY_STORAGE_KEY), "comfortable");
     assert.equal(readDensity(storage), "comfortable");
+    writeDensity(storage, "extra-dense");
+    assert.equal(readDensity(storage), "extra-dense");
+    writeDensity(storage, "dense");
+    assert.equal(storage.entries.get(DENSITY_STORAGE_KEY), "dense");
+    assert.equal(readDensity(storage), "dense");
     writeDensity(storage, "compact");
     assert.equal(storage.entries.has(DENSITY_STORAGE_KEY), false);
   });

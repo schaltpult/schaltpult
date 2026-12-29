@@ -2,107 +2,36 @@
 // moved bodies are the pre-split text; the drawer elements, the shared draft/plan
 // state and the controller callbacks they used as closure names arrive as `deps`.
 
-import type { ServerFrameOf } from "../../wire/standaloneFrames.js";
-import type { ClientCommand } from "../../wire/clientCommands.js";
-import type { AdvertisedSessionOption } from "../../domain/acpProjection.js";
 import { agentDefinitionToManagementForm, type ManagementFormValues } from "../../discovery/agentConfig.js";
 import {
-  adoptedRevisions, AGENT_MANAGEMENT_COPY as COPY, definitionSummary, rejectionOf, removalPartialText, removalPlanText,
-  removeOverrideCommand, storeNotice, type AgentDefinition, type AgentRemovalPlan, type RejectedFrame, type ConfigurationEntry, type ConfigurationFacts, type LayerRevisions,
+  AGENT_MANAGEMENT_COPY as COPY, cancelRemovalCommand, confirmRemovalCommand, definitionSummary, removalPartialText,
+  removalPlanText, removeOverrideCommand, storeNotice,
+  type AgentRemovalPlan, type ConfigurationFacts, type Rejection,
 } from "../../presentation/agentManagement.js";
-import type { ArgumentListEditor } from "../../webview/argumentList.js";
+import { adoptionOf, markDraftEdited } from "../../client/agentDefinitions.js";
 import { SCOPE_LABELS } from "../../presentation/scopeLabels.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
+import type { ServerFrameOf } from "../../wire/standaloneFrames.js";
+import type { ConfigurationDraft, ConfigurationPort, ConfigurationView } from "./configurationPort.js";
 
-export type EnvRow = { key: HTMLInputElement; value: HTMLInputElement; row: HTMLElement };
-
-export type ConfigurationDraft = {
-  editingName: string | null;
-  dirty: boolean;
-  /** Counts the edits; a save answer compares it to find edits made since. */
-  edits: number;
-  /** Revisions the form was opened against — the CAS basis for every scope,
-   * captured when the entry was read (a broadcast never silently advances it). */
-  revisions: LayerRevisions;
-  argsEditor: ArgumentListEditor;
-  envRows: EnvRow[];
-};
+export type { ConfigurationDraft, ConfigurationViewState } from "./configurationPort.js";
 
 export function markEdited(draft: ConfigurationDraft | undefined): void {
-  if (draft === undefined) return;
-  draft.dirty = true;
-  draft.edits += 1;
+  if (draft !== undefined) markDraftEdited(draft);
 }
 
-/** The state the renderers and the controller share. */
-export type ConfigurationViewState = {
-  configurationDraft: ConfigurationDraft | undefined;
-  /** The save the server has not answered; its draft may be closed or replaced by now. */
-  saving: { readonly draft: ConfigurationDraft; readonly edits: number } | undefined;
-  pendingRemovalPlan: AgentRemovalPlan | undefined;
-};
-
-export type ConfigurationViewDeps = {
-  readonly ctx: {
-    readonly session: Pick<ViewSessionState, "selection">;
-    postToHost(message: ClientCommand): void;
-  };
-  readonly state: ConfigurationViewState;
-  readonly configurationEnv: HTMLDivElement;
-  readonly configurationHiddenOptions: HTMLDivElement;
-  readonly configurationHiddenOptionsExtra: HTMLTextAreaElement;
-  readonly configurationNotice: HTMLParagraphElement;
-  readonly configurationConflict: HTMLElement;
-  readonly configurationName: HTMLInputElement;
-  readonly configurationDisplayName: HTMLInputElement;
-  readonly configurationCommand: HTMLInputElement;
-  readonly configurationProtocol: HTMLSelectElement;
-  readonly configurationScope: HTMLSelectElement;
-  readonly configurationRemoval: HTMLElement;
-  readonly configurationList: HTMLUListElement;
-  readonly configurationEmpty: HTMLParagraphElement;
-  readonly configurationStoreNotice: HTMLParagraphElement;
-  readonly argsEditor: ArgumentListEditor;
-  useCurrentConfigurationValue(): void;
-  submitConfiguration(explicitRevision?: string | null): void;
-  setConfigurationStatus(text: string, result: string): void;
-  hideConfigurationConflict(): void;
-  hideConfigurationNotice(): void;
-  updateConfigurationPreview(): void;
-  hideRemovalPlan(): void;
-  refreshConfiguration(): Promise<void>;
-  currentConfigurationFacts(): ConfigurationFacts | undefined;
-  advertisedOptionsFor(agentName: string | undefined): readonly AdvertisedSessionOption[];
-  preselectedScope(): "global" | "project";
-  syncConfigurationListVisibility(): void;
-  openConfigurationEditor(entry?: ConfigurationEntry, raw?: boolean): void;
-  refreshRawView(definition: AgentDefinition, agentName: string): void;
-};
-
-export type ConfigurationView = {
-  applyFormValues(values: ManagementFormValues, agentName: string): void;
-  renderEnvRows(env: Record<string, string>): void;
-  appendEnvRow(key: string, value: string): void;
-  renderHiddenOptions(agentName: string | undefined, hidden: readonly string[]): void;
-  readHiddenOptions(): string[];
-  showConfigurationChangedNotice(): void;
-  renderConfigurationConflict(rejected: RejectedFrame): void;
-  renderRejectedRemoval(rejected: RejectedFrame): void;
-  renderRemovalPlan(plan: AgentRemovalPlan, renewed: boolean): void;
-  renderRemovalPartial(message: ServerFrameOf<"configuration/removal-partial">): void;
-  renderConfigurationList(): void;
-};
-
-export function createConfigurationView(deps: ConfigurationViewDeps): ConfigurationView {
+export function createConfigurationView(port: ConfigurationPort): ConfigurationView {
+  const { ctx, state, argsEditor, useCurrentConfigurationValue, submitConfiguration } = port;
   const {
-    ctx, state, configurationEnv, configurationNotice, configurationConflict, configurationName,
-    configurationDisplayName, configurationCommand, configurationProtocol, configurationScope, configurationRemoval, configurationList,
-    configurationEmpty, configurationStoreNotice, configurationHiddenOptions, configurationHiddenOptionsExtra,
-    argsEditor, useCurrentConfigurationValue, submitConfiguration,
+    configurationEnv, configurationHiddenOptions, configurationHiddenExtra, configurationNotice,
+    configurationConflict, configurationName, configurationDisplayName, configurationCommand,
+    configurationProtocol, configurationScope, configurationRemoval, configurationList,
+    configurationEmpty, configurationStoreNotice,
+  } = port.dom;
+  const {
     setConfigurationStatus, hideConfigurationConflict, hideConfigurationNotice, updateConfigurationPreview,
     hideRemovalPlan, refreshConfiguration, currentConfigurationFacts, advertisedOptionsFor, preselectedScope,
-    syncConfigurationListVisibility, openConfigurationEditor, refreshRawView,
-  } = deps;
+    syncConfigurationListVisibility, openConfigurationEditor, requestRemoval, requestOverrideRemoval,
+  } = port;
 
   function renderHiddenOptions(agentName: string | undefined, hidden: readonly string[]): void {
     configurationHiddenOptions.replaceChildren();
@@ -122,7 +51,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
       label.append(box, text);
       configurationHiddenOptions.append(label);
     }
-    configurationHiddenOptionsExtra.value = hidden.filter(id => !advertisedIds.has(id)).join(", ");
+    configurationHiddenExtra.value = hidden.filter(id => !advertisedIds.has(id)).join(", ");
   }
 
   function readHiddenOptions(): string[] {
@@ -134,7 +63,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
     for (const box of [...configurationHiddenOptions.querySelectorAll("input[type=checkbox]")] as unknown as HTMLInputElement[]) {
       if (box.checked && typeof box.dataset.optionId === "string") add(box.dataset.optionId);
     }
-    for (const part of configurationHiddenOptionsExtra.value.split(/[,\n]/)) add(part);
+    for (const part of configurationHiddenExtra.value.split(/[,\n]/)) add(part);
     return ids;
   }
 
@@ -201,10 +130,9 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
     configurationNotice.hidden = false;
   }
 
-  function renderConfigurationConflict(rejected: RejectedFrame): void {
+  function renderConfigurationConflict(rejection: Rejection): void {
     if (state.configurationDraft === undefined) return;
     configurationConflict.replaceChildren();
-    const rejection = rejectionOf(rejected, "another tab", true);
     const { current } = rejection;
     const heading = document.createElement("p");
     heading.textContent = rejection.heading;
@@ -227,15 +155,19 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
         useCurrentConfigurationValue();
         return;
       }
-      const values = agentDefinitionToManagementForm(current);
-      if (!values.ok) { setConfigurationStatus(`Refused: ${values.error}`, "refused"); return; }
-      const agentName = state.configurationDraft!.editingName ?? configurationName.value;
+      const draft = state.configurationDraft!;
+      const agentName = draft.editingName ?? configurationName.value;
+      const outcome = adoptionOf(draft, undefined, rejection);
+      if (outcome.kind !== "adopted") {
+        setConfigurationStatus(outcome.kind === "refused" ? outcome.problem : COPY.gone, "refused");
+        return;
+      }
       configurationName.value = agentName;
-      applyFormValues(values.values, agentName);
-      refreshRawView(current, agentName);
-      configurationScope.value = rejection.scope;
-      state.configurationDraft!.revisions = adoptedRevisions(state.configurationDraft!.revisions, rejection);
-      state.configurationDraft!.dirty = false;
+      applyFormValues(outcome.values, agentName);
+      port.refreshRawView(current, agentName);
+      configurationScope.value = outcome.scope === "project" ? "project" : "global";
+      draft.revisions = outcome.revisions;
+      draft.dirty = false;
       hideConfigurationConflict();
       hideConfigurationNotice();
       setConfigurationStatus(COPY.usingCurrent, "current");
@@ -249,9 +181,9 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
    * A rejected remove is not a save conflict. Show the current
    * value/scope, refresh the facts and offer an explicit revision retry.
    */
-  function renderRejectedRemoval(rejected: RejectedFrame): void {
+  function renderRejectedRemoval(rejection: Rejection): void {
     configurationRemoval.replaceChildren();
-    const { operation, name, revision, heading: headingText, detail: detailText } = rejectionOf(rejected, "another tab", false);
+    const { operation, name, revision, heading: headingText, detail: detailText } = rejection;
     const heading = document.createElement("p");
     heading.textContent = headingText;
     const detail = document.createElement("p");
@@ -282,7 +214,6 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
 
   /** Inline confirmation — scope, current affected set and the revealed layer. */
   function renderRemovalPlan(plan: AgentRemovalPlan, renewed: boolean): void {
-    state.pendingRemovalPlan = plan;
     const copy = removalPlanText(plan);
     configurationRemoval.replaceChildren();
     const heading = document.createElement("p");
@@ -302,8 +233,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
     confirm.dataset.role = "configuration-removal-confirm";
     confirm.textContent = renewed ? COPY.confirmRenewed : COPY.confirmRemoval;
     confirm.addEventListener("click", () => {
-      if (state.pendingRemovalPlan === undefined) return;
-      ctx.postToHost({ command: "configuration/agent-remove-confirm", name: state.pendingRemovalPlan.name });
+      ctx.postToHost(confirmRemovalCommand(plan.name));
       setConfigurationStatus("Removing…", "pending");
     });
     const cancel = document.createElement("button");
@@ -311,7 +241,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
     cancel.dataset.role = "configuration-removal-cancel";
     cancel.textContent = "Cancel";
     cancel.addEventListener("click", () => {
-      ctx.postToHost({ command: "configuration/agent-remove-cancel" });
+      ctx.postToHost(cancelRemovalCommand());
       hideRemovalPlan();
       setConfigurationStatus("", "");
     });
@@ -321,7 +251,6 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
 
   /** A partial outcome names what actually happened — never a rollback claim. */
   function renderRemovalPartial(message: ServerFrameOf<"configuration/removal-partial">): void {
-    state.pendingRemovalPlan = undefined;
     configurationRemoval.replaceChildren();
     const heading = document.createElement("p");
     heading.dataset.role = "configuration-removal-outcome";
@@ -388,10 +317,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
         removeAgent.className = "remove-agent";
         removeAgent.dataset.role = "configuration-remove-agent";
         removeAgent.textContent = "Remove agent";
-        removeAgent.addEventListener("click", () => {
-          ctx.postToHost({ command: "configuration/agent-remove-plan", name: entry.name, scope: "global" });
-          setConfigurationStatus("Preparing removal…", "pending");
-        });
+        removeAgent.addEventListener("click", () => requestRemoval(entry.name));
         row.append(removeAgent);
       }
       if (selection.kind === "present" && entry.layers.project !== undefined) {
@@ -400,10 +326,7 @@ export function createConfigurationView(deps: ConfigurationViewDeps): Configurat
         removeOverride.className = "remove-override";
         removeOverride.dataset.role = "configuration-remove-override";
         removeOverride.textContent = "Remove override";
-        removeOverride.addEventListener("click", () => {
-          ctx.postToHost(removeOverrideCommand(entry.name, entry.layers.project!.revision));
-          setConfigurationStatus("Removing override…", "pending");
-        });
+        removeOverride.addEventListener("click", () => requestOverrideRemoval(entry));
         row.append(removeOverride);
       }
       const layers = document.createElement("details");

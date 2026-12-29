@@ -13,7 +13,7 @@ import type { ChildRecoveryKind } from "../wire/protocol.js";
 
 /** The exact sentence for each kind. `none` is the explicit clear state: the
  * renderer hides the banner and composes nothing. */
-export type ChildRecoveryInput =
+type ChildRecoveryInput =
   | { kind: "failed"; reason: string; source?: string; timestamp?: string }
   | { kind: Exclude<ChildRecoveryKind, "failed"> };
 

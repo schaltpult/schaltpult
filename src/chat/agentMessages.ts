@@ -17,7 +17,7 @@ export function toneOf(severity: Severity): "error" | "warning" | undefined {
 }
 
 /** A short stable digest (FNV-1a, 32 bit) used in message keys, never for security. */
-export function shortHash(text: string): string {
+function shortHash(text: string): string {
   let hash = 0x811c9dc5;
   for (let index = 0; index < text.length; index++) {
     hash ^= text.charCodeAt(index);
@@ -56,7 +56,7 @@ function asRpcShape(error: unknown): unknown {
   return new RequestError(typeof code === "number" ? code : -32603, message, data);
 }
 
-export type AgentFailureRecord = {
+type AgentFailureRecord = {
   code: MessageCode;
   params: Record<string, unknown>;
   /** The agent's own `message`, not yet redacted. */
@@ -95,6 +95,21 @@ export function agentFailureRecord(
     params: classified.params,
     ...(classified.detail === undefined ? {} : { detail: classified.detail }),
   };
+}
+
+/** The record for a prompt failure on the given channel: the prompt context
+ * object was repeated at every prompt-failure site. */
+export function promptFailureRecord(
+  error: unknown,
+  channel: ErrorContext["channel"],
+  context: { agentName: string; protocol: 1 | 2 | undefined },
+): AgentFailureRecord {
+  return agentFailureRecord(error, {
+    channel,
+    operation: "prompt",
+    agentName: context.agentName,
+    protocol: context.protocol,
+  });
 }
 
 /** The sentence of a record (catalog copy; params are the ones the code takes). */

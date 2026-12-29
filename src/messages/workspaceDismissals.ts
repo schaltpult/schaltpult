@@ -11,7 +11,7 @@ import { noopLog, type Log } from "../util/log.js";
 export const MESSAGE_DISMISSALS_STORAGE_KEY = "schaltpult.messageDismissals";
 export const MESSAGE_DISMISSALS_VERSION = 1;
 
-export type WorkspaceDismissalStore = DismissalSet & {
+type WorkspaceDismissalStore = DismissalSet & {
   /** Await every durable write so far; rejects with captured failures. */
   flush(): Promise<void>;
 };

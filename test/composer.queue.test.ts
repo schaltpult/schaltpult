@@ -1,10 +1,12 @@
 // 17-01 Task 1 (QUEUE-02 send-path slice): the composer's accepted-send
 // boundary during a BUSY host turn — Enter still clears the input at the same
 // boundary and emits chat/send (the HOST decides queue-vs-send); the
-// crashed/not-ready gates still block. fakeDom harness, composer.test analog.
+// crashed/not-ready gates still block. fakeDom harness, composer.send.test.ts analog.
 
 import assert from "node:assert/strict";
-import { renderer, serializeTree, textOf, type Element as FakeElement } from "./support/fakeDom.js";
+import { byClass, byRole, renderer, requireByRole, serializeTree, textOf, type Element as FakeElement } from "./support/fakeDom.js";
+import type { QueuedPromptView } from "../src/wire/protocol.js";
+import { flushTurns } from "./support/ticks.js";
 
 function chat(r: ReturnType<typeof renderer>, extra: Record<string, unknown> = {}): void {
   r.receive({
@@ -14,9 +16,7 @@ function chat(r: ReturnType<typeof renderer>, extra: Record<string, unknown> = {
 }
 
 function input(r: ReturnType<typeof renderer>): FakeElement {
-  const el = r.root.find((e) => e.dataset.role === "composer-input");
-  assert.ok(el, "composer input mounted");
-  return el!;
+  return requireByRole(r.root, "composer-input", "composer input mounted");
 }
 
 describe("composer queue send gate (17-01)", () => {
@@ -56,33 +56,26 @@ describe("composer queue send gate (17-01)", () => {
 // \[data-role='queue-preview'\] strip, and the sr-only live region — all render purely from
 // the pushed t:"queued-prompts" state (UI-SPEC §1-3 + Copywriting Contract).
 describe("composer queue surfaces (17-03 QUEUE-06)", () => {
-  type QueuedItem = {
-    id: string;
-    preview: string;
-    truncated: boolean;
-    attachments: number;
-    state?: "delivering" | "sent";
-    cancelable?: true;
-  };
+  type QueuedItem = QueuedPromptView;
 
   function push(
     r: ReturnType<typeof renderer>,
     items: QueuedItem[],
     lastDelta?: "enqueued" | "delivered" | "removed" | "cleared",
   ): void {
-    r.receive({ t: "queued-prompts", chatId: "c", count: items.filter((item) => item.state === undefined).length, items, ...(lastDelta !== undefined ? { lastDelta, live: true } : {}) } as never);
+    r.receiveFrame({ t: "queued-prompts", chatId: "c", count: items.filter((item) => item.state === undefined).length, items, ...(lastDelta !== undefined ? { lastDelta, live: true } : {}) });
   }
 
   function chip(r: ReturnType<typeof renderer>): FakeElement | undefined {
-    return r.root.find((e) => e.classList.contains("composer-pending-chip"));
+    return byClass(r.root, "composer-pending-chip");
   }
 
   function strip(r: ReturnType<typeof renderer>): FakeElement | undefined {
-    return r.root.find((e) => e.dataset.role === "queue-preview");
+    return byRole(r.root, "queue-preview");
   }
 
   function liveRegion(r: ReturnType<typeof renderer>): FakeElement | undefined {
-    return r.root.find((e) => e.dataset.role === "queue-live");
+    return byRole(r.root, "queue-live");
   }
 
   it("count 0 hides the chip and strip — never '0 queued', no empty-state copy", () => {
@@ -174,6 +167,38 @@ describe("composer queue surfaces (17-03 QUEUE-06)", () => {
     assert.equal(live.textContent, "Cleared 1 queued message.");
   });
 
+  it("announces each pushed delta once; unrelated updates keep the sentence and its previous projection", () => {
+    const r = renderer(false);
+    chat(r);
+    const live = liveRegion(r)!;
+    const items = [
+      { id: "q-1", preview: "first", truncated: false, attachments: 0 },
+      { id: "q-2", preview: "second", truncated: false, attachments: 0 },
+      { id: "q-3", preview: "third", truncated: false, attachments: 0 },
+    ];
+    push(r, items);
+    push(r, items, "enqueued");
+    assert.equal(live.textContent, "Added to the queue. 3 queued.");
+    r.receive({ t: "turn", chatId: "c", phase: "running", ready: true });
+    assert.equal(live.textContent, "Added to the queue. 3 queued.", "an unrelated frame does not re-announce");
+    push(r, [], "cleared");
+    assert.equal(live.textContent, "Cleared 3 queued messages.");
+    r.receive({ t: "turn", chatId: "c", phase: "idle", ready: true });
+    assert.equal(live.textContent, "Cleared 3 queued messages.", "unrelated updates never turn cleared into 0");
+  });
+
+  it("two equal pushed deltas in a row are two announcements", () => {
+    const r = renderer(false);
+    chat(r);
+    const live = liveRegion(r)!;
+    const item = { id: "q-1", preview: "only", truncated: false, attachments: 0 };
+    push(r, [item], "enqueued");
+    assert.equal(live.textContent, "Added to the queue. 1 queued.");
+    live.textContent = "";
+    push(r, [item], "enqueued");
+    assert.equal(live.textContent, "Added to the queue. 1 queued.", "an equal new push announces again");
+  });
+
   it("every row renders a quiet .queue-show disclosure with position, aria-expanded and a unique region id", () => {
     const r = renderer(false);
     chat(r);
@@ -186,7 +211,7 @@ describe("composer queue surfaces (17-03 QUEUE-06)", () => {
     const controls = rows.map((row) => row.find((e) => e.classList.contains("queue-show"))!);
     for (const [i, control] of controls.entries()) {
       assert.ok(control, `row ${i + 1} has a show control`);
-      assert.equal((control as unknown as { type?: string }).type, "button");
+      assert.equal(control.type, "button");
       assert.equal(control.textContent, "Show full message");
       assert.equal(control.getAttribute("aria-expanded"), "false");
       assert.equal(control.getAttribute("aria-label"), `Show full message ${i + 1} of 2`);
@@ -262,7 +287,7 @@ describe("composer queue surfaces (17-03 QUEUE-06)", () => {
     strip(r)!.children.find((e) => e.classList.contains("queue-item"))!
       .find((e) => e.classList.contains("queue-show"))!.click();
     const fullText = `${"a".repeat(280)}${"z".repeat(500)}`;
-    r.receive({ t: "queued-prompt-text", chatId: "c", id: "q-1", status: "present", text: fullText } as never);
+    r.receiveFrame({ t: "queued-prompt-text", chatId: "c", id: "q-1", status: "present", text: fullText });
     const stripEl = strip(r)!;
     const full = stripEl.children.find((e) => e.classList.contains("queue-full-text"))!;
     assert.equal(full.textContent, fullText);
@@ -290,7 +315,7 @@ describe("composer queue surfaces (17-03 QUEUE-06)", () => {
       .find((e) => e.classList.contains("queue-show"))!;
     show.focus();
     show.click();
-    r.receive({ t: "queued-prompt-text", chatId: "c", id: "q-1", status: "absent" } as never);
+    r.receiveFrame({ t: "queued-prompt-text", chatId: "c", id: "q-1", status: "absent" });
     const show2 = strip(r)!.children.find((e) => e.classList.contains("queue-item"))!
       .find((e) => e.classList.contains("queue-show"))!;
     assert.equal(show2.getAttribute("aria-busy"), null);
@@ -344,10 +369,6 @@ describe("composer queue surfaces (17-03 QUEUE-06)", () => {
 // overlay/owner gates and the Escape→stop floor / Send-stops-while-running
 // behavior stay exactly as they were (UI-SPEC §5).
 describe("composer busy-turn gate inversion (17-02 QUEUE-02)", () => {
-  const flush = async (): Promise<void> => {
-    await new Promise((r) => setTimeout(r, 0));
-    await new Promise((r) => setTimeout(r, 0));
-  };
 
   it("an image paste during a running turn still emits chat/attach-paste-image", async () => {
     const r = renderer(false);
@@ -364,7 +385,7 @@ describe("composer busy-turn gate inversion (17-02 QUEUE-02)", () => {
         }],
       },
     });
-    await flush();
+    await flushTurns();
     const intents = r.sent.filter((m) => m.command === "chat/attach-paste-image");
     assert.equal(intents.length, 1, "paste cascade runs while the turn is busy (chip rides the next queued item)");
   });
@@ -391,10 +412,10 @@ describe("composer busy-turn gate inversion (17-02 QUEUE-02)", () => {
       name: "notes.txt",
       size: 4,
       type: "text/plain",
-      arrayBuffer: async () => new Uint8Array([97, 98, 99, 100]),
-    } as never];
+      arrayBuffer: async () => new Uint8Array([97, 98, 99, 100]).buffer,
+    }];
     fi.dispatch("change");
-    await flush();
+    await flushTurns();
     const intents = r.sent.filter((m) => m.command === "chat/attach-client-file");
     assert.equal(intents.length, 1, "file chooser accepted while busy");
   });
@@ -467,10 +488,6 @@ describe("28-08: recovery gate preserves busy-turn queueing (FIX-16)", () => {
     agentDisplayName: "demo-agent",
     cwd: "/ws",
   } as const;
-  const flush = async (): Promise<void> => {
-    await new Promise((r) => setTimeout(r, 0));
-    await new Promise((r) => setTimeout(r, 0));
-  };
 
   it("a running turn ignores Enter and image paste while blocked; clearing restores both", async () => {
     const r = renderer(false);
@@ -496,7 +513,7 @@ describe("28-08: recovery gate preserves busy-turn queueing (FIX-16)", () => {
         items: [{ kind: "file", type: "image/png", getAsFile: () => ({ name: "shot.png", arrayBuffer: async () => png }) }],
       },
     });
-    await flush();
+    await flushTurns();
     assert.equal(r.sent.filter((m) => m.command === "chat/attach-paste-image").length, 0, "no paste intent while blocked");
 
     r.receive({ ...RECOVERY, kind: "none" });
@@ -509,7 +526,7 @@ describe("28-08: recovery gate preserves busy-turn queueing (FIX-16)", () => {
         items: [{ kind: "file", type: "image/png", getAsFile: () => ({ name: "shot.png", arrayBuffer: async () => png }) }],
       },
     });
-    await flush();
+    await flushTurns();
     assert.equal(r.sent.filter((m) => m.command === "chat/attach-paste-image").length, 1,
       "busy paste still emits after recovery clears");
   });

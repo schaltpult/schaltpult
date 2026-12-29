@@ -3,7 +3,6 @@
 // mutable state. Escape stays in main's one document listener; the palette
 // only owns its toggle and the Ctrl-K listener.
 
-import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import type { ProjectGroup } from "../../agentOverview/projectFeed.js";
 import type { OtherTarget } from "../../webview/overviewGroups.js";
 import { SAVED_PROMPTS_COPY } from "../../presentation/savedPromptsView.js";
@@ -11,35 +10,24 @@ import { pressed } from "../../webview/shortcuts.js";
 import { SHORTCUTS_COPY } from "../shortcutsDialog.js";
 import { isThemeId, THEMES } from "../../presentation/themes.js";
 import type { ThemeChoice } from "../appearance.js";
-import type { CatalogRecord, LauncherCatalogEntry } from "../../client/agentChoices.js";
 import { RESET_COMMAND_TITLE } from "./resetFeature.js";
 import { createCommandPalette, type PaletteEntry } from "../commandPalette.js";
-import type { EscapeStack } from "../escapeStack.js";
 import { compareRecents } from "../recentOrder.js";
-import { type DrawerKey, type ShellController } from "../shell.js";
-import type { ViewSessionState } from "../../client/viewSessionState.js";
-type RecentRecord = {
-  id: string;
-  displayName: string;
-  canonicalDir: string;
-  lastOpenedAt: string;
-  createdAt: string;
-};
-
+import type {
+  ViewPort,
+  ConnectionPort,
+  CatalogPort,
+  DrawerPort,
+} from "../featurePorts.js";
 /** Reassigned shell state is read through functions so the call site sees the
  * live value. The launcher entries are callbacks because the launcher and the
  * project catalog are separate modules. */
-export type PaletteFeatureCtx = {
+type PaletteFeatureCtx = ViewPort
+  & Pick<ConnectionPort, "connectionIsUsable" | "lastOverviewSnapshot">
+  & Pick<CatalogPort, "recentRecords" | "catalogEntries" | "launcherEntries">
+  & Pick<DrawerPort, "openDrawer"> & {
   /** Ends the shortcut. */
   readonly signal: AbortSignal;
-  readonly shell: ShellController;
-  readonly escapeStack: EscapeStack;
-  readonly session: Pick<ViewSessionState, "selection">;
-  lastOverviewSnapshot(): OverviewSnapshot | undefined;
-  recentRecords(): readonly RecentRecord[];
-  catalogEntries(): { readonly projectId: string; readonly entries: readonly CatalogRecord[] } | undefined;
-  launcherEntries(entries: readonly CatalogRecord[]): LauncherCatalogEntry[];
-  connectionIsLive(): boolean;
   chatIsLive(): boolean;
   /** Of the displayed chat. */
   openSavedPrompts?(): void;
@@ -50,14 +38,13 @@ export type PaletteFeatureCtx = {
   openLauncher(sourceChatId?: string): void;
   selectLauncherAgent(agentKey: string, card?: HTMLButtonElement): void;
   focusLauncherChoice(): void;
-  openDrawer(key: DrawerKey): void;
   setThemeChoice(next: ThemeChoice): void;
   openShortcuts(): void;
   /** Open the reset-all dialog (it never resets directly). */
   openReset(): void;
 };
 
-export type PaletteFeature = {
+type PaletteFeature = {
   dispose(): void;
   mount(): void;
   open(): void;
@@ -80,7 +67,7 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
 
   function openPalette(): void {
     if (palette.isOpen()) return;
-    ctx.escapeStack.open("palette");
+    ctx.escapeStack.open("palette", () => closePalette(true));
     palette.open();
   }
 
@@ -132,7 +119,7 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
         });
       }
     }
-    if (ctx.connectionIsLive() && selection.kind === "present" && catalogEntries?.projectId === selection.projectId) {
+    if (ctx.connectionIsUsable() && selection.kind === "present" && catalogEntries?.projectId === selection.projectId) {
       for (const agent of ctx.launcherEntries(catalogEntries.entries)) {
         entries.push({
           id: `new-conversation:${agent.agentKey}`,
@@ -175,7 +162,7 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
   function activatePaletteEntry(entry: PaletteEntry): void {
     // The palette is outside #app, so connection gating does not reach its
     // entries: a launcher start is refused here while the connection is down.
-    if (entry.kind === "new-conversation" && !ctx.connectionIsLive()) return;
+    if (entry.kind === "new-conversation" && !ctx.connectionIsUsable()) return;
     const value = paletteEntryValue(entry);
     // Focus returns to the invoking control before the action moves the surface,
     // so a launcher opened from here captures its usual restore target.

@@ -19,7 +19,7 @@ const KNOWN_STOP_REASONS = new Set([
   "max_turn_requests",
 ]);
 
-export type IdleOutcome = "normal" | "error" | "unrecognized";
+type IdleOutcome = "normal" | "error" | "unrecognized";
 
 export type WorkStateView =
   | { kind: "unconfirmed" }

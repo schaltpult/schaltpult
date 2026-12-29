@@ -2,9 +2,11 @@
 // saved prompts, the context notice and the summary at the unread mark.
 
 import assert from "node:assert/strict";
-import { renderer, textOf, type Element } from "./support/fakeDom.js";
+import { join } from "node:path";
+import { loadWebviewModule, minimalContext, renderer, textOf, type Element } from "./support/fakeDom.js";
+import { createReviewNotes } from "../src/presentation/reviewNotes.js";
+import { settle, untilTime } from "./support/ticks.js";
 
-const settle = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 type Dom = ReturnType<typeof renderer>;
 
 function open(extra: Record<string, unknown> = {}): Dom {
@@ -105,6 +107,64 @@ describe("chat view comforts", () => {
     assert.ok(role(dom, "review-panel"), "the review opened");
   });
 
+  it("review: a failed insert problem stays until the notes change, not on a streaming render", async () => {
+    const dom = open({ showUnseenMarker: true });
+    const tool = (id: string, newText = "y\n", path = "/w/a.ts") => ({ type: "tool", id, toolCallId: id, title: "Edit", kind: "edit", status: "done", content: "", html: "", diffs: [{ path, oldText: "x\n", newText, oldTruncated: false, newTruncated: false, oldHtml: "", newHtml: "", previewHtml: "" }], blocks: [{ kind: "diff", index: 0 }] });
+    dom.receive({ t: "snapshot", chatId: "c", rev: 1, firstUnseenItemId: "t0", items: [{ type: "user", id: "u0", text: "go" }, tool("t0")] });
+    role(dom, "unseen-marker")!.querySelector(".marker-link")!.click();
+    const panel = role(dom, "review-panel")!;
+    panel.find((e) => e.classList.contains("diff-line") && e.dataset.op === "+")!.dispatchBubbling("click");
+    const form = panel.find((e) => e.dataset.role === "review-comment-form")!;
+    form.querySelector("textarea")!.value = "change this";
+    form.querySelectorAll("button").find((b) => b.textContent === "Add comment")!.click();
+    const insert = panel.find((e) => e.dataset.role === "review-insert")!;
+    assert.equal(insert.textContent, "Put 1 comment into the message");
+    const problem = panel.find((e) => e.classList.contains("review-problem"))!;
+    assert.equal(problem.hidden, true);
+    input(dom).value = "x".repeat(100_000);
+    insert.click();
+    assert.equal(problem.hidden, false, "a failed insert shows the problem");
+    dom.receive({ t: "op", chatId: "c", rev: 2, op: { kind: "append", item: tool("t0b", "z\n", "/w/b.ts") } });
+    await untilTime(() => dom.root.querySelectorAll(".review-file-toggle").length === 2, 2000, "streaming render");
+    assert.equal(problem.hidden, false, "a streaming render does not hide the problem");
+    panel.find((e) => e.dataset.role === "review-comment")!
+      .querySelectorAll("button").find((b) => b.textContent === "Remove comment")!.click();
+    assert.equal(problem.hidden, true, "changing the notes clears the stale problem");
+  });
+
+  it("review: retrying the insert hides the old problem before trying again", async () => {
+    const ctx = minimalContext();
+    const { createReviewPanel } = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/reviewPanel.js")) as unknown as {
+      createReviewPanel: (container: unknown, env: Record<string, unknown>) => { open(): void; changed(): void; dispose(): void };
+    };
+    const notes = createReviewNotes();
+    notes.add({ path: "a.ts", lines: [{ op: "+", text: "y", newNo: 1 }], text: "change" });
+    const problem = (): Element => ctx.root.find((e) => e.classList.contains("review-problem"))!;
+    const seen: boolean[] = [];
+    const items: object[] = [];
+    const panel = createReviewPanel(ctx.mountPoint("review-host"), {
+      toolItems: () => items, directory: undefined, row: {},
+      comments: {
+        notes,
+        insert: () => { seen.push(problem().hidden); return false; },
+      },
+      transcript: ctx.mountPoint("transcript"),
+      restoreFocus: () => {},
+    });
+    panel.open();
+    const insert = (): Element => ctx.root.find((e) => e.dataset.role === "review-insert")!;
+    insert().click();
+    assert.equal(problem().hidden, false, "failed insert shows the problem");
+    items.push({ type: "tool", id: "t1", toolCallId: "t1", title: "Edit", kind: "edit", status: "done", content: "", html: "", diffs: [{ path: "/w/a.ts", oldText: "x\n", newText: "y\n", oldTruncated: false, newTruncated: false, oldHtml: "", newHtml: "", previewHtml: "" }], blocks: [{ kind: "diff", index: 0 }] });
+    panel.changed();
+    await untilTime(() => ctx.root.querySelectorAll(".review-file-toggle").length === 1, 2000, "render after changed");
+    assert.equal(problem().hidden, false, "a render does not hide the problem");
+    insert().click();
+    assert.deepEqual(seen, [true, true], "the retry hides the old problem before trying again");
+    assert.equal(problem().hidden, false, "still failing shows it again");
+    panel.dispose();
+  });
+
   it("review: an open file stays open when a sixth file is changed", async () => {
     const dom = open({ showUnseenMarker: true });
     const tool = (n: number, newText = "y\n") => ({ type: "tool", id: `t${n}`, toolCallId: `t${n}`, title: "Edit", kind: "edit", status: "done", content: "", html: "", diffs: [{ path: `/w/${n}.ts`, oldText: "x\n", newText, oldTruncated: false, newTruncated: false, oldHtml: "", newHtml: "", previewHtml: "" }], blocks: [{ kind: "diff", index: 0 }] });
@@ -116,7 +176,7 @@ describe("chat view comforts", () => {
     // The first file changes again, and a sixth one comes.
     dom.receive({ t: "op", chatId: "c", rev: 2, op: { kind: "append", item: { ...tool(0, "z\n"), id: "t0b", toolCallId: "t0b" } } });
     dom.receive({ t: "op", chatId: "c", rev: 3, op: { kind: "append", item: tool(5) } });
-    await new Promise(resolve => setTimeout(resolve, 300));
+    await untilTime(() => dom.root.querySelectorAll(".review-file-toggle").length === 6, 2000, "sixth file rendered");
     assert.deepEqual(expanded(), [...Array(5).fill("true"), "false"]);
   });
 });

@@ -3,19 +3,16 @@
 // byte-identically, and patches never recompute them.
 
 import assert from "node:assert/strict";
-import { createV1TimelineReducer } from "../support/v1Updates.js";
+import { createV1TimelineReducer, FIXED_NOW, pinnedReducer } from "../support/v1Updates.js";
 import type { TimelineItem } from "../../src/timeline/types.js";
 import { formatCreatedAt } from "../../src/timeline/createdAt.js";
+import { PNG_1X1_B64 } from "../support/png.js";
 
-const FIXED_NOW = 1_760_000_000_000;
 const FIXED_LABEL = formatCreatedAt(FIXED_NOW);
 
-const PNG_1X1_B64 =
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
 const text = (t: string) => ({ type: "text", text: t });
-const make = (extra: Parameters<typeof createV1TimelineReducer>[1] = {}) =>
-  createV1TimelineReducer("c", { now: () => FIXED_NOW, ...extra });
+const make = (extra: Parameters<typeof createV1TimelineReducer>[1] = {}) => pinnedReducer(extra);
 
 type Stamped = { createdAt?: number; createdAtLabel?: string; type: string };
 

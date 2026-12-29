@@ -5,38 +5,24 @@
 // 43-06 flip then changes one frozen literal and no test logic.
 
 import assert from "node:assert/strict";
-import { createServer, type Server } from "node:http";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { client, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
-import { createRuntimeAuthorization } from "../src/server/auth.js";
-import { createViewChannel } from "../src/server/channel.js";
-import { createProjectEvents } from "../src/server/projectEvents.js";
-import { createProjectRuntimes, type ProjectRuntimes } from "../src/server/projects.js";
-import type { ActivationPorts } from "../src/server/projectTypes.js";
-import { createProjectCatalog } from "../src/server/projectCatalog.js";
 import {
   BROWSER_ELICITATION_SUPPORT,
   browserClientProfile,
-  createStandalonePorts,
-  settleUnsupportedBrowserElicitations,
   type BrowserElicitationSupport,
 } from "../src/server/standalonePorts.js";
-import { registerAgentRequestHandlers } from "../src/connection/connection.js";
-import type { HostAggregateDeps } from "../src/application/chatService.js";
-import { createMockAgent, type MockAgent } from "./mocks/agent.js";
-import { openView, type View } from "./support/openView.js";
-import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
-import { settle } from "./support/serverWaits.js";
-import { registerSessionUpdateListener } from "../src/protocol/sessionUpdateListener.js";
-import { isAuthIntent, isAuthRequired } from "../src/util/errors.js";
-import type { HostMessage, PendingInteractionCard } from "../src/wire/protocol.js";
-import type { CatalogEntry } from "../src/discovery/catalog.js";
-import type { AcpPeer } from "../src/protocol/peer.js";
+import { settleTicks } from "./support/ticks.js";
+import type { CreateElicitationRequest, ElicitationSchema } from "@agentclientprotocol/sdk/unstable";
 import { sendPrompt, startChat as startHostChat } from "./support/hostChat.js";
-import { mockSpawnedAgent } from "./support/agentFixtures.js";
-import { noopLog } from "../src/util/log.js";
+import {
+  elicitationCard,
+  interactionsOf,
+  settledFor,
+  startInMemoryChannel,
+  type ElicitationCard,
+  type InMemoryChannel,
+} from "./support/inMemoryChannel.js";
+import type { View } from "./support/openView.js";
+import { catalogEntry } from "./support/agentFixtures.js";
 
 const ENABLED: BrowserElicitationSupport = { form: true, url: true };
 const DISABLED: BrowserElicitationSupport = { form: false, url: false };
@@ -74,16 +60,7 @@ describe("browser elicitation advertisement (43-05)", () => {
 // Integration: real channel, in-memory SDK pair, no child processes.
 // ---------------------------------------------------------------------------
 
-type Fixture = {
-  projects: ProjectRuntimes;
-  origin: string;
-  cookie: string;
-  ports: ActivationPorts;
-  support: BrowserElicitationSupport;
-  agent(): MockAgent;
-  counts: { spawn: number; prompts: unknown[] };
-  dispose(): Promise<void>;
-};
+type Fixture = InMemoryChannel;
 
 function within<T>(p: Promise<T>, ms = 500): Promise<T | "pending"> {
   return new Promise((resolve, reject) => {
@@ -92,96 +69,29 @@ function within<T>(p: Promise<T>, ms = 500): Promise<T | "pending"> {
   });
 }
 
-const ENTRY = { name: "elicitation", agentDefinition: { command: "mock" } } as unknown as CatalogEntry;
+const ENTRY = catalogEntry("elicitation");
 
 async function fixture(support: BrowserElicitationSupport = BROWSER_ELICITATION_SUPPORT): Promise<Fixture> {
-  const auth = createRuntimeAuthorization();
-  const cookie = `schaltpult_session=${auth.redeem(auth.bootstrapToken)!}`;
-  const projects = createProjectRuntimes(createProjectCatalog({ stateDir: await mkdtemp(join(tmpdir(), "acp-elicit-catalog-")), log: noopLog }));
-  const counts = { spawn: 0, prompts: [] as unknown[] };
-  let current: MockAgent | undefined;
-
-  const basePorts = createStandalonePorts({ log: noopLog, clientVersion: "0.0.0-test", support });
-  const createHostDeps = (): HostAggregateDeps => ({
-    spawnAgent: (() => {
-      counts.spawn++;
-      return mockSpawnedAgent();
-    }),
-    createConnection: (_child: unknown, hooks: Parameters<typeof registerAgentRequestHandlers>[1]) => {
-      const agent = createMockAgent({
-        prompt: params => {
-          counts.prompts.push(params);
-          return { stopReason: "end_turn" as const };
-        },
-      });
-      current = agent;
-      // Same injected support value as the profile above.
-      const settled = settleUnsupportedBrowserElicitations(hooks as never, noopLog, support);
-      const app = registerAgentRequestHandlers(registerSessionUpdateListener(client({ name: "elicitation-test" }), settled), settled);
-      const conn: ClientConnection = app.connect(agent.app);
-      return testV1Connection(conn, basePorts.browserClientProfile());
-    },
-    initialize: (peer: AcpPeer) => peer.initialize(),
-    isAuthIntent,
-    isAuthRequired,
-    log: noopLog,
-  });
-  const ports: ActivationPorts = { catalog: () => [ENTRY], createHostDeps: () => createHostDeps(), log: noopLog };
-
-  const server = createServer() as Server;
-  const channel = createViewChannel(server, auth, {
-    projects,
-    ports: { ...basePorts, createHostDeps: () => createHostDeps() },
+  return startInMemoryChannel({
     runtimeId: "elicitation-runtime",
-    catalogFor: () => [ENTRY],
-    saveAgentDefinition: async () => ({ ok: false, reason: "invalid", scope: "global", entryRevision: null, revision: null, current: null }),
-    removeAgentDefinition: async () => ({ ok: false, reason: "invalid", scope: "global", entryRevision: null, revision: null, current: null }),
-    snapshotFor: async () => [],
-    projectEvents: createProjectEvents(),
-    log: noopLog,
+    entry: ENTRY,
+    clientName: "elicitation-test",
+    support,
   });
-  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
-  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  return {
-    projects, origin, cookie, ports, support,
-    agent: () => { if (!current) throw new Error("agent not connected"); return current; },
-    counts,
-    dispose: async () => {
-      channel.dispose();
-      server.closeAllConnections();
-      await new Promise<void>(resolve => server.close(() => resolve()));
-    },
-  };
 }
 
-function interactionsOf(view: View): Extract<HostMessage, { t: "interactions" }> {
-  const message = view.messages.filter((m): m is Extract<HostMessage, { t: "interactions" }> => m.t === "interactions").at(-1);
-  if (!message) throw new Error("no interactions message");
-  return message;
-}
 
-type ElicitationCard = Extract<PendingInteractionCard, { kind: "elicitation" }>;
-
-function elicitationCard(view: View, mode?: string): ElicitationCard | undefined {
-  return interactionsOf(view).interactions.find(
-    (c): c is ElicitationCard => c.kind === "elicitation" && (mode === undefined || c.mode === mode),
-  );
-}
-
-function settledFor(view: View, interactionId: string) {
-  return (interactionsOf(view).settledElicitations ?? []).filter(e => e.interactionId === interactionId);
-}
-
-const startChat = (fx: Fixture): Promise<{ projectId: string; chatId: string }> => startHostChat(fx, ENTRY, "acp-elicit-proj-");
+const startChat = async (fx: Fixture): Promise<{ projectId: string; chatId: string }> => {
+  const chat = await startHostChat(fx, ENTRY, "acp-elicit-proj-");
+  fx.cleanup.push(chat.dispose);
+  return chat;
+};
 
 async function present(fx: Fixture, projectId: string): Promise<View> {
-  const view = await openView(fx);
-  view.send({ command: "webview/ready", projectId });
-  await settle(8);
-  return view;
+  return fx.present(projectId, 8);
 }
 
-const FORM_SCHEMA = {
+const FORM_SCHEMA: ElicitationSchema = {
   type: "object",
   properties: {
     note: { type: "string", title: "Note" },
@@ -190,12 +100,17 @@ const FORM_SCHEMA = {
   required: ["note"],
 };
 
-function formRequest(sessionId: string, schema: unknown = FORM_SCHEMA) {
-  return { sessionId, mode: "form", message: "Pick", requestedSchema: schema } as never;
+function formRequest(sessionId: string, schema: ElicitationSchema = FORM_SCHEMA): CreateElicitationRequest {
+  return { sessionId, mode: "form", message: "Pick", requestedSchema: schema };
 }
 
-function urlRequest(sessionId: string, url: string, elicitationId: string) {
-  return { sessionId, mode: "url", message: "Open", url, elicitationId } as never;
+/** A form request with a schema the typed union cannot express (malformed probe). */
+function malformedFormRequest(sessionId: string, schema: unknown) {
+  return { raw: { sessionId, mode: "form", message: "Pick", requestedSchema: schema } };
+}
+
+function urlRequest(sessionId: string, url: string, elicitationId: string): CreateElicitationRequest {
+  return { sessionId, mode: "url", message: "Open", url, elicitationId };
 }
 
 async function openChat(fx: Fixture): Promise<{ projectId: string; chatId: string; view: View }> {
@@ -225,12 +140,12 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
     try {
       const { projectId, chatId, view } = await openChat(fx);
       const gate = fx.agent().elicitationCreate(formRequest("s1"));
-      await settle(12);
+      await settleTicks(12);
       const card = elicitationCard(view, "form");
       assert.ok(card, "a supported root form stays pending as a card");
 
       view.send(answerCommand(projectId, chatId, view, card!, { action: "accept", content: { note: "hello", count: 3 } }));
-      await settle(10);
+      await settleTicks(10);
       assert.ok(card!.requestId !== undefined, "the card echoes its typed request id");
       assert.deepEqual(await within(gate), { action: "accept", content: { note: "hello", count: 3 } });
       assert.equal(elicitationCard(view, "form"), undefined, "the accepted card settled");
@@ -240,7 +155,7 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
 
       // A duplicate answer settles nothing further.
       view.send(answerCommand(projectId, chatId, view, card!, { action: "accept", content: { note: "again" } }));
-      await settle(8);
+      await settleTicks(8);
       assert.equal(settledFor(view, card!.interactionId).length, 1, "duplicate answer never settles twice");
       view.close();
     } finally { await fx.dispose(); }
@@ -251,13 +166,13 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
     try {
       const { projectId, chatId, view } = await openChat(fx);
       const gate = fx.agent().elicitationCreate(formRequest("s1"));
-      await settle(12);
+      await settleTicks(12);
       const card = elicitationCard(view, "form");
       assert.ok(card);
 
       // Missing required "note" — host revalidation rejects.
       view.send(answerCommand(projectId, chatId, view, card!, { action: "accept", content: {} }));
-      await settle(10);
+      await settleTicks(10);
       assert.deepEqual(await within(gate), { action: "cancel" }, "the agent gets the explicit settlement, never a hang");
       const settled = settledFor(view, card!.interactionId);
       assert.equal(settled.length, 1, "exactly one cancelled audit record");
@@ -271,9 +186,9 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
     const fx = await fixture(ENABLED);
     try {
       const { projectId, chatId, view } = await openChat(fx);
-      const first = fx.agent().elicitationCreate(formRequest("s1", { type: "object", properties: { weird: { type: "mystery" } } }));
-      const second = fx.agent().elicitationCreate(formRequest("s1", { type: "object", properties: { weird: { type: "mystery" } } }));
-      await settle(14);
+      const first = fx.agent().elicitationCreate(malformedFormRequest("s1", { type: "object", properties: { weird: { type: "mystery" } } }));
+      const second = fx.agent().elicitationCreate(malformedFormRequest("s1", { type: "object", properties: { weird: { type: "mystery" } } }));
+      await settleTicks(14);
 
       const chat = fx.projects.get(projectId)!.application()!.registry.get(chatId)!.chat;
       const live = chat.pendingInteractions().filter((c) => c.kind === "elicitation" && c.mode === "form");
@@ -293,7 +208,7 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
       // Forged accepts: neither card exposes an accept path.
       view.send(answerCommand(projectId, chatId, view, cards[0]!, { action: "accept", content: {} }));
       view.send(answerCommand(projectId, chatId, view, cards[1]!, { action: "accept", content: {} }));
-      await settle(10);
+      await settleTicks(10);
       assert.deepEqual(await within(first), { action: "cancel" }, "malformed-schema settles cancelled, never accepted");
       assert.deepEqual(await within(second), { action: "cancel" }, "no-renderable-fields settles cancelled, never accepted");
       assert.equal(settledFor(view, cards[0]!.interactionId).length, 1, "malformed-schema settles exactly once");
@@ -301,7 +216,7 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
 
       // A duplicate forged accept is inert.
       view.send(answerCommand(projectId, chatId, view, cards[0]!, { action: "accept", content: {} }));
-      await settle(8);
+      await settleTicks(8);
       assert.equal(settledFor(view, cards[0]!.interactionId).length, 1, "duplicate accept never settles twice");
       view.close();
     } finally { await fx.dispose(); }
@@ -313,12 +228,12 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
       const { projectId, chatId, view } = await openChat(fx);
 
       // Unsupported-required: the required property has no renderable control.
-      const gapGate = fx.agent().elicitationCreate(formRequest("s1", {
+      const gapGate = fx.agent().elicitationCreate(malformedFormRequest("s1", {
         type: "object",
         properties: { known: { type: "string", title: "Known" }, weird: { type: "mystery" } },
         required: ["weird"],
       }));
-      await settle(12);
+      await settleTicks(12);
       const gap = elicitationCard(view, "form");
       assert.ok(gap, "a supported-required-gap form still presents a card");
       assert.deepEqual(gap!.unsupportedRequired, ["weird"]);
@@ -326,8 +241,8 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
       // Unconstructable: properties exist but none maps to a control (the
       // SDK normalizes a non-object schema before the wire, so the unconstructable
       // state that can arrive over the channel is "no-renderable-fields").
-      const badGate = fx.agent().elicitationCreate(formRequest("s1", { type: "object", properties: { weird: { type: "mystery" } } }));
-      await settle(12);
+      const badGate = fx.agent().elicitationCreate(malformedFormRequest("s1", { type: "object", properties: { weird: { type: "mystery" } } }));
+      await settleTicks(12);
       const unconstructable = interactionsOf(view).interactions.find(
         (c): c is ElicitationCard => c.kind === "elicitation" && c.mode === "form" && c.interactionId !== gap!.interactionId,
       );
@@ -339,14 +254,14 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
 
       // URL: any parse result stays pending.
       const urlGate = fx.agent().elicitationCreate(urlRequest("s1", "https://example.com/path", "e-url"));
-      await settle(12);
+      await settleTicks(12);
       const url = elicitationCard(view, "url");
       assert.ok(url, "a root url card stays pending");
       assert.equal((await within(urlGate, 100)), "pending");
 
       // A decline on the unconstructable card is explicit and settles once.
       view.send(answerCommand(projectId, chatId, view, unconstructable!, { action: "decline" }));
-      await settle(10);
+      await settleTicks(10);
       assert.deepEqual(await within(badGate), { action: "decline" });
       view.close();
     } finally { await fx.dispose(); }
@@ -357,37 +272,37 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
     try {
       const { projectId, chatId, view } = await openChat(fx);
       const gate = fx.agent().elicitationCreate(urlRequest("s1", "https://example.com/path", "e-url"));
-      await settle(12);
+      await settleTicks(12);
       const card = elicitationCard(view, "url");
       assert.ok(card);
       const generation = interactionsOf(view).generation ?? 0;
       const base = { command: "chat/url-open-result", projectId, chatId, interactionId: card!.interactionId, generation };
 
       view.send({ ...base, outcome: "blocked", reason: "opener-blocked" });
-      await settle(6);
+      await settleTicks(6);
       assert.ok(elicitationCard(view, "url"), "blocked leaves the card pending");
       view.send({ ...base, outcome: "failed", reason: "opener-failed" });
-      await settle(6);
+      await settleTicks(6);
       assert.ok(elicitationCard(view, "url"), "failed leaves the card pending");
 
       // Re-presentable after the failure without a reload.
       view.send({ command: "webview/ready", projectId });
-      await settle(8);
+      await settleTicks(8);
       assert.ok(elicitationCard(view, "url"), "the pending url card re-presents on webview/ready");
 
       view.send({ ...base, interactionId: "interaction-999", outcome: "opened" });
-      await settle(6);
+      await settleTicks(6);
       assert.ok(elicitationCard(view, "url"), "a forged interaction id is a no-op");
 
       view.send({ ...base, outcome: "opened" });
-      await settle(10);
+      await settleTicks(10);
       assert.deepEqual(await within(gate), { action: "accept" }, "opened accepts once");
       const settled = settledFor(view, card!.interactionId);
       assert.equal(settled.length, 1);
       assert.equal(settled[0].outcome, "accept");
 
       view.send({ ...base, outcome: "opened" });
-      await settle(6);
+      await settleTicks(6);
       assert.equal(settledFor(view, card!.interactionId).length, 1, "a duplicate opened is inert");
       view.close();
     } finally { await fx.dispose(); }
@@ -398,14 +313,14 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
     try {
       const { projectId, chatId, view } = await openChat(fx);
       const formGate = fx.agent().elicitationCreate(formRequest("s1"));
-      await settle(12);
+      await settleTicks(12);
       const form = elicitationCard(view, "form");
       assert.ok(form);
       const generation = interactionsOf(view).generation ?? 0;
 
       // A url-open-result aimed at a form card is ignored.
       view.send({ command: "chat/url-open-result", projectId, chatId, interactionId: form!.interactionId, generation, outcome: "opened" });
-      await settle(6);
+      await settleTicks(6);
       assert.ok(elicitationCard(view, "form"), "the form card stays pending");
       assert.equal((await within(formGate, 100)), "pending");
 
@@ -414,17 +329,17 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
         [`https://example.com/${"a".repeat(2100)}`, "e-cap"],
       ] as const) {
         const gate = fx.agent().elicitationCreate(urlRequest("s1", url, elicitationId));
-        await settle(12);
+        await settleTicks(12);
         const card = elicitationCard(view, "url");
         assert.ok(card, `the url card presents (${elicitationId})`);
         assert.equal(card!.urlOpenable, false, "the host marks it unopenable");
         view.send({ command: "chat/url-open-result", projectId, chatId, interactionId: card!.interactionId, generation, outcome: "opened" });
-        await settle(6);
+        await settleTicks(6);
         assert.equal((await within(gate, 100)), "pending", `an unopenable url is never accepted (${elicitationId})`);
         assert.ok(elicitationCard(view, "url"), "the card stays pending");
         // Clean up: cancel the card so the next iteration presents its own.
         view.send(answerCommand(projectId, chatId, view, card!, { action: "cancel" }));
-        await settle(8);
+        await settleTicks(8);
       }
       view.close();
     } finally { await fx.dispose(); }
@@ -438,12 +353,12 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
     try {
       const { projectId, chatId, view } = await openChat(fx);
       const sibling = fx.agent().elicitationCreate(formRequest("s1"));
-      await settle(12);
+      await settleTicks(12);
       const root = elicitationCard(view, "form");
       assert.ok(root, "the supported sibling stays pending");
 
-      const unknownGate = fx.agent().elicitationCreate({ sessionId: "s1", mode: "_extension", message: "?" } as never);
-      await settle(12);
+      const unknownGate = fx.agent().elicitationCreate({ raw: { sessionId: "s1", mode: "_extension", message: "?" } });
+      await settleTicks(12);
       assert.deepEqual(await within(unknownGate), { action: "cancel" }, "unknown modes settle cancelled");
       const unknownAudit = (interactionsOf(view).settledElicitations ?? []).filter(e => e.mode === "_extension");
       assert.equal(unknownAudit.length, 1, "one frozen cancelled audit for the unknown mode");
@@ -452,9 +367,9 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
 
       // A supported mode on a CHILD session registers a pending child card.
       fx.agent().announceSubagent("s1", "child-1", { title: "Researcher" });
-      await settle(10);
+      await settleTicks(10);
       const childGate = fx.agent().elicitationCreate(formRequest("child-1"));
-      await settle(12);
+      await settleTicks(12);
       assert.equal(await within(childGate, 150), "pending", "a supported child elicitation waits for its answer");
       const chat = fx.projects.get(projectId)!.application()!.registry.get(chatId)!.chat;
       const childCards = chat.pendingInteractions().filter(
@@ -475,32 +390,32 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
     try {
       const { projectId, chatId, view } = await openChat(fx);
       const gate = fx.agent().elicitationCreate(urlRequest("s1", "https://example.com/path", "e-url"));
-      await settle(12);
+      await settleTicks(12);
       const card = elicitationCard(view, "url");
       assert.ok(card);
       const generation = interactionsOf(view).generation ?? 0;
       view.send({ command: "chat/url-open-result", projectId, chatId, interactionId: card!.interactionId, generation, outcome: "opened" });
-      await settle(10);
+      await settleTicks(10);
       assert.deepEqual(await within(gate), { action: "accept" });
       assert.equal(settledFor(view, card!.interactionId)[0]?.finished, undefined, "acceptance is not completion");
 
       fx.agent().completeElicitation("e-url");
-      await settle(10);
+      await settleTicks(10);
       assert.equal(settledFor(view, card!.interactionId)[0]?.finished, true, "elicitation/complete flips finished");
       const settledCount = settledFor(view, card!.interactionId).length;
 
       fx.agent().completeElicitation("e-url"); // repeated
       fx.agent().completeElicitation("e-unknown"); // unknown
-      await settle(10);
+      await settleTicks(10);
       assert.equal(settledFor(view, card!.interactionId).length, settledCount, "repeated/unknown completions add nothing");
 
       // A reconnect is a new generation: the old connection's completion is ignored.
       const chat = fx.projects.get(projectId)!.application()!.registry.get(chatId)!.chat;
       await chat.reconnect();
-      await settle(20);
+      await settleTicks(20);
       assert.equal(chat.completeElicitation("e-url"), false, "a stale generation never owns the old elicitation id");
       view.send({ command: "webview/ready", projectId });
-      await settle(10);
+      await settleTicks(10);
       assert.equal((interactionsOf(view).settledElicitations ?? []).some(e => e.elicitationId === "e-url"), false, "the old generation's settled card does not resurface");
       view.close();
     } finally { await fx.dispose(); }
@@ -511,7 +426,7 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
     try {
       const { projectId, chatId, view } = await openChat(fx);
       const gate = fx.agent().elicitationCreate(formRequest("s1"));
-      await settle(12);
+      await settleTicks(12);
       const card = elicitationCard(view, "form");
       assert.ok(card);
       const spawns = fx.counts.spawn;
@@ -521,7 +436,7 @@ describe("standalone elicitation settlement with support enabled (43-05)", funct
         ...answerCommand(projectId, chatId, view, card!, { action: "accept", content: { note: "x" } }),
         generation: (interactionsOf(view).generation ?? 0) + 99,
       });
-      await settle(10);
+      await settleTicks(10);
       assert.ok(elicitationCard(view, "form"), "a stale-generation answer settles nothing");
       assert.equal((await within(gate, 100)), "pending");
       assert.equal(settledFor(view, card!.interactionId).length, 0, "no audit was frozen");

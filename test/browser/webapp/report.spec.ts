@@ -3,12 +3,11 @@
 // project is bound, project facts only through the bound authority, a foreign
 // claim is refused with no project data, agent definition argv/env sentinels never reach
 // the DOM, and copy equals exactly what the screen rendered.
+import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect } from "@playwright/test";
-import { openChat as openChatShared } from "./support/openChat";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { startServerWith, test } from "./support/serverHarness";
+import { openChat } from "./support/openChat";
+import { test } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
 import { forgeProjectClaim } from "./support/frames";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
 import { clickHeaderMenu } from "./support/headerMenu";
@@ -16,34 +15,18 @@ import { clickHeaderMenu } from "./support/headerMenu";
 const ARGV_SENTINEL = "ARGV_REPORT_SENTINEL_45_06";
 const ENV_SENTINEL = "ENV_REPORT_SENTINEL_45_06";
 
-async function reportServer(opts: { env?: Record<string, string> } = {}) {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-report-web-"));
-  const configPath = join(configDir, "agents.json");
-  const markerPath = join(configDir, "smoke-marker.log");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-report-web-project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [SMOKE_AGENT, ARGV_SENTINEL],
-      displayName: "Smoke Agent",
-      env: { SMOKE_MARKER: markerPath, REPORT_SECRET: ENV_SENTINEL },
-    },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath, ...opts.env } });
-  return {
-    server,
-    project,
-    dispose: async () => {
-      await server.dispose();
-      await rm(configDir, { recursive: true, force: true });
-      await rm(project, { recursive: true, force: true });
-    },
-  };
-}
-
-async function openChat(page: import("@playwright/test").Page, ctx: { server: { url: string }; project: string }): Promise<void> {
-  await openChatShared(page, ctx.server.url, ctx.project);
-}
+const reportServer = (opts: { env?: Record<string, string> } = {}) => agentServer({
+  configPrefix: "acp-report-web-",
+  projectPrefix: "acp-report-web-project-",
+  marker: { fileName: "smoke-marker.log", envName: "SMOKE_MARKER" },
+  env: opts.env,
+  agents: [{
+    key: "smoke",
+    displayName: SMOKE_AGENT_NAME,
+    args: [SMOKE_AGENT, ARGV_SENTINEL],
+    env: { REPORT_SECRET: ENV_SENTINEL },
+  }],
+});
 
 async function openDrawer(page: import("@playwright/test").Page): Promise<void> {
   if (await page.locator("#diagnostics").isVisible()) {
@@ -59,8 +42,6 @@ const read = (page: import("@playwright/test").Page) => page.locator("[data-role
 
 test("before binding, the report shows server facts and the unbound note", async ({ page }) => {
   const ctx = await reportServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -78,16 +59,13 @@ test("before binding, the report shows server facts and the unbound note", async
     await expect(page.locator("[data-role='report-layers']")).toHaveCount(0);
     await expect(page.locator("[data-role='report-launch-shapes']")).toHaveCount(0);
     await expect(page.locator("[data-role='report-agent-info']")).toHaveCount(0);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("a bound project adds effective layers, launch shapes and the last agentInfo", async ({ page }) => {
   const ctx = await reportServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await openDrawer(page);
     await read(page).click();
     await expect(body(page)).toContainText("Effective layers:");
@@ -115,19 +93,16 @@ test("a bound project adds effective layers, launch shapes and the last agentInf
       page.locator("#diagnostics [data-role='diagnostic-entry'][data-kind='handshake']")
         .filter({ hasText: "initialized — ACP v1" }),
     ).toHaveCount(1);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("a foreign project claim renders the refusal with server facts and no project data", async ({ page }) => {
   const ctx = await reportServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   // A real server, but the browser's own report claim is rewritten to a
   // foreign project id: the refusal reaches the renderer unchanged.
   await forgeProjectClaim(page, "report/read", "forged-report-project");
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await openDrawer(page);
     await read(page).click();
     await expect(page.locator("[data-role='report-refused']")).toHaveText("Refused: this connection is not authorized for the requested project's report.");
@@ -139,16 +114,13 @@ test("a foreign project claim renders the refusal with server facts and no proje
     await expect(body(page)).toContainText(/Platform: .+ \(.+\)/);
     await expect(body(page)).toContainText("Client version:");
     await expect(body(page)).toContainText(/PATH directories \(\d+\):/);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("agent definition argument and environment sentinels never reach the report DOM", async ({ page }) => {
   const ctx = await reportServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await openDrawer(page);
     await read(page).click();
     const shape = page.locator("[data-role='report-launch-shape']").filter({ hasText: "smoke —" });
@@ -156,17 +128,14 @@ test("agent definition argument and environment sentinels never reach the report
     await expect(shape).toContainText("2 argument(s), env present, display name present");
     await expect(page.locator("#diagnostics")).not.toContainText(ARGV_SENTINEL);
     await expect(page.locator("#diagnostics")).not.toContainText(ENV_SENTINEL);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("copy writes exactly the rendered report body and confirms visibly", async ({ page, context }) => {
   const ctx = await reportServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(ctx.server.url).origin });
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await openDrawer(page);
     await read(page).click();
     await expect(body(page)).toContainText("Effective layers:");
@@ -175,14 +144,11 @@ test("copy writes exactly the rendered report body and confirms visibly", async 
     await expect(page.locator("[data-role='report-status']")).toHaveText("Report copied.");
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     expect(copied).toBe(rendered);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("copy failure is reported visibly", async ({ page }) => {
   const ctx = await reportServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
@@ -194,22 +160,19 @@ test("copy failure is reported visibly", async ({ page }) => {
     document.execCommand = () => false;
   });
   try {
-    await openChat(page, ctx);
+    await openChat(page, ctx.server.url, ctx.project);
     await openDrawer(page);
     await read(page).click();
     await expect(body(page)).toContainText("Effective layers:");
     await page.locator("[data-role='report-copy']").click();
     await expect(page.locator("[data-role='report-status']")).toHaveText("Copy failed — select the report text and copy it manually.");
     await expect(page.locator("[data-role='report-status']")).toHaveAttribute("data-result", "failed");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("zero PATH directories render an empty bounded list", async ({ page }) => {
   // A login shell that reports no environment yields no PATH directories.
   const ctx = await reportServer({ env: { SHELL: "/bin/true" } });
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -217,14 +180,11 @@ test("zero PATH directories render an empty bounded list", async ({ page }) => {
     await read(page).click();
     await expect(page.locator("[data-role='report-path-heading']")).toHaveText("PATH directories (0):");
     await expect(page.locator("[data-role='report-path-entry']")).toHaveCount(0);
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("the explicit read shows the reading state while in flight", async ({ page }) => {
   const ctx = await reportServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   await page.routeWebSocket(/\/api\/stream$/, ws => {
     const server = ws.connectToServer();
     ws.onMessage(message => {
@@ -245,6 +205,5 @@ test("the explicit read shows the reading state while in flight", async ({ page 
     await read(page).click();
     await expect(body(page)).toContainText("Reading the configuration report…");
     await expect(body(page)).toContainText("Client version:", { timeout: 5000 });
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });

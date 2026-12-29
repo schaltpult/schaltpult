@@ -3,38 +3,28 @@
 // Light Modern. The current build is packaged as a VSIX and installed into a
 // throwaway profile; the scripted demo agent drives every state.
 // Run: npm run tutorials:vscode (needs `npm run build:vscode`).
-import { expect, type Frame, type Locator, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "../../test/browser/webapp/support/serverHarness";
-import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, saveShot, scrubText, writeDemoProject, type Scheme } from "../screenshots/shared";
+import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, capturePage, scrollRowToTop, scrollToLatest, writeDemoProject, type Scheme } from "../screenshots/shared";
 import {
-  downloadVsCode, frameByTitle, installVsix, layoutPanes, launchWorkbench, packageVsix, runCommand, widenSidebar, writeUserSettings,
+  collapsePane, frameByTitle, installVsix, layoutPanes, launchWorkbench, openVsCodeFixture, runCommand, waitForQuietMessages, widenSidebar, writeUserSettings, type VsCodeFixture,
 } from "../screenshots/vscodeHarness";
 import { TUTORIALS } from "./content.mjs";
 
 const STEP_IDS = TUTORIALS.vscode.steps.map((step: { id: string }) => step.id);
 const SIDEBAR_WIDTH = 760;
 
-let vscodeExecutable = "";
-let vsix = "";
-let buildDir = "";
+let fixture: VsCodeFixture;
 
 test.beforeAll(async () => {
   test.setTimeout(600_000);
-  vscodeExecutable = await downloadVsCode();
-  buildDir = await mkdtemp(join(tmpdir(), "schaltpult-vsix-"));
-  vsix = packageVsix(buildDir);
+  fixture = await openVsCodeFixture();
 });
 
-test.afterAll(async () => { if (buildDir) await rm(buildDir, { recursive: true, force: true }); });
-
-/** Fold a side bar pane (the Agents tree) so the chat gets the height. */
-async function collapsePane(page: Page, title: RegExp): Promise<void> {
-  const header = page.locator(".part.sidebar .pane-header").filter({ hasText: title }).first();
-  if ((await header.getAttribute("aria-expanded")) === "true") await header.click();
-}
+test.afterAll(async () => { await fixture.dispose(); });
 
 /** Expand a folded side bar pane. */
 async function expandPane(page: Page, title: RegExp): Promise<void> {
@@ -42,33 +32,8 @@ async function expandPane(page: Page, title: RegExp): Promise<void> {
   if ((await header.getAttribute("aria-expanded")) !== "true") await header.click();
 }
 
-/** Wait out the transient "message was accepted" banner so it cannot sit over the composer footer. */
-async function waitForQuietMessages(chat: Frame): Promise<void> {
-  await expect(chat.locator(".mbar-quiet:visible").first()).toBeVisible({ timeout: 20_000 });
-}
-
-async function scrollToLatest(chat: Frame): Promise<void> {
-  await chat.locator("[data-role='timeline']").first().evaluate(el => { el.scrollTop = el.scrollHeight; });
-}
-
-/** Put a transcript row at the top of the chat's scroller. */
-async function scrollRowToTop(chat: Frame, rowSelector: string): Promise<void> {
-  await chat.locator(rowSelector).first().evaluate(row => {
-    const scroller = row.closest("[data-role='timeline']") as HTMLElement;
-    const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    scroller.scrollTop = Math.max(0, top - 8);
-  });
-}
-
 async function capture(page: Page, scheme: Scheme, id: string, root: string, captured: string[], focus: readonly Locator[] = []): Promise<void> {
-  await page.mouse.move(1700, 950);
-  await scrubText(page, root);
-  for (const frame of page.frames()) {
-    if (frame.url().includes("fake.html")) await scrubText(frame, root).catch(() => {});
-  }
-  await page.waitForTimeout(300);
-  await saveShot(page, "vscode", scheme, id, "tutorials", focus);
-  captured.push(id);
+  await capturePage(page, "vscode", scheme, id, { root, collection: "tutorials", focus, captured });
 }
 
 for (const scheme of ["dark", "light"] as const) {
@@ -80,8 +45,8 @@ for (const scheme of ["dark", "light"] as const) {
     const extensionsDir = join(root, "extensions");
     await writeDemoProject(project);
     await writeUserSettings(userDataDir, scheme, { DEMO_HISTORY: "1", DEMO_CAPABILITIES: "1" });
-    installVsix(vscodeExecutable, vsix, extensionsDir, userDataDir);
-    const { app, page } = await launchWorkbench(vscodeExecutable, { userDataDir, extensionsDir, folder: project });
+    installVsix(fixture.executable, fixture.vsix, extensionsDir, userDataDir);
+    const { app, page } = await launchWorkbench(fixture.executable, { userDataDir, extensionsDir, folder: project });
     const captured: string[] = [];
     try {
       // The edited file open in the editor, the Schaltpult container in a wide side bar.

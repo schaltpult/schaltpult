@@ -4,7 +4,6 @@
 // Every failure path disposes the server before rethrowing (AGENTS.md: never
 // leak a child).
 import assert from "node:assert/strict";
-import { join } from "node:path";
 import {
   startUploadServer,
   type UploadClient,
@@ -13,9 +12,10 @@ import {
   type UploadServer,
 } from "./uploadServerHarness.js";
 import { delay } from "./ticks.js";
+import { waitForValue } from "./waitFor.js";
+import { SUBAGENT_SMOKE_AGENT } from "./smokeAgents.js";
 
-/** The real fixture agent that announces nested children. */
-export const SUBAGENT_SMOKE_AGENT = join(process.cwd(), "test/browser/webapp/support/subagentSmokeAgent.ts");
+export { SUBAGENT_SMOKE_AGENT };
 
 export type ChildClient = UploadClient;
 export type ChildFrame = UploadFrame;
@@ -72,8 +72,10 @@ export async function waitForRootTurnSettled(client: ChildClient, text: string, 
  *  readiness signal (session/new happens at the first send). A failed setup
  *  closes the socket and disposes the server before rethrowing, so the caller
  *  never owns a half-started child. */
-export async function startReadyChild(): Promise<{ server: ChildServer; client: ChildClient; chatId: string }> {
-  const server = await startChildServer();
+export async function startReadyChild(
+  options: { env?: Record<string, string> } = {},
+): Promise<{ server: ChildServer; client: ChildClient; chatId: string }> {
+  const server = await startChildServer(options.env === undefined ? {} : { env: options.env });
   let client: ChildClient | undefined;
   try {
     client = await server.connect();
@@ -86,7 +88,6 @@ export async function startReadyChild(): Promise<{ server: ChildServer; client: 
     throw error;
   }
 }
-
 
 /** The id and title every overview child row carries; callers narrow `R` to their richer row type. */
 export type OverviewRow = { childId: string; title: string };
@@ -134,8 +135,8 @@ export async function waitForOverviewRow<R extends OverviewRow = OverviewRow>(
   title: string,
   predicate: (row: R) => boolean,
   label: string,
-  from: number,
-  timeoutMs: number,
+  from = 0,
+  timeoutMs = 30_000,
 ): Promise<R> {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
@@ -182,13 +183,247 @@ export async function promptAndAwaitMarker(
   text: string,
   marker: string,
   settle: boolean,
-): Promise<void> {
+  timeoutMs?: number,
+): Promise<number> {
   const before = (await server.childMarkerLines()).filter(line => line.startsWith(marker)).length;
   const from = client.frames.length;
   send("chat/send", { text });
   await server.waitForChildMarker(
     lines => lines.filter(line => line.startsWith(marker)).length > before,
     `${marker} #${before + 1}`,
+    timeoutMs,
   );
   if (settle) await client.waitFor(frame => frame.t === "turn" && frame.ready === true, "turn ready", from);
+  return before;
+}
+
+/** The notice frames a connection received from `from` on. */
+export function noticeFrames(client: ChildClient, from = 0): ChildFrame[] {
+  return client.frames.filter((frame, index) => index >= from && frame.t === "notice");
+}
+
+/** The text of every notice frame received from `from` on. */
+export function noticeTexts(client: ChildClient, from = 0): string[] {
+  return noticeFrames(client, from).map(frame => String(frame.text ?? ""));
+}
+
+/** Frames in `[from, end)` that satisfy `predicate`. */
+export function framesOf(
+  frames: readonly ChildFrame[],
+  predicate: (frame: ChildFrame) => boolean,
+  from = 0,
+): ChildFrame[] {
+  return frames.filter((frame, index) => index >= from && predicate(frame));
+}
+
+/** The interaction card fields these suites read; a suite may narrow `C`. */
+export type InteractionCard = {
+  kind?: string;
+  interactionId: string;
+  childId?: string;
+  requestId?: string | number;
+  mode?: string;
+  options?: string[];
+  [key: string]: unknown;
+};
+
+export type InteractionsFrame<C = InteractionCard> = ChildFrame & {
+  interactions?: C[];
+  partialForms?: Record<string, Record<string, unknown>>;
+  generation?: number;
+};
+
+/** The latest interactions push for `chatId` at or after `from`. */
+export function latestInteractions<C = InteractionCard>(
+  client: ChildClient,
+  chatId: string,
+  from = 0,
+): InteractionsFrame<C> | undefined {
+  return client.frames
+    .filter((frame, index): frame is InteractionsFrame<C> =>
+      index >= from && frame.t === "interactions" && frame.chatId === chatId)
+    .at(-1);
+}
+
+/** Poll every 25 ms until the latest interactions frame's cards satisfy `predicate`. */
+export function waitForCards<C = InteractionCard>(
+  client: ChildClient,
+  chatId: string,
+  from: number,
+  predicate: (cards: readonly C[]) => boolean,
+  label: string,
+  timeoutMs = 45_000,
+): Promise<InteractionsFrame<C>> {
+  return waitForValue(
+    () => {
+      const frame = latestInteractions<C>(client, chatId, from);
+      return frame !== undefined && predicate(frame.interactions ?? []) ? frame : undefined;
+    },
+    () => `${label} (cards: ${JSON.stringify(latestInteractions<C>(client, chatId, from)?.interactions ?? [])})`,
+    { timeoutMs, intervalMs: 25 },
+  );
+}
+
+/** The overview card for `chatId` from the newest overview frame at or after `from`. */
+export function latestOverviewCard<C = Record<string, unknown>>(
+  client: ChildClient,
+  chatId: string,
+  from = 0,
+): C | undefined {
+  for (let index = client.frames.length - 1; index >= from; index -= 1) {
+    const frame = client.frames[index]!;
+    if (frame.t !== "overview") continue;
+    const snapshot = frame.snapshot as { cards?: { chatId: string }[] } | undefined;
+    const card = snapshot?.cards?.find(entry => entry.chatId === chatId);
+    if (card !== undefined) return card as C;
+  }
+  return undefined;
+}
+
+/** Poll until the latest overview card for `chatId` satisfies `predicate`. */
+export function waitForOverviewCard<C = Record<string, unknown>>(
+  client: ChildClient,
+  chatId: string,
+  predicate: (card: C) => boolean,
+  label: string,
+  from = 0,
+  timeoutMs = 30_000,
+): Promise<C> {
+  return waitForValue(
+    () => {
+      const card = latestOverviewCard<C>(client, chatId, from);
+      return card !== undefined && predicate(card) ? card : undefined;
+    },
+    () => `${label} (card: ${JSON.stringify(latestOverviewCard<C>(client, chatId, from))})`,
+    { timeoutMs, intervalMs: 25 },
+  );
+}
+
+/** Select a child: the activation view and its snapshot frames. */
+export async function selectChildIn(
+  client: ChildClient,
+  projectId: string,
+  chatId: string,
+  childId: string,
+  timeoutMs = 20_000,
+): Promise<{ from: number; view: ChildFrame; snapshot: ChildFrame }> {
+  const from = client.frames.length;
+  client.send({ command: "child/select", projectId, chatId, childId });
+  const view = await client.waitFor(
+    frame => frame.t === "view" && frame.view === "show-child" && frame.childId === childId,
+    `show-child ${childId}`,
+    from,
+    timeoutMs,
+  );
+  const snapshot = await client.waitFor(
+    frame => frame.t === "snapshot" && frame.childId === childId,
+    `child snapshot ${childId}`,
+    from,
+    timeoutMs,
+  );
+  return { from, view, snapshot };
+}
+
+/** Return a connection to the root view: show-chat and its snapshot frames. */
+export async function selectRootIn(
+  client: ChildClient,
+  projectId: string,
+  chatId: string,
+  timeoutMs = 20_000,
+): Promise<{ from: number; view: ChildFrame; snapshot: ChildFrame }> {
+  const from = client.frames.length;
+  client.send({ command: "child/select", projectId, chatId });
+  const view = await client.waitFor(
+    frame => frame.t === "view" && frame.view === "show-chat",
+    "root view",
+    from,
+    timeoutMs,
+  );
+  const snapshot = await client.waitFor(
+    frame => frame.t === "snapshot" && frame.childId === undefined,
+    "root snapshot",
+    from,
+    timeoutMs,
+  );
+  return { from, view, snapshot };
+}
+
+/** A started child session; `client` may be reassigned by a refresh test. */
+export type ChildSession = {
+  server: ChildServer;
+  chatId: string;
+  client: ChildClient;
+  /** Start the ready child now (a no-op when already started). */
+  start(options?: { env?: Record<string, string> }): Promise<void>;
+  /** Open an extra connection this session's teardown closes with the rest. */
+  connect(): Promise<ChildClient>;
+  /** Close every connection and dispose the server (idempotent; hooks call it too). */
+  dispose(): Promise<void>;
+};
+
+export type ChildSessionOptions = { timeoutMs?: number; autoStart?: boolean };
+
+/** Installs the shared real-server child hooks: start a ready child before each
+ *  test, close every connection and dispose the server after it. */
+export function useChildSession(timeoutOrOptions: number | ChildSessionOptions = 120_000): ChildSession {
+  const options = typeof timeoutOrOptions === "number" ? { timeoutMs: timeoutOrOptions } : timeoutOrOptions;
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  const autoStart = options.autoStart ?? true;
+  let state: { server: ChildServer; client: ChildClient; chatId: string } | undefined;
+  const extraClients = new Set<ChildClient>();
+  const start = async (startOptions: { env?: Record<string, string> } = {}): Promise<void> => {
+    if (state !== undefined) return;
+    state = await startReadyChild(startOptions);
+  };
+  const dispose = async (): Promise<void> => {
+    const active = state;
+    state = undefined;
+    const sockets = [...extraClients];
+    extraClients.clear();
+    if (active !== undefined) sockets.push(active.client);
+    for (const socket of sockets) socket.ws.close();
+    await active?.server.dispose();
+  };
+  beforeEach(async function (this: Mocha.Context) {
+    this.timeout(timeoutMs);
+    if (autoStart) await start();
+  });
+  afterEach(async () => {
+    await dispose();
+  });
+  const connect = async (): Promise<ChildClient> => {
+    if (state === undefined) throw new Error("child session not started");
+    const socket = await state.server.connect();
+    extraClients.add(socket);
+    return socket;
+  };
+  return {
+    start,
+    connect,
+    dispose,
+    get server() {
+      if (state === undefined) throw new Error("child session not started");
+      return state.server;
+    },
+    get chatId() {
+      if (state === undefined) throw new Error("child session not started");
+      return state.chatId;
+    },
+    set chatId(value: string) {
+      if (state === undefined) throw new Error("child session not started");
+      state.chatId = value;
+    },
+    set server(value: ChildServer) {
+      if (state === undefined) throw new Error("child session not started");
+      state.server = value;
+    },
+    get client() {
+      if (state === undefined) throw new Error("child session not started");
+      return state.client;
+    },
+    set client(value: ChildClient) {
+      if (state === undefined) throw new Error("child session not started");
+      state.client = value;
+    },
+  };
 }

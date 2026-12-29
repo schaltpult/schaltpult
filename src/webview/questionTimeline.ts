@@ -1,24 +1,8 @@
-import { cssEscape } from "./cssEscape.js";
 import { resyncTimelineToolRuns } from "./toolRun.js";
 import { TURN_RECEIPT_CLASS } from "./turnReceiptRows.js";
+import { isRowAnchor, rowOf, topLevelRow } from "./timelineDom.js";
 
 type QuestionRow = { el: HTMLElement; afterItemId: string | null | undefined; hidesEmpty: boolean; order: number | undefined; settled?: string };
-
-function isRowAnchor(el: HTMLElement): boolean {
-  return (el.dataset.id !== undefined && el.dataset.id !== "") || el.classList.contains("tool-run")
-    // A question of a turn stays above the line that closes the turn.
-    || el.classList.contains(TURN_RECEIPT_CLASS);
-}
-
-/** The direct timeline child holding `row` (a row inside a folded tool run
- * resolves to that run's container). */
-function topLevelRowOf(timeline: HTMLElement, row: HTMLElement): HTMLElement | undefined {
-  let cur: HTMLElement | undefined = row;
-  while (cur !== undefined && cur.parentElement !== timeline) {
-    cur = cur.parentElement as HTMLElement | undefined;
-  }
-  return cur;
-}
 
 /** Question rows retain their registration position across settlement and replay. */
 export function createQuestionTimeline(timeline: HTMLElement) {
@@ -39,9 +23,7 @@ export function createQuestionTimeline(timeline: HTMLElement) {
     const children = Array.from(timeline.children) as HTMLElement[];
     if (!reposition && children.includes(row.el)) return;
     const after = row.afterItemId;
-    const afterNode = typeof after === "string"
-      ? timeline.querySelector<HTMLElement>(`[data-id="${cssEscape(after)}"]`)
-      : null;
+    const afterNode = typeof after === "string" ? rowOf(timeline, after) : null;
     if (afterNode != null) {
       const parent = afterNode.parentElement;
       // The anchor is a member of a folded tool run with later members: the
@@ -55,12 +37,12 @@ export function createQuestionTimeline(timeline: HTMLElement) {
     }
     let anchor = -1;
     if (afterNode != null) {
-      const top = topLevelRowOf(timeline, afterNode);
+      const top = topLevelRow(timeline, afterNode);
       if (top !== undefined) anchor = children.indexOf(top);
     }
     const anchorMissing = typeof after === "string" && anchor === -1;
     const next = after === undefined || anchorMissing ? undefined
-      : children.slice(anchor + 1).find(isRowAnchor);
+      : children.slice(anchor + 1).find(el => isRowAnchor(el, TURN_RECEIPT_CLASS));
     const orderedNext = children.slice(anchor + 1).find(el => {
       if (el === next || el === row.el) return false;
       const other = [...rows.values()].find(candidate => candidate.el === el);

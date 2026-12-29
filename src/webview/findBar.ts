@@ -3,10 +3,11 @@
 // again; the one where the search ends stays open.
 
 import { FIND_COPY, findPattern, findPlaceText, rowHolds } from "../presentation/findInChat.js";
-import { cssEscape } from "./cssEscape.js";
+import { rowOf } from "./timelineDom.js";
 import { h } from "./dom.js";
 import { icon, type IconName } from "./icons.js";
 import { clearMarks, isShown, markMatches, scrollToPlace, textMatches } from "./textMatches.js";
+import { createOverlayPanel, type OverlayPanel } from "./overlayPanel.js";
 import type { ViewPreferences } from "./viewPreferences.js";
 
 /** Rows change with every streamed word. */
@@ -14,7 +15,7 @@ const REFRESH_MS = 250;
 /** More marks than this help nobody. */
 const MAX_MARKS = 1_000;
 
-export type FindBarEnv = {
+type FindBarEnv = {
   items(): readonly { readonly id?: string }[];
   /** The first row on the screen; the search begins there. */
   position(): string | undefined;
@@ -30,11 +31,11 @@ export type FindBar = {
   dispose(): void;
 };
 
+type FindRefs = { input: HTMLInputElement; count: HTMLElement };
+
 export function createFindBar(container: HTMLElement, env: FindBarEnv): FindBar {
   const { transcript } = env;
-  let root: HTMLElement | undefined;
-  let input: HTMLInputElement;
-  let count: HTMLElement;
+  let panel!: OverlayPanel<FindRefs>;
   let pattern: RegExp | undefined;
   /** Rows with the text that are on the page, in their order. */
   let rows: readonly string[] = [];
@@ -46,9 +47,9 @@ export function createFindBar(container: HTMLElement, env: FindBarEnv): FindBar 
   let timer: ReturnType<typeof setTimeout> | undefined;
   let observer: MutationObserver | undefined;
 
-  const rowOf = (id: string): HTMLElement | null => transcript.querySelector<HTMLElement>(`[data-id="${cssEscape(id)}"]`);
+  const rowOfIn = (id: string): HTMLElement | null => rowOf(transcript, id);
   const shownMatches = (id: string): Range[] => {
-    const row = rowOf(id);
+    const row = rowOfIn(id);
     return row === null || pattern === undefined ? [] : textMatches(row, pattern).filter(isShown);
   };
 
@@ -62,7 +63,7 @@ export function createFindBar(container: HTMLElement, env: FindBarEnv): FindBar 
 
   /** The controls that fold a part of the row holding the text, outermost first. */
   function* foldedBy(id: string): Generator<HTMLElement> {
-    const row = rowOf(id);
+    const row = rowOfIn(id);
     if (row === null || pattern === undefined) return;
     const run = row.closest(".tool-run:not(.open)")?.querySelector<HTMLElement>(".tool-run-summary");
     if (run != null) yield run;
@@ -89,7 +90,7 @@ export function createFindBar(container: HTMLElement, env: FindBarEnv): FindBar 
   }
 
   /** Mark what is found and say where the search is; moves nothing. */
-  function paint(): Range | undefined {
+  function paint(count: HTMLElement): Range | undefined {
     for (const row of transcript.querySelectorAll("[data-find-row]")) row.removeAttribute("data-find-row");
     if (pattern === undefined) {
       clearMarks();
@@ -102,11 +103,11 @@ export function createFindBar(container: HTMLElement, env: FindBarEnv): FindBar 
     const all: Range[] = [];
     for (const id of rows) {
       if (all.length >= MAX_MARKS) break;
-      if (id !== current?.id) all.push(...textMatches(rowOf(id)!, pattern));
+      if (id !== current?.id) all.push(...textMatches(rowOfIn(id)!, pattern));
     }
     // A row whose text looks different on the page is marked as a whole.
     const marked = markMatches([...here, ...all.slice(0, MAX_MARKS)], at);
-    if (current !== undefined && (!marked || at === undefined)) rowOf(current.id)?.setAttribute("data-find-row", "");
+    if (current !== undefined && (!marked || at === undefined)) rowOfIn(current.id)?.setAttribute("data-find-row", "");
     count.textContent = findPlaceText({
       row: current === undefined ? 0 : rows.indexOf(current.id) + 1, rows: rows.length,
       match: (current?.match ?? 0) + 1, matches: here.length, hidden,
@@ -123,12 +124,16 @@ export function createFindBar(container: HTMLElement, env: FindBarEnv): FindBar 
   }
 
   function reveal(): void {
-    const at = paint();
-    const place = at ?? (current === undefined ? null : rowOf(current.id));
+    const refs = panel.refs;
+    if (refs === undefined) return;
+    const at = paint(refs.count);
+    const place = at ?? (current === undefined ? null : rowOfIn(current.id));
     if (place !== null) scrollToPlace(place, transcript);
   }
 
   function search(): void {
+    const input = panel.refs?.input;
+    if (input === undefined) return;
     env.position(); // rows that wait for the next frame are placed now
     pattern = findPattern(input.value);
     collect();
@@ -160,11 +165,12 @@ export function createFindBar(container: HTMLElement, env: FindBarEnv): FindBar 
   function changed(): void {
     timer ??= setTimeout(() => {
       timer = undefined;
-      if (root === undefined || pattern === undefined) return;
+      const refs = panel.refs;
+      if (refs === undefined || pattern === undefined) return;
       collect();
       // The row went; the next step begins where the search did.
       if (current !== undefined && !rows.includes(current.id)) { current = undefined; refold = undefined; }
-      paint();
+      paint(refs.count);
     }, REFRESH_MS);
   }
 
@@ -179,19 +185,20 @@ export function createFindBar(container: HTMLElement, env: FindBarEnv): FindBar 
     return el;
   }
 
-  function build(): HTMLElement {
+  function build(close: () => void): { root: HTMLElement; refs: FindRefs } {
+    began = env.position();
     const el = h("div", "find-bar");
     el.dataset.role = "find-bar";
     el.setAttribute("role", "search");
     el.setAttribute("aria-label", FIND_COPY.label);
-    input = h("input", "find-input") as HTMLInputElement;
+    const input = h("input", "find-input") as HTMLInputElement;
     input.type = "text";
     input.placeholder = FIND_COPY.label;
     input.setAttribute("aria-label", FIND_COPY.label);
     input.setAttribute("autocomplete", "off");
     input.setAttribute("spellcheck", "false");
     input.addEventListener("input", search);
-    count = h("span", "find-count tnum");
+    const count = h("span", "find-count tnum");
     count.dataset.role = "find-count";
     count.setAttribute("role", "status");
     el.append(
@@ -200,48 +207,43 @@ export function createFindBar(container: HTMLElement, env: FindBarEnv): FindBar 
       button("find-next", FIND_COPY.next, "arrow-down", () => step(1)),
       button("find-close", FIND_COPY.close, "x", close),
     );
+    // Escape is the overlay's; Enter is the bar's own step.
     el.addEventListener("keydown", (event: KeyboardEvent) => {
       if (event.isComposing === true) return;
-      if (event.key === "Enter" && event.target === input) step(event.shiftKey ? -1 : 1);
-      else if (event.key === "Escape") close();
-      else return;
+      if (event.key !== "Enter" || event.target !== input) return;
+      step(event.shiftKey ? -1 : 1);
       event.preventDefault();
       event.stopPropagation(); // not also "stop the agent"
     });
-    return el;
+    return { root: el, refs: { input, count } };
   }
 
-  function open(): void {
-    if (root === undefined) {
-      began = env.position();
-      root = build();
-      container.append(root);
+  panel = createOverlayPanel<FindRefs>({
+    container,
+    ignoreImeOnEscape: true,
+    build,
+    onOpen: () => {
       observer = new MutationObserver(changed);
       observer.observe(transcript, { childList: true, characterData: true, subtree: true });
-    }
-    input.focus();
-    input.select();
+    },
+    onUnmount: (refs) => {
+      observer?.disconnect();
+      clearTimeout(timer);
+      timer = undefined;
+      pattern = undefined;
+      paint(refs.count);
+      rows = [];
+      current = undefined;
+      refold = undefined;
+    },
+    restoreFocus: env.restoreFocus,
+  });
+
+  function open(): void {
+    panel.open();
+    panel.refs?.input.focus();
+    panel.refs?.input.select();
   }
 
-  function unmount(): void {
-    if (root === undefined) return;
-    observer?.disconnect();
-    clearTimeout(timer);
-    timer = undefined;
-    root.remove();
-    root = undefined;
-    pattern = undefined;
-    paint();
-    rows = [];
-    current = undefined;
-    refold = undefined;
-  }
-
-  function close(): void {
-    if (root === undefined) return;
-    unmount();
-    env.restoreFocus();
-  }
-
-  return { open, close, isOpen: () => root !== undefined, dispose: unmount };
+  return { open, close: panel.close, isOpen: panel.isOpen, dispose: panel.dispose };
 }

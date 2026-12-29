@@ -17,7 +17,7 @@ import type { MessageCode, MessageScope } from "./model.js";
 import type { Envelope, TimelineItem } from "../timeline/types.js";
 
 /** A raise with a runtime code (the typed overloads cannot see a variable code). */
-export type RaiseStatus = (
+type RaiseStatus = (
   code: MessageCode,
   scope: MessageScope,
   params?: unknown,
@@ -218,7 +218,7 @@ export function raiseStopCloseFailed(
 
 // ---- tab handover ------------------------------------------------------------
 
-export type TabStatus = "tab.superseded" | "tab.stale" | "tab.evicted" | "tab.ended-while-away";
+type TabStatus = "tab.superseded" | "tab.stale" | "tab.evicted" | "tab.ended-while-away";
 
 /** One tab handover or resync sentence, for the tab it is about. */
 export function raiseTabStatus(sink: StatusSink, key: string, code: TabStatus, targetTabId?: string): void {
@@ -227,8 +227,8 @@ export function raiseTabStatus(sink: StatusSink, key: string, code: TabStatus, t
 
 // ---- clone / duplicate ticket state (browser only) ---------------------------
 
-export type CloneStatus = "clone.used" | "clone.expired";
-export type DuplicateStatus =
+type CloneStatus = "clone.used" | "clone.expired";
+type DuplicateStatus =
   | "duplicate.opening"
   | "duplicate.blocked"
   | "duplicate.opened"

@@ -5,9 +5,12 @@ import { agentServer } from "./support/agentServer";
 import { openChat } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { checkSteering } from "./support/steeringChecks";
+import { STANDARD } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: STANDARD });
 
 test("a message sent into a running turn stays in sight and does not fold the reasoning", async ({ page }) => {
-  test.setTimeout(90_000);
   const ctx = await agentServer({
     configPrefix: "acp-steering-config-", projectPrefix: "acp-steering-project-", cleanup: true,
     agents: [{ key: "steering", displayName: "Steering Agent", protocol: "v2", args: ["--no-warnings", join(process.cwd(), "test/browser/webapp/support/steeringAgent.ts")] }],

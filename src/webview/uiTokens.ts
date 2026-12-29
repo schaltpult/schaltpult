@@ -26,9 +26,9 @@
 const UI_TOKEN_GROUPS = {
   space: ["space-xxs", "space-xs", "space-sm", "space-md", "space-lg", "space-xl", "space-2xl", "space-3xl", "row-pad-y"],
   radius: ["radius-sm", "radius-md", "radius-lg", "radius-control", "radius-card", "radius-sheet", "radius-pill"],
-  size: ["control-height", "control-height-sm", "row-height"],
-  type: ["font-ui", "font-mono", "text-xs", "text-compact", "text-sm", "text-md", "text-base", "text-xl"],
-  leading: ["leading-tight", "leading-normal", "leading-relaxed", "leading-body"],
+  size: ["control-height", "control-height-sm", "control-height-md", "control-height-lg", "row-height"],
+  type: ["font-ui", "font-mono", "text-xs", "text-compact", "text-note", "text-sm", "text-md", "text-base", "text-xl"],
+  leading: ["leading-tight", "leading-normal", "leading-relaxed", "leading-prose", "leading-body"],
   motion: ["duration-fast", "duration-medium", "ease"],
   elevation: ["elevation-card", "elevation-raised", "elevation-popup", "elevation-modal"],
   text: ["text", "text-muted", "text-subtle", "text-selected", "text-on-accent", "text-badge", "text-button-secondary", "link"],
@@ -59,10 +59,14 @@ const SHARED_SCALE = {
   "radius-lg": "4px",
   "control-height": "24px",
   "control-height-sm": "20px",
+  "control-height-md": "28px",
+  "control-height-lg": "32px",
   "row-height": "24px",
+  "text-note": "12px",
   "leading-tight": "1.3",
   "leading-normal": "1.4",
   "leading-relaxed": "1.5",
+  "leading-prose": "1.6",
 } as const;
 
 const SURFACE = "var(--vscode-panel-background, var(--vscode-editor-background))";
@@ -217,8 +221,8 @@ export const BROWSER_UI_TOKENS: Readonly<Record<UiTokenName, string>> = {
   "diff-add-fg": "var(--acp-diff-add-fg)",
   "diff-del-bg": "var(--acp-diff-del-bg)",
   "diff-del-fg": "var(--acp-diff-del-fg)",
-  /* Density: polish.ts redefines this on #app (a descendant of :root). */
-  "row-pad-y": "var(--acp-row-y)",
+  /* standalone/density.css redefines this and the scale for Dense and Comfortable. */
+  "row-pad-y": "0px",
   "elevation-raised": "var(--acp-shadow-2)",
 };
 

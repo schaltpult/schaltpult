@@ -4,9 +4,9 @@
 
 export const MESSAGE_FILE_SCHEME = "schaltpult-message";
 
-export type MessageFileStat = { readonly mtime: number; readonly size: number };
+type MessageFileStat = { readonly mtime: number; readonly size: number };
 
-export type MessageFiles = {
+type MessageFiles = {
   /** Offer this text; returns the path to open. */
   put(chatId: string, name: string, text: string): string;
   read(path: string): Uint8Array | undefined;

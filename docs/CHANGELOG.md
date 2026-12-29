@@ -7,6 +7,123 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-29
+
+### Added
+
+- Web app: two new densities in **Settings → Appearance**. **Dense** has less
+  space, smaller secondary text and no corners, shadows or motion. **Extra
+  dense** also drops the boxes, the fills and the gaps between messages. Both
+  apply to every surface, drawers and dialogs included.
+- Terminal client: a **Dense** layout in the menu under **This terminal client**.
+  Only your own messages keep an empty line above them, answers have no "Agent"
+  line, and the lists have no empty lines. It is off until you choose it.
+- Web app, VS Code and terminal client: **Mark all read** clears the unread
+  marks of all running agents and subagents of the open project at once. It is
+  there only while something is unread, and other tabs and clients keep their
+  own marks.
+- Web app: on a wide window, **This chat** opens beside the first conversation.
+  The conversation keeps at least 560 px beside it.
+- Website: new landing page and docs design, with simulated chat demos, a
+  changelog page and demo videos that play on click.
+
+### Changed
+
+- Web app: activity times stand in one right-hand column on every agent card,
+  whether or not the card has subagents or waits for an answer.
+- Web app: **Comfortable** adds space on every surface, not only in lists and
+  rows.
+- Terminal client: questions stand in a frame. One question with choices is
+  answered by a number or `Enter`; several choices are ticked by number and sent
+  with `Enter`; `d` declines and `c` cancels. A form with several questions goes
+  on with each answer and lists all of them before it sends.
+- Terminal client: the chat list has no empty lines below subagents, one between
+  two chats, and names the agent before the title where the list is at least
+  40 columns wide.
+- Web app and VS Code: menus stay open when the app moves focus by itself, such
+  as when a start fails or a chat arrives. `Tab` closes them without returning
+  focus to the button that opened them.
+- Terminal client: the flat menu has the same entries as the grouped menu,
+  including sign in, sign out and the usage-limit entries, and its filter also
+  finds values inside chooser pages.
+- Web app and VS Code: when the agent renames the session, the message box
+  placeholder follows at once.
+- Terminal client: the dialog with a browser sign-in link says that most
+  terminals need `Shift` or `Ctrl` with a click.
+- Internal: domain logic, validation, projections, persistence and formatting
+  were consolidated into host-neutral modules shared by VS Code, the web app
+  and the terminal client; server, webview and client internals were split by
+  responsibility, timeline and subagent projections do less work on long chats,
+  and agent definitions share one implementation.
+- Internal: tests were split into focused files with shared fixtures,
+  deterministic waits and complete teardown; browser tests and tooling scripts
+  are type-checked, the website's media, agent catalogue and docs checks share
+  one contract, and Windows script tooling runs npm, mocha and playwright
+  through their JavaScript entry points without a shell.
+
+### Fixed
+
+- Web app: when the chat column is narrow, the chat actions that wrap no longer
+  cover the first line of the chat.
+- Costs are shown with at most three decimals, in the web app, terminal client
+  and VS Code.
+- Web app and VS Code: a subagent's open form or answered card no longer appears
+  in the root chat; returning from a subagent restores the root's own form.
+- An open tool run keeps its place when text arrives; a refused rewind gives
+  back the row actions; repeated entries in **Recent messages** keep their own
+  details.
+- Question forms: **Back** focuses the question page that is shown.
+- A queue change is announced once to screen readers.
+- A pasted link to a web image stays in the message; completing a directory
+  keeps the space after it; the agent form returns focus to the field or
+  argument row it came from; a failed insert of review comments stays visible.
+- When a stop question is asked again because the chat changed, it can be
+  confirmed; an older agent list no longer changes what is permitted; after a
+  pending request disappears, focus goes to the next shown request; the command
+  palette marks the right characters in names with unusual capitals.
+- Queued messages are sent again after sign-in and after a successful retry.
+- Web app: a failed-message conflict stays open while **Replace** or **Append**
+  is in flight, and several failed messages can be recovered while their chat
+  opens. Each recovery has its own wait, so one without an answer no longer
+  releases the others.
+- Web app: after a failed start the launcher offers its first message once; an
+  older pending read no longer overwrites an agent draft that was just opened;
+  the Files view keeps saved scroll offsets until its first render and saves the
+  content scroll position.
+- A message already accepted is not sent twice when it is repeated with the same
+  attachments after a reconnect; a send-now replay that the server routed
+  differently is recognised as the same message; a malformed action id is
+  refused before anything is sent.
+- Messages and receipts that arrive with a welcome or a stopped chat after a
+  reconnect are no longer dropped; a restore that waits for its chat ends when
+  another chat is chosen or the activation is refused.
+- An uncertain delivery withdraws the older "not yet confirmed" sentence, and a
+  session option that the agent did not confirm is not remembered for the next
+  chat.
+- Only one server can use a state directory even when two start at the same
+  time; a start that fails leaves no listener open; `--host []` is refused.
+- A patch that adds or removes nothing at the end of a file gets the right
+  trailing newline.
+- Terminal client: control characters are removed from usage-limit names,
+  change kinds and project problems before they are drawn, a click on the last
+  line of a short list works, links to a message accept the same long ids as
+  tool calls, projects at `/` or a drive root resolve their files, and session
+  rows without a last-active time have no leading space.
+- Terminal client: **Save as Markdown** names every file of a diff and never
+  cuts a character pair in the suggested file name.
+- An agent named like `constructor` or `__proto__` can be listed, edited and
+  removed; changing the history folder no longer mixes sessions from the old
+  folder into the new listing.
+- Web app and VS Code: when a consent cannot be saved, the chat it covered comes
+  back instead of leaving the launcher.
+- VS Code: a message that needs action while no chat surface is attached is
+  shown as a native notification instead of being dropped.
+- Nested subagent unread marks clear when the nested subagent is opened; after
+  a reconnect, a subagent replayed without a work state no longer shows as
+  needing input, and a restored idle subagent can still be stopped.
+- After a reconnect, the transcript no longer jumps to the end because a local
+  notice is taken for its reading position.
+
 ## [0.14.0] - 2026-12-27
 
 ### Added
@@ -567,7 +684,8 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 - VS Code: chat in the sidebar or an editor tab, display modes, traffic log, and
   inactivity warning settings.
 
-[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.14.0...main
+[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.15.0...main
+[0.15.0]: https://github.com/schaltpult/schaltpult/compare/0.14.0...0.15.0
 [0.14.0]: https://github.com/schaltpult/schaltpult/compare/0.13.0...0.14.0
 [0.13.0]: https://github.com/schaltpult/schaltpult/compare/0.12.0...0.13.0
 [0.12.0]: https://github.com/schaltpult/schaltpult/compare/0.11.0...0.12.0

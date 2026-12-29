@@ -4,12 +4,11 @@
 import type { FamilyHandlers } from "./types.js";
 import type { MessageActionTable } from "../../messages/messageActions.js";
 import type { MessageCenter } from "../../messages/messageCenter.js";
-import type { PanelDeps } from "../panelTypes.js";
+import type { PanelHost } from "../panelTypes.js";
 import { MESSAGE_COMMANDS } from "./families.js";
 import { handleMessageIntent } from "../../messages/messageActions.js";
 
-export type MessageHandlerCtx = {
-  readonly deps: PanelDeps;
+export type MessageHandlerCtx = Pick<PanelHost, "deps"> & {
   readonly messageActionTable: MessageActionTable;
   readonly messageCenter: MessageCenter;
 };

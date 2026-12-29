@@ -9,9 +9,9 @@
 // All option state stays host-authoritative (optimistic picks + rollback).
 
 import { getOwnValue } from "../storage/dictionary.js";
-import { buildPanelLite, type SessionOptionsLite } from "./statusBar.js";
-import { takesFavorites, type OptionsCategory, type PanelPicker } from "../presentation/sessionOptions.js";
-import { createOptionControl, disposeOptionControl, OPTION_CONTROL_SELECTOR, OPTION_FOCUS_SELECTOR, updateOptionControl, returnFocusTo } from "./optionControl.js";
+import { buildOptionsPanel, type OptionsCategory, type PanelPicker } from "../presentation/sessionOptions.js";
+import type { SessionOptionsView } from "../domain/acpProjection.js";
+import { createOptionControl, disposeOptionControl, findPicker, OPTION_CONTROL_SELECTOR, OPTION_FOCUS_SELECTOR, optionPickerOptions, updateOptionControl, returnFocusTo } from "./optionControl.js";
 import type { InteractionCapabilities } from "./capabilities.js";
 import { activeElement, h } from "./dom.js";
 import { isImeComposing } from "./ime.js";
@@ -19,8 +19,8 @@ import type { FieldRef } from "../messages/model.js";
 import { AUTO_CONTINUE } from "../presentation/usageLimit.js";
 import type { AutoContinue } from "../wire/protocol.js";
 
-export interface OptionsViewState {
-  sessionOptions: SessionOptionsLite | null;
+interface OptionsViewState {
+  sessionOptions: SessionOptionsView | null;
   pendingPicks: Record<string, string>;
   autoApprove: boolean;
   autoContinue: "off" | AutoContinue;
@@ -28,7 +28,7 @@ export interface OptionsViewState {
   favorites: Record<string, readonly string[]>;
 }
 
-export interface OptionsViewIntents {
+interface OptionsViewIntents {
   /** False when the choice did not go out. */
   select(configId: string, value: string): boolean | void;
   toggleFavorite(configId: string, value: string, favorite: boolean): void;
@@ -142,27 +142,17 @@ export function createOptionsView(opts: {
   let builtFor = ""; // signature of the block/picker structure last rendered
 
   function pickerOf(configId: string): { picker: PanelPicker; category: OptionsCategory } | undefined {
-    const { blocks } = buildPanelLite(state.sessionOptions);
-    for (const block of blocks) {
-      const found = block.pickers.find((p) => p.id === configId);
-      if (found !== undefined) return { picker: found, category: block.category };
-    }
-    return undefined;
+    return findPicker(buildOptionsPanel(state.sessionOptions).blocks, configId);
   }
 
   function pickerOptions(picker: PanelPicker, category: OptionsCategory) {
-    const favorites = takesFavorites(category, picker)
-      ? { values: getOwnValue(state.favorites, picker.id) ?? [], toggle: intents.toggleFavorite }
-      : undefined;
-    return {
-      picker,
-      pendingValue: getOwnValue(state.pendingPicks, picker.id),
-      intents: { select: intents.select },
-      ...(favorites !== undefined ? { favorites } : {}),
-      variant: "inline" as const,
-      toggleText: "state" as const,
-      emptyLabel: category === "Model" ? "No models match" : "No matching options",
-    };
+    return optionPickerOptions(picker, category, {
+      pendingPicks: state.pendingPicks,
+      favorites: state.favorites,
+      variant: "inline",
+      select: intents.select,
+      toggleFavorite: intents.toggleFavorite,
+    });
   }
 
   function buildRow(picker: PanelPicker, category: OptionsCategory): HTMLElement {
@@ -189,7 +179,7 @@ export function createOptionsView(opts: {
   }
 
   function structureSignature(): string {
-    const { blocks, pending } = buildPanelLite(state.sessionOptions);
+    const { blocks, pending } = buildOptionsPanel(state.sessionOptions);
     if (pending) return "pending";
     // Every picker patches in place, so only identity/name/category matter:
     // a values-only push must never rebuild the row (a rebuild would destroy
@@ -234,7 +224,7 @@ export function createOptionsView(opts: {
   }
 
   function rebuild(): void {
-    const { blocks, pending } = buildPanelLite(state.sessionOptions);
+    const { blocks, pending } = buildOptionsPanel(state.sessionOptions);
     // capture focus-inside-removed BEFORE the rows map is cleared
     const active = activeElement();
     const removedIds = [...rows.keys()].filter((id) => {
@@ -247,6 +237,7 @@ export function createOptionsView(opts: {
     rowOrder.length = 0;
     if (pending) {
       const note = h("div", "pending-note");
+      note.dataset.role = "pending-note";
       note.textContent = "Session options — pending";
       body.appendChild(note);
       focusNextPicker(removedIds);

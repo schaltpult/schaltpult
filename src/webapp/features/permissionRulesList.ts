@@ -4,8 +4,9 @@ import type { ServerFrameOf } from "../../wire/standaloneFrames.js";
 import type { ClientCommand } from "../../wire/clientCommands.js";
 import { PERMISSION_RULE_COPY as COPY } from "../../presentation/permissionRulesView.js";
 import type { PermissionRulesAnswer } from "../../wire/protocol.js";
+import { settingsSection } from "../settingsSection.js";
 
-export type PermissionRulesList = {
+type PermissionRulesList = {
   readonly element: HTMLElement;
   /** Ask the server for this project's rules; without a project there are none. */
   read(projectId: string | undefined): void;
@@ -14,15 +15,8 @@ export type PermissionRulesList = {
 
 export function createPermissionRulesList(post: (message: ClientCommand) => void): PermissionRulesList {
   let shownProject: string | undefined;
-  const element = document.createElement("section");
-  element.id = "settings-permission-rules";
-  element.className = "settings-section";
+  const { section: element, list } = settingsSection("settings-permission-rules", COPY.title, { sectionClass: "settings-section", list: false });
   element.hidden = true;
-  const heading = document.createElement("h3");
-  heading.id = "settings-permission-rules-heading";
-  heading.className = "settings-section-heading";
-  heading.textContent = COPY.title;
-  element.setAttribute("aria-labelledby", heading.id);
   const about = document.createElement("p");
   about.className = "settings-description";
   about.textContent = `${COPY.about} ${COPY.trust}`;
@@ -30,9 +24,7 @@ export function createPermissionRulesList(post: (message: ClientCommand) => void
   status.dataset.role = "permission-rules-status";
   status.setAttribute("role", "status");
   status.tabIndex = -1;
-  const list = document.createElement("ul");
-  list.className = "settings-keys";
-  element.append(heading, about, status, list);
+  element.append(about, status, list);
 
   function show({ rules, problem }: PermissionRulesAnswer, said = ""): void {
     const refocus = list.contains(document.activeElement);

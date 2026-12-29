@@ -2,13 +2,19 @@
 // parameterisations (Mocha/Latte × 1440/390) capture the same six states.
 // The baselines are deliberately kept local and uncommitted (user decision):
 // a normal run skips when they are absent instead of writing new ones.
+import { VISUAL_AGENT_NAME } from "../support/agents.js";
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openProject, startAgent } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
+import { startServerWith, test, tempDir } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
+import { ROOT_TIMELINE, scrollRowToTop as scrollTimelineRowToTop } from "./support/timelineScroll";
+import { MEDIUM } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: MEDIUM });
 
 const AGENT = join(process.cwd(), "test/browser/webapp/support/visualAgent.ts");
 /** Clock start; the pinned pause is one minute later so `pauseAt` moves forward. */
@@ -53,7 +59,7 @@ function maskedSelectors(state: State, metrics: Metrics): string[] {
     case "01-first-load":
       return ["#shell-project-path", ".acp-empty-recent-path", ".acp-empty-recent-meta", ...rail];
     case "02-projects-drawer":
-      return ["#shell-project-path", "#directory", "#canonical-dir", ".recents-path", ".recents-last-opened", ".launcher-directory-chip-path", ...rail];
+      return ["#shell-project-path", "#directory", "#canonical-dir", "[data-role='recents-path']", "[data-role='recents-last-opened']", ".launcher-directory-chip-path", ...rail];
     case "03-launcher":
       return [
         "#shell-project-path",
@@ -64,12 +70,12 @@ function maskedSelectors(state: State, metrics: Metrics): string[] {
     case "04-chat-turn":
       return ["#shell-project-path", ".thought-elapsed", ...rail];
     case "05-tool-diff":
-      return ["#shell-project-path", ".row.tool .diff-path", ...rail];
+      return ["#shell-project-path", "[data-role='row-tool'] .diff-path", ...rail];
     case "06-files":
       // At ≤600px Files is an overlay above the chat; only its own root label
       // is on screen. Wide keeps the chat column and its masked diff path.
       return wide
-        ? ["#shell-project-path", ".row.tool .diff-path", "#files-root-label", ...rail]
+        ? ["#shell-project-path", "[data-role='row-tool'] .diff-path", "#files-root-label", ...rail]
         : ["#files-root-label"];
   }
 }
@@ -83,48 +89,44 @@ type Fixture = {
 /** A project with a fixed basename plus a pre-seeded catalog record, so the
  * visible project name never depends on the server's random id. */
 async function createFixture(): Promise<Fixture> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "acp-visual-root-")));
+  const root = await realpath(await tempDir("acp-visual-root-"));
   const project = join(root, PROJECT_NAME);
-  await mkdir(join(project, "src/http"), { recursive: true });
-  await writeFile(join(project, "README.md"), "# Demo project\n");
-  await writeFile(join(project, "src/http/client.ts"), "export async function fetchJson(url: string) {\n  return fetch(url).then(r => r.json());\n}\n");
-  await writeFile(join(project, "src/http/retry.ts"), "export const ATTEMPTS = 5;\n");
-
-  const configDir = await mkdtemp(join(tmpdir(), "acp-visual-config-"));
-  const configPath = join(configDir, "agents.json");
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
+  const ctx = await agentServer({
+    configPrefix: "acp-visual-config-",
+    project,
+    projectFiles: {
+      "README.md": "# Demo project\n",
+      "src/http/client.ts": "export async function fetchJson(url: string) {\n  return fetch(url).then(r => r.json());\n}\n",
+      "src/http/retry.ts": "export const ATTEMPTS = 5;\n",
+    },
+    prepareState: async (stateDir) => {
+      await writeFile(join(stateDir, "projects.json"), JSON.stringify({
+        version: 1,
+        projects: [{
+          id: PROJECT_ID,
+          displayName: PROJECT_NAME,
+          chosenPath: project,
+          canonicalDir: project,
+          createdAt: RECENT_OPENED,
+          lastOpenedAt: RECENT_OPENED,
+        }],
+      }));
+    },
+    agents: [{
+      key: "smoke",
+      displayName: VISUAL_AGENT_NAME,
       args: [AGENT],
-      displayName: "Visual Agent",
       // The agent is a .ts entry point: keep Node's own warnings out of the
       // transcript so the stderr run is empty and deterministic.
       env: { NODE_NO_WARNINGS: "1" },
-    },
-  }));
-
-  const stateDir = await mkdtemp(join(tmpdir(), "acp-visual-state-"));
-  await writeFile(join(stateDir, "projects.json"), JSON.stringify({
-    version: 1,
-    projects: [{
-      id: PROJECT_ID,
-      displayName: PROJECT_NAME,
-      chosenPath: project,
-      canonicalDir: project,
-      createdAt: RECENT_OPENED,
-      lastOpenedAt: RECENT_OPENED,
     }],
-  }));
-
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath }, stateDir });
+  });
   return {
-    server,
-    project,
+    server: ctx.server,
+    project: ctx.project,
     async dispose() {
-      await server.dispose();
+      await ctx.dispose();
       await rm(root, { recursive: true, force: true });
-      await rm(configDir, { recursive: true, force: true });
-      await rm(stateDir, { recursive: true, force: true });
     },
   };
 }
@@ -161,17 +163,18 @@ async function screenshot(page: Page, scheme: Scheme, metrics: Metrics, state: S
 
 /** Put a transcript row at the top of the scroller. */
 async function scrollRowToTop(page: Page, rowSelector: string): Promise<void> {
-  await page.locator(rowSelector).first().evaluate(row => {
-    const scroller = row.closest("[data-role='timeline']") as HTMLElement;
-    const top = row.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
-    scroller.scrollTop = Math.max(0, top);
-  });
+  const index = await page.evaluate(({ selector, timelineSelector }) => {
+    const timeline = document.querySelector(timelineSelector) as HTMLElement;
+    const rows = (Array.from(timeline.children) as HTMLElement[]).filter(row => row.dataset.id);
+    return rows.findIndex(row => row.matches(selector));
+  }, { selector: rowSelector, timelineSelector: ROOT_TIMELINE });
+  if (index < 0) throw new Error(`no timeline row matches ${rowSelector}`);
+  await scrollTimelineRowToTop(page, ROOT_TIMELINE, index);
 }
 
 for (const scheme of ["mocha", "latte"] as const) {
   for (const metrics of ["1440x900", "390x844"] as const) {
     test(`visual ${scheme} ${metrics}`, async ({ browser }) => {
-      test.setTimeout(120_000);
       const updateMode = test.info().config.updateSnapshots;
       const missing = STATES.filter(state =>
         !existsSync(test.info().snapshotPath(`${scheme}-${metrics}-${state}.png`, { kind: "screenshot" })));
@@ -231,14 +234,14 @@ for (const scheme of ["mocha", "latte"] as const) {
         await expect(page.getByText("One test still fails", { exact: false })).toBeVisible();
         // No stderr run: the fixture agent must not leak Node's own warnings.
         await expect(page.locator(".row.stderr")).toHaveCount(0);
-        await scrollRowToTop(page, ".row.user");
+        await scrollRowToTop(page, "[data-role='row-user']");
         await expect(page.locator(".jump-to-latest")).toBeVisible();
         await screenshot(page, scheme, metrics, "04-chat-turn");
 
-        const edit = page.locator(".row.tool[data-tool-call-id='visual-edit']");
-        await edit.locator(".tool-toggle").click();
+        const edit = page.locator("[data-role='row-tool'][data-tool-call-id='visual-edit']");
+        await edit.locator("[data-role='tool-toggle']").click();
         await expect(edit.locator(".diff-unified")).toBeVisible();
-        await scrollRowToTop(page, ".row.tool[data-tool-call-id='visual-edit']");
+        await scrollRowToTop(page, "[data-role='row-tool'][data-tool-call-id='visual-edit']");
         await screenshot(page, scheme, metrics, "05-tool-diff");
 
         // At ≤600px the header Files control is replaced by the rail strip icon.

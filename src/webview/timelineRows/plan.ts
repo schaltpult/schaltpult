@@ -5,7 +5,8 @@ import { icon } from "../icons.js";
 import { h } from "../dom.js";
 import { createHtmlBody } from "../htmlBody.js";
 import { fieldsOf } from "../../util/guards.js";
-import type { Item, RowHandle } from "../timelineView.js";
+import type { Item, RowHandle } from "../timelineTypes.js";
+import { rowId } from "../timelineTypes.js";
 
 /** 3d.4: one icon per plan entry status (the host glyph stays in the DOM). */
 function planIcon(status: unknown): "check" | "circle-dot" | "circle" | "circle-slash" {
@@ -18,7 +19,7 @@ function planIcon(status: unknown): "check" | "circle-dot" | "circle" | "circle-
 /** One plan row per user turn. Everything is host-built —
  * content is textContent only, labels/glyphs are consumed verbatim. */
 export function buildPlanRow(item: Item): RowHandle {
-  const id = typeof item.id === "string" ? item.id : "";
+  const id = rowId(item);
   const row = h("div", "row plan");
   row.dataset.id = id;
   // 3d.4: the browser plan card — one header with the done count and a thin

@@ -3,33 +3,26 @@
 // with selectOption. Clicking a card and selecting an option stay in sync, and
 // Start still reaches the consent handshake.
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { openProject } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
+import { SHORT, STANDARD } from "./support/timeouts";
 
-
-async function launcherServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-launcher-"));
-  const configPath = join(configDir, "agents.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-launcher-project-")));
-  await writeFile(configPath, JSON.stringify({
-    alpha: { command: process.execPath, args: [SMOKE_AGENT], displayName: "Alpha Agent" },
-    beta: { command: process.execPath, args: [SMOKE_AGENT], displayName: "Beta Agent" },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  return { server, project, dispose: () => server.dispose() };
-}
+const launcherServer = () => agentServer({
+  configPrefix: "acp-launcher-",
+  projectPrefix: "acp-launcher-project-",
+  agents: [
+    { key: "alpha", displayName: "Alpha Agent", args: [SMOKE_AGENT] },
+    { key: "beta", displayName: "Beta Agent", args: [SMOKE_AGENT] },
+  ],
+});
 
 const card = (page: Page, agentKey: string) =>
   page.locator(`[data-role="launcher-agents"] [role="radio"][data-agent-key="${agentKey}"]`);
 
 test("launcher cards and the hidden select stay in sync and Start launches", async ({ page }) => {
   const ctx = await launcherServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -76,14 +69,11 @@ test("launcher cards and the hidden select stay in sync and Start launches", asy
     await page.locator("#launcher-start").click();
     await expect(page.locator("#app .consent")).toHaveCount(1);
     await expect(page.locator("#app .consent")).toContainText("Alpha Agent");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("Escape closes the launcher", async ({ page }) => {
   const ctx = await launcherServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -92,15 +82,12 @@ test("Escape closes the launcher", async ({ page }) => {
     await expect(launcher).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(launcher).toBeHidden();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("Duplicate and End stay hidden on the launcher and return with a shown conversation", async ({ page }) => {
-  test.setTimeout(90_000);
+  test.setTimeout(STANDARD);
   const ctx = await launcherServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -125,15 +112,12 @@ test("Duplicate and End stay hidden on the launcher and return with a shown conv
     await expect(launcher).toBeHidden();
     await expect(page.locator("#duplicate-tab")).toBeVisible();
     await expect(page.locator("#stop-chat")).toBeVisible();
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 
 test("agent cards carry a command line and Enter on a focused card starts", async ({ page }) => {
-  test.setTimeout(60_000);
+  test.setTimeout(SHORT);
   const ctx = await launcherServer();
-  const errors: string[] = [];
-  page.on("pageerror", error => errors.push(error.message));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -149,7 +133,6 @@ test("agent cards carry a command line and Enter on a focused card starts", asyn
     await page.keyboard.press("Enter");
     await expect(page.locator("#app .consent")).toBeVisible();
     await expect(page.locator("#app .consent")).toContainText("Alpha Agent");
-    expect(errors).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 

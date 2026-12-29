@@ -6,13 +6,13 @@ import { normalizeLogLevel, type LevelledLog, type LogLevel } from "../util/log.
 import { resolveEffectiveSettings } from "./settings.js";
 import type { SettingsStore } from "./settingsStore.js";
 
-export type SettingsWiringCtx = {
+type SettingsWiringCtx = {
   readonly log: LevelledLog;
   /** Late-bound: the store takes the onRefreshDiagnostics callback below. */
   settings(): Pick<SettingsStore, "current">;
 };
 
-export type SettingsWiring = {
+type SettingsWiring = {
   onRefreshDiagnostics(diagnostics: readonly string[]): void;
   flushSettingsDiagnostics(): void;
   applyStoredLogLevel(): LogLevel | undefined;

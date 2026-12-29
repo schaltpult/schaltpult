@@ -3,64 +3,23 @@
 // (AGENTS.md).
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
-import { findAll, loadWebviewModule, minimalContext, textOf, Element } from "./support/fakeDom.js";
-import { ICON_SHAPES } from "../src/webview/icons.js";
+import { asHTMLElement, findAll, minimalContext, textOf, Element } from "./support/fakeDom.js";
+import { loadTimelineModule, shapeD, timelineEnv } from "./support/webviewHarness.js";
+import type { TimelineEnv, TimelineView } from "../src/webview/timelineTypes.js";
 
 type Ctx = ReturnType<typeof minimalContext>;
-
-interface TimelineShape {
-  append(item: Record<string, unknown>): void;
-  patch(id: string, patch: Record<string, unknown>): void;
-  remove(id: string): void;
-  replaceSnapshot(items: Record<string, unknown>[], target: Record<string, unknown>): void;
-  setUnseenMarker(itemId: string | null): void;
-  dispose(): void;
-}
-
-interface EnvShape {
-  chatId(): string;
-  scope(): string;
-  prefs: unknown;
-  emit(intent: Record<string, unknown>): void;
-  copyText?(text: string): Promise<"copied" | "copy-failed">;
-  onCrashSeen(): void;
-}
-
-function prefsFor(ctx: Ctx): unknown {
-  const mod = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/viewPreferences.js")) as {
-    ViewPreferences: new () => unknown;
-  };
-  return new mod.ViewPreferences();
-}
-
-function loadTimeline(ctx: Ctx): (el: Element, env: EnvShape) => TimelineShape {
-  const mod = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/timelineView.js")) as {
-    createTimelineView: (el: Element, env: EnvShape) => TimelineShape;
-  };
-  return mod.createTimelineView;
-}
 
 function loadDecorate(ctx: Ctx): (
   body: Element,
   copyText?: (text: string) => Promise<"copied" | "copy-failed">,
 ) => void {
-  const mod = loadWebviewModule(ctx.context, join(__dirname, "../src/webview/timelineView.js")) as {
-    decorateCodeBlocks: (body: Element, copyText?: (text: string) => Promise<"copied" | "copy-failed">) => void;
-  };
-  return mod.decorateCodeBlocks;
+  const { decorateCodeBlocks } = loadTimelineModule(ctx);
+  return (body, copyText) => decorateCodeBlocks(asHTMLElement(body), copyText);
 }
 
-function mount(ctx: Ctx, overrides: Partial<EnvShape> = {}): { el: Element; view: TimelineShape } {
+function mount(ctx: Ctx, overrides: Partial<TimelineEnv> = {}): { el: Element; view: TimelineView } {
   const el = ctx.mountPoint("timeline");
-  const view = loadTimeline(ctx)(el, {
-    chatId: () => "c1",
-    scope: () => "root",
-    prefs: prefsFor(ctx),
-    emit: () => undefined,
-    onCrashSeen: () => undefined,
-    ...overrides,
-  });
+  const view = loadTimelineModule(ctx).createTimelineView(asHTMLElement(el), timelineEnv(ctx, overrides));
   return { el, view };
 }
 
@@ -85,10 +44,6 @@ function planItem(overrides: Record<string, unknown> = {}): Record<string, unkno
     ],
     ...overrides,
   };
-}
-
-function shapeD(name: keyof typeof ICON_SHAPES): string | null {
-  return ICON_SHAPES[name][0]?.[1].d ?? null;
 }
 
 describe("stderr runs (UI refresh stage 3d)", () => {
@@ -267,7 +222,8 @@ describe("plan card (UI refresh stage 3d)", () => {
   it("a named session leads to its conversation", () => {
     const ctx = minimalContext();
     const sent: unknown[] = [];
-    const { el, view } = mount(ctx, { emit: ((command: string, payload: object) => { sent.push([command, { ...payload }]); }) as unknown as EnvShape["emit"] });
+    const emit: TimelineEnv["emit"] = (command, ...fields) => { sent.push([command, { ...(fields[0] as object | undefined) }]); };
+    const { el, view } = mount(ctx, { emit });
     view.append({ type: "tool", id: "t1", toolCallId: "t1", title: "Ask", kind: "other", status: "running", html: "", blocks: [{ kind: "session", sessionId: "s", label: "Reader", open: { childId: "c7" } }] });
     findAll(el, "session-link")[0]!.click();
     assert.deepEqual(sent, [["child/select", { chatId: "c1", childId: "c7" }]]);

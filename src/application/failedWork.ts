@@ -9,8 +9,9 @@
 // visible refusal, never a drop.
 
 import type { AttachmentDescriptor } from "./submissionAcceptance.js";
+import { errorMessage } from "../util/errorMessage.js";
 
-export type FailedOutcome = "failed" | "uncertain";
+type FailedOutcome = "failed" | "uncertain";
 
 type FailedWorkInput = {
   projectId: string;
@@ -106,8 +107,22 @@ export function createFailedWorkStore(options: { mintItemId?: () => string; now?
   const now = options.now ?? Date.now;
   const items = new Map<string, FailedWorkItem>();
   const itemKeys = new Map<string, string>();
-  const memo = new Map<string, RecoveryOutcome | DiscardOutcome | RetryOutcome>();
+  // One memo per intent: a recovery id replayed under another intent must not
+  // return a foreign union member.
+  const MEMO_INTENTS = ["recover", "discard", "retry"] as const;
+  type MemoIntent = (typeof MEMO_INTENTS)[number];
+  type OutcomeFor<I extends MemoIntent> =
+    I extends "recover" ? RecoveryOutcome
+      : I extends "discard" ? DiscardOutcome
+        : RetryOutcome;
+  const memos: { [I in MemoIntent]: Map<string, OutcomeFor<I>> } = {
+    recover: new Map<string, RecoveryOutcome>(),
+    discard: new Map<string, DiscardOutcome>(),
+    retry: new Map<string, RetryOutcome>(),
+  };
   const memoKey = (tabId: string, recoveryId: string): string => JSON.stringify([tabId, recoveryId]);
+  const rememberedElsewhere = (key: string, intent: MemoIntent): boolean =>
+    MEMO_INTENTS.some((other) => other !== intent && memos[other].has(key));
   const itemKey = (chatId: string, actionId: string): string => JSON.stringify([chatId, actionId]);
   let sequence = 0;
 
@@ -131,22 +146,27 @@ export function createFailedWorkStore(options: { mintItemId?: () => string; now?
     itemKeys.delete(item.itemId);
   };
 
-  type StoredOutcome = RecoveryOutcome | DiscardOutcome | RetryOutcome;
-  /** Shared consume path for discard/retry: memo replay, owner lookup, release
-   * and memoise. The replay answer stays each caller's own rule. */
-  function consume<T extends StoredOutcome>(
+  /** Shared consume path for discard/retry: intent-specific memo replay, owner
+   * lookup, release and memoise. A remembered id under another intent answers
+   * `differentIntent` instead of replaying a foreign outcome. */
+  function consume<I extends MemoIntent>(
+    intent: I,
     request: DiscardRequest,
-    onRemembered: (remembered: StoredOutcome) => T,
-    onMissing: () => T,
-    build: (item: FailedWorkItem) => T,
-  ): T {
-    const remembered = memo.get(memoKey(request.tabId, request.recoveryId));
-    if (remembered !== undefined) return onRemembered(remembered);
+    answers: {
+      missing: () => OutcomeFor<I>;
+      differentIntent: () => OutcomeFor<I>;
+    },
+    build: (item: FailedWorkItem) => OutcomeFor<I>,
+  ): OutcomeFor<I> {
+    const key = memoKey(request.tabId, request.recoveryId);
+    const remembered = memos[intent].get(key);
+    if (remembered !== undefined) return remembered;
+    if (rememberedElsewhere(key, intent)) return answers.differentIntent();
     const item = itemOf(request.chatId, request.itemId);
-    if (item === undefined) return onMissing();
+    if (item === undefined) return answers.missing();
     release(item);
     const outcome = build(item);
-    memo.set(memoKey(request.tabId, request.recoveryId), outcome);
+    memos[intent].set(key, outcome);
     return outcome;
   }
 
@@ -190,8 +210,10 @@ export function createFailedWorkStore(options: { mintItemId?: () => string; now?
       return itemOf(chatId, itemId);
     },
     recover(request: RecoverRequest): RecoveryOutcome {
-      const remembered = memo.get(memoKey(request.tabId, request.recoveryId));
-      if (remembered !== undefined) return remembered as RecoveryOutcome;
+      const key = memoKey(request.tabId, request.recoveryId);
+      const remembered = memos.recover.get(key);
+      if (remembered !== undefined) return remembered;
+      if (rememberedElsewhere(key, "recover")) return { kind: "unknown", recoveryId: request.recoveryId };
       const item = itemOf(request.chatId, request.itemId);
       if (item === undefined) return { kind: "unknown", recoveryId: request.recoveryId };
       const destination = request.destination;
@@ -242,7 +264,7 @@ export function createFailedWorkStore(options: { mintItemId?: () => string; now?
           kind: "failed",
           recoveryId: request.recoveryId,
           itemId: item.itemId,
-          reason: error instanceof Error ? error.message : String(error),
+          reason: errorMessage(error),
         };
       }
       release(item);
@@ -254,40 +276,32 @@ export function createFailedWorkStore(options: { mintItemId?: () => string; now?
         resolution: applied,
         receipt,
       };
-      memo.set(memoKey(request.tabId, request.recoveryId), outcome);
+      memos.recover.set(key, outcome);
       return outcome;
     },
     discard(request: DiscardRequest): DiscardOutcome {
-      return consume<DiscardOutcome>(
-        request,
-        // A memo of another kind replays its recorded outcome through the existing path.
-        (remembered) => remembered as DiscardOutcome,
-        () => ({ kind: "unknown", recoveryId: request.recoveryId }),
-        (item) => ({
-          kind: "discarded",
-          recoveryId: request.recoveryId,
-          itemId: item.itemId,
-          chatId: item.chatId,
-        }),
-      );
+      return consume("discard", request, {
+        missing: () => ({ kind: "unknown", recoveryId: request.recoveryId }),
+        differentIntent: () => ({ kind: "unknown", recoveryId: request.recoveryId }),
+      }, (item) => ({
+        kind: "discarded",
+        recoveryId: request.recoveryId,
+        itemId: item.itemId,
+        chatId: item.chatId,
+      }));
     },
     /** V9 (D6c): consume the row for a successful resend. */
     retry(request: DiscardRequest): RetryOutcome {
-      return consume<RetryOutcome>(
-        request,
-        (remembered) => {
-          // A different intent under the same id is malformed; answer its memo.
-          if (remembered.kind === "retried") return remembered;
-          return { kind: "unknown", recoveryId: request.recoveryId, itemId: request.itemId };
-        },
-        () => ({ kind: "unknown", recoveryId: request.recoveryId }),
-        (item) => ({
-          kind: "retried",
-          recoveryId: request.recoveryId,
-          itemId: item.itemId,
-          chatId: item.chatId,
-        }),
-      );
+      return consume("retry", request, {
+        missing: () => ({ kind: "unknown", recoveryId: request.recoveryId }),
+        // A different intent under the same id is malformed; name the refused row.
+        differentIntent: () => ({ kind: "unknown", recoveryId: request.recoveryId, itemId: request.itemId }),
+      }, (item) => ({
+        kind: "retried",
+        recoveryId: request.recoveryId,
+        itemId: item.itemId,
+        chatId: item.chatId,
+      }));
     },
     /** A failed resend keeps the row and names the new failure. */
     failRetry(chatId: string, itemId: string, reason: string): FailUpdateOutcome {
@@ -301,19 +315,23 @@ export function createFailedWorkStore(options: { mintItemId?: () => string; now?
       return { kind: "failed", itemId, chatId, reason };
     },
     outcomeOf(tabId: string, recoveryId: string): RecoveryOutcome | DiscardOutcome | RetryOutcome {
-      return memo.get(memoKey(tabId, recoveryId)) ?? { kind: "unknown", recoveryId };
+      const key = memoKey(tabId, recoveryId);
+      return memos.recover.get(key) ?? memos.discard.get(key) ?? memos.retry.get(key) ?? { kind: "unknown", recoveryId };
     },
     forgetTab(tabId: string): void {
-      for (const key of [...memo.keys()]) {
-        const [owner] = JSON.parse(key) as [string, string];
-        if (owner === tabId) memo.delete(key);
+      for (const intent of MEMO_INTENTS) {
+        const map = memos[intent];
+        for (const key of [...map.keys()]) {
+          const [owner] = JSON.parse(key) as [string, string];
+          if (owner === tabId) map.delete(key);
+        }
       }
     },
     size: (): number => items.size,
     dispose(): void {
       items.clear();
       itemKeys.clear();
-      memo.clear();
+      for (const intent of MEMO_INTENTS) memos[intent].clear();
     },
   };
 }

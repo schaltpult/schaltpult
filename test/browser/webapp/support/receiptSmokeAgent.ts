@@ -12,14 +12,11 @@
 // A configured SMOKE_RELEASE also gates a refusal: the UI-SPEC §9.2 copy depends
 // on what the composer holds when the failure lands, so the spec owns that moment.
 import { Readable, Writable } from 'node:stream';
-import { appendFileSync, existsSync } from 'node:fs';
 import { agent, methods, ndJsonStream, RequestError, type AgentConnection } from '@agentclientprotocol/sdk/unstable';
+import { installTransportLifetime } from "../../../support/fixtureLifetime.ts";
+import { markerMark, waitForFile } from "../../../support/smokeAgentKit.ts";
 
-const mark = (line: string) => {
-  if (process.env.SMOKE_MARKER) {
-    try { appendFileSync(process.env.SMOKE_MARKER, `${line}\n`); } catch { /* markers are best-effort evidence */ }
-  }
-};
+const mark = markerMark("SMOKE_MARKER");
 
 const releasePath = process.env.SMOKE_RELEASE;
 // 51-08: a second gate so a queued `hold2` delivery can stay in flight while
@@ -35,23 +32,11 @@ let refusedOnce = false;
 
 // A vanished parent closes the transport. A gated prompt waits on a plain
 // timer, so without this the agent would outlive the server that owned it.
-const transportClosed = new AbortController();
-const onTransportClosed = (): void => { transportClosed.abort(); };
-process.stdin.once('end', onTransportClosed);
-process.stdin.once('close', onTransportClosed);
-process.stdin.once('error', onTransportClosed);
-process.once('disconnect', onTransportClosed);
-transportClosed.signal.addEventListener('abort', () => {
-  mark('transport-closed');
-  process.exit(0);
-}, { once: true });
+const transportClosed = installTransportLifetime(mark);
 
-const waitForRelease = async (path = releasePath): Promise<void> => {
+const waitForRelease = async (path = releasePath, signal = transportClosed): Promise<void> => {
   if (path === undefined) return;
-  while (!existsSync(path)) {
-    await new Promise<void>(resolve => setTimeout(resolve, 20));
-    if (transportClosed.signal.aborted) return;
-  }
+  await waitForFile(path, signal);
 };
 
 let connection: AgentConnection;

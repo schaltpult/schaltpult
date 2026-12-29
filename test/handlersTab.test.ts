@@ -14,11 +14,9 @@ import {
   type TabHandlersCtx,
 } from "../src/server/handlers/tab.js";
 import { createTabContextStore } from "../src/server/tabContext.js";
-import type { ConsentPending } from "../src/server/handlers/launchConsent.js";
 import type { PanelHostState } from "../src/wire/intentValidator.js";
 import { createFakeProject, createFakeProjects, type FakeProject } from "./support/fakeRootChannel.js";
-import type { Log } from "../src/util/log.js";
-const collectLog = (sink: (line: string) => void): Log => ({ error: sink, warn: sink, info: sink, debug: sink });
+import { sinkLog } from "./support/recordingLog.js";
 
 
 type TabAuthorized = Extract<AuthorizedCommand, { command: "tab/duplicate" | "tab/clone" | "tab/release" | "webview/ready" }>;
@@ -103,7 +101,7 @@ function harness(options: { projects?: ReturnType<typeof createFakeProjects>; pr
     tabId: "tab-1",
     send: message => { sent.push(message); },
     post: message => { posted.push(message); },
-    log: collectLog(line => { logs.push(line); }),
+    log: sinkLog(line => { logs.push(line); }),
     state,
     bindProject: projectId => {
       bound.push(projectId);

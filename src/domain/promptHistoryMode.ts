@@ -1,7 +1,9 @@
 // Whether the texts of sent prompts (`promptHistory`) and of unsent ones
 // (`keepUnsent`) are saved; one rule for the settings resolver and both hosts' reads.
 
-export type SaveMode = "save" | "off";
+import { invalidSettingDiagnostic } from "./settingsDiagnostic.js";
+
+type SaveMode = "save" | "off";
 export type PromptHistoryMode = SaveMode;
 export type KeepUnsentMode = SaveMode;
 const DEFAULT_SAVE_MODE: SaveMode = "save";
@@ -12,7 +14,7 @@ export function isSaveMode(value: unknown): value is SaveMode {
 export const isPromptHistoryMode = isSaveMode;
 
 function diagnosticOf(key: string, raw: unknown): string {
-  return `settings.${key} must be "save" or "off" — got ${JSON.stringify(raw) ?? String(raw)}`;
+  return invalidSettingDiagnostic(key, `"save" or "off"`, raw);
 }
 export const promptHistoryDiagnostic = (raw: unknown): string => diagnosticOf("promptHistory", raw);
 export const keepUnsentDiagnostic = (raw: unknown): string => diagnosticOf("keepUnsent", raw);

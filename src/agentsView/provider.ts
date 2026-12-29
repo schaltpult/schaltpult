@@ -26,7 +26,7 @@ export const SESSION_TREE_VIEW_ID = "schaltpult-sessions";
 
 /** Every routed action maps 1:1 onto an EXISTING seam (no new
  * commands); extension.ts injects the real implementations. */
-export type AgentsActions = {
+type AgentsActions = {
   refresh(agentName: string): void;
   /** Expansion is a discovery trigger: expand starts it, collapse frees the
    * single-flight key (the old onDidExpand/onDidCollapse wiring). */
@@ -36,7 +36,7 @@ export type AgentsActions = {
   addAgent(): void;
   editAgent(agentName: string): void;
   removeAgent(agentName: string): void;
-  copySessionId(sessionId: string): void;
+  copySessionId(sessionId: string, agentName?: string, cwd?: string): void;
   forgetSession(sessionId: string, agentName?: string, cwd?: string): void;
   deleteSession(ref: { agentName: string; cwd: string; sessionId: string }): void;
   loadMore(agentName: string): void;
@@ -45,7 +45,7 @@ export type AgentsActions = {
   authenticate(agentName: string): void;
 };
 
-export type AgentsProviderDeps = {
+type AgentsProviderDeps = {
   extensionUri: vscode.Uri;
   /** Pure projection over the current host state for the given expansion
    * set (src/agentsView/projection.ts via extension.ts). */
@@ -56,7 +56,7 @@ export type AgentsProviderDeps = {
   log: Log;
 };
 
-export type AgentsProviderHandle = {
+type AgentsProviderHandle = {
   provider: vscode.WebviewViewProvider;
   /** Host-driven snapshot push (extension calls wherever the old tree refreshed). */
   push(): void;
@@ -110,7 +110,7 @@ export function createAgentsProvider(deps: AgentsProviderDeps): AgentsProviderHa
       webviewView.webview.html = htmlShell({
         webview: webviewView.webview,
         extensionUri: deps.extensionUri,
-        scriptFile: "agentsView.js",
+        scriptSegments: ["dist", "src", "webview", "agentsView.js"],
         title: "Agents",
         styles: AGENTS_STYLES,
       });
@@ -160,7 +160,7 @@ export function createAgentsProvider(deps: AgentsProviderDeps): AgentsProviderHa
               deps.actions.removeAgent(intent.agentName);
               return;
             case "agents/copy-session-id":
-              deps.actions.copySessionId(intent.sessionId);
+              deps.actions.copySessionId(intent.sessionId, intent.agentName, intent.cwd);
               return;
             case "agents/forget-session":
               deps.actions.forgetSession(intent.sessionId, intent.agentName, intent.cwd);

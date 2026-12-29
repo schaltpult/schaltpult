@@ -2,39 +2,34 @@
 // nothing is sent, and the saved draft is the beginning of it.
 
 import assert from "node:assert/strict";
-import { join } from "node:path";
 import { MESSAGE_CAP } from "../src/client/composerSubmission.js";
 import { createChatMemory, type ChatMemory } from "../src/presentation/chatMemory.js";
-import { loadWebviewModule, minimalContext, renderer, textOf, type Element } from "./support/fakeDom.js";
+import { disposeChatMounts, mountChatViewHarness } from "./support/chatMountHarness.js";
+import { byRole, renderer, requireByRole, textOf, typeInto, type Element } from "./support/fakeDom.js";
 
 const LONG = `${"x".repeat(MESSAGE_CAP)} the question`;
 const BEGINNING = LONG.slice(0, MESSAGE_CAP);
 
 type View = { root: Element; sent: Record<string, unknown>[]; receive(message: unknown): void };
 
+afterEach(disposeChatMounts);
+
 /** `shared`: the web app's message box, else VS Code's. */
 function mount(shared: boolean, memory: ChatMemory = createChatMemory()): View {
-  const env = minimalContext();
-  const module = loadWebviewModule(env.context, join(__dirname, "..", "src", "webview", "chatMount.js"));
-  const sent: Record<string, unknown>[] = [];
-  const view = (module.mountChatView as (input: unknown) => { update(message: unknown): void })({
-    root: env.root, memory,
-    bridge: { post: (message: Record<string, unknown>) => sent.push(message), subscribe: () => () => undefined, ready: () => undefined },
+  return mountChatViewHarness({
+    memory,
     capabilities: { ...(shared ? { sharedQueue: true } : {}) },
   });
-  const receive = (message: unknown): void => view.update(message);
-  return { root: env.root, sent, receive };
 }
 function show(view: View, chatId = "c", draft?: string): void {
   view.receive({ t: "view", view: "show-chat", chatId, cwd: "/ws", bannerTitle: "demo-agent", ...(draft === undefined ? {} : { draft }) });
   view.receive({ t: "turn", chatId, phase: "idle", ready: true });
 }
-const role = (view: Pick<View, "root">, name: string): Element | undefined => view.root.find(el => el.dataset.role === name);
-const box = (view: View): Element => role(view, "composer-input")!;
+const role = (view: Pick<View, "root">, name: string): Element | undefined => byRole(view.root, name);
+const box = (view: View): Element => requireByRole(view.root, "composer-input");
 const of = (view: View, command: string): Record<string, unknown>[] => view.sent.filter(message => message.command === command);
 function type(view: View, text: string): void {
-  box(view).value = text;
-  box(view).dispatch("input");
+  typeInto(box(view), text);
 }
 
 describe("composer: a message over the limit", () => {

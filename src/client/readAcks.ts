@@ -29,14 +29,7 @@ export type ReadAcks = {
 };
 
 export function createReadAcks(ctx: ReadAcksCtx): ReadAcks {
-  /** The highest revision this tab already posted an ack for, per (chat, child).
-   * A child floor never masks the root's unseen marker. */
-  const ackFloorKey = (chatId: string, childId: string | undefined): string => `${chatId}\u0000${childId ?? ""}`;
-  const lastAckedRevision = new Map<string, number>();
   const ackGate = createAckGate(ack => {
-    const key = ackFloorKey(ack.chatId, ack.childId);
-    const previous = lastAckedRevision.get(key) ?? -1;
-    if (ack.revision > previous) lastAckedRevision.set(key, ack.revision);
     ctx.postToHost({
       command: "roots/ack",
       chatId: ack.chatId,
@@ -92,7 +85,7 @@ export function createReadAcks(ctx: ReadAcksCtx): ReadAcks {
   }
 
   function ackedRevision(chatId: string, childId: string | undefined): number {
-    return lastAckedRevision.get(ackFloorKey(chatId, childId)) ?? -1;
+    return ackGate.postedFloor(chatId, childId);
   }
 
   return { beginPresentation, noteRenderedFrame, observe, interacted, ackedRevision };

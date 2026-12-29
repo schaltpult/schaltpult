@@ -3,21 +3,25 @@
 // where the user was.
 
 import assert from "node:assert/strict";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createKeymap } from "../src/tui/keymap.js";
 import { readLocalServer } from "../src/util/localServer.js";
+import { editText } from "../src/tui/messageFile.js";
 import { launchViaConsent } from "./support/standaloneApi.js";
-import { joinTui, startTui, startTuiServer, type RunningTui, type TuiServer } from "./support/tuiHarness.js";
+import { CONNECTED, MENU_FILTER, READY, filterMenu, joinTui, openTui, pastGuard, startChatFromMenu, startTui, startTuiServer, typeAndSend, type RunningTui, type TuiServer, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
 import { KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
+import { waitForAsync } from "./support/waitFor.js";
+import { delay } from "./support/ticks.js";
 
 const SHIFT_UP = "\x1b[1;2A";
 const SHIFT_DOWN = "\x1b[1;2B";
 const CTRL_R = "\x12";
 const ALT_E = "\x1be";
 const ALT_J = "\x1bj";
-const pastGuard = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 450));
+
 
 describe("terminal client: comforts", function () {
   this.timeout(40_000);
@@ -25,15 +29,13 @@ describe("terminal client: comforts", function () {
   let tui: RunningTui | undefined;
 
   afterEach(async () => {
-    await tui?.quit();
+    await disposeTui(server, tui);
     tui = undefined;
-    await server.dispose();
   });
 
   async function open(options: Parameters<typeof joinTui>[1] = {}): Promise<VirtualTerminal> {
     server = await startTuiServer();
-    tui = joinTui(server, { rows: 30, ...options });
-    await tui.terminal.waitForText("Connected");
+    tui = await openTui(server, { rows: 30, ...options });
     return tui.terminal;
   }
 
@@ -45,7 +47,7 @@ describe("terminal client: comforts", function () {
     await terminal.waitForText("Filter: echo");
     terminal.press(KEYS.enter);
     await terminal.waitForText(new RegExp(`> [* ]*${title}`));
-    await terminal.waitForText("Ready |");
+    await terminal.waitForText(READY);
     terminal.type(prompt);
     terminal.press(KEYS.enter);
     await terminal.waitForText(new RegExp(`Agent  copy[\\s┃]*\\n.*${prompt}`));
@@ -66,17 +68,11 @@ describe("terminal client: comforts", function () {
     const chatId = await server.startChat(prompt);
     await terminal.waitForText(title);
     await terminal.click(`${title}  `);
-    await terminal.waitForText(/Ready \|/);
+    await terminal.waitForText(READY);
     return chatId;
   }
 
-  async function menu(terminal: VirtualTerminal, entry: string): Promise<void> {
-    terminal.press(KEYS.f5);
-    await terminal.waitForText("Letters: filter");
-    terminal.type(entry);
-    await terminal.waitForText(`Filter: ${entry}`);
-    terminal.press(KEYS.enter);
-  }
+  const menu = filterMenu;
 
   it("jumps between the user's messages, also from the menu", async () => {
     const terminal = await open({ rows: 16 });
@@ -85,12 +81,13 @@ describe("terminal client: comforts", function () {
     await terminal.waitForText(/Working[\s\S]*Working|Ready \|/);
     server.send(chatId, "third question");
     await terminal.waitForText("third question");
-    await terminal.waitForText(/Ready \|/);
+    await terminal.waitForText(READY);
     terminal.press(KEYS.end);
-    for (let i = 0; i < 6 && !(await terminal.text()).includes("first question"); i++) {
+    await waitForAsync(async () => {
+      if ((await terminal.text()).includes("first question")) return true;
       terminal.press(SHIFT_UP);
-      await new Promise(resolve => setTimeout(resolve, 60));
-    }
+      return false;
+    }, "the first question", { timeoutMs: 2_500, intervalMs: 60 });
     await terminal.waitForText("first question");
     terminal.press(SHIFT_UP);
     await terminal.waitForText("No message of yours is further up.");
@@ -108,7 +105,7 @@ describe("terminal client: comforts", function () {
     await terminal.waitForText(/Working[\s\S]*Working|Ready \|/);
     server.send(chatId, "third question");
     await terminal.waitForText("third question");
-    await terminal.waitForText(/Ready \|/);
+    await terminal.waitForText(READY);
     terminal.press(ALT_J);
     await terminal.waitForText(/third question\s+3 of 3[\s\S]*first question\s+1 of 3/);
     terminal.type("first");
@@ -157,7 +154,7 @@ describe("terminal client: comforts", function () {
     await terminal.waitForText("Filter: website");
     terminal.press(KEYS.enter);
     await terminal.waitForText("please deploy the website");
-    await terminal.waitForText(/Ready \|/);
+    await terminal.waitForText(READY);
   });
 
   it("stops saving messages and removes the saved ones", async () => {
@@ -177,7 +174,7 @@ describe("terminal client: comforts", function () {
     await menu(terminal, "Send later");
     await terminal.waitForText("For example: 20m");
     await terminal.click("ancel  "); // ignored: the question has just appeared. Not on the first letter
-    await new Promise(resolve => setTimeout(resolve, 420));
+    await delay(420); // past the new question's early-answer guard
     await terminal.click("ancel  ");
     await terminal.waitForNoText("For example: 20m");
   });
@@ -186,7 +183,7 @@ describe("terminal client: comforts", function () {
     const terminal = await open();
     await chat(terminal, "one", "Conversation 1");
     terminal.press(KEYS.f5);
-    await terminal.waitForText("Letters: filter");
+    await terminal.waitForText(MENU_FILTER);
     terminal.type("terminal client");
     await terminal.waitForText("Filter: terminal client");
     terminal.press(KEYS.enter);
@@ -195,6 +192,25 @@ describe("terminal client: comforts", function () {
       await terminal.click("crollbars where");
       await terminal.waitForText(new RegExp(`Show scrollbars.* ${mark}`));
     }
+  });
+
+  it("switches to the dense layout and back, and keeps the choice", async () => {
+    const terminal = await open();
+    await chat(terminal, "one", "Conversation 1");
+    await terminal.waitForText("Agent  copy");
+    const choose = async (mark: string): Promise<void> => {
+      await menu(terminal, "terminal client");
+      await terminal.waitForText("Dense: fewer empty lines");
+      await terminal.click("Dense: fewer");
+      await terminal.waitForText(new RegExp(`Dense: fewer.* ${mark}`));
+      terminal.press(KEYS.escape);
+      terminal.press(KEYS.escape);
+    };
+    await choose("on");
+    await terminal.waitForText(/ one  copy/);
+    assert.ok(!(await terminal.text()).includes("Agent  copy"));
+    await choose("off");
+    await terminal.waitForText("Agent  copy");
   });
 
   it("sends a message later, changes it, and sends it now", async () => {
@@ -264,7 +280,7 @@ describe("terminal client: comforts", function () {
       assert.match(await readFile(keptTextsPath, "utf8"), /half a thought/, "this server is not the client's own and may go on without it");
       const { agentName, cwd } = server.runtime.server.projects.get(server.projectId)!.application()!.registry.get(chatId)!;
       server.runtime.server.historyDocuments.forProject(server.projectId).unsent.giveBack("earlier", [{ agentName, cwd, draft: "half a thought", rows: [] }]);
-      tui = joinTui(server, { rows: 30, keptTextsPath });
+      tui = await openTui(server, { rows: 30, keptTextsPath });
       terminal = tui.terminal;
       await terminal.waitForText("1 unsent text");
       terminal.press(KEYS.f4);
@@ -273,12 +289,9 @@ describe("terminal client: comforts", function () {
       await terminal.waitForText("Filter: echo");
       terminal.press(KEYS.enter);
       await terminal.waitForText(/─\s*\n.*half a thought/);
-      let left = "half a thought";
-      for (const end = Date.now() + 10_000; left.includes("half a thought") && Date.now() < end;) {
-        await new Promise(resolve => setTimeout(resolve, 25));
-        left = await readFile(keptTextsPath, "utf8").catch(() => "");
-      }
-      assert.doesNotMatch(left, /half a thought/);
+      await waitForAsync(async () => !(await readFile(keptTextsPath, "utf8").catch(() => "")).includes("half a thought"),
+        "the draft to leave the kept texts", { timeoutMs: 10_000, intervalMs: 25 });
+      assert.doesNotMatch(await readFile(keptTextsPath, "utf8").catch(() => ""), /half a thought/);
     } finally {
       await rm(keptTextsPath, { force: true });
     }
@@ -288,13 +301,7 @@ describe("terminal client: comforts", function () {
     const terminal = await open();
     await chat(terminal, "one", "Conversation 1");
     // Another agent: every process of the echo agent has the same session id.
-    terminal.press(KEYS.f4);
-    await terminal.waitForText(/Start a new chat with[\s\S]*Scripted/);
-    await terminal.click("Scripted");
-    await terminal.waitForText("Allow and start");
-    await pastGuard();
-    await terminal.click("Allow and start");
-    await terminal.waitForText("Ready |");
+    await startChatFromMenu(terminal, "Scripted", { consent: "click" });
     terminal.type("two");
     terminal.press(KEYS.enter);
     await terminal.waitForText("Answer to: two");
@@ -328,9 +335,8 @@ describe("terminal client: comforts", function () {
     server = await startTuiServer();
     const cwd = join(server.runtime.root, "out");
     await mkdir(cwd);
-    tui = joinTui(server, { rows: 30, cwd });
+    tui = await openTui(server, { rows: 30, cwd });
     const { terminal } = tui;
-    await terminal.waitForText("Connected");
     await chat(terminal, "write this down", "Conversation 1");
     for (const outcome of ["Saved: ", "There is something with this name already"]) {
       await menu(terminal, "Save as Markdown");
@@ -347,23 +353,24 @@ describe("terminal client: comforts", function () {
     const terminal = await open();
     const chatId = await chat(terminal, "hello", "Conversation 1");
     terminal.press(SHIFT_DOWN);
-    await new Promise(resolve => setTimeout(resolve, 300));
+    // Let the key reach the view before the server's message lands.
+    await delay(300);
     server.send(chatId, "seen at once");
     await terminal.waitForText("seen at once");
-    await terminal.waitForText(/Ready \|/);
+    await terminal.waitForText(READY);
     assert.doesNotMatch(await terminal.text(), /New since you left/);
     assert.doesNotMatch(terminal.written(), /\x1b\]9;/);
 
     terminal.press(KEYS.focusOut);
     server.send(chatId, "while you were away");
     await terminal.waitForText(/New since you left[\s\S]*while you were away/);
-    await terminal.waitForText(/Ready \|/);
+    await terminal.waitForText(READY);
     assert.match(terminal.written(), /\x07\x1b\]9;Schaltpult: The agent finished\x07/);
     const before = terminal.written().length;
     Object.assign(terminal, { programStatusSupported: true });
     server.send(chatId, "without a bell");
     await terminal.waitForText("without a bell");
-    await terminal.waitForText(/Ready \|/);
+    await terminal.waitForText(READY);
     assert.match(terminal.written().slice(before), /\x1b\]9;Schaltpult: The agent finished\x07/);
     assert.doesNotMatch(terminal.written().slice(before), /\x07\x1b\]9;/, "such a terminal shows the end itself");
     terminal.press(KEYS.focusIn);
@@ -385,7 +392,7 @@ describe("terminal client: comforts", function () {
     terminal.press(KEYS.focusOut);
     server.send(chatId, "quietly");
     await terminal.waitForText("New since you left");
-    await terminal.waitForText(/Ready \|/);
+    await terminal.waitForText(READY);
     assert.doesNotMatch(terminal.written(), /\x1b\]9;/);
   });
 
@@ -403,7 +410,7 @@ describe("terminal client: comforts", function () {
     await tui!.quit();
 
     terminal = start({ project: server.projectDir });
-    await terminal.waitForText("Connected");
+    await terminal.waitForText(CONNECTED);
     await chat(terminal, "the first chat", "Conversation 1");
     await another(terminal, "the second chat", "Conversation 2");
     await terminal.click("Conversation 1  ");
@@ -433,6 +440,23 @@ describe("terminal client: comforts", function () {
     await terminal.waitForText("a problem");
     await terminal.waitForText(/Chats \(F10: find\)[\s\S]*Ctrl\+G menu/);
     terminal.press("\x07");
-    await terminal.waitForText("Letters: filter");
+    await terminal.waitForText(MENU_FILTER);
+  });
+});
+
+describe("terminal client: the message in an editor", () => {
+  it("gives the text in a private file and removes it, also after a failure", async () => {
+    let used = "";
+    const text = await editText("draft", async path => {
+      used = path;
+      assert.equal(await readFile(path, "utf8"), "draft");
+      assert.equal((await stat(path)).mode & 0o777, 0o600);
+      assert.equal((await stat(dirname(path))).mode & 0o777, 0o700);
+      await writeFile(path, "a\nb\n");
+    });
+    assert.equal(text, "a\nb");
+    assert.equal(existsSync(dirname(used)), false);
+    await assert.rejects(editText("draft", async path => { used = path; throw new Error("no editor"); }), /no editor/);
+    assert.equal(existsSync(dirname(used)), false);
   });
 });

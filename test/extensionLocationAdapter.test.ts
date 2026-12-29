@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { resolveAgentPath as resolveLocationPath } from "../src/util/pathFamily.js";
+import { createVscodeApi, loadCompiledExtension } from "./support/vscodeStub.js";
 const ACP_LOCATION_SCHEME = "acp-location";
 type LocationUri = { scheme: string; path: string; query: string };
 
@@ -16,7 +17,7 @@ function activateHarness() {
   let openLocation!: (path: string, line?: number) => Promise<void>;
   const disposable = () => ({ dispose() {} });
   const sourceUri = { scheme: "file", path: "/host/source.ts", query: "" };
-  const vscode = {
+  const vscode = createVscodeApi({
     EventEmitter: class { event = disposable; fire() {} dispose() {} },
     Uri: { file: (path: string) => ({ ...sourceUri, path }), from: (uri: LocationUri) => uri },
     Position: class { constructor(readonly line: number, readonly character: number) {} },
@@ -60,63 +61,60 @@ function activateHarness() {
       },
     },
     commands: { registerCommand: disposable, executeCommand: async () => undefined },
-  };
-  const Module = require("node:module") as { _load: (...args: unknown[]) => unknown };
-  const original = Module._load;
-  Module._load = function(this: unknown, request: string, ...args: unknown[]) {
-    if (request === "vscode") return vscode;
-    if (request === "./vscode/panel.js") return {
-      PANEL_VIEW_ID: "schaltpult.chat.view",
-      createPanel: (_context: unknown, deps: { openLocation: typeof openLocation }) => {
-        openLocation = deps.openLocation;
-        return {
-          overviewPort: {
-                    subscribe: () => () => undefined,
-                    snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
-                    openChatIds: () => [],
-                    restartOfferedChatIds: () => [],
-                    childIdsByChat: () => ({}),
-                    childIntents: {
-                      select: () => undefined,
-                      toggleExpand: () => undefined,
-                      toggleIdleGroup: () => undefined,
-                      cancel: () => undefined,
-                    },
-                    actions: {
-                      start: () => undefined,
-                      find: () => undefined,
-                      nextInput: () => undefined,
-                      rename: () => undefined,
-                      cancelTurn: () => undefined,
-                      restartRequest: () => undefined,
-                      closeRequest: () => undefined,
-                      closeConfirm: () => undefined,
-                      closeCancel: () => undefined,
-                    },
-                  },
-          overview: {
-            subscribe: () => () => undefined,
-            snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
-            openChatIds: () => [],
-          },
-          onAuthFlowChange() {},
-          flushMessageDismissals: async () => undefined,
-        };
-      },
-    };
-    return original.apply(this, [request, ...args]);
-  } as typeof Module._load;
-  let extension!: { activate(context: unknown): void; deactivate(): Promise<void> };
-  try {
-    const extensionPath = require.resolve("../src/extension.js");
-    delete require.cache[extensionPath];
-    extension = require(extensionPath);
-    extension.activate({
+  });
+  const extension = loadCompiledExtension<{ activate(context: unknown): void; deactivate(): Promise<void> }>({
+    api: vscode,
+    context: {
       subscriptions,
       extension: { packageJSON: { version: "0.0.0-test" } },
       workspaceState: { get: () => undefined, update: async () => undefined },
-    });
-  } finally { Module._load = original; }
+    },
+    intercept: ({ request, rest, origLoad }) => {
+      if (request !== "./vscode/panel.js") return { matched: false };
+      return {
+        matched: true,
+        value: {
+          PANEL_VIEW_ID: "schaltpult.chat.view",
+          createPanel: (_context: unknown, deps: { openLocation: typeof openLocation }) => {
+            openLocation = deps.openLocation;
+            return {
+              overviewPort: {
+                subscribe: () => () => undefined,
+                snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
+                openChatIds: () => [],
+                restartOfferedChatIds: () => [],
+                childIdsByChat: () => ({}),
+                childIntents: {
+                  select: () => undefined,
+                  toggleExpand: () => undefined,
+                  toggleIdleGroup: () => undefined,
+                  cancel: () => undefined,
+                },
+                actions: {
+                  start: () => undefined,
+                  find: () => undefined,
+                  nextInput: () => undefined,
+                  rename: () => undefined,
+                  cancelTurn: () => undefined,
+                  restartRequest: () => undefined,
+                  closeRequest: () => undefined,
+                  closeConfirm: () => undefined,
+                  closeCancel: () => undefined,
+                },
+              },
+              overview: {
+                subscribe: () => () => undefined,
+                snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
+                openChatIds: () => [],
+              },
+              onAuthFlowChange() {},
+              flushMessageDismissals: async () => undefined,
+            };
+          },
+        },
+      };
+    },
+  });
   return {
     openLocation: (path: string, line?: number) => openLocation(path, line),
     opened, shown, shownOptions, providers, unregistered,

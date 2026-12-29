@@ -11,11 +11,10 @@ import type {
   ChatConnection,
   ChatHooks,
 } from "../src/chat/chatTypes.js";
-import type { InitializeResult, PeerCapabilities } from "../src/connection/initializeTypes.js";
+import type { InitializeResult } from "../src/connection/initializeTypes.js";
 import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import type { SessionOptionsView, SlashCommandView } from "../src/domain/acpProjection.js";
 import type {
-  AcpPeer,
   NewSessionParams,
   NewSessionResult,
   OpenSessionParams,
@@ -27,39 +26,13 @@ import type {
 } from "../src/protocol/peer.js";
 import { deferred } from "./support/deferred.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
+import { fakePeer, peerCapabilities } from "./support/fakePeer.js";
 import { createRecordingLog, type RecordingLog } from "./support/recordingLog.js";
 import { flushTwice, loadHostPanel, startChat } from "./support/panelHostHarness.js";
 import { settle, until } from "./support/ticks.js";
+import { legacyModesPayload, optionsViewConfigs } from "./support/sessionUpdates.js";
 
 type Version = 1 | 2;
-
-function capabilitiesFor(sessionOptions: boolean): PeerCapabilities {
-  return {
-    loadSession: true,
-    prompt: true,
-    mcp: true,
-    session: true,
-    sessionList: true,
-    sessionResume: true,
-    sessionClose: true,
-    auth: false,
-    providers: false,
-    nes: false,
-    promptImage: true,
-    promptAudio: true,
-    promptEmbeddedContext: true,
-    sessionDelete: false,
-    sessionTitle: false,
-    sessionFork: false,
-    sessionOptions,
-    authStatus: false,
-    authLogout: false, quota: false,
-    additionalDirectories: true,
-    mcpStdio: true,
-    mcpHttp: true,
-    heldPromptCancel: false,
-  };
-}
 
 type ConfigSpec = { id: string; currentValue: string; values?: string[] };
 
@@ -89,15 +62,6 @@ function newSessionResponse(
   return {
     sessionId: "s1",
     ...optionsPayload(version, specs, extra),
-  };
-}
-
-function legacyModes(currentModeId = "m1"): { modes: { currentModeId: string; availableModes: Array<{ id: string; name: string }> } } {
-  return {
-    modes: {
-      currentModeId,
-      availableModes: [{ id: "m1", name: "Plan" }, { id: "m2", name: "Code" }],
-    },
   };
 }
 
@@ -151,14 +115,11 @@ function make(options: FixtureOptions = {}): Fixture {
   const states: Array<{ lifecycle: { phase: string } }> = [];
   let metas = 0;
   let hooks!: ChatHooks;
-  const peer: AcpPeer = {
-    protocolVersion: version,
-    signal: new AbortController().signal,
-    closed: new Promise<void>(() => {}),
+  const peer = fakePeer(version, {
     initialize: async (): Promise<InitializeResult> => ({
       protocolVersion: version,
       agentInfo: { name: "fake", version: "1" },
-      capabilities: capabilitiesFor(options.sessionOptionsCapability !== false),
+      capabilities: peerCapabilities({ sessionOptions: options.sessionOptionsCapability !== false }),
       authMethods: [],
     }),
     newSession: async (params) => {
@@ -173,34 +134,24 @@ function make(options: FixtureOptions = {}): Fixture {
       openSessionCalls.push(params);
       return options.openSessionImpl?.(params) ?? {};
     },
-    listSessions: async () => ({ sessions: [] }),
-    closeSession: async () => {},
-    forkSession: async () => "s1-fork",
-    rewindSession: async () => {},
-    setTitle: async (_sessionId, title) => title,
     prompt: async (params): Promise<PromptResult> => {
       promptCalls.push(params);
       return version === 2
         ? { accepted: { messageId: "m1" }, completion: "state" }
         : { accepted: {}, completion: "response", stopReason: "end_turn" };
     },
-    cancel: async () => {},
     setConfigOption: async (params) => {
       setConfigOptionCalls.push(params);
       return options.setConfigOptionImpl?.(params) ?? {};
     },
-    authenticate: async () => {},
-    authStatus: async () => ({ state: "unknown" }),
-    quotaStatus: async () => ({ pools: [] }),
-    logout: async () => {},
-    close: () => {},
-  };
+  });
   if (version === 1 && options.setModeImpl !== undefined) {
     peer.setMode = async (sessionId, modeId, signal) => {
       setModeCalls.push({ sessionId, modeId });
       await options.setModeImpl!(sessionId, modeId, signal);
     };
   }
+
   const definition: AgentDefinition = { command: "fake", protocol: version === 2 ? "v2" : "v1" };
   const deps: ChatAggregateDeps = {
     spawnAgent: () => fakeSpawned(),
@@ -242,10 +193,6 @@ function make(options: FixtureOptions = {}): Fixture {
   };
 }
 
-function configs(view: SessionOptionsView | undefined) {
-  return view?.source === "configOptions" ? view : undefined;
-}
-
 describe("session options background request", () => {
   it("a new chat ready without a session requests options once in the background (v1 and v2)", async () => {
     for (const version of [1, 2] as const) {
@@ -263,7 +210,7 @@ describe("session options background request", () => {
       assert.equal(f.sessionOptionsCalls.length, 1, "never repeated on a timer or tick");
       pending.resolve(optionsPayload(version, [{ id: "model", currentValue: "x" }]));
       await settle();
-      assert.ok(configs(f.chat.sessionOptions()), "the response landed");
+      assert.ok(optionsViewConfigs(f.chat.sessionOptions()), "the response landed");
     }
   });
 
@@ -357,7 +304,7 @@ describe("session options background request", () => {
     assert.equal(f.sessionOptionsCalls.length, 2, "one request after sign-in");
     await settle();
     assert.equal(f.sessionOptionsCalls.length, 2);
-    assert.ok(configs(f.chat.sessionOptions()));
+    assert.ok(optionsViewConfigs(f.chat.sessionOptions()));
     await f.chat.prompt("after sign-in");
     assert.equal(f.promptCalls.length, 1, "the chat still works");
   });
@@ -369,7 +316,7 @@ describe("session options response handling", () => {
     const f = make({ version: 1, sessionOptionsImpl: () => pending.promise });
     await f.chat.start();
     assert.deepEqual(await f.chat.setOption("mode", "m2"), { ok: true });
-    pending.resolve(legacyModes("m1"));
+    pending.resolve(legacyModesPayload("m1"));
     await settle();
     const view = f.chat.sessionOptions();
     assert.ok(view?.source === "modes");
@@ -382,7 +329,7 @@ describe("session options response handling", () => {
     const f = make({ version: 1, sessionOptionsImpl: () => pending.promise });
     await f.chat.start();
     await f.chat.setOption("mode", "m9");
-    pending.resolve(legacyModes("m1"));
+    pending.resolve(legacyModesPayload("m1"));
     await settle();
     const view = f.chat.sessionOptions();
     assert.ok(view?.source === "modes");
@@ -400,7 +347,7 @@ describe("session options response handling", () => {
     });
     await settle();
     const view = f.chat.sessionOptions();
-    assert.equal(configs(view)?.options[0]?.currentValue, "x");
+    assert.equal(optionsViewConfigs(view)?.options[0]?.currentValue, "x");
     assert.deepEqual(f.chat.availableCommands(), [{ name: "review", description: "Review" }]);
     assert.ok(f.commands.some((list) => list.length === 1 && list[0]?.name === "review"));
     assert.equal(f.persisted.length, 1);
@@ -415,7 +362,7 @@ describe("session options response handling", () => {
       await valid.chat.setOption("model", "y");
       validPending.resolve(optionsPayload(version, [{ id: "model", currentValue: "x", values: ["x", "y"] }]));
       await settle();
-      assert.equal(configs(valid.chat.sessionOptions())?.options[0]?.currentValue, "y");
+      assert.equal(optionsViewConfigs(valid.chat.sessionOptions())?.options[0]?.currentValue, "y");
       assert.deepEqual(valid.persisted, []);
 
       const stalePending = deferred<SessionOptionsResult>();
@@ -424,7 +371,7 @@ describe("session options response handling", () => {
       await stale.chat.setOption("model", "gone");
       stalePending.resolve(optionsPayload(version, [{ id: "model", currentValue: "x", values: ["x", "y"] }]));
       await settle();
-      assert.equal(configs(stale.chat.sessionOptions())?.options[0]?.currentValue, "x");
+      assert.equal(optionsViewConfigs(stale.chat.sessionOptions())?.options[0]?.currentValue, "x");
       assert.deepEqual(stale.persisted, []);
     }
   });
@@ -445,16 +392,16 @@ describe("session options response handling", () => {
       });
       await f.chat.start();
       await f.chat.prompt("hi");
-      assert.equal(configs(f.chat.sessionOptions())?.options[0]?.currentValue, "x");
+      assert.equal(optionsViewConfigs(f.chat.sessionOptions())?.options[0]?.currentValue, "x");
       const metasBefore = f.metas();
       const persistedBefore = f.persisted.length;
       const commandsBefore = JSON.stringify(f.chat.availableCommands());
       pending.resolve({
         ...optionsPayload(version, [{ id: "model", currentValue: "y", values: ["x", "y"] }]),
-        ...(version === 2 ? { availableCommands: [{ type: "command", name: "late", description: "Late" }] } : legacyModes("m2")),
+        ...(version === 2 ? { availableCommands: [{ type: "command", name: "late", description: "Late" }] } : legacyModesPayload("m2")),
       });
       await settle();
-      assert.equal(configs(f.chat.sessionOptions())?.options[0]?.currentValue, "x");
+      assert.equal(optionsViewConfigs(f.chat.sessionOptions())?.options[0]?.currentValue, "x");
       assert.equal(f.metas(), metasBefore);
       assert.equal(f.persisted.length, persistedBefore);
       assert.equal(JSON.stringify(f.chat.availableCommands()), commandsBefore);
@@ -477,12 +424,12 @@ describe("session options response handling", () => {
     await f.chat.reconnect();
     await settle();
     assert.equal(f.sessionOptionsCalls.length, 2);
-    assert.equal(configs(f.chat.sessionOptions())?.options[0]?.currentValue, "y");
+    assert.equal(optionsViewConfigs(f.chat.sessionOptions())?.options[0]?.currentValue, "y");
     const metasBefore = f.metas();
     const persistedBefore = f.persisted.length;
     first.resolve(optionsPayload(1, [{ id: "model", currentValue: "x", values: ["x", "y"] }]));
     await settle();
-    assert.equal(configs(f.chat.sessionOptions())?.options[0]?.currentValue, "y");
+    assert.equal(optionsViewConfigs(f.chat.sessionOptions())?.options[0]?.currentValue, "y");
     assert.equal(f.metas(), metasBefore);
     assert.equal(f.persisted.length, persistedBefore);
   });
@@ -584,7 +531,7 @@ describe("session options initial values on session/new", () => {
     ]);
     assert.equal(f.setConfigOptionCalls.length, 0, "values already in effect need no RPC");
     assert.equal(f.promptCalls.length, 1);
-    const view = configs(f.chat.sessionOptions());
+    const view = optionsViewConfigs(f.chat.sessionOptions());
     assert.deepEqual(view?.options.map((option) => [option.id, option.currentValue]), [
       ["model", "y"],
       ["reasoning", "high"],
@@ -609,7 +556,7 @@ describe("session options initial values on session/new", () => {
         [["model", "y"]],
       );
       assert.deepEqual(f.optionErrors, [{ configId: "model", reason: "agent refused" }]);
-      assert.equal(configs(f.chat.sessionOptions())?.options[0]?.currentValue, "x", "rolled back to authoritative");
+      assert.equal(optionsViewConfigs(f.chat.sessionOptions())?.options[0]?.currentValue, "x", "rolled back to authoritative");
       assert.equal(
         f.persisted.some((view) =>
           view.source === "configOptions"
@@ -656,7 +603,7 @@ describe("session options initial values on session/new", () => {
         f.setConfigOptionCalls.map((params) => [params.configId, params.value]),
         [["model", "y"], ["effort", "y"]],
       );
-      assert.deepEqual(configs(f.chat.sessionOptions())?.options.map((option) => option.currentValue), ["y", "y"]);
+      assert.deepEqual(optionsViewConfigs(f.chat.sessionOptions())?.options.map((option) => option.currentValue), ["y", "y"]);
     }
   });
 
@@ -688,15 +635,15 @@ describe("session options initial values on session/new", () => {
         "the in-flight change is applied after setup",
       );
       assert.equal(f.promptCalls.length, 1);
-      assert.equal(configs(f.chat.sessionOptions())?.options[0]?.currentValue, "x");
+      assert.equal(optionsViewConfigs(f.chat.sessionOptions())?.options[0]?.currentValue, "x");
     }
   });
 
   it("v1 legacy modes picks are never sent as configOptions and apply through set_mode", async () => {
     const f = make({
       version: 1,
-      sessionOptionsImpl: () => legacyModes("m1"),
-      newSessionImpl: () => ({ sessionId: "s1", ...legacyModes("m1") }),
+      sessionOptionsImpl: () => legacyModesPayload("m1"),
+      newSessionImpl: () => ({ sessionId: "s1", ...legacyModesPayload("m1") }),
       setModeImpl: () => {},
     });
     await f.chat.start();
@@ -715,8 +662,8 @@ describe("session options initial values on session/new", () => {
   it("v1 legacy mode already in effect after session/new needs no set_mode", async () => {
     const f = make({
       version: 1,
-      sessionOptionsImpl: () => legacyModes("m1"),
-      newSessionImpl: () => ({ sessionId: "s1", ...legacyModes("m1") }),
+      sessionOptionsImpl: () => legacyModesPayload("m1"),
+      newSessionImpl: () => ({ sessionId: "s1", ...legacyModesPayload("m1") }),
       setModeImpl: () => {},
     });
     await f.chat.start();

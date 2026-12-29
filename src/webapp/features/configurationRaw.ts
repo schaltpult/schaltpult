@@ -2,51 +2,20 @@
 // the port; raw text is validated before it is applied to the form.
 
 import { agentDefinitionToManagementForm, rawJsonToManagementForm, validateLiteralAgentForm } from "../../discovery/agentConfig.js";
-import type { ArgumentListEditor } from "../../webview/argumentList.js";
 import type { AgentDefinition, ConfigurationEntry } from "../../presentation/agentManagement.js";
-import { markEdited, type ConfigurationViewState } from "./configurationView.js";
+import { markEdited } from "./configurationView.js";
+import type { ConfigurationPort, ConfigurationRaw } from "./configurationPort.js";
+import { errorMessage } from "../../util/errorMessage.js";
 
-export type ConfigurationRawCtx = {
-  readonly state: ConfigurationViewState;
-  readonly configurationRaw: HTMLTextAreaElement;
-  readonly configurationRawApply: HTMLButtonElement;
-  readonly configurationRawToggle: HTMLButtonElement;
-  readonly configurationRawRefusal: HTMLParagraphElement;
-  readonly configurationName: HTMLInputElement;
-  readonly configurationDisplayName: HTMLInputElement;
-  readonly configurationCommand: HTMLInputElement;
-  readonly configurationProtocol: HTMLSelectElement;
-  readonly argsEditor: ArgumentListEditor;
-  readEnvRows(): { env: Record<string, string>; error?: string };
-  readHiddenOptions(): string[];
-  renderEnvRows(env: Record<string, string>): void;
-  renderHiddenOptions(agentName: string | undefined, hidden: readonly string[]): void;
-  setConfigurationStatus(text: string, result: string): void;
-  updateConfigurationPreview(): void;
-};
-
-export type ConfigurationRaw = {
-  /** Keeps typed text; text nobody changed follows the form. */
-  reopenRawView(): void;
-  hideRawView(): void;
-  openRawView(entry?: ConfigurationEntry): void;
-  /** Replace the raw text with the current value without opening the raw view. */
-  refreshRawView(definition: AgentDefinition, agentName: string): void;
-  /** False when the text was refused; the reason stays beside it. */
-  applyRawJson(): boolean;
-  /** Drops the text, for a new draft. */
-  clearRawView(): void;
-  /** What a save has to do with the raw text: nothing, apply it first, or let the user choose. */
-  pendingRawEdits(): "none" | "apply" | "both";
-};
-
-export function createConfigurationRaw(port: ConfigurationRawCtx): ConfigurationRaw {
+export function createConfigurationRaw(port: ConfigurationPort): ConfigurationRaw {
   const {
-    state, configurationRaw, configurationRawApply, configurationRawToggle, configurationRawRefusal,
-    configurationName, configurationDisplayName, configurationCommand, configurationProtocol, argsEditor,
-    readEnvRows, readHiddenOptions, renderEnvRows, renderHiddenOptions, setConfigurationStatus,
-    updateConfigurationPreview,
+    state, argsEditor, readEnvRows, readHiddenOptions, renderEnvRows, renderHiddenOptions,
+    setConfigurationStatus, updateConfigurationPreview,
   } = port;
+  const {
+    configurationRaw, configurationRawApply, configurationRawToggle, configurationRawRefusal,
+    configurationName, configurationDisplayName, configurationCommand, configurationProtocol,
+  } = port.dom;
 
   /** The text as last written here, and the form it came from: what differs was typed. */
   let written = { text: "", form: "" };
@@ -111,7 +80,7 @@ export function createConfigurationRaw(port: ConfigurationRawCtx): Configuration
     try {
       parsed = JSON.parse(configurationRaw.value);
     } catch (error) {
-      refuseRawJson(`Refused: raw JSON is not valid (${error instanceof Error ? error.message : String(error)}).`);
+      refuseRawJson(`Refused: raw JSON is not valid (${errorMessage(error)}).`);
       return false;
     }
     const editingName = state.configurationDraft.editingName;

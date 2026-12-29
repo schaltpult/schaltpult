@@ -3,23 +3,31 @@
 // mutation tail, same-directory temp + fsync + atomic rename, raw sibling
 // preservation, and per-entry content-hash compare-and-commit. A rejected
 // write reports the current facts and changes nothing.
+//
+// Generic file/queue mechanics live in storage/atomicDocumentFile.ts; they are
+// re-exported here for existing importers.
 
 import type { StoreRejectionReason } from "../wire/standaloneFrames.js";
-import { createHash, randomBytes } from "node:crypto";
-import { mkdir, open, rename, unlink } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { createHash } from "node:crypto";
 import { parseAgentDefinition } from "../discovery/agentDefinitionParse.js";
 import { preserveOmittedAgentFields, STORED_SAVE_CAPABILITIES } from "../discovery/agentConfig.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
 import type { AgentDefinitionScope } from "../discovery/catalog.js";
 import { isPlainObject } from "../util/guards.js";
-import { errorMessage } from "../util/errorMessage.js";
-import type { Log } from "../util/log.js";
-import { settingsEntryRevision } from "./settings.js";
 import { LOCAL_SERVER_FILE } from "../util/localServer.js";
-import type { StateDirResult } from "../util/stateDir.js";
 
-export type MutationAccepted = {
+export {
+  clearWriteLatchesForTest,
+  createMutationQueue,
+  drainStartedWrites,
+  latchWritesUnder,
+  normalizeStateDir,
+  normalizeStateDirWithDiagnostics,
+  writeAtomicFile,
+} from "../storage/atomicDocumentFile.js";
+export type { ResolvedStateDir, StateDirInput } from "../storage/atomicDocumentFile.js";
+
+type MutationAccepted = {
   ok: true;
   scope: AgentDefinitionScope;
   entryRevision: string | null;
@@ -28,7 +36,7 @@ export type MutationAccepted = {
   created: boolean;
 };
 
-export type MutationRejected = {
+type MutationRejected = {
   ok: false;
   reason: StoreRejectionReason;
   scope: AgentDefinitionScope;
@@ -61,27 +69,7 @@ export function createMutationRejection(scope: AgentDefinitionScope) {
   });
 }
 
-export type SettingsMutationRejection = {
-  ok: false;
-  reason: StoreRejectionReason;
-  entryRevision: string | null;
-  revision: string | null;
-  current: unknown;
-  diagnostic?: string;
-};
-
-/** Reject builder for the two settings stores (the shape has no scope field). */
-export function settingsMutationRejected(
-  reason: StoreRejectionReason,
-  current: unknown,
-  entryRevision: string | null,
-  revision: string | null,
-  diagnostic?: string,
-): SettingsMutationRejection {
-  return { ok: false, reason, entryRevision, revision, current, ...(diagnostic !== undefined ? { diagnostic } : {}) };
-}
-
-export type CasDecision<T> =
+type CasDecision<T> =
   | { ok: true }
   | { ok: false; reason: "not-found" | "stale"; current: T | null; entryRevision: string | null };
 
@@ -115,35 +103,6 @@ export function casDecision<T>(input: {
   return { ok: true };
 }
 
-/** Own-key presence + content revision for one stored settings entry. */
-export function storedSetting(
-  settings: Readonly<Record<string, unknown>>,
-  key: string,
-): { present: boolean; current: unknown; entryRevision: string | null } {
-  const present = Object.prototype.hasOwnProperty.call(settings, key);
-  const current = present ? settings[key] : null;
-  const entryRevision = present ? settingsEntryRevision(key, current) : null;
-  return { present, current, entryRevision };
-}
-
-/** Run one atomic write; on failure log the store-labelled error and return
- * the caller's write-failed rejection. Returns null on success. */
-export async function commitAtomicWrite<T>(
-  write: () => Promise<void>,
-  log: Log,
-  failureLabel: string,
-  rejectWriteFailed: (diagnostic: string) => T,
-): Promise<T | null> {
-  try {
-    await write();
-    return null;
-  } catch (error) {
-    const diagnostic = errorMessage(error);
-    log.error(`${failureLabel}: ${diagnostic}`);
-    return rejectWriteFailed(diagnostic);
-  }
-}
-
 /** Own-key-safe literal validation shared by both layers (never coerces). */
 export function validateAgentDefinitionEntry(
   name: string,
@@ -168,19 +127,6 @@ export function validateAgentDefinitionEntry(
     return { ok: false, diagnostic: `entry "${name}" protocol must be "v1", "v2" or "auto"` };
   }
   return { ok: true, agentDefinition: parsed.value };
-}
-
-/** A caller-provided path or an already-resolved explicit state-root answer. */
-export type StateDirInput = string | StateDirResult;
-
-export type ResolvedStateDir = { ok: true; stateDir: string } | { ok: false; detail: string };
-
-/** A caller's absolute state-root path or an already-resolved answer. */
-export function normalizeStateDir(input: StateDirInput): ResolvedStateDir {
-  if (typeof input !== "string") {
-    return input.kind === "ready" ? { ok: true, stateDir: input.stateDir } : { ok: false, detail: input.detail };
-  }
-  return isAbsolute(input) ? { ok: true, stateDir: input } : { ok: false, detail: "state root must be an absolute path" };
 }
 
 /** The stored object for a rewritten agent definition: the known fields come from
@@ -233,78 +179,3 @@ export const STATE_DIR_KEPT_FILES: readonly string[] = ["projects.json", LOCAL_S
 /** Config-dir files reset-all deletes (agents.json is the --config path's own
  * basename; settings.json sits beside it). */
 export const CONFIG_DIR_RESET_FILES: readonly string[] = ["agents.json", "settings.json"];
-
-// ---- reset-all write latch -------------------------------------------------
-// Every server document goes through writeAtomicFile, so the one-way latch for
-// the standalone server lives at that choke point: once a directory is latched,
-// later writes into it (debounce timers, queued mutations, shutdown flushes)
-// are dropped. Writes that already started are tracked so reset can drain them.
-
-const latchedDirs = new Set<string>();
-const inflightWrites = new Set<Promise<void>>();
-
-/** One-way: later writeAtomicFile calls into these directories become no-ops. */
-export function latchWritesUnder(dirs: readonly string[]): void {
-  for (const dir of dirs) latchedDirs.add(resolve(dir));
-}
-
-/** Await every write that started before the latch (failures ignored). */
-export async function drainStartedWrites(): Promise<void> {
-  while (inflightWrites.size > 0) await Promise.allSettled([...inflightWrites]);
-}
-
-/** Test seam: forget every latch (tests reuse process-wide state). */
-export function clearWriteLatchesForTest(): void {
-  latchedDirs.clear();
-}
-
-/** Whole-document replacement: same-directory temp, sync, atomic rename. */
-export async function writeAtomicFile(stateDir: string, fileName: string, payload: string): Promise<void> {
-  if (latchedDirs.has(resolve(stateDir))) return;
-  const run = writeAtomicFileNow(stateDir, fileName, payload);
-  inflightWrites.add(run);
-  try {
-    await run;
-  } finally {
-    inflightWrites.delete(run);
-  }
-}
-
-async function writeAtomicFileNow(stateDir: string, fileName: string, payload: string): Promise<void> {
-  const target = join(stateDir, fileName);
-  const temp = join(stateDir, `.${fileName}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`);
-  await mkdir(stateDir, { recursive: true, mode: 0o700 });
-  const handle = await open(temp, "wx", 0o600);
-  const cleanupTemp = (): Promise<void> =>
-    unlink(temp).catch(() => { /* best-effort temp cleanup; the original error is rethrown */ });
-  try {
-    await handle.writeFile(payload, "utf8");
-    await handle.sync();
-  } catch (error) {
-    await handle.close().catch(() => { /* keep the original write error */ });
-    await cleanupTemp();
-    throw error;
-  }
-  try {
-    await handle.close();
-  } catch (error) {
-    await cleanupTemp();
-    throw error;
-  }
-  try {
-    await rename(temp, target);
-  } catch (error) {
-    await cleanupTemp();
-    throw error;
-  }
-}
-
-/** One tail per file: a rejected write cannot stall later work. */
-export function createMutationQueue(): <T>(op: () => Promise<T>) => Promise<T> {
-  let tail: Promise<unknown> = Promise.resolve();
-  return <T>(op: () => Promise<T>): Promise<T> => {
-    const run = tail.then(op, op);
-    tail = run.then(() => undefined, () => undefined);
-    return run;
-  };
-}

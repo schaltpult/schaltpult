@@ -1,6 +1,7 @@
 import { createChatOpRouter } from "../chat/chatRegistry.js";
 import { createChatDisplayStore } from "../wire/panelState.js";
 import type { PartialFormValues } from "./partialForms.js";
+import { chatChildKey } from "../util/chatChildKey.js";
 
 export type ViewSelection =
   | { kind: "launcher" }
@@ -16,11 +17,6 @@ function copyValues(values: PartialFormValues): PartialFormValues {
 }
 function formKey(owner: FormOwner): string {
   return JSON.stringify([owner.chatId, owner.childId ?? null, owner.interactionId]);
-}
-/** The display-store key for a chat or one of its children.
- * NUL cannot occur in a host-minted id, so the two scopes never alias. */
-function displayKey(chatId: string, childId?: string): string {
-  return childId === undefined ? chatId : `${chatId}\u0000${childId}`;
 }
 
 export function createViewContext(onDraft?: (chatId: string, text: string) => void) {
@@ -48,11 +44,11 @@ export function createViewContext(onDraft?: (chatId: string, text: string) => vo
     /** The switch-away report names the OUTGOING chat after
      * the selection already moved, so the store is keyed by the named chat. */
     viewportOf: (chatId: string, childId?: string): Viewport => {
-      const anchor = displayStore.anchorOf(displayKey(chatId, childId));
+      const anchor = displayStore.anchorOf(chatChildKey(chatId, childId));
       return anchor.anchorItemId === undefined ? { kind: "absent" } : { kind: "present", anchorItemId: anchor.anchorItemId, pinned: anchor.pinned };
     },
     setViewportOf: (chatId: string, value: Viewport, childId?: string) => {
-      displayStore.setAnchor(displayKey(chatId, childId), value.kind === "present" ? { anchorItemId: value.anchorItemId, pinned: value.pinned } : { pinned: false });
+      displayStore.setAnchor(chatChildKey(chatId, childId), value.kind === "present" ? { anchorItemId: value.anchorItemId, pinned: value.pinned } : { pinned: false });
     },
     partialForm: (owner?: FormOwner): PartialForm => {
       const form = partialForms.get(owner === undefined ? lastFormKey ?? "" : formKey(owner));

@@ -93,7 +93,7 @@ export function spawnOwned<T extends ProcessOwner>(
   return owner;
 }
 
-export type ShutdownDeadline = {
+type ShutdownDeadline = {
   /** Resolves after the synchronous force sweep at expiry. */
   readonly completion: Promise<void>;
   /** Cancels the budget once ordinary work wins; idempotent. */

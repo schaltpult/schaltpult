@@ -10,24 +10,22 @@ import { PANEL_COMMANDS, AGENTS_COMMANDS, OVERVIEW_COMMANDS } from "../src/proto
 
 type Surface = "panel" | "agentsView" | "agentOverview";
 
+const SURFACES = [
+  ["panel", PANEL_COMMANDS],
+  ["agentsView", AGENTS_COMMANDS],
+  ["agentOverview", OVERVIEW_COMMANDS],
+] as const;
+
 describe("intent surface declaration (FIX-23)", () => {
   it("no surface declares a duplicate command", () => {
-    for (const [surface, commands] of [
-      ["panel", PANEL_COMMANDS],
-      ["agentsView", AGENTS_COMMANDS],
-      ["agentOverview", OVERVIEW_COMMANDS],
-    ] as const) {
+    for (const [surface, commands] of SURFACES) {
       assert.strictEqual(new Set(commands).size, commands.length, `[${surface}] duplicate entries in the declaration`);
     }
   });
 
   it("surfaces do not collide: every command is declared on exactly one surface", () => {
     const seen = new Map<string, Surface>();
-    for (const [surface, commands] of [
-      ["panel", PANEL_COMMANDS],
-      ["agentsView", AGENTS_COMMANDS],
-      ["agentOverview", OVERVIEW_COMMANDS],
-    ] as const) {
+    for (const [surface, commands] of SURFACES) {
       for (const c of commands) {
         assert.ok(!seen.has(c), `command ${c} declared on both ${seen.get(c)} and ${surface}`);
         seen.set(c, surface);
@@ -35,16 +33,11 @@ describe("intent surface declaration (FIX-23)", () => {
     }
   });
 
-  it("surfaces do not collide: every command is declared on exactly one surface", () => {
-    const seen = new Map<string, Surface>();
-    for (const [surface, commands] of [
-      ["panel", PANEL_COMMANDS],
-      ["agentsView", AGENTS_COMMANDS],
-      ["agentOverview", OVERVIEW_COMMANDS],
-    ] as const) {
+  it("every surface declares non-empty names", () => {
+    for (const [surface, commands] of SURFACES) {
+      assert.ok(commands.length > 0, `[${surface}] declares at least one command`);
       for (const c of commands) {
-        assert.ok(!seen.has(c), `command ${c} declared on both ${seen.get(c)} and ${surface}`);
-        seen.set(c, surface);
+        assert.ok(typeof c === "string" && c.trim().length > 0, `[${surface}] has a blank command name`);
       }
     }
   });

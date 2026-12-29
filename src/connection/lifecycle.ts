@@ -14,7 +14,7 @@ export type LifecycleState =
   | { phase: "crashed" }
   | { phase: "closed" };
 
-export type LifecycleEvent =
+type LifecycleEvent =
   | { type: "spawnStarted" }
   | { type: "connectionEstablished" }
   | { type: "errorRaised"; error: unknown }

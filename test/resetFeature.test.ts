@@ -3,7 +3,8 @@
 // answer, and the reload waits for a server that is not the dying one.
 
 import assert from "node:assert/strict";
-import { minimalContext, type Element } from "./support/fakeDom.js";
+import { installGlobalDocument, minimalContext, type Element } from "./support/fakeDom.js";
+import { settleTicks } from "./support/ticks.js";
 import { createResetFeature, type ResetFeature } from "../src/webapp/features/resetFeature.js";
 import { RESET_PHRASE } from "../src/wire/resetPhrase.js";
 
@@ -11,10 +12,7 @@ type Probe = { ok: boolean; runtime?: string };
 
 function setup(probes: Probe[] = [{ ok: true }]) {
   const env = minimalContext();
-  const holder = globalThis as { document?: unknown; HTMLElement?: unknown };
-  const backup = { document: holder.document, HTMLElement: holder.HTMLElement };
-  holder.document = env.context.document;
-  holder.HTMLElement = env.context.HTMLElement;
+  const restore = installGlobalDocument(env);
   const sent: Record<string, unknown>[] = [];
   const log = { reloads: 0, probes: 0, halted: 0 };
   const queue = [...probes];
@@ -33,7 +31,7 @@ function setup(probes: Probe[] = [{ ok: true }]) {
   const body = env.context.document as { body: Element };
   return {
     feature, sent, log, body: body.body,
-    restore: () => { holder.document = backup.document; holder.HTMLElement = backup.HTMLElement; },
+    restore,
     frame: (type: string, payload: Record<string, unknown> = {}) => {
       const handler = feature.frames.get(type)!;
       handler.handle({ t: type, ...payload } as never);
@@ -47,10 +45,6 @@ function setup(probes: Probe[] = [{ ok: true }]) {
       body.body.querySelector(".reset-confirm")!.dispatch("click");
     },
   };
-}
-
-async function settle(): Promise<void> {
-  for (let i = 0; i < 10; i++) await new Promise((resolve) => setImmediate(resolve));
 }
 
 describe("web app reset feature", () => {
@@ -78,7 +72,7 @@ describe("web app reset feature", () => {
     const t = setup([{ ok: true, runtime: "old" }, { ok: true, runtime: "old" }, { ok: true, runtime: "new" }]);
     try {
       t.frame("app/reset-done", { ok: true, failures: [], initiator: true, runtime: "old" });
-      await settle();
+      await settleTicks(10);
       assert.equal(t.log.reloads, 1);
       assert.equal(t.log.probes, 3, "two answers from the old process were not accepted");
     } finally { t.restore(); }
@@ -88,13 +82,13 @@ describe("web app reset feature", () => {
     const noFrameTag = setup([{ ok: true, runtime: "any" }]);
     try {
       noFrameTag.frame("app/reset-done", { ok: true, failures: [], initiator: false });
-      await settle();
+      await settleTicks(10);
       assert.equal(noFrameTag.log.reloads, 1);
     } finally { noFrameTag.restore(); }
     const noAnswerTag = setup([{ ok: true }]);
     try {
       noAnswerTag.frame("app/reset-done", { ok: true, failures: [], initiator: false, runtime: "old" });
-      await settle();
+      await settleTicks(10);
       assert.equal(noAnswerTag.log.reloads, 1);
     } finally { noAnswerTag.restore(); }
   });
@@ -103,7 +97,7 @@ describe("web app reset feature", () => {
     const t = setup([{ ok: true, runtime: "old" }]);
     try {
       t.frame("app/reset-done", { ok: true, failures: [], initiator: false, runtime: "old" });
-      await settle();
+      await settleTicks(10);
       assert.equal(t.log.reloads, 0);
       assert.deepEqual(t.texts(), ["Schaltpult was reset and the server has stopped."]);
     } finally { t.restore(); }

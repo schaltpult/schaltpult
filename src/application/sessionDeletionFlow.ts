@@ -23,7 +23,7 @@ export type SessionDeletionFlow = {
   changed(): void;
 };
 
-export type SessionDeletionResult =
+type SessionDeletionResult =
   | { status: "deleted" }
   /** Nothing was sent. */
   | { status: "refused"; reason: string }

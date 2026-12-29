@@ -9,7 +9,7 @@ import type { BackgroundItemView } from "../wire/protocol.js";
 const HIDDEN_ROW_NOTE = "This item is hidden in the conversation. Show tool calls in the View menu to see it.";
 const EDGE = 8;
 
-export type BackgroundListPort = {
+type BackgroundListPort = {
   /** The element the popover is mounted in; null while no chat is shown. */
   host(): HTMLElement | null;
   /** Open an item's timeline row and bring it into view; false when the row is not shown. */
@@ -20,7 +20,7 @@ export type BackgroundListPort = {
   openerFor(role: string): HTMLElement | null;
 };
 
-export type BackgroundList = {
+type BackgroundList = {
   toggle(opener: HTMLElement): void;
   update(items: readonly BackgroundItemView[]): void;
   close(restoreFocus?: boolean): void;

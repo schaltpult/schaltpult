@@ -92,9 +92,12 @@ const execUpdate = () => ({
 });
 const usageUpdate = () => ({ sessionUpdate: 'usage_update', used: 48_200, size: 200_000, cost: { amount: 0.42, currency: 'USD' } });
 
+/** History stays inside the screenshot frame: timestamps are relative to the epoch. */
+const HISTORY_EPOCH = Number.isFinite(SHOTS_START) ? SHOTS_START : Date.UTC(2026, 11, 1, 12, 0, 0);
+const minutesBeforeEpoch = (minutes: number): string => new Date(HISTORY_EPOCH - minutes * 60_000).toISOString();
 const HISTORY_SESSIONS = [
-  { sessionId: 'demo-history-1', title: 'Harden the retry loop in the http client', updatedAt: '2026-12-01T11:40:00.000Z' },
-  { sessionId: 'demo-history-2', title: 'Update the retry delay test', updatedAt: '2026-12-01T10:15:00.000Z' },
+  { sessionId: 'demo-history-1', title: 'Harden the retry loop in the http client', updatedAt: minutesBeforeEpoch(20) },
+  { sessionId: 'demo-history-2', title: 'Update the retry delay test', updatedAt: minutesBeforeEpoch(105) },
 ];
 
 async function replayHistory(sessionId: string): Promise<void> {

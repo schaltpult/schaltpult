@@ -5,8 +5,7 @@
 // so every row here is the production one.
 
 import assert from "node:assert/strict";
-import { deliverV1 } from "./support/v1Updates.js";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
@@ -15,27 +14,26 @@ import { createProjectRuntimes } from "../src/server/projects.js";
 import type { ActivationPorts, ProjectRuntime } from "../src/server/projectTypes.js";
 import { createProjectCatalog } from "../src/server/projectCatalog.js";
 import { spawnAgent } from "../src/connection/spawn.js";
-import { connectV2Agent } from "../src/protocol/v2/connect.js";
-import { v2ClientProfile } from "../src/protocol/v2/initialize.js";
 import { isAuthIntent, isAuthRequired } from "../src/util/errors.js";
-import { NOT_SENT_CANCELLED_REASON, MAY_HAVE_RUN_REASON } from "../src/domain/failedWorkReasons.js";
+import { MAY_HAVE_RUN_REASON } from "../src/domain/failedWorkReasons.js";
 import type { ChatAggregate } from "../src/chat/chatTypes.js";
-import { createChatService } from "../src/application/chatService.js";
-import { createChatRegistry } from "../src/chat/chatRegistry.js";
-import { client as v1Client, methods as v1Methods } from "@agentclientprotocol/sdk/unstable";
-import { createMockAgent } from "./mocks/agent.js";
-import { testV1Connection } from "./support/testInitialize.js";
-import type { SpawnedAgent } from "../src/connection/spawnTypes.js";
-import { settle, untilTime } from "./support/ticks.js";
+import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
+import { settleTicks, until, untilTime } from "./support/ticks.js";
 import { noopLog } from "../src/util/log.js";
+import { mockChatServiceFixture, type MockChatServiceFixture } from "./support/chatServiceFixture.js";
+import { createRealConnection } from "./support/realAgentConnection.js";
+import { catalogEntry } from "./support/agentFixtures.js";
+import { projectDirIn } from "./support/tempDir.js";
+import { V2_AGENT_SCRIPT } from "./support/v2Agent.js";
 
-const V2_AGENT = join(process.cwd(), "test/support/v2Agent.ts");
-const ENTRY: CatalogEntry = { name: "v1", agentDefinition: { command: "mock" } } as unknown as CatalogEntry;
+const liveFixtures: MockChatServiceFixture[] = [];
+afterEach(async () => {
+  const fixtures = liveFixtures.splice(0);
+  for (const fixture of fixtures) await fixture.dispose();
+});
 
-async function until(ready: () => boolean, maxTicks = 400, label = "condition"): Promise<void> {
-  for (let i = 0; i < maxTicks && !ready(); i += 1) await settle();
-  assert.ok(ready(), `${label} not reached`);
-}
+const ENTRY: CatalogEntry = catalogEntry("v1");
+
 
 type Fixture = {
   runtime: ProjectRuntime;
@@ -52,7 +50,7 @@ type Fixture = {
 async function v2Fixture(): Promise<Fixture> {
   const root = await mkdtemp(join(tmpdir(), "acp-v9-"));
   const stateDir = join(root, "state");
-  const projectDir = await realpath(await mkdtemp(join(root, "project-")));
+  const projectDir = await projectDirIn(root);
   const keyFile = join(root, "keys.json");
   const insertionLog = join(root, "insertions.log");
   const projects = createProjectRuntimes(createProjectCatalog({ stateDir, log: noopLog }));
@@ -61,11 +59,10 @@ async function v2Fixture(): Promise<Fixture> {
     const selected = await projects.select(projectDir);
     if (!selected.ok) throw new Error(`project selection: ${selected.reason}`);
     runtime = projects.get(selected.projectId)!;
-    const entry: CatalogEntry = {
-      name: "v2",
+    const entry: CatalogEntry = catalogEntry("v2", {
       agentDefinition: {
         command: process.execPath,
-        args: ["--no-warnings", V2_AGENT],
+        args: ["--no-warnings", V2_AGENT_SCRIPT],
         displayName: "V2 Agent",
         protocol: "v2",
         env: {
@@ -74,18 +71,19 @@ async function v2Fixture(): Promise<Fixture> {
           V2_INSERTION_LOG: insertionLog,
         },
       },
-    } as unknown as CatalogEntry;
+    });
     runtime.consent.grant(entry.name, entry.agentDefinition);
     const ports: ActivationPorts = {
       catalog: () => [entry],
       createHostDeps: () => ({
         spawnAgent: (definition, cwd) => spawnAgent(definition, cwd),
-        createConnection: (child: ChildProcess, hooks) => connectV2Agent({
+        createConnection: (child: ChildProcess, hooks, identity, definition) => createRealConnection({
           child,
           hooks,
-          clientName: "v9-delivery",
+          identity,
+          definition,
+          label: "v9-delivery",
           clientVersion: "0.0.0-test",
-          profile: v2ClientProfile("v9-delivery", "0.0.0-test"),
           log: noopLog,
           logLine: noopLog.info,
         }),
@@ -378,52 +376,24 @@ describe("v1 prompt delivery stays as shipped (V9)", function () {
   this.timeout(20_000);
 
   it("queues a busy submission until idle and echoes at send, with no key on the wire", async () => {
-    const registry = createChatRegistry();
     const pending: Array<{ params: { idempotencyKey?: string }; resolve(result: { stopReason: "end_turn" }): void }> = [];
-    const service = createChatService({
-      registry,
+    const fixture = mockChatServiceFixture({
+      initializeCaps: DEFAULT_INITIALIZE_RESPONSE,
       catalog: () => [ENTRY],
-      consent: { has: () => true },
+      consent: true,
       resolveCwd: async () => ({ dir: "/w" }),
-      onSubmissionSettled: () => {},
-      createHostDeps: () => ({
-        spawnAgent: () => ({
-          child: {} as ChildProcess,
-          mechanism: "posix" as const,
-          exited: new Promise<never>(() => {}),
-          async kill() {},
-          forceKill() {},
-          onStderrLine() {},
-          onCrash() {},
-        } satisfies SpawnedAgent),
-        createConnection: (_child, hooks) => {
-          const agent = createMockAgent({
-            prompt: (params) => new Promise<{ stopReason: "end_turn" }>((resolve) => {
-              pending.push({ params: params as { idempotencyKey?: string }, resolve });
-            }),
-          });
-          const app = v1Client({ name: "v9-v1" })
-            .onNotification(v1Methods.client.session.update, (ctx) => deliverV1(hooks, ctx.params));
-          return testV1Connection(app.connect(agent.app));
-        },
-        initialize: (peer) => peer.initialize(),
-        isAuthIntent,
-        isAuthRequired,
-        log: noopLog,
-      }),
-      log: noopLog,
+      isAuthIntent,
+      isAuthRequired,
+      agentOverrides: {
+        prompt: (params) => new Promise<{ stopReason: "end_turn" }>((resolve) => {
+          pending.push({ params: params as { idempotencyKey?: string }, resolve });
+        }),
+      },
+      deps: { onSubmissionSettled: () => {} },
+      view: { onQueuedChange: () => {}, onQueuedDeliveryFailure: () => {} },
     });
-    service.attach({
-      makeView: () => ({
-        emit: () => {},
-        onStateChange: () => {},
-        onSessionInfo: () => {},
-        onInteractionsChange: () => {},
-        onQueuedChange: () => {},
-        onQueuedDeliveryFailure: () => {},
-      }),
-      events: { chatRegistered: () => {}, loadOverlay: () => {} },
-    });
+    liveFixtures.push(fixture);
+    const { service, registry } = fixture;
     const started = await service.startConversation(ENTRY, { cwdDir: "/w" });
     assert.equal(started.status, "started");
     if (started.status !== "started") return;
@@ -437,7 +407,7 @@ describe("v1 prompt delivery stays as shipped (V9)", function () {
     });
 
     const first = submit("first", "v1-a1");
-    await until(() => pending.length === 1, 200, "first v1 prompt");
+    await until(() => pending.length === 1, "first v1 prompt", 200);
     const chat = registry.get(chatId)!.chat;
     assert.deepEqual(
       chat.snapshot().items.filter((item) => item.type === "user").map((item) => (item as { text: string }).text),
@@ -448,11 +418,11 @@ describe("v1 prompt delivery stays as shipped (V9)", function () {
     const second = await submit("second", "v1-a2");
     assert.equal(second.status, "queued");
     assert.equal(chat.queuedProjection().items.some((item) => item.state !== undefined), false);
-    for (let i = 0; i < 20; i += 1) await settle();
+    await settleTicks(20);
     assert.equal(pending.length, 1, "the v1 queue holds until the turn settles");
     pending[0]!.resolve({ stopReason: "end_turn" });
     assert.equal((await first).status, "accepted-and-sent");
-    await until(() => pending.length === 2, 200, "second v1 prompt");
+    await until(() => pending.length === 2, "second v1 prompt", 200);
     assert.equal(pending[1]!.params.idempotencyKey, undefined, "v1 never sees the v2 key");
     pending[1]!.resolve({ stopReason: "end_turn" });
     await second;

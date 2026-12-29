@@ -115,7 +115,7 @@ export function syncAuthMessage(
 /** The structural kinds a subagent recovery message shows for; staging is progress, none is a clear. */
 const CHILD_RECOVERY_KINDS: ReadonlySet<string> = new Set(["failed", "request-only", "retired", "unreachable", "unavailable"]);
 
-export type CardObserverOptions = {
+type CardObserverOptions = {
   sink: StatusSink;
   /** Web app: the tab the view belongs to (its messages are for that tab only). */
   tabId?: string;
@@ -123,7 +123,7 @@ export type CardObserverOptions = {
   recoveryKindOf(chatId: string): RecoveryKind;
 };
 
-export type CardObserver = {
+type CardObserver = {
   /** Derive messages from one frame posted to the view; unrelated frames are ignored. */
   observe(frame: HostMessage): void;
   /** The view is gone (connection closed, panel disposed): withdraw everything it raised. */

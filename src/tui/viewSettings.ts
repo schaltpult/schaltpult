@@ -22,6 +22,8 @@ export type ViewSettings = DisplayModeChoice & {
   readonly otherSubagents?: OtherSubagents;
   /** False: the lists have no scrollbar, and the chat only while it scrolls. */
   readonly scrollbars?: boolean;
+  /** Fewer empty lines and labels in the chat, and one line per entry in the lists. */
+  readonly dense?: boolean;
   /** Absent: the terminal's own colours. */
   readonly theme?: ThemeId | undefined;
   /** Absent: grouped by topic; "flat" is the one long list. */
@@ -45,7 +47,7 @@ function parseLast(raw: unknown): LastPlace | undefined {
 }
 
 function parse(raw: unknown): ViewSettings {
-  const { agentsHidden, columnWidth, agentsHeight, sidebar, sidebarWidth, quiet, askProject, otherSubagents, scrollbars, theme, menuLayout, last } = fieldsOf(raw);
+  const { agentsHidden, columnWidth, agentsHeight, sidebar, sidebarWidth, quiet, askProject, otherSubagents, scrollbars, dense, theme, menuLayout, last } = fieldsOf(raw);
   const place = parseLast(last);
   return {
     ...parseDisplayModes(raw),
@@ -58,6 +60,7 @@ function parse(raw: unknown): ViewSettings {
     ...(askProject === true ? { askProject } : {}),
     ...(parseOtherSubagents(otherSubagents) === DEFAULT_OTHER_SUBAGENTS ? {} : { otherSubagents: parseOtherSubagents(otherSubagents) }),
     ...(scrollbars === false ? { scrollbars } : {}),
+    ...(dense === true ? { dense } : {}),
     ...(isThemeId(theme) ? { theme } : {}),
     ...(menuLayout === "flat" || menuLayout === "hierarchical" ? { menuLayout } : {}),
     ...(place === undefined ? {} : { last: place }),

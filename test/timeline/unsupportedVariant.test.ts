@@ -4,16 +4,15 @@
 // updates keep the full boundary.
 
 import assert from "node:assert/strict";
-import { createV1TimelineReducer } from "../support/v1Updates.js";
+import { FIXED_NOW, pinnedReducer } from "../support/v1Updates.js";
 import type { NoticeItem, TimelineItem } from "../../src/timeline/types.js";
 import { createRecordingLog, type RecordingLog } from "../support/recordingLog.js";
 
-const FIXED_NOW = 1_760_000_000_000;
 const text = (t: string) => ({ type: "text", text: t });
 const chunk = (sessionUpdate: string, t: string, messageId?: string) =>
   ({ sessionUpdate, ...(messageId === undefined ? {} : { messageId }), content: text(t) });
 const make = (recorded: RecordingLog = createRecordingLog()) =>
-  createV1TimelineReducer("c", { now: () => FIXED_NOW, log: recorded.log });
+  pinnedReducer({ log: recorded.log });
 const notices = (items: TimelineItem[]): NoticeItem[] =>
   items.filter((item): item is NoticeItem => item.type === "notice");
 

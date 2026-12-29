@@ -14,6 +14,7 @@ import {
 import { createChatOpRouter } from "../src/chat/chatRegistry.js";
 import { loadHostPanel, startChatted, flushTwice, activateChat, requestClose } from "./support/panelHostHarness.js";
 import type { FlowTransition, TransitionOutcome, VisibleFlow } from "../src/wire/panelState.js";
+import type { CatalogEntry } from "../src/discovery/catalog.js";
 
 /** Narrows an applied outcome to its state. */
 const appliedState = (out: TransitionOutcome) => {
@@ -129,8 +130,8 @@ describe("A09 panelState", () => {
       assert.equal(router.revOf("a"), 0);
       router.snapshotted("a", 7);
       assert.equal(router.revOf("a"), 7);
-      assert.equal(router.deliver({ chatId: "a", rev: 7, op: { kind: "patch", id: "x", patch: {} } as never }), false, "rev == snapshotRev drops");
-      assert.equal(router.deliver({ chatId: "a", rev: 8, op: { kind: "patch", id: "x", patch: {} } as never }), true);
+      assert.equal(router.deliver({ chatId: "a", rev: 7, op: { kind: "patch", id: "x", patch: {} } }), false, "rev == snapshotRev drops");
+      assert.equal(router.deliver({ chatId: "a", rev: 8, op: { kind: "patch", id: "x", patch: {} } }), true);
       router.forget("a");
       assert.equal(router.revOf("a"), 0, "retirement clears the rev (no stale R6 bound)");
     });
@@ -161,6 +162,76 @@ describe("A09 panelState", () => {
         assert.equal(h.rpcCount(), rpcBefore, "zero RPC — pure presentation restore");
       } finally {
         await Promise.all(h.registry.all().map((e) => e.chat.dispose()));
+      }
+    });
+
+    it("a refused consent/accept restores the covered chat view like decline", async () => {
+      let granted = true;
+      let failFlush = false;
+      const h = loadHostPanel(undefined, undefined, {
+        consent: {
+          has: () => granted,
+          grant: () => { granted = true; },
+          revoke: () => { granted = false; },
+          flush: async () => { if (failFlush) throw new Error("disk full"); },
+        },
+      });
+      try {
+        const a = await startChatted(h);
+        await h.receive({ command: "chat/draft", chatId: a, text: MULTI });
+        granted = false;
+        failFlush = true;
+        const current = [...h.posts].reverse().find((p) => p.t === "view" && p.view === "show-chat") as { chatId?: string };
+        await h.receive({ command: "welcome/click", name: "demo-agent", chatId: current!.chatId });
+        const consentView = h.posts.filter((p) => p.t === "view" && p.view === "consent").at(-1);
+        assert.ok(consentView, "consent view covers the chat");
+        assert.equal(h.registry.focused()?.chatId, a);
+
+        const accepted = h.posts.length;
+        await h.receive({ command: "consent/accept", chatId: consentView!.chatId });
+        await flushTwice();
+        assert.ok(h.posts.slice(accepted).some((p) => p.t === "notice" && p.code === "consent.not-saved"), "refusal notice posted");
+        const lastView = [...h.posts].reverse().find((p) => p.t === "view") as { view?: string; chatId?: string; draft?: string | null };
+        assert.equal(lastView.view, "show-chat", "covered chat restored");
+        assert.equal(lastView.chatId, a);
+        assert.equal(lastView.draft, MULTI, "covered chat draft restored");
+      } finally {
+        await Promise.all(h.registry.all().map((e) => e.chat.dispose()));
+        h.dispose();
+      }
+    });
+
+    it("a refused consent/accept after a definition change restores the covered chat too", async () => {
+      let granted = true;
+      const catalog: CatalogEntry[] = [{ name: "demo-agent", agentDefinition: { command: "mock", args: [] } }];
+      const h = loadHostPanel(undefined, undefined, {
+        catalog,
+        consent: {
+          has: () => granted,
+          grant: () => { granted = true; },
+          revoke: () => { granted = false; },
+          flush: async () => undefined,
+        },
+      });
+      try {
+        const a = await startChatted(h);
+        await h.receive({ command: "chat/draft", chatId: a, text: MULTI });
+        granted = false;
+        const current = [...h.posts].reverse().find((p) => p.t === "view" && p.view === "show-chat") as { chatId?: string };
+        await h.receive({ command: "welcome/click", name: "demo-agent", chatId: current!.chatId });
+        const consentView = h.posts.filter((p) => p.t === "view" && p.view === "consent").at(-1);
+        assert.ok(consentView);
+        catalog[0] = { name: "demo-agent", agentDefinition: { command: "mock", args: ["--changed"] } };
+        const accepted = h.posts.length;
+        await h.receive({ command: "consent/accept", chatId: consentView!.chatId });
+        await flushTwice();
+        assert.ok(h.posts.slice(accepted).some((p) => p.t === "notice" && p.code === "consent.identity-changed"));
+        const lastView = [...h.posts].reverse().find((p) => p.t === "view") as { view?: string; chatId?: string };
+        assert.equal(lastView.view, "show-chat");
+        assert.equal(lastView.chatId, a);
+      } finally {
+        await Promise.all(h.registry.all().map((e) => e.chat.dispose()));
+        h.dispose();
       }
     });
 

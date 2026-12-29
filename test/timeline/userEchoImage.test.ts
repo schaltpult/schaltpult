@@ -13,11 +13,8 @@ import type { ImageItem, TimelineItem, TimelineOp } from "../../src/timeline/typ
 import { MAX_CHAT_IMAGE_BYTES as CHAT_CAP } from "../../src/timeline/imageIngress.js";
 import { renderer } from "../support/fakeDom.js";
 import type { Element } from "../support/fakeDom.js";
-import { pngWith } from "../support/png.js";
+import { b64, pngWith } from "../support/png.js";
 
-const b64 = (buf: Uint8Array): string => Buffer.from(buf).toString("base64");
-
-type EchoAttachment = { name: string; kind: string; image?: { data: string; mimeType: string } };
 type PersistedEntry = { name: string; kind: string; image?: unknown; preview?: {
   src: string; width: number; height: number; size: number; hash: string; alt: string; title: string;
 } };
@@ -25,8 +22,6 @@ type PersistedEntry = { name: string; kind: string; image?: unknown; preview?: {
 const png = pngWith(64, 48);
 const pngB64 = b64(png);
 
-/** Widened echoUser input (16-05) — cast until the reducer ships the type. */
-type EchoUserWide = (text: string, attachments?: EchoAttachment[]) => TimelineOp;
 function assertAppend(op: TimelineOp): Extract<TimelineOp, { kind: "append" }> {
   if (op.kind !== "append") assert.fail(`expected append, got ${op.kind}`);
   return op as Extract<TimelineOp, { kind: "append" }>;
@@ -35,7 +30,7 @@ function assertAppend(op: TimelineOp): Extract<TimelineOp, { kind: "append" }> {
 describe("reducer.echoUser image previews (16-05 G-16-1)", () => {
   it("a valid pasted PNG yields a validated preview on the echoed user row (data: src, dims, size, hash, alt=name)", () => {
     const r = createTimelineReducer("c");
-    const op = assertAppend((r.echoUser as EchoUserWide)("see this", [{ name: "pasted-image-1.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
+    const op = assertAppend(r.echoUser("see this", [{ name: "pasted-image-1.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
     const item = op.item as { type: string; attachments?: PersistedEntry[] };
     assert.equal(item.type, "user");
     const entry = item.attachments?.[0];
@@ -58,7 +53,7 @@ describe("reducer.echoUser image previews (16-05 G-16-1)", () => {
 
   it("an invalid image (declared mime mismatch) degrades to the existing label-only entry — no crash, no reject row", () => {
     const r = createTimelineReducer("c");
-    const op = assertAppend((r.echoUser as EchoUserWide)("bad", [{ name: "lie.png", kind: "image", image: { data: pngB64, mimeType: "image/jpeg" } }]));
+    const op = assertAppend(r.echoUser("bad", [{ name: "lie.png", kind: "image", image: { data: pngB64, mimeType: "image/jpeg" } }]));
     const item = op.item as { type: string; attachments?: PersistedEntry[] };
     assert.equal(item.type, "user");
     assert.deepEqual(item.attachments, [{ name: "lie.png", kind: "image" }], "label-only entry unchanged");
@@ -66,14 +61,14 @@ describe("reducer.echoUser image previews (16-05 G-16-1)", () => {
 
   it("non-image attachments keep byte-identical label behavior", () => {
     const r = createTimelineReducer("c");
-    const op = assertAppend((r.echoUser as EchoUserWide)("doc", [{ name: "notes.txt", kind: "file" }]));
+    const op = assertAppend(r.echoUser("doc", [{ name: "notes.txt", kind: "file" }]));
     const item = op.item as { attachments?: PersistedEntry[] };
     assert.deepEqual(item.attachments, [{ name: "notes.txt", kind: "file" }]);
   });
 
   it("snapshot() → restore() preserves the preview", () => {
     const r = createTimelineReducer("c");
-    (r.echoUser as EchoUserWide)("keep me", [{ name: "shot.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]);
+    r.echoUser("keep me", [{ name: "shot.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]);
     const snap = r.snapshot();
     const r2 = createTimelineReducer("c");
     r2.restore(snap);
@@ -137,7 +132,7 @@ describe("user-echo preview budget, restore, and drop semantics (16-05)", () => 
     // Fill the budget to exactly (cap − pngSize) + 1 via restore, so the echo
     // PNG (size png.byteLength) overflows by one byte only if previews count.
     r.restore([fakeImage("img-seed", CHAT_CAP - png.byteLength + 1)]);
-    const op = assertAppend((r.echoUser as EchoUserWide)("over", [{ name: "shot.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
+    const op = assertAppend(r.echoUser("over", [{ name: "shot.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
     const item = op.item as { attachments?: PersistedEntry[] };
     assert.deepEqual(item.attachments, [{ name: "shot.png", kind: "image" }], "chat-budget reject → label-only");
   });
@@ -153,7 +148,7 @@ describe("user-echo preview budget, restore, and drop semantics (16-05)", () => 
       fakeImage("img-a", CHAT_CAP - 2 * png.byteLength + 1),
       userWithPreview("user-seed", png.byteLength),
     ]);
-    const op = assertAppend((r.echoUser as EchoUserWide)("again", [{ name: "shot.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
+    const op = assertAppend(r.echoUser("again", [{ name: "shot.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
     const item = op.item as { attachments?: PersistedEntry[] };
     assert.equal(item.attachments?.[0]?.preview, undefined, "no headroom left once the preview is recounted");
   });
@@ -162,7 +157,7 @@ describe("user-echo preview budget, restore, and drop semantics (16-05)", () => 
     const r = createTimelineReducer("c");
     // Same seed as above — the budget rejects while the previewed row exists.
     r.restore([fakeImage("img-a", CHAT_CAP - 2 * png.byteLength)]);
-    const first = assertAppend((r.echoUser as EchoUserWide)("claimed", [{ name: "a.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
+    const first = assertAppend(r.echoUser("claimed", [{ name: "a.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
     assert.ok((first.item as { attachments?: PersistedEntry[] }).attachments?.[0]?.preview, "first echo accepted");
     // Withdraw and replay the surviving timeline: the counter is consistent
     // by construction (the withdrawn preview is absent from the snapshot).
@@ -170,7 +165,7 @@ describe("user-echo preview budget, restore, and drop semantics (16-05)", () => 
     assert.ok(drop && drop.kind === "remove", "echo withdrawn");
     const r2 = createTimelineReducer("c");
     r2.restore(r.snapshot());
-    const again = assertAppend((r2.echoUser as EchoUserWide)("again", [{ name: "b.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
+    const again = assertAppend(r2.echoUser("again", [{ name: "b.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
     assert.ok((again.item as { attachments?: PersistedEntry[] }).attachments?.[0]?.preview, "freed bytes allow a fresh accept");
   });
 
@@ -178,12 +173,12 @@ describe("user-echo preview budget, restore, and drop semantics (16-05)", () => 
     const r = createTimelineReducer("c");
     // Fill the budget so exactly one more png fits.
     r.restore([fakeImage("img-a", CHAT_CAP - png.byteLength)]);
-    const first = assertAppend((r.echoUser as EchoUserWide)("attempt", [{ name: "a.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
+    const first = assertAppend(r.echoUser("attempt", [{ name: "a.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
     assert.ok((first.item as { attachments?: PersistedEntry[] }).attachments?.[0]?.preview, "first echo accepted");
     const drop = (r as unknown as { dropEcho(): TimelineOp | null }).dropEcho();
     assert.ok(drop && drop.kind === "remove", "echo withdrawn");
     // Without the refund the retry hits chat-budget and degrades to label-only.
-    const retry = assertAppend((r.echoUser as EchoUserWide)("retry", [{ name: "b.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
+    const retry = assertAppend(r.echoUser("retry", [{ name: "b.png", kind: "image", image: { data: pngB64, mimeType: "image/png" } }]));
     assert.ok((retry.item as { attachments?: PersistedEntry[] }).attachments?.[0]?.preview, "refunded bytes let the retry preview through");
   });
 });

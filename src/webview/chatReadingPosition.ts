@@ -11,9 +11,9 @@ import { frameInScope } from "../client/chatModel.js";
 import { resolveAnchorRow } from "./toolRun.js";
 
 type Item = Record<string, unknown> & { type?: string; id?: string };
-export type ReadingPosition = { chatId: string; anchorItemId: string; offset: number };
+type ReadingPosition = { chatId: string; anchorItemId: string; offset: number };
 
-export type ChatReadingPositionPort = {
+type ChatReadingPositionPort = {
   readonly viewState: ChatViewState;
   readonly capabilities: InteractionCapabilities;
   readonly emit: EmitCommand;
@@ -27,7 +27,7 @@ export type ChatReadingPositionPort = {
   };
 };
 
-export type ChatReadingPositionHandle = {
+type ChatReadingPositionHandle = {
   renderSnapshot(m: { chatId: string; childId?: string; rev: number; items: Item[]; firstUnseenItemId?: string | null; anchorItemId?: string; pinned?: boolean }): void;
   reportAnchor(outgoingChatId: string): void;
   captureReadingPosition(): ReadingPosition | null;
@@ -50,7 +50,6 @@ export function createChatReadingPosition(port: ChatReadingPositionPort): ChatRe
  * snapshot arrives (the snapshot's firstUnseenItemId takes precedence). Null:
  * consumed, so a later snapshot leaves the reader where they are now. */
 let scrollExtras: { anchorItemId: string | null; pinned: boolean } | null = { anchorItemId: null, pinned: false };
-type ReadingPosition = { chatId: string; anchorItemId: string; offset: number };
 /** The browser reader's exact position across a renderer
  * rebuild (reconnect, same-chat replay, composer rebuild). The wire carries row
  * ids only, so the intra-row offset stays renderer-local. Omitted for the

@@ -1,10 +1,10 @@
 // One transcript row. It keeps its lines until its item changes, so a streamed
 // token renders one row and not the whole transcript.
 
-import { Markdown, truncateToWidth, wrapTextWithAnsi, type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
+import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { TurnReceipt } from "../../presentation/turnReceipt.js";
 import { JOINED_TEXT } from "../../presentation/queueText.js";
-import type { CompactionItem, PlanItem, TimelineItem, ToolItem } from "../../timeline/types.js";
+import type { CompactionItem, PlanItem, TimelineItem, ToolItem, UserItem } from "../../timeline/types.js";
 import { cleanLine, cleanText } from "../sanitize.js";
 import type { Theme } from "../theme.js";
 import { diffTotals } from "../../presentation/diffView.js";
@@ -21,11 +21,13 @@ const TOOL_STATUS: Readonly<Record<ToolItem["status"], readonly [symbol: string,
   "cancel-requested": ["…", "cancelling"],
 };
 
-const UNREAD_LINES = 2;
 function unreadLine(width: number, about: string): string {
   const text = `── New since you left${about === "" ? "" : `: ${about}`} `;
   return truncateToWidth(text + "─".repeat(Math.max(0, width - text.length)), width);
 }
+
+/** Before a message of the user in the dense layout. */
+const PROMPT = "> ";
 
 /** Markdown keeps its parsed blocks between updates of one message. */
 type Body = { text: string; view: Markdown };
@@ -36,6 +38,8 @@ export type RowContext = {
   mode(kind: DisplayModeKind): VisibilityMode;
   /** The user opened the details of every row. */
   allOpen?(): boolean;
+  /** An empty line only before a message of the user, and no line for who speaks. */
+  dense?(): boolean;
   copy(text: string): void;
   /** Go to a subagent; undefined: to the root conversation. */
   openSession?(childId: string | undefined): void;
@@ -43,10 +47,7 @@ export type RowContext = {
 
 /** A run of finished tool calls folds into one line, which its first row draws.
  * The others are "folded": only what belongs below them stays. */
-export type RunPart = { readonly text: string; readonly open: boolean; toggle(): void } | "folded" | undefined;
-/** The run's line and the blank line below it. */
-const RUN_LINES = 2;
-
+type RunPart = { readonly text: string; readonly open: boolean; toggle(): void } | "folded" | undefined;
 export class ChatRow implements Component {
   private run: RunPart;
   private item: TimelineItem;
@@ -54,6 +55,8 @@ export class ChatRow implements Component {
   private width = -1;
   private lines: readonly string[] = [];
   private markLines = 0;
+  /** Empty lines above the row's first line at the last draw. */
+  private gap = 1;
   private notes: readonly string[] = [];
   private receipt: TurnReceipt | undefined;
   /** What came since the user left; undefined: nothing begins here. */
@@ -143,14 +146,14 @@ export class ChatRow implements Component {
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
     if (event.type !== "click" || event.button !== "left") return undefined;
-    let y = event.y - (this.unread !== undefined ? UNREAD_LINES : 0);
+    let y = event.y - this.markLines;
     if (typeof this.run === "object") {
-      if (y === 1) {
+      if (y === this.gap) {
         this.run.toggle();
         return { handled: true };
       }
       if (!this.run.open) return undefined;
-      y -= RUN_LINES;
+      y -= this.gap + 1;
     }
     const target = this.copies.find(({ line, from }) => line === y && event.x >= from && event.x < from + COPY_WORD.length);
     if (target !== undefined) {
@@ -162,7 +165,7 @@ export class ChatRow implements Component {
       this.context.openSession(session.childId);
       return { handled: true };
     }
-    if (y !== 1 || this.hidden || this.isFolded || !this.opens()) return undefined;
+    if (y !== this.gap || this.hidden || this.isFolded || !this.opens()) return undefined;
     this.choice = !this.open;
     this.found = false;
     this.width = -1;
@@ -193,29 +196,36 @@ export class ChatRow implements Component {
       this.copies = [];
       this.sessions = [];
       const { run } = this;
+      // One blank line before every row separates speakers without a frame.
+      this.gap = this.dense && !this.fromUser ? 0 : 1;
+      const gap = this.gap === 1 ? [""] : [];
       const folded = this.hidden || run === "folded" || run?.open === false;
       const lines = [...(folded ? [] : this.content(width)), ...this.notes.flatMap(note => wrapTextWithAnsi(note, width))];
       if (this.receipt !== undefined) lines.push(this.theme.dim(truncateToWidth(this.receipt.text, width)));
-      // One blank line before every row separates speakers without a frame.
-      const own = lines.length === 0 ? [] : [...(folded && typeof run === "object" ? [] : [""]), ...lines];
-      const row = typeof run === "object" ? ["", this.runLine(run, width), ...own] : own;
-      this.lines = this.unread !== undefined ? ["", this.theme.accent(unreadLine(width, this.unread)), ...row] : row;
-      this.markLines = this.unread !== undefined ? UNREAD_LINES : 0;
+      const own = lines.length === 0 ? [] : [...(folded && typeof run === "object" ? [] : gap), ...lines];
+      const row = typeof run === "object" ? [...gap, this.runLine(run, width), ...own] : own;
+      const mark = this.unread === undefined ? [] : [...(this.dense ? [] : [""]), this.theme.accent(unreadLine(width, this.unread))];
+      this.lines = [...mark, ...row];
+      this.markLines = mark.length;
       this.width = width;
     }
     return this.lines;
   }
 
+  private get dense(): boolean { return this.context.dense?.() === true; }
+
   private content(width: number): readonly string[] {
     const { item, theme } = this;
     switch (item.type) {
       case "user":
+        if (this.dense) return this.densePrompt(item, width);
         return [
           truncateToWidth(`${this.speaker("You", theme.accent, item.text)}${item.joined === true ? `  ${theme.dim(JOINED_TEXT)}` : ""}`, width),
           ...this.plain(item.text, width),
           ...(item.attachments ?? []).map(file => theme.dim(truncateToWidth(`[${cleanLine(file.kind) || "file"}: ${cleanLine(file.name)}]`, width))),
         ];
       case "agent":
+        if (this.dense) return this.withCopy(this.markdown(item.text, width), item.text, width);
         return [this.speaker("Agent", text => text, item.text), ...this.markdown(item.text, width)];
       case "thought":
         return [
@@ -229,7 +239,7 @@ export class ChatRow implements Component {
       case "compaction":
         return this.compaction(item, width);
       case "sessionMessage":
-        return [theme.bold(truncateToWidth(cleanLine(item.label), width)), ...this.plain(item.content, width)];
+        return this.titled(cleanLine(item.label), theme.bold, item.content, width);
       case "notice":
         return this.labelled(item.tone === "error" ? "Error" : item.tone === "warning" ? "Warning" : "Note",
           item.tone, [item.text, item.subLine].filter(Boolean).join("\n"), width);
@@ -247,6 +257,30 @@ export class ChatRow implements Component {
     }
   }
 
+  /** `>` stands for the speaker; the text begins beside it. */
+  private densePrompt(item: UserItem, width: number): readonly string[] {
+    const { theme } = this;
+    const room = Math.max(1, width - PROMPT.length);
+    const files = (item.attachments ?? []).map(file => theme.dim(truncateToWidth(`[${cleanLine(file.kind) || "file"}: ${cleanLine(file.name)}]`, room)));
+    const text = item.text.trim() === "" ? [] : this.plain(item.text, room);
+    const lines = [...text, ...files].map((line, at) => (at === 0 ? theme.bold(theme.accent(PROMPT)) : " ".repeat(PROMPT.length)) + line);
+    if (lines.length === 0) lines.push(theme.bold(theme.accent(PROMPT)));
+    if (item.joined === true) lines.push(theme.dim(truncateToWidth(`${" ".repeat(PROMPT.length)}${JOINED_TEXT}`, width)));
+    return this.withCopy(lines, item.text, width);
+  }
+
+  /** The word to click stands after the last line, or below it when that is full. */
+  private withCopy(lines: readonly string[], text: string, width: number): readonly string[] {
+    if (text.trim() === "") return lines;
+    // Markdown fills its lines with spaces.
+    const last = (lines[lines.length - 1] ?? "").trimEnd();
+    const from = visibleWidth(last) + 2;
+    const fits = lines.length > 0 && from + COPY_WORD.length <= width;
+    this.copies = [{ line: this.gap + lines.length - (fits ? 1 : 0), from: fits ? from : 0, text }];
+    const word = this.theme.dim(COPY_WORD);
+    return fits ? [...lines.slice(0, -1), `${last}  ${word}`] : [...lines, word];
+  }
+
   /** Who speaks, and a word to click that copies the whole text. */
   private speaker(name: string, style: (text: string) => string, text: string): string {
     if (text.trim() === "") return this.theme.bold(style(name));
@@ -261,8 +295,9 @@ export class ChatRow implements Component {
   /** `+` can be opened, `-` can be closed. */
   private sign(): string { return this.opens() ? this.open ? "- " : "+ " : ""; }
 
-  private plain(text: string, width: number): string[] {
-    return wrapTextWithAnsi(cleanText(text).trimEnd(), width);
+  /** `lead`: styled text of this client before it. */
+  private plain(text: string, width: number, lead = ""): string[] {
+    return wrapTextWithAnsi(lead + cleanText(text).trimEnd(), width);
   }
 
   private markdown(raw: string, width: number): readonly string[] {
@@ -278,7 +313,13 @@ export class ChatRow implements Component {
 
   private labelled(label: string, tone: "error" | "warning" | undefined, text: string, width: number): string[] {
     const style = tone === "error" ? this.theme.error : tone === "warning" ? this.theme.warning : this.theme.dim;
-    return [style(label), ...this.plain(text, width)];
+    return this.titled(label, style, text, width);
+  }
+
+  /** A title above its text; dense: before it. */
+  private titled(title: string, style: (text: string) => string, text: string, width: number): string[] {
+    if (this.dense && text.trim() !== "") return this.plain(text, width, `${style(`${title}:`)} `);
+    return [truncateToWidth(style(title), width), ...this.plain(text, width)];
   }
 
   private tool(item: ToolItem, width: number): string[] {
@@ -289,9 +330,10 @@ export class ChatRow implements Component {
     const totals = diffTotals(item);
     const facts = [word, ...(diffs === 0 ? [] : [`${diffs} changed file${diffs === 1 ? "" : "s"} +${totals.added} -${totals.removed}`])].join(", ");
     const details = this.open ? toolDetails(item, theme, width) : undefined;
-    // Below the blank line and the title.
-    this.copies = (details?.copies ?? []).map(target => ({ ...target, line: target.line + 2 }));
-    this.sessions = (details?.sessions ?? []).map(target => ({ ...target, line: target.line + 2 }));
+    // Below the title.
+    const above = this.gap + 1;
+    this.copies = (details?.copies ?? []).map(target => ({ ...target, line: target.line + above }));
+    this.sessions = (details?.sessions ?? []).map(target => ({ ...target, line: target.line + above }));
     // The state comes first: a long title must not push it out of sight.
     return [
       truncateToWidth(`${this.sign()}${style(symbol)} ${theme.dim(`${facts}:`)} ${cleanLine(item.title)}`, width),

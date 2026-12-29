@@ -1,41 +1,33 @@
 // The panel's chat start flow out of createPanel: consent cards, the
 // service-launched chat, reconnect consent and the saved-session reopen paths.
 // The chat-id counter lives here (its only writer is nextChatId); the
-// navigation epoch is read live through getFlow so a newer host transition
+// navigation epoch is read live through the panel host so a newer transition
 // still wins after an await.
 
-import type { PanelDeps } from "./panelTypes.js";
-import type { CatalogEntry } from "../discovery/catalog.js";
+import type { PanelHost } from "./panelTypes.js";
+import { entryFor, type CatalogEntry } from "../discovery/catalog.js";
 import type { OpenSessionOutcome } from "../application/chatService.js";
 import type { ConsentContinuation, LaunchState } from "./panelTypes.js";
 import type { OverviewCoordinator } from "../agentOverview/coordinator.js";
 import type { PanelNoticePort } from "./panelNotices.js";
-import type { FlowTransition, PanelFlowState } from "../wire/panelState.js";
-import type { HostMessage } from "../wire/protocol.js";
-import type { PanelViewName } from "../wire/intentValidator.js";
 import { consentViewFrame } from "../host/consentView.js";
 import { decideLaunch, missingAgentDefinitionNotice, reconnectConsentDecision } from "../application/chatCommands.js";
 import { openSessionOutcomeEffects } from "../sessionTree/openSession.js";
 import { errorMessage } from "../util/errorMessage.js";
 import { secretRedactor } from "../util/secretRedactor.js";
 
-export type PanelChatStartCtx = {
-  readonly deps: PanelDeps;
+type PanelChatStartCtx = Pick<
+  PanelHost,
+  "deps" | "flow" | "applyFlow" | "post" | "ui" | "focusedChatId" | "showWelcome"
+> & {
   readonly launch: LaunchState;
   readonly coordinator: OverviewCoordinator;
   readonly notices: PanelNoticePort;
-  /** The live flow (createPanel reassigns it on every transition). */
-  getFlow(): PanelFlowState;
-  applyFlow(transition: FlowTransition, expectEpoch?: number): boolean;
-  post(frame: HostMessage): void;
-  ui(): { view: PanelViewName; chatId: string };
-  focusedChatId(): string;
-  showWelcome(): void;
 };
 
 export function createPanelChatStart(ctx: PanelChatStartCtx) {
   const {
-    deps, launch, coordinator, notices, getFlow, applyFlow, post, ui, focusedChatId, showWelcome,
+    deps, launch, coordinator, notices, flow, applyFlow, post, ui, focusedChatId, showWelcome,
   } = ctx;
 
   let chatCounter = 0;
@@ -103,23 +95,23 @@ export function createPanelChatStart(ctx: PanelChatStartCtx) {
 
   async function startChat(entry: CatalogEntry, cwdDir?: string): Promise<void> {
     applyFlow({ t: "transitioning" });
-    const e0 = getFlow().epoch;
+    const e0 = flow().epoch;
     const outcome = await deps.chatService.startConversation(
       entry,
       {
         ...(cwdDir !== undefined ? { cwdDir } : {}),
-        guard: () => getFlow().epoch === e0, // a newer host transition wins — abandon
+        guard: () => flow().epoch === e0, // a newer host transition wins — abandon
       },
     );
     switch (outcome.status) {
       case "started":
         return; // chatRegistered already focused synchronously
       case "consent-required":
-        if (getFlow().epoch === e0) await beginChat(outcome.entry, cwdDir);
+        if (flow().epoch === e0) await beginChat(outcome.entry, cwdDir);
         return;
       case "cancelled": // Dialog cancel aborts chat creation
       case "unknown-agent":
-        if (getFlow().epoch === e0) showWelcome();
+        if (flow().epoch === e0) showWelcome();
         return;
       case "stale":
         return;
@@ -209,7 +201,7 @@ export function createPanelChatStart(ctx: PanelChatStartCtx) {
           ...(outcome.reason === undefined ? {} : { reason: outcome.reason }),
         }).noticeKey;
         if (key !== undefined) notices.notify(key);
-        const agentDefinition = deps.catalog().find(entry => entry.name === ref?.agentName)?.agentDefinition ?? {};
+        const agentDefinition = (ref === undefined ? undefined : entryFor(deps.catalog(), ref.agentName))?.agentDefinition ?? {};
         deps.log.debug(
           `panel: session reopen failed for ${ref?.sessionId ?? "(unknown)"}: ${secretRedactor(agentDefinition)(errorMessage(outcome.error))}`,
         );

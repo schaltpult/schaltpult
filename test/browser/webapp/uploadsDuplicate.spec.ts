@@ -3,15 +3,21 @@
 // a ready copy is a usable chip and a still-reading upload becomes a pending
 // copy with the locked sentence that resolves through a host push only.
 import { expect, type Page } from "@playwright/test";
-import { mkdtemp, readFile, realpath, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { sentFrames, type WireFrame } from "./support/frames";
 import { recordErrors } from "./support/pageErrors";
 import { openChat } from "./support/openChat";
 import { startServerWith, test } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
 import { WHOLE_SEND_REFUSAL_SENTENCE } from "../../../src/webapp/uploadCopy";
 import { statusLine } from "../support/messageBar";
+import { composer } from "./support/composer";
+import { attach, chips, fileInput, pick, sendBlocks } from "./support/uploadKit";
+import { MEDIUM } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: MEDIUM });
 
 // Locked §7.6 sentence, asserted verbatim (never imported from the renderer
 // under test).
@@ -21,71 +27,49 @@ const UPLOAD_AGENT = join(process.cwd(), "test/browser/webapp/support/uploadSmok
 const SEAM_SERVER = join(process.cwd(), "test/browser/webapp/support/uploadSeamServer.ts");
 const BODY = "duplicate bytes";
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
-const attach = (page: Page) => page.locator("[data-role='composer-attach']");
-const fileInput = (page: Page) => page.locator("[data-role='composer-file-input']");
-const chips = (page: Page) => page.locator("[data-role='attachment-row'] .attachment-chip");
 const status = (page: Page) => statusLine(page);
 const duplicate = (page: Page) => page.locator("#duplicate-tab");
 
 type Seam = {
   server: Awaited<ReturnType<typeof startServerWith>>;
   project: string;
-  markerPath: string;
   gatePath?: string;
   markerLines(): Promise<string[]>;
   dispose(): Promise<void>;
 };
 
 async function seamServer(gated: boolean): Promise<Seam> {
-  const root = await mkdtemp(join(tmpdir(), "acp-upload-seam-"));
-  const configPath = join(root, "agents.json");
-  const markerPath = join(root, "upload-marker.log");
-  const gatePath = gated ? join(root, "upload-gate") : undefined;
-  const project = await realpath(await mkdtemp(join(root, "project-")));
-  await writeFile(configPath, JSON.stringify({
-    smoke: {
-      command: process.execPath,
-      args: [UPLOAD_AGENT],
-      displayName: "Upload Agent",
-      env: { UPLOAD_MARKER: markerPath, UPLOAD_CAPS: "image,audio,embedded" },
-    },
-  }));
-  const server = await startServerWith({
+  const ctx = await agentServer({
+    configPrefix: "acp-upload-seam-",
+    projectPrefix: "acp-upload-seam-project-",
     script: SEAM_SERVER,
     scriptArgs: [],
-    env: {
-      SCHALTPULT_CONFIG: configPath,
-      ...(gatePath === undefined ? {} : { ACP_UPLOAD_GATE_FILE: gatePath }),
-    },
+    env: gated ? (configDir) => ({ ACP_UPLOAD_GATE_FILE: join(configDir, "upload-gate") }) : undefined,
+    marker: { fileName: "upload-marker.log", envName: "UPLOAD_MARKER" },
+    agents: [{
+      key: "smoke",
+      displayName: "Upload Agent",
+      args: [UPLOAD_AGENT],
+      env: { UPLOAD_CAPS: "image,audio,embedded" },
+    }],
   });
+  const gatePath = gated ? join(ctx.configDir, "upload-gate") : undefined;
   return {
-    server, project, markerPath, ...(gatePath === undefined ? {} : { gatePath }),
-    markerLines: async () => {
-      try { return (await readFile(markerPath, "utf8")).split("\n").filter(line => line.length > 0); } catch { return []; }
-    },
-    dispose: () => server.dispose(),
+    server: ctx.server,
+    project: ctx.project,
+    ...(gatePath === undefined ? {} : { gatePath }),
+    markerLines: ctx.markerLines,
+    dispose: ctx.dispose,
   };
 }
 
-/** Pick one local file through the composer's hidden input. */
-async function pick(page: Page): Promise<void> {
-  await fileInput(page).setInputFiles({ name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from(BODY) });
-}
-
-const blocksOf = (lines: string[]): Array<Record<string, unknown>> | undefined => {
-  const line = lines.find(candidate => candidate.startsWith("prompt-blocks "));
-  return line === undefined ? undefined : JSON.parse(line.slice("prompt-blocks ".length)) as Array<Record<string, unknown>>;
-};
-
 test("Duplicate of a ready attachment shows a usable chip in both tabs", async ({ page, context }) => {
-  test.setTimeout(120_000);
   const seam = await seamServer(false);
   const errors = recordErrors(page);
   try {
     await openChat(page, seam.server.url, seam.project);
     await expect(attach(page)).toBeVisible({ timeout: 30_000 });
-    await pick(page);
+    await pick(page, { body: BODY, waitForChips: false });
     const source = chips(page).first();
     await expect(source.locator(".attach-name")).toHaveText("notes.txt");
     await expect(source.locator(".attach-size")).toHaveText("15 B");
@@ -108,19 +92,18 @@ test("Duplicate of a ready attachment shows a usable chip in both tabs", async (
     await expect(chips(page)).toHaveCount(1);
     await expect(chips(page).first().locator(".attach-name")).toHaveText("notes.txt");
 
-    expect(errors).toEqual([]);
     expect(cloneErrors).toEqual([]);
+  expect(errors).toEqual([]);
   } finally { await seam.dispose(); }
 });
 
 test("Duplicate while reading shows the pending sentence and resolves by host push", async ({ page, context }) => {
-  test.setTimeout(120_000);
   const seam = await seamServer(true);
   const errors = recordErrors(page);
   try {
     await openChat(page, seam.server.url, seam.project);
     await expect(attach(page)).toBeVisible({ timeout: 30_000 });
-    await pick(page);
+    await pick(page, { body: BODY, waitForChips: false });
     const source = chips(page).first();
     await expect(source.locator(".attach-pending")).toHaveText("Reading…", { timeout: 30_000 });
 
@@ -158,11 +141,11 @@ test("Duplicate while reading shows the pending sentence and resolves by host pu
     const from = (await seam.markerLines()).length;
     await composer(clone).press("Enter");
     await expect(chips(clone)).toHaveCount(0, { timeout: 30_000 });
-    await expect.poll(async () => blocksOf((await seam.markerLines()).slice(from))?.map(block => block.type).join(","), { timeout: 30_000 })
+    await expect.poll(async () => sendBlocks(await seam.markerLines(), from)?.map(block => block.type).join(","), { timeout: 30_000 })
       .toBe("text,resource");
 
-    expect(errors).toEqual([]);
     expect(cloneErrors).toEqual([]);
+  expect(errors).toEqual([]);
   } finally { await seam.dispose(); }
 });
 
@@ -178,7 +161,6 @@ async function releaseGate(seam: Seam): Promise<void> {
 }
 
 test("Remove in one tab leaves the other tab's chip, id and send intact", async ({ page, context }) => {
-  test.setTimeout(120_000);
   const seam = await seamServer(false);
   const errors = recordErrors(page);
   try {
@@ -225,8 +207,8 @@ test("Remove in one tab leaves the other tab's chip, id and send intact", async 
     await expect(chips(clone)).toHaveCount(0, { timeout: 30_000 });
     await expect.poll(async () => resourceBlocks((await seam.markerLines()).slice(baseMarker)), { timeout: 30_000 }).toBe(2);
 
-    expect(errors).toEqual([]);
     expect(cloneErrors).toEqual([]);
+  expect(errors).toEqual([]);
   } finally {
     await releaseGate(seam);
     await seam.dispose();
@@ -234,7 +216,6 @@ test("Remove in one tab leaves the other tab's chip, id and send intact", async 
 });
 
 test("Remove follows the shipped focus ladder for ready chips", async ({ page }) => {
-  test.setTimeout(120_000);
   const seam = await seamServer(false);
   const errors = recordErrors(page);
   try {
@@ -261,7 +242,7 @@ test("Remove follows the shipped focus ladder for ready chips", async ({ page })
       { timeout: 10_000 },
     ).toBe("composer-attach");
 
-    expect(errors).toEqual([]);
+  expect(errors).toEqual([]);
   } finally {
     await releaseGate(seam);
     await seam.dispose();
@@ -269,13 +250,12 @@ test("Remove follows the shipped focus ladder for ready chips", async ({ page })
 });
 
 test("Removing a pending copy does not disturb the source upload", async ({ page, context }) => {
-  test.setTimeout(120_000);
   const seam = await seamServer(true);
   const errors = recordErrors(page);
   try {
     await openChat(page, seam.server.url, seam.project);
     await expect(attach(page)).toBeVisible({ timeout: 30_000 });
-    await pick(page);
+    await pick(page, { body: BODY, waitForChips: false });
     await expect(chips(page).first().locator(".attach-pending")).toHaveText("Reading…", { timeout: 30_000 });
 
     const opened = context.waitForEvent("page");
@@ -297,8 +277,8 @@ test("Removing a pending copy does not disturb the source upload", async ({ page
     await expect(chips(page).locator(".attach-pending")).toHaveCount(0, { timeout: 30_000 });
     await expect(chips(page).first()).not.toHaveClass(/pending|unavailable/);
 
-    expect(errors).toEqual([]);
     expect(cloneErrors).toEqual([]);
+  expect(errors).toEqual([]);
   } finally {
     await releaseGate(seam);
     await seam.dispose();

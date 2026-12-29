@@ -4,13 +4,12 @@
 // → focus path invoked.
 
 import assert from "node:assert/strict";
-import { buildSessionTree, openSessionRefsOf, selectTier2Source, truncateLabel, sessionLabel, shortCwd, TREE_LABEL_CAP, HISTORY_HELP, type SessionTreeState } from "../src/sessionTree/model.js";
+import { buildSessionTree, openSessionRefsOf, selectTier2Source, truncateLabel, sessionLabel, shortCwd, TREE_LABEL_CAP, HISTORY_HELP, SESSION_TREE_COPY, type SessionTreeState } from "../src/sessionTree/model.js";
 import { relativeTime } from "../src/util/format.js";
 import type { LiveListingState } from "../src/discovery/discoveryListing.js";
 import type { ListingSlot } from "../src/host/historyDiscoveryCoordinator.js";
 import { createHistoryStore } from "../src/chat/historyStore.js";
 import { createChatRegistry } from "../src/chat/chatRegistry.js";
-import type { ChatRegistryEntry } from "../src/chat/chatRegistry.js";
 import { memoryState } from "./support/memoryState.js";
 import { noopLog } from "../src/util/log.js";
 
@@ -88,7 +87,7 @@ describe("sessionTree model: tiers + states (D-01..D-03, D-06)", () => {
     assert.equal(tree[0].description, undefined);
     const hint = tree[0].children[0];
     assert.equal(hint.type, "hint");
-    assert.equal(hint.label, "Choose a history folder to list sessions");
+    assert.equal(hint.label, SESSION_TREE_COPY.chooseHistoryFolder);
     assert.equal(hint.command, "schaltpult.chooseHistoryFolder");
   });
 
@@ -96,7 +95,7 @@ describe("sessionTree model: tiers + states (D-01..D-03, D-06)", () => {
     const tree = buildSessionTree(baseState());
     const hint = tree[0].children[0];
     assert.equal(hint.type, "hint");
-    assert.equal(hint.label, "No history yet");
+    assert.equal(hint.label, SESSION_TREE_COPY.noHistoryYet);
     assert.equal(hint.command, undefined, "non-expandable, no action");
   });
 
@@ -104,7 +103,7 @@ describe("sessionTree model: tiers + states (D-01..D-03, D-06)", () => {
     const tree = buildSessionTree(baseState({
       capabilities: { "demo-agent": { sessionList: false, loadSession: false, sessionResume: false } },
     }));
-    assert.equal((tree[0].children[0] as { label: string }).label, "History unavailable");
+    assert.equal((tree[0].children[0] as { label: string }).label, SESSION_TREE_COPY.historyUnavailable);
   });
 
   it("tier-2 local-store rows: cwd-filtered, newest first, tooltip per UI-SPEC", () => {
@@ -238,7 +237,7 @@ describe("sessionTree model: tier-2 source selection truth table (D-00/D-08, HIS
       capabilities: { "demo-agent": CAPS_LIST },
     });
     const child = tree[0].children[0] as { type: string; label: string; command: string; icon: string };
-    assert.equal(child.label, "Grant access…");
+    assert.equal(child.label, SESSION_TREE_COPY.grantAccess);
     assert.equal(child.command, "schaltpult.grantAgentAccess");
     assert.equal(child.icon, "$(shield)");
     assert.equal(tree[0].children.length, 1, "a single leaf — declining cancels only the tree lookup");
@@ -278,7 +277,7 @@ describe("sessionTree model: live tier-2 state machine (HIST-02, D-07/D-08)", ()
       }),
     });
     const child = tree[0].children[0] as { label: string };
-    assert.equal(child.label, "Loading…", "foreign-folder slot renders no rows — treated as absent");
+    assert.equal(child.label, SESSION_TREE_COPY.loading, "foreign-folder slot renders no rows — treated as absent");
   });
 
   it("live rows render in agent page order with human source tooltips", () => {
@@ -327,13 +326,27 @@ describe("sessionTree model: live tier-2 state machine (HIST-02, D-07/D-08)", ()
     assert.equal(mk({ loadSession: true, sessionResume: true }).description, "1m ago");
   });
 
+  it("a live row without a last-active time has no leading space before its suffix", () => {
+    const mk = (caps: { loadSession: boolean; sessionResume: boolean }) =>
+      buildSessionTree({
+        ...baseState({ capabilities: { "demo-agent": { sessionList: true, ...caps } } }),
+        ...liveState({ consented: { "demo-agent": true }, listings: { "demo-agent": listing({
+          rows: [{ sessionId: "s1", cwd: "/ws/project", title: "T", lastActiveAt: undefined }],
+        }) } }),
+      })[0].children[0] as { description: string; tooltip: string };
+    const row = mk({ loadSession: false, sessionResume: false });
+    assert.equal(row.description, "— Cannot reopen");
+    assert.ok(!row.tooltip.includes("Last active"));
+    assert.equal(mk({ loadSession: true, sessionResume: true }).description, "");
+  });
+
   it("live-empty list → 'No sessions for this folder' — distinct from cold and no-folder hints", () => {
     const tree = buildSessionTree({
       ...baseState({ capabilities: { "demo-agent": CAPS_LIST } }),
       ...liveState({ consented: { "demo-agent": true }, listings: { "demo-agent": listing({ status: "empty" }) } }),
     });
     const child = tree[0].children[0] as { label: string; icon: string };
-    assert.equal(child.label, "No sessions for this folder");
+    assert.equal(child.label, SESSION_TREE_COPY.noSessionsForFolder);
     assert.equal(child.icon, "$(info)");
   });
 
@@ -347,7 +360,7 @@ describe("sessionTree model: live tier-2 state machine (HIST-02, D-07/D-08)", ()
     });
     assert.equal(tree[0].children.length, 1, "never a mixed local fallback");
     const leaf = tree[0].children[0] as { label: string; command: string; icon: string };
-    assert.equal(leaf.label, "Couldn't load history");
+    assert.equal(leaf.label, SESSION_TREE_COPY.loadHistoryFailed);
     assert.equal(leaf.command, "schaltpult.refreshSessions");
     assert.equal(leaf.icon, "$(error)");
   });
@@ -358,7 +371,7 @@ describe("sessionTree model: live tier-2 state machine (HIST-02, D-07/D-08)", ()
       ...liveState({ consented: { "demo-agent": true }, listings: { "demo-agent": listing({ status: "auth", error: "auth" }) } }),
     });
     const leaf = tree[0].children[0] as { label: string; command: string; icon: string };
-    assert.equal(leaf.label, "Authentication required");
+    assert.equal(leaf.label, SESSION_TREE_COPY.authenticationRequired);
     assert.equal(leaf.command, "schaltpult.treeAuthenticate");
     assert.equal(leaf.icon, "$(key)");
   });
@@ -374,11 +387,11 @@ describe("sessionTree model: live tier-2 state machine (HIST-02, D-07/D-08)", ()
       })[0].children;
     const more = withCursor("opaque-2");
     assert.equal(more.length, 2);
-    assert.equal((more[1] as { label: string }).label, "Load more…");
+    assert.equal((more[1] as { label: string }).label, SESSION_TREE_COPY.loadMore);
     assert.equal((more[1] as { command: string }).command, "schaltpult.loadMoreSessions");
     assert.equal((more[1] as { icon: string }).icon, "$(chevron-down)");
     assert.equal(withCursor("opaque-2", true).length, 2);
-    assert.equal((withCursor("opaque-2", true)[1] as { label: string }).label, "Loading more…");
+    assert.equal((withCursor("opaque-2", true)[1] as { label: string }).label, SESSION_TREE_COPY.loadingMore);
     assert.equal(withCursor(null).length, 1, "leaf disappears at exhaustion");
   });
 
@@ -387,7 +400,7 @@ describe("sessionTree model: live tier-2 state machine (HIST-02, D-07/D-08)", ()
       ...baseState({ capabilities: { "demo-agent": CAPS_LIST } }),
       ...liveState({ consented: { "demo-agent": true }, listings: { "demo-agent": listing({ status: "loading", rows: [] }) } }),
     });
-    assert.equal((loading[0].children[0] as { label: string }).label, "Loading…");
+    assert.equal((loading[0].children[0] as { label: string }).label, SESSION_TREE_COPY.loading);
     assert.equal((loading[0].children[0] as { icon: string }).icon, "$(loading~spin)");
 
     const cached = buildSessionTree({
@@ -469,16 +482,16 @@ function listingSlot(over: Partial<LiveListingState> = {}, cwd = "/ws/project"):
 describe("sessionTree model: browser tier-2 states (57-02 Task 2)", () => {
   it("unconsented with unknown caps asks for permission; native keeps the cold hint", () => {
     const leaf = buildSessionTree(browserBase())[0].children[0] as { label: string; command?: string; hintKind?: string };
-    assert.equal(leaf.label, "Grant access…");
+    assert.equal(leaf.label, SESSION_TREE_COPY.grantAccess);
     assert.equal(leaf.command, "schaltpult.grantAgentAccess");
     assert.equal(leaf.hintKind, "consent");
-    assert.equal(buildSessionTree(baseState())[0].children[0].label, "No history yet");
+    assert.equal(buildSessionTree(baseState())[0].children[0].label, SESSION_TREE_COPY.noHistoryYet);
   });
 
   it("cold: unknown caps + no entries gives No history yet with its body; entries give local rows", () => {
     const cold = buildSessionTree(browserBase({ consented: { "demo-agent": true } }));
     const leaf = cold[0].children[0] as { label: string; description?: string };
-    assert.equal(leaf.label, "No history yet");
+    assert.equal(leaf.label, SESSION_TREE_COPY.noHistoryYet);
     assert.equal(leaf.description, "Saved sessions appear here after an agent conversation.");
 
     const withRows = buildSessionTree(browserBase({
@@ -501,7 +514,7 @@ describe("sessionTree model: browser tier-2 states (57-02 Task 2)", () => {
     assert.deepEqual(rows.slice(0, 2).map((r) => r.type), ["session", "session"]);
     const leaf = rows.at(-1)! as { id: string; label: string; command?: string; description?: string };
     assert.equal(leaf.id, "agent:demo-agent:consent");
-    assert.equal(leaf.label, "Grant access…");
+    assert.equal(leaf.label, SESSION_TREE_COPY.grantAccess);
     assert.equal(leaf.command, "schaltpult.grantAgentAccess");
     assert.equal(leaf.description, undefined);
 
@@ -521,7 +534,7 @@ describe("sessionTree model: browser tier-2 states (57-02 Task 2)", () => {
   it("unavailable: no entries gives History unavailable with body; entries give inert local rows", () => {
     const caps = { "demo-agent": { sessionList: false, loadSession: false, sessionResume: false } };
     const none = buildSessionTree(browserBase({ capabilities: caps }))[0].children;
-    assert.equal((none[0] as { label: string }).label, "History unavailable");
+    assert.equal((none[0] as { label: string }).label, SESSION_TREE_COPY.historyUnavailable);
     assert.equal(
       (none[0] as { description?: string }).description,
       "This agent does not advertise session listing or reopening.",
@@ -544,15 +557,15 @@ describe("sessionTree model: browser tier-2 states (57-02 Task 2)", () => {
     }))[0].children;
     const loading = mb({ status: "loading", rows: [] });
     assert.equal(loading.length, 1);
-    assert.equal((loading[0] as { label: string }).label, "Loading…");
+    assert.equal((loading[0] as { label: string }).label, SESSION_TREE_COPY.loading);
 
     const error = mb({ status: "error", rows: [], error: "boom" });
     assert.equal(error.length, 1);
-    assert.equal((error[0] as { label: string }).label, "Couldn't load history");
+    assert.equal((error[0] as { label: string }).label, SESSION_TREE_COPY.loadHistoryFailed);
     assert.equal((error[0] as { description?: string }).description, "Retry to load this agent's sessions.");
 
     const empty = mb({ status: "empty", rows: [] });
-    assert.equal((empty[0] as { label: string }).label, "No sessions for this folder");
+    assert.equal((empty[0] as { label: string }).label, SESSION_TREE_COPY.noSessionsForFolder);
   });
 
   it("page error: accumulated rows stay and one trailing Couldn't load more leaf is added", () => {
@@ -573,7 +586,7 @@ describe("sessionTree model: browser tier-2 states (57-02 Task 2)", () => {
     assert.deepEqual(rows.slice(0, 2).map((r) => (r as { sessionId?: string }).sessionId), ["s1", "s2"]);
     const leaf = rows.at(-1)! as { id: string; label: string; command?: string; description?: string };
     assert.equal(leaf.id, "agent:demo-agent:error");
-    assert.equal(leaf.label, "Couldn't load more");
+    assert.equal(leaf.label, SESSION_TREE_COPY.pageError);
     assert.equal(leaf.command, "schaltpult.refreshSessions");
     assert.equal(leaf.description, "The sessions already shown are unchanged. Retry to continue.");
 
@@ -583,7 +596,7 @@ describe("sessionTree model: browser tier-2 states (57-02 Task 2)", () => {
       listings: { "demo-agent": listingSlot({ status: "error", rows: [], error: "boom" }) },
     })[0].children;
     assert.equal(native.length, 1);
-    assert.equal((native[0] as { label: string }).label, "Couldn't load history");
+    assert.equal((native[0] as { label: string }).label, SESSION_TREE_COPY.loadHistoryFailed);
   });
 
   it("auth: one Authentication required intro then one row per advertised method; terminal leaks env NAMES only", () => {
@@ -603,7 +616,7 @@ describe("sessionTree model: browser tier-2 states (57-02 Task 2)", () => {
     const rows = buildSessionTree(state)[0].children;
     assert.equal(rows.length, 3);
     const intro = rows[0] as { label: string; command?: string; description?: string };
-    assert.equal(intro.label, "Authentication required");
+    assert.equal(intro.label, SESSION_TREE_COPY.authenticationRequired);
     assert.equal(intro.description, "Sign in to list this agent's history.");
     assert.equal(intro.command, undefined);
 
@@ -669,5 +682,66 @@ describe("openSessionRefsOf (shared open-session list)", () => {
       { agentName: "a", cwd: "/one", sessionId: "s1" },
       { agentName: "d", cwd: "/four", sessionId: "s2" },
     ]);
+  });
+});
+
+describe("sessionTree model: prototype-named agents (B08)", () => {
+  const ctorAgent = { name: "constructor", displayName: "Constructor Agent" };
+  const localEntry = {
+    agentName: "constructor",
+    cwd: "/ws/project",
+    sessionId: "s1",
+    createdAt: 1,
+    lastActiveAt: NOW - 30_000,
+  };
+
+  it("unknown capabilities never resolve to inherited Object members (local tier, no Cannot reopen)", () => {
+    const tree = buildSessionTree(baseState({
+      agents: [ctorAgent],
+      capabilities: {},
+      entries: [localEntry],
+    }));
+    assert.equal(tree[0].tier2Source, "local");
+    assert.equal(tree[0].children.length, 1);
+    const row = tree[0].children[0];
+    assert.equal(row.type, "session");
+    if (row.type !== "session") return;
+    assert.equal(row.description, "just now");
+    assert.ok(!tree[0].children.some((child) => child.type === "hint"), "no History unavailable");
+  });
+
+  it("the browser consent branch offers Grant access… for a prototype-named agent", () => {
+    const tree = buildSessionTree(baseState({
+      agents: [ctorAgent],
+      capabilities: {},
+      entries: [localEntry],
+      browser: true,
+    }));
+    assert.equal(tree[0].tier2Source, "consent");
+    assert.ok(tree[0].children.some((child) => child.type === "hint" && child.label === SESSION_TREE_COPY.grantAccess));
+    const session = tree[0].children.find((child) => child.type === "session");
+    assert.ok(session !== undefined);
+    if (session?.type !== "session") return;
+    assert.ok(!session.description.includes("Cannot reopen"));
+  });
+
+  it("an auth listing does not crash on another agent's method map and never inherits methods", () => {
+    const tree = buildSessionTree(baseState({
+      agents: [ctorAgent],
+      capabilities: { constructor: { sessionList: true, loadSession: false, sessionResume: false } },
+      consented: { constructor: true },
+      listings: {
+        constructor: {
+          cwd: "/ws/project",
+          generation: 1,
+          launchIdentity: "x",
+          state: { status: "auth", rows: [], nextCursor: null, error: undefined, loadingMore: false },
+        } as ListingSlot,
+      },
+      browser: true,
+      authMethods: { other: [] },
+    }));
+    assert.equal(tree[0].tier2Source, "live");
+    assert.deepEqual(tree[0].children.map((child) => child.type === "hint" ? child.label : child.type), [SESSION_TREE_COPY.authenticationRequired]);
   });
 });

@@ -5,6 +5,7 @@
 // label lands on the wire as a precomputed string (21-UI-SPEC Contract).
 
 import type { WorkStateWithCancel } from "./workState.js";
+import { getOwnValue } from "../storage/dictionary.js";
 
 /** The precomputed label view a row carries: the literal label string, a
  * separate error flag the CSS keys on (never a string heuristic), and a
@@ -55,7 +56,7 @@ export function workStateLabel(view: WorkStateWithCancel): WorkStateLabelView {
 function idleOutcomeText(view: Extract<WorkStateWithCancel, { kind: "idle" }>): string {
   const reason = view.stopReason;
   if (reason === null || reason === undefined) return KNOWN_OUTCOME_TEXT.end_turn;
-  const known = KNOWN_OUTCOME_TEXT[reason];
+  const known = getOwnValue(KNOWN_OUTCOME_TEXT, reason);
   if (known !== undefined) return known;
   return String(reason).slice(0, RAW_OUTCOME_LIMIT);
 }

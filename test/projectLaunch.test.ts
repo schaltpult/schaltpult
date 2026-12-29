@@ -4,52 +4,42 @@
 // contract (40-A1) is replaced deliberately; stop/shutdown are untouched.
 
 import assert from "node:assert/strict";
-import { mkdtemp, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { createProjectRuntimes, type ProjectRuntimes } from "../src/server/projects.js";
-import { createProjectCatalog } from "../src/server/projectCatalog.js";
-import { noopLog } from "../src/util/log.js";
-
-
-async function selectRuntime(projects: ProjectRuntimes, prefix: string) {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), prefix)));
-  const selected = await projects.select(dir);
-  assert.equal(selected.ok, true);
-  if (!selected.ok) throw new Error("selection failed");
-  return projects.get(selected.projectId)!;
-}
-
-async function newProjects(): Promise<ProjectRuntimes> {
-  const catalog = createProjectCatalog({ stateDir: await mkdtemp(join(tmpdir(), "acp-catalog-")), log: noopLog });
-  return createProjectRuntimes(catalog);
-}
+import { newProjectRuntimes } from "./support/projectRuntimeFixture.js";
 
 describe("project launch guard", () => {
 
   it("admits two different agents concurrently in one project", async () => {
-    const runtime = await selectRuntime(await newProjects(), "acp-project-launch-agents-");
+    const fx = await newProjectRuntimes();
+    try {
+      const runtime = await fx.selectRuntime("acp-project-launch-agents-");
 
-    assert.equal(runtime.beginLaunch("agent-a"), true, "root A starts launching");
-    assert.equal(runtime.beginLaunch("agent-b"), true, "root B may start while root A launches");
-    // A second click on the still-in-flight root A is still refused.
-    assert.equal(runtime.beginLaunch("agent-a"), false);
-    runtime.endLaunch("agent-a");
-    runtime.endLaunch("agent-b");
-    assert.equal(runtime.beginLaunch("agent-a"), true, "both guards settled");
-    assert.equal(runtime.beginLaunch("agent-b"), true);
-    runtime.endLaunch("agent-a");
-    runtime.endLaunch("agent-b");
+      assert.equal(runtime.beginLaunch("agent-a"), true, "root A starts launching");
+      assert.equal(runtime.beginLaunch("agent-b"), true, "root B may start while root A launches");
+      // A second click on the still-in-flight root A is still refused.
+      assert.equal(runtime.beginLaunch("agent-a"), false);
+      runtime.endLaunch("agent-a");
+      runtime.endLaunch("agent-b");
+      assert.equal(runtime.beginLaunch("agent-a"), true, "both guards settled");
+      assert.equal(runtime.beginLaunch("agent-b"), true);
+      runtime.endLaunch("agent-a");
+      runtime.endLaunch("agent-b");
+    } finally {
+      await fx.dispose();
+    }
   });
 
   it("keeps the guard per project", async () => {
-    const projects = await newProjects();
-    const first = await selectRuntime(projects, "acp-project-launch-a-");
-    const second = await selectRuntime(projects, "acp-project-launch-b-");
+    const fx = await newProjectRuntimes();
+    try {
+      const first = await fx.selectRuntime("acp-project-launch-a-");
+      const second = await fx.selectRuntime("acp-project-launch-b-");
 
-    assert.equal(first.beginLaunch("agent-a"), true);
-    assert.equal(second.beginLaunch("agent-a"), true, "another project is unaffected");
-    first.endLaunch("agent-a");
-    second.endLaunch("agent-a");
+      assert.equal(first.beginLaunch("agent-a"), true);
+      assert.equal(second.beginLaunch("agent-a"), true, "another project is unaffected");
+      first.endLaunch("agent-a");
+      second.endLaunch("agent-a");
+    } finally {
+      await fx.dispose();
+    }
   });
 });

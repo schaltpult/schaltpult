@@ -101,5 +101,11 @@ describe("message catalog", () => {
   it("interpolates params into parametrised sentences", () => {
     assert.equal(messageText("tab.renamed", { title: "X" }), "Renamed in another tab: X.");
     assert.ok(messageText("prompt.failed", { detail: "boom" }).endsWith("boom"));
+    assert.equal(messageText("recovery.restart-stale"), "That restart confirmation is no longer valid. Nothing was restarted.");
+    assert.equal(messageText("recovery.new-session-stale"), "That new-session confirmation is no longer valid. Nothing was created.");
+    assert.equal(
+      messageText("recovery.new-session-failed", { reason: 'launch consent is required for "stall"' }),
+      'Could not start a new session: launch consent is required for "stall". Your unsent message is still in this chat.',
+    );
   });
 });

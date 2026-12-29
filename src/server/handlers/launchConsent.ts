@@ -4,23 +4,19 @@
 // `consentPending`, `show`, `postWelcome`) are read by other paths and
 // stay in attachView, reached through ctx. No module-scope mutable state.
 
-import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import { consentIdentityChangedNotice, decideLaunch, grantShownConsent, missingAgentDefinitionNotice } from "../../application/chatCommands.js";
-import type { CatalogEntry } from "../../discovery/catalog.js";
-import type { ProjectRuntime } from "../projectTypes.js";
-import type { ConsentPurpose } from "../tabContext.js";
 import type { AuthorizedOf } from "../authority/types.js";
-import type { ConnectionAccess } from "../connectionAccess.js";
+import type { ViewChannelDeps, ViewPort } from "../channelDeps.js";
+import type { ConsentPurpose } from "../tabContext.js";
 import type { ConsentLaunchTuple } from "../../storage/consentIdentity.js";
 
-import type { Log } from "../../util/log.js";
 export const LAUNCH_CONSENT_COMMANDS = [
   "welcome/click",
   "consent/accept",
   "consent/decline",
 ] as const;
 
-export type LaunchConsentCommand = (typeof LAUNCH_CONSENT_COMMANDS)[number];
+type LaunchConsentCommand = (typeof LAUNCH_CONSENT_COMMANDS)[number];
 type LaunchConsentAuthorized = AuthorizedOf<LaunchConsentCommand>;
 
 export type ConsentPending = {
@@ -34,24 +30,13 @@ export type ConsentPending = {
 /** The connection facts and launch helpers this family reads. Reassigned
  * closure variables are functions, so the call site reads the live value. */
 export type LaunchConsentHandlersCtx = {
-  readonly deps: {
-    readonly catalogFor: (projectId: string | undefined) => CatalogEntry[];
-  };
-  readonly send: (message: ServerFrame) => void;
-  readonly log: Log;
-  consentPending(): ConsentPending | undefined;
-  postWelcome(): void;
-  showConsentCard(runtime: ProjectRuntime, entry: CatalogEntry, purpose: ConsentPurpose): void;
-  startGranted(runtime: ProjectRuntime, entry: CatalogEntry, startId?: string): Promise<void>;
-  consentIsDurable(runtime: ProjectRuntime, granted?: CatalogEntry): Promise<boolean>;
-  /** Resolve the live reconnect consent continuation, if one awaits it. */
-  answerConsent(consentChatId: string, granted: boolean): boolean;
-  /** Restore the covered chat's view, or welcome when it is gone. */
-  restoreChatView(runtime: ProjectRuntime, chatId: string): void;
-  /** Reconnect a resumed tab's reconnect-purpose consent when no live
-   * continuation awaits the answer. */
-  reconnectChatAfterConsent(runtime: ProjectRuntime, chatId: string): void;
-} & Pick<ConnectionAccess, "runSafely" | "authorizedRuntime" | "show" | "consumeConsent">;
+  readonly deps: Pick<ViewChannelDeps, "catalogFor">;
+} & Pick<
+  ViewPort,
+  | "send" | "log" | "consentPending" | "postWelcome" | "showConsentCard" | "startGranted"
+  | "consentIsDurable" | "answerConsent" | "restoreChatView" | "reconnectChatAfterConsent"
+  | "runSafely" | "authorizedRuntime" | "show" | "consumeConsent" | "coveredChatId"
+>;
 
 export type LaunchConsentHandlers = {
   handle(authorized: LaunchConsentAuthorized): void;
@@ -98,6 +83,7 @@ export function createLaunchConsentHandlers(ctx: LaunchConsentHandlersCtx): Laun
       case "consent/accept": {
         const runtime = ctx.authorizedRuntime(authorized.target.projectId);
         const pending = ctx.consentPending();
+        const coveredChatId = ctx.coveredChatId();
         ctx.consumeConsent();
         if (!pending || pending.chatId !== authorized.target.chatId || pending.projectId !== authorized.target.projectId) {
           ctx.log.warn("channel: consent/accept without a matching pending consent");
@@ -105,6 +91,13 @@ export function createLaunchConsentHandlers(ctx: LaunchConsentHandlersCtx): Laun
           ctx.postWelcome();
           return;
         }
+        const refuseLaunch = (): void => {
+          // The welcome view ends the start in the client, which then offers its
+          // first message again; the covered chat is shown after it.
+          ctx.show({ kind: "launcher" });
+          ctx.postWelcome();
+          if (coveredChatId !== "") ctx.restoreChatView(runtime, coveredChatId);
+        };
         const launchStartId = pending.purpose.kind === "launch" ? pending.purpose.startId : undefined;
         // Grant compares the captured identity against the CURRENT effective catalog.
         ctx.runSafely("consent/accept", (async () => {
@@ -117,8 +110,7 @@ export function createLaunchConsentHandlers(ctx: LaunchConsentHandlersCtx): Laun
               ctx.restoreChatView(runtime, pending.purpose.chatId);
               return;
             }
-            ctx.show({ kind: "launcher" });
-            ctx.postWelcome();
+            refuseLaunch();
             return;
           }
           const current = granted.entry;
@@ -130,8 +122,7 @@ export function createLaunchConsentHandlers(ctx: LaunchConsentHandlersCtx): Laun
               ctx.answerConsent(pending.chatId, false);
               ctx.restoreChatView(runtime, pending.purpose.chatId);
             } else {
-              ctx.show({ kind: "launcher" });
-              ctx.postWelcome();
+              refuseLaunch();
             }
             return;
           }

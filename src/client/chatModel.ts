@@ -8,6 +8,7 @@
 
 import { LEGACY_MODE_OPTION_ID, type SessionOptionsView, type SlashCommandView } from "../domain/acpProjection.js";
 import type {
+  ChatHeaderView,
   HostMessage,
   PendingInteractionCard,
   QueuedPromptDelta,
@@ -37,7 +38,7 @@ export type RecoveryCardFacts = {
   confirmNewSession?: boolean;
 };
 
-export type RestartCardFacts = {
+type RestartCardFacts = {
   chatId: string;
   agentName: string;
   agentDisplayName: string;
@@ -45,9 +46,9 @@ export type RestartCardFacts = {
   confirmRestart: true;
 };
 
-export type StalledHealthFacts = { chatId: string; thresholdSeconds: number; secondsSinceProgress: number; dismissed: boolean };
+type StalledHealthFacts = { chatId: string; thresholdSeconds: number; secondsSinceProgress: number; dismissed: boolean };
 
-export type AttachmentFacts = HostFrame<"chat-attachments">["attachments"][number];
+type AttachmentFacts = HostFrame<"chat-attachments">["attachments"][number];
 
 /** The host's full queue push, minus the frame envelope. */
 export type QueuedPromptsView = {
@@ -137,6 +138,12 @@ export type RecoveryFacts = {
    * Independent detail — never a turn/lifecycle replacement. */
   stalledHealth: StalledHealthFacts | null;
 };
+
+/** The active recovery card that owns the displayed chat, or null. */
+export function activeRecoveryCard(model: Pick<ChatModel, "recovery" | "session">): RecoveryCardFacts | null {
+  const card = model.recovery.recoveryCard;
+  return card !== null && card.chatId === model.session.currentChatId && card.kind !== "none" ? card : null;
+}
 
 export type ChatModel = {
   session: ChatSessionFacts;
@@ -314,7 +321,19 @@ export function isLivePhase(phase: string): boolean {
 }
 
 /** `newTurn`: a turn started; records of the previous turn are no longer current. */
-export type TurnChange = { readyChanged: boolean; newTurn: boolean };
+type TurnChange = { readyChanged: boolean; newTurn: boolean };
+
+/** The header facts a turn frame may patch. Absent facts stay absent. */
+type HeaderPatch = Partial<Pick<ChatHeaderView, "stateWord" | "account" | "quota" | "forkOffered">>;
+
+export function headerPatchOf(frame: HostFrame<"turn">): HeaderPatch {
+  return {
+    ...(typeof frame.stateWord === "string" ? { stateWord: frame.stateWord } : {}),
+    ...(frame.account === undefined ? {} : { account: frame.account }),
+    ...(frame.quota === undefined ? {} : { quota: frame.quota }),
+    ...(frame.forkOffered === undefined ? {} : { forkOffered: frame.forkOffered }),
+  };
+}
 
 export function applyTurn(model: ChatModel, frame: HostFrame<"turn">): TurnChange | undefined {
   if (!showsChat(model, frame.chatId)) return undefined;
@@ -343,6 +362,7 @@ function adoptSendNow(session: ChatSessionFacts, frame: { sendNowOffered?: boole
 export function applySessionMeta(model: ChatModel, frame: HostFrame<"session-meta">): { optionsChanged: boolean } | undefined {
   if (!showsChat(model, frame.chatId)) return undefined;
   const { session, interactions } = model;
+  if (typeof frame.bannerTitle === "string") session.bannerText = frame.bannerTitle;
   session.currentUsage = frame.usage;
   let optionsChanged = false;
   if (frame.sessionOptions !== undefined && frame.sessionOptions !== null) {

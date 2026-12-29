@@ -7,8 +7,9 @@ import assert from "node:assert/strict";
 import { RequestError } from "@agentclientprotocol/sdk/unstable";
 import { createChatDisplayStore } from "../src/wire/panelState.js";
 import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
-import { attachFiles, clearedMessageKeys, lastPostedMessage, loadHostPanel, postedMessages, startChat, activateChat, flushTwice, takesFiles, waitFor } from "./support/panelHostHarness.js";
+import { attachFiles, clearedMessageKeys, lastAttachments, lastPostedMessage, loadHostPanel, postedMessages, startChat, activateChat, flushTwice, takesFiles, waitForValue } from "./support/panelHostHarness.js";
 import { DEFAULT_INITIALIZE_RESPONSE } from "./mocks/agent.js";
+import { b64, PNG_1X1 as PNG } from "./support/png.js";
 
 const draft = (id: string, name: string): AttachmentDraft => ({ id, name, size: 1, kind: "file", bytes: new Uint8Array(1) });
 
@@ -34,27 +35,10 @@ describe("panelState: attachments ride the per-chat display record (UI-11 analog
   });
 });
 
-type AttachDto = { chatId: string; attachments: { id: string; name: string }[] };
-
-function lastAttachments(
-  h: ReturnType<typeof loadHostPanel>,
-  chatId: string,
-): { id: string; name: string }[] {
-  const posts = h.posts.filter(
-    (p): p is AttachDto => p.t === "chat-attachments" && p.chatId === chatId,
-  );
-  return posts[posts.length - 1]?.attachments ?? [];
-}
-
 // 09.1-02 (ATT-01-PI): pasted images ride the SAME per-chat draft record —
 // lifecycle parity pinned: restore on failure, clear on accepted send,
 // per-chat ownership, and no replay across restart/reconnect boundaries.
 describe("pasted-image draft lifecycle parity (09.1-02)", () => {
-  const PNG = Buffer.from(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-    "base64",
-  );
-  const b64 = (buf: Uint8Array): string => Buffer.from(buf).toString("base64");
   const imageHost = () => ({
     initialize: {
       ...DEFAULT_INITIALIZE_RESPONSE,
@@ -77,7 +61,7 @@ describe("pasted-image draft lifecycle parity (09.1-02)", () => {
 
     await h.receive({ command: "chat/attach-paste-image", chatId, bytesBase64: b64(PNG), mime: "image/png" });
     assert.ok(clearedMessageKeys(h).includes(rejections[0]!.key), "accepted paste retires the stale rejection");
-    assert.equal(lastAttachments(h, chatId).length, 1, "image attached");
+    assert.equal(lastAttachments(h, chatId).attachments.length, 1, "image attached");
   });
 });
 
@@ -110,11 +94,11 @@ describe("draft attachments ownership (UI-11 parity, ATT-01)", () => {
     await attachFiles(h, b, "b.txt");
 
     await activateChat(h, a);
-    assert.deepEqual(lastAttachments(h, a).map((x) => x.name), ["a.txt"]);
+    assert.deepEqual(lastAttachments(h, a).attachments.map((x) => x.name), ["a.txt"]);
     await activateChat(h, b);
-    const forB = lastAttachments(h, b);
+    const forB = lastAttachments(h, b).attachments;
     assert.deepEqual(forB.map((x) => x.name), ["b.txt"]);
-    assert.ok(!forB.some((x) => x.id === lastAttachments(h, a)[0]?.id), "no id bleed");
+    assert.ok(!forB.some((x) => x.id === lastAttachments(h, a).attachments[0]?.id), "no id bleed");
   });
 
   it("failed send restores the draft text AND attachments; exactly one prompt frame (no replay)", async () => {
@@ -123,7 +107,7 @@ describe("draft attachments ownership (UI-11 parity, ATT-01)", () => {
     );
     const chatId = await startChat(h);
     await attachFiles(h, chatId, "f.txt");
-    const ids = lastAttachments(h, chatId).map((x) => x.id);
+    const ids = lastAttachments(h, chatId).attachments.map((x) => x.id);
     assert.equal(ids.length, 1);
 
     await h.receive({
@@ -133,12 +117,10 @@ describe("draft attachments ownership (UI-11 parity, ATT-01)", () => {
       attachmentIds: ids,
     });
 
-    const err = await waitFor(
-      () => h.posts.find((p) => p.t === "prompt-error") as { draft?: string } | undefined,
-    );
+    const err = await waitForValue(() => h.posts.find((p) => p.t === "prompt-error") as { draft?: string } | undefined);
     assert.ok(err, "prompt-error surfaced");
     assert.equal(err!.draft, "keep me");
-    assert.equal(lastAttachments(h, chatId).length, 1, "attachments restored");
+    assert.equal(lastAttachments(h, chatId).attachments.length, 1, "attachments restored");
 
     await flushTwice();
     await flushTwice();
@@ -150,7 +132,7 @@ describe("draft attachments ownership (UI-11 parity, ATT-01)", () => {
     const h = loadHostPanel(takesFiles);
     const chatId = await startChat(h);
     await attachFiles(h, chatId, "ok.txt");
-    const ids = lastAttachments(h, chatId).map((x) => x.id);
+    const ids = lastAttachments(h, chatId).attachments.map((x) => x.id);
 
     await h.receive({
       command: "chat/send",
@@ -159,9 +141,9 @@ describe("draft attachments ownership (UI-11 parity, ATT-01)", () => {
       attachmentIds: ids,
     });
 
-    await waitFor(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
+    await waitForValue(() => h.toolsFor(chatId).mock.received.prompt.at(-1));
     await flushTwice();
-    assert.equal(lastAttachments(h, chatId).length, 0, "cleared on accepted send");
+    assert.equal(lastAttachments(h, chatId).attachments.length, 0, "cleared on accepted send");
     const tools = h.toolsFor(chatId);
     assert.equal(tools.mock.received.prompt.length, 1);
   });
@@ -170,10 +152,10 @@ describe("draft attachments ownership (UI-11 parity, ATT-01)", () => {
     const h = loadHostPanel(() => ({}));
     const chatId = await startChat(h);
     await attachFiles(h, chatId, "x.txt", "y.txt");
-    const [first] = lastAttachments(h, chatId);
-    assert.equal(lastAttachments(h, chatId).length, 2);
+    const [first] = lastAttachments(h, chatId).attachments;
+    assert.equal(lastAttachments(h, chatId).attachments.length, 2);
     await h.receive({ command: "chat/attach-remove", chatId, attachmentId: first!.id });
-    assert.deepEqual(lastAttachments(h, chatId).map((x) => x.name), ["y.txt"]);
+    assert.deepEqual(lastAttachments(h, chatId).attachments.map((x) => x.name), ["y.txt"]);
   });
 });
 
@@ -186,13 +168,17 @@ describe("attachment drafts at the host-restart boundary (UI-11)", () => {
     const h1 = loadHostPanel(() => ({}));
     const chatId = await startChat(h1);
     await attachFiles(h1, chatId, "a.txt");
-    assert.equal(lastAttachments(h1, chatId).length, 1, "draft recorded on the first host");
+    assert.equal(lastAttachments(h1, chatId).attachments.length, 1, "draft recorded on the first host");
 
-    const sendsBefore = h1.posts.filter((p) => p.command === "chat/send").length;
+    const promptsBefore = h1.toolsFor(chatId).mock.received.prompt.length;
     const rpcBefore = h1.rpcCount();
     h1.disposeView(); // webview death: no replay, no draft loss side effects
     await flushTwice();
-    assert.equal(h1.posts.filter((p) => p.command === "chat/send").length, sendsBefore, "no send on view teardown");
+    assert.equal(
+      h1.toolsFor(chatId).mock.received.prompt.length,
+      promptsBefore,
+      "no prompt on view teardown",
+    );
     assert.equal(h1.rpcCount(), rpcBefore, "no RPC on view teardown");
 
     const h2 = loadHostPanel(() => ({}));
@@ -201,7 +187,7 @@ describe("attachment drafts at the host-restart boundary (UI-11)", () => {
       0,
       "restarted host restores no attachment drafts",
     );
-    assert.equal(h2.posts.filter((p) => p.command === "chat/send").length, 0, "nothing replays");
+    assert.equal(h2.registry.all().length, 0, "restarted host carries no chats and replays nothing");
     assert.equal(h2.rpcCount(), 0, "zero RPCs from the restarted host");
   });
 });

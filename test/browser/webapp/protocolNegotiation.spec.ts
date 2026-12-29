@@ -2,65 +2,44 @@
 // server and a real v1-only agent child. The fallback is visible, the chat
 // works on v1, and the diagnostics drawer carries the negotiated version.
 
-import { expect, type Page } from "@playwright/test";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { expect } from "@playwright/test";
 import { join } from "node:path";
 import { launchAgent, openChat, openProject } from "./support/openChat";
-import { startServerWith, test } from "./support/serverHarness";
+import { test } from "./support/serverHarness";
+import { agentServer } from "./support/agentServer";
 import { clickHeaderMenu } from "./support/headerMenu";
+import { composer } from "./support/composer";
+import { STANDARD } from "./support/timeouts";
+
+// File-level Playwright timeout budget; per-test outliers keep a named override.
+test.describe.configure({ timeout: STANDARD });
 
 const V1_ONLY_AGENT = join(process.cwd(), "test/support/v1OnlyAgent.ts");
 
-async function legacyServer() {
-  const configDir = await mkdtemp(join(tmpdir(), "acp-negotiate-config-"));
-  const configPath = join(configDir, "agents.json");
-  const project = await realpath(await mkdtemp(join(tmpdir(), "acp-negotiate-project-")));
-  await writeFile(configPath, JSON.stringify({
-    legacy: {
-      command: process.execPath,
-      args: ["--no-warnings", V1_ONLY_AGENT],
-      displayName: "Legacy Agent",
-      protocol: "auto",
-    },
-    "legacy-v2": {
-      command: process.execPath,
-      args: ["--no-warnings", V1_ONLY_AGENT],
-      displayName: "Legacy Agent V2",
-      protocol: "v2",
-    },
-  }));
-  const server = await startServerWith({ env: { SCHALTPULT_CONFIG: configPath } });
-  return {
-    server,
-    project,
-    async dispose() {
-      await server.dispose();
-      await rm(configDir, { recursive: true, force: true });
-      await rm(project, { recursive: true, force: true });
-    },
-  };
-}
+const legacyServer = () => agentServer({
+  configPrefix: "acp-negotiate-config-",
+  projectPrefix: "acp-negotiate-project-",
+  agents: [
+    { key: "legacy", displayName: "Legacy Agent", args: ["--no-warnings", V1_ONLY_AGENT], protocol: "auto" },
+    { key: "legacy-v2", displayName: "Legacy Agent V2", args: ["--no-warnings", V1_ONLY_AGENT], protocol: "v2" },
+  ],
+});
 
-const composer = (page: Page) => page.locator("textarea[data-role='composer-input']");
 
 test("auto falls back to v1, shows the reconnect notice and completes a turn (V8)", async ({ page }) => {
-  test.setTimeout(90_000);
   const ctx = await legacyServer();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await openChat(page, ctx.server.url, ctx.project, "legacy");
     await expect(composer(page)).toBeEnabled();
     await expect(
-      page.locator("#app [data-role='timeline'] .row.notice")
+      page.locator("#app [data-role='timeline'] [data-role='row-notice']")
         .filter({ hasText: "Agent speaks ACP v1; reconnected with v1" }),
     ).toHaveCount(1);
 
     await composer(page).fill("Reply with exactly OK");
     await composer(page).press("Enter");
-    await expect(page.locator("#app .row.user", { hasText: "Reply with exactly OK" })).toHaveCount(1);
-    await expect(page.locator("#app .row.md", { hasText: "OK" })).toHaveCount(1, { timeout: 15_000 });
+    await expect(page.locator("#app [data-role='row-user']", { hasText: "Reply with exactly OK" })).toHaveCount(1);
+    await expect(page.locator("#app [data-role='row-md']", { hasText: "OK" })).toHaveCount(1, { timeout: 15_000 });
 
     // The diagnostics drawer shows the negotiated version and the fallback.
     await clickHeaderMenu(page, "Diagnostics");
@@ -92,17 +71,13 @@ test("auto falls back to v1, shows the reconnect notice and completes a turn (V8
     await expect(page.locator("[data-role='report-agent-info-row']")).toHaveText(
       "legacy — v1-only-agent 1 — ACP v1 (fell back from v2)",
     );
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }
 });
 
 test("explicit v2 against a v1-only agent fails and records initialize-failed under Errors (V8)", async ({ page }) => {
-  test.setTimeout(90_000);
   const ctx = await legacyServer();
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
   try {
     await page.goto(ctx.server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
@@ -133,7 +108,6 @@ test("explicit v2 against a v1-only agent fails and records initialize-failed un
       page.locator("#diagnostics [data-role='diagnostic-entry'][data-kind='handshake']")
         .filter({ hasText: "version-fallback" }),
     ).toHaveCount(0);
-    expect(errors).toEqual([]);
   } finally {
     await ctx.dispose();
   }

@@ -4,15 +4,17 @@
 import assert from "node:assert/strict";
 import { createUnsentStore, MAX_UNSENT_CHARS, MAX_UNSENT_ENTRIES, UNSENT_STORAGE_KEY, type UnsentEntry } from "../src/chat/unsentStore.js";
 import { createUnsentWork } from "../src/application/unsentWork.js";
-import type { ChatRegistry } from "../src/chat/chatRegistry.js";
 import type { UnsentRow } from "../src/chat/promptQueue.js";
 import { createRecordingLog } from "./support/recordingLog.js";
+import { createStubMemento } from "./support/panelHost/stubs.js";
+import { registryStub } from "./support/panelStubs.js";
+import { chatViewState, fakeChat } from "./support/fakeChat.js";
 
 function memory() {
-  const values = new Map<string, unknown>();
+  const state = createStubMemento();
   return {
-    state: { get: (key: string) => values.get(key) as never, update: async (key: string, value: unknown) => { values.set(key, structuredClone(value)); } },
-    entries: () => (values.get(UNSENT_STORAGE_KEY) as { entries: UnsentEntry[] } | undefined)?.entries ?? [],
+    state,
+    entries: () => (state.values.get(UNSENT_STORAGE_KEY) as { entries: UnsentEntry[] } | undefined)?.entries ?? [],
   };
 }
 const entry = (extra: Partial<UnsentEntry> = {}): UnsentEntry => ({ agentName: "a", cwd: "/ws", sessionId: "s", rows: [], ...extra });
@@ -99,7 +101,9 @@ describe("unsent messages: the store", () => {
 
   it("ignores a damaged document", () => {
     for (const value of [5, { version: 2, entries: [] }, { version: 1, entries: [null, { agentName: "a" }, { ...entry({ draft: "x" }), at: "now" }, { ...entry(), at: 1, rows: [{ text: 5 }] }] }]) {
-      const store = createUnsentStore({ get: () => value as never, update: async () => {} }, { enabled: () => true });
+      const state = createStubMemento();
+      state.values.set(UNSENT_STORAGE_KEY, value);
+      const store = createUnsentStore(state, { enabled: () => true });
       assert.equal(store.take("a", "/ws", "s"), undefined);
     }
   });
@@ -111,11 +115,19 @@ describe("unsent messages: the live chats", () => {
     const store = createUnsentStore(state, { enabled: () => true });
     const sessions = new Map<string, string | undefined>();
     const rows = new Map<string, UnsentRow[]>();
-    const registry = {
+    const registry = registryStub({
       get: (chatId: string) => sessions.has(chatId)
-        ? { agentName: "a", cwd: "/ws", chat: { unsentRows: () => rows.get(chatId) ?? [], state: () => ({ sessionId: sessions.get(chatId) }) } }
+        ? {
+          chatId,
+          agentName: "a",
+          cwd: "/ws",
+          chat: fakeChat({
+            unsentRows: () => rows.get(chatId) ?? [],
+            state: () => chatViewState({ sessionId: sessions.get(chatId) }),
+          }),
+        }
         : undefined,
-    } as unknown as Pick<ChatRegistry, "get">;
+    });
     const work = createUnsentWork({ store, registry, restoreRows: (chatId, back) => { rows.set(chatId, [...back]); } });
     const open = (chatId: string, sessionId?: string): void => { sessions.set(chatId, sessionId); work.opened(chatId, sessionId); };
     const view = (text = "") => {

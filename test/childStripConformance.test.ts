@@ -3,58 +3,38 @@
 // optional fact the browser host supplies and the native builder omits, so the
 // VSIX breadcrumb gains no attribute (D-02).
 import assert from "node:assert/strict";
-import { renderer } from "./support/fakeDom.js";
+import { childStripFacts, childStripPatch, childStripView } from "./support/childViewFrame.js";
+import { renderer, requireByRole } from "./support/fakeDom.js";
+import type { ChildFactsView } from "../src/wire/protocol/children.js";
 
 const CHAT = "root-1";
 const CHILD = "c1";
 
-type Crumb = { label: string; chatId: string; childId?: string };
-
-type Facts = {
-  designation: string;
-  breadcrumb: Crumb[];
-  pinnedNotice: string;
-  cancelPermitted: boolean;
-  cancelPending: boolean;
-  historical: boolean;
-  usage: { used?: number; cost?: { amount: number; currency: string } } | null;
-  usageHistorical: boolean;
-  dirs: Record<string, never>;
-  currentCrumb?: true;
+const DEFAULTS: Partial<ChildFactsView> = {
+  designation: "Subagent · Reader",
+  breadcrumb: [
+    { label: "Root", chatId: CHAT },
+    { label: "Researcher", chatId: CHAT, childId: "c0" },
+    { label: "Reader", chatId: CHAT, childId: CHILD },
+  ],
+  pinnedNotice: "This subagent's work is assigned by Researcher.",
 };
 
-function facts(patch: Partial<Facts> = {}): Facts {
-  return {
-    designation: "Subagent · Reader",
-    breadcrumb: [
-      { label: "Root", chatId: CHAT },
-      { label: "Researcher", chatId: CHAT, childId: "c0" },
-      { label: "Reader", chatId: CHAT, childId: CHILD },
-    ],
-    pinnedNotice: "This subagent's work is assigned by Researcher.",
-    cancelPermitted: false,
-    cancelPending: false,
-    historical: false,
-    usage: null,
-    usageHistorical: false,
-    dirs: {},
-    ...patch,
-  };
+function facts(patch: Partial<ChildFactsView> = {}): ChildFactsView {
+  return childStripFacts({ ...DEFAULTS, ...patch });
 }
 
-type View = { t: "view"; view: "show-child"; chatId: string; childId: string; cwd: string; draft: null } & Facts;
-
-function view(patch: Partial<Facts> = {}): View {
-  return { t: "view", view: "show-child", chatId: CHAT, childId: CHILD, cwd: "/ws", draft: null, ...facts(patch) };
+function view(patch: Partial<ChildFactsView> = {}) {
+  return childStripView(CHAT, CHILD, { ...DEFAULTS, ...patch });
 }
 
-function patchView(patch: Partial<Facts> = {}) {
-  return { t: "child-facts", chatId: CHAT, childId: CHILD, ...facts(patch) };
+function patchView(patch: Partial<ChildFactsView> = {}) {
+  return childStripPatch(CHAT, CHILD, { ...DEFAULTS, ...patch });
 }
 
 type Harness = ReturnType<typeof renderer>;
 
-const breadcrumb = (r: Harness) => r.root.querySelector(`[data-role='child-breadcrumb']`)!;
+const breadcrumb = (r: Harness) => requireByRole(r.root, "child-breadcrumb");
 const crumbButtons = (r: Harness) => breadcrumb(r).children.filter((c) => c.tag === "button");
 const separators = (r: Harness) => breadcrumb(r).children.filter((c) => !(c.tag === "button"));
 

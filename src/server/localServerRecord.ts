@@ -4,9 +4,9 @@ import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage } from "../util/errorMessage.js";
 import { LOCAL_SERVER_FILE, readLocalServer, signInLocally, type LocalServerRecord } from "../util/localServer.js";
-import { normalizeStateDir, writeAtomicFile, type StateDirInput } from "./agentDefinitionStoreSupport.js";
+import { normalizeStateDir, writeAtomicFile, type StateDirInput } from "../storage/atomicDocumentFile.js";
 
-export type LocalAnnouncement = {
+type LocalAnnouncement = {
   /** A sentence for the operator, when another server already uses this state. */
   warning?: string;
   /** Remove the record, unless another server has replaced it. */

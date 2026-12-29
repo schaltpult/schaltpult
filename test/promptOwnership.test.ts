@@ -4,31 +4,24 @@
 // (CR-03/WR-02) without any queueing.
 
 import { cancelCapturedTurn } from "./support/capturedCancel.js";
-import { deliverV1 } from "./support/v1Updates.js";
 import assert from "node:assert";
 import {
-  client,
   methods,
-  type ClientConnection,
   type NewSessionRequest,
   type NewSessionResponse,
   type PromptRequest,
   type PromptResponse,
-  type RequestPermissionResponse,
   type SessionUpdate,
 } from "@agentclientprotocol/sdk/unstable";
-import type { ChildProcess } from "node:child_process";
-import { createChatAggregate } from "../src/chat/chatAggregate.js";
-import type { ChatAggregate, ChatConnection, ChatHooks, OutEnvelope } from "../src/chat/chatTypes.js";
+import type { ChatAggregate, ChatPublishedState, OutEnvelope } from "../src/chat/chatTypes.js";
 import { PromptAbandonedError } from "../src/chat/promptDelivery.js";
 import type { AgentDefinition } from "../src/connection/spawnTypes.js";
 import type { AttachmentDraft } from "../src/attachments/attachmentDraft.js";
 import { createMockAgent, DEFAULT_INITIALIZE_RESPONSE, type MockAgent } from "./mocks/agent.js";
-import { TEST_CLIENT_VERSION, testV1Peer } from "./support/testInitialize.js";
-import type { AcpPeer } from "../src/protocol/peer.js";
 import { fakeSpawned } from "./support/fakeSpawned.js";
+import { aggregateFixture } from "./support/aggregateFixture.js";
 import { deferred } from "./support/deferred.js";
-import { noopLog } from "../src/util/log.js";
+import { settle } from "./support/ticks.js";
 
 
 const agentDefinition: AgentDefinition = { command: "mock", args: [] };
@@ -38,56 +31,24 @@ type Fixture = {
   spawned: ReturnType<typeof fakeSpawned>;
   mock: MockAgent;
   envelopes: OutEnvelope[];
-  states: Array<{ lifecycle: string; turn: string }>;
+  states: ChatPublishedState[];
   wireEvents: string[];
 };
 
 function makeFixture(mock = createMockAgent()): Fixture {
-  const envelopes: OutEnvelope[] = [];
-  const states: Array<{ lifecycle: string; turn: string }> = [];
   const wireEvents: string[] = [];
-  const spawned = fakeSpawned();
-  const deps = {
-    spawnAgent: () => spawned,
-    createConnection: (_child: ChildProcess, hooks: ChatHooks): ChatConnection => {
-      const app = client({ name: "ownership-test" })
-        .onNotification(methods.client.session.update, (ctx) => deliverV1(hooks, ctx.params))
-        .onRequest(methods.client.session.requestPermission, (ctx) =>
-          new Promise((resolve) => {
-            hooks.openRequest<RequestPermissionResponse>(String(ctx.requestId), {
-              responder: {
-                respond: (r) => { wireEvents.push("response"); resolve(r); },
-                respondWithError: (e) => {
-                  resolve({ outcome: { outcome: "cancelled" }, _err: e } as RequestPermissionResponse & { _err: unknown });
-                },
-              },
-              cancelledResult: { outcome: { outcome: "cancelled" } },
-              signal: ctx.signal,
-              onAbort: "cancelled",
-            });
-          }),
-        );
-      const conn: ClientConnection = app.connect(mock.app);
-       return { peer: testV1Peer(conn), close: () => { wireEvents.push("close"); conn.close(); } };
-    },
-    initialize: (peer: AcpPeer) => peer.initialize(),
-    isAuthIntent: () => false,
-    isAuthRequired: () => false,
-    log: noopLog,
-    emit: (e: OutEnvelope) => envelopes.push(e),
-    onStateChange: (s: { lifecycle: { phase: string }; turn: { phase: string } }) =>
-      states.push({ lifecycle: s.lifecycle.phase, turn: s.turn.phase }),
-  };
-  const chat = createChatAggregate({ agentDefinition, cwd: "/ws", chatId: "own-1", deps });
-  return { chat, spawned, mock, envelopes, states, wireEvents };
+  const f = aggregateFixture({
+    mock,
+    chatId: "own-1",
+    agentDefinition,
+    connectionLabel: "ownership-test",
+    connectionOptions: { wireEvents },
+  });
+  return { chat: f.chat, spawned: f.spawned, mock, envelopes: f.envelopes, states: f.states, wireEvents };
 }
 
 const chunk = (text: string): SessionUpdate =>
   ({ sessionUpdate: "agent_message_chunk", messageId: "m1", content: { type: "text", text } }) as SessionUpdate;
-
-function settle() {
-  return new Promise((r) => setImmediate(r));
-}
 
 function rowTexts(f: Fixture, type: string): string[] {
   return f.envelopes

@@ -7,13 +7,11 @@ import {
   prefixLog,
   type LogLevel,
 } from "../src/util/log.js";
-
-const NOW = () => new Date("2026-12-15T10:00:00.000Z");
-const STAMP = "2026-12-15T10:00:00.000Z";
+import { FIXED_STAMP, fixedNow } from "./support/manualClock.js";
 
 function make(level: LogLevel) {
   const lines: string[] = [];
-  const log = createLevelledLog({ write: (line) => lines.push(line), level, now: NOW });
+  const log = createLevelledLog({ write: (line) => lines.push(line), level, now: fixedNow });
   return { log, lines };
 }
 
@@ -30,7 +28,7 @@ describe("levelled log", () => {
       for (const level of LOG_LEVELS) log[level](`${level} line`);
       assert.deepStrictEqual(
         lines,
-        expected[current].map((level) => `${STAMP} [${level}] ${level} line`),
+        expected[current].map((level) => `${FIXED_STAMP} [${level}] ${level} line`),
         `current level ${current}`,
       );
     }
@@ -40,7 +38,7 @@ describe("levelled log", () => {
     for (const current of LOG_LEVELS) {
       const { log, lines } = make(current);
       log.always("banner");
-      assert.deepStrictEqual(lines, [`${STAMP} [info] banner`], `current level ${current}`);
+      assert.deepStrictEqual(lines, [`${FIXED_STAMP} [info] banner`], `current level ${current}`);
     }
   });
 
@@ -53,7 +51,7 @@ describe("levelled log", () => {
     log.setLevel("error");
     log.info("hidden again");
     assert.deepStrictEqual(lines, [
-      `${STAMP} [debug] shown`,
+      `${FIXED_STAMP} [debug] shown`,
     ]);
   });
 
@@ -74,8 +72,8 @@ describe("levelled log", () => {
     log.info("one\r\ntwo\nthree\ttab\u001b[31mred");
     const long = "x".repeat(3000);
     log.info(long);
-    assert.equal(lines[0], `${STAMP} [info] one\\ntwo\\nthree\ttab\uFFFD[31mred`);
-    assert.equal(lines[1], `${STAMP} [info] ${long}`);
+    assert.equal(lines[0], `${FIXED_STAMP} [info] one\\ntwo\\nthree\ttab\uFFFD[31mred`);
+    assert.equal(lines[1], `${FIXED_STAMP} [info] ${long}`);
     assert.ok(!lines[0]!.includes("\n") && !lines[0]!.includes("\r"));
   });
 
@@ -93,10 +91,10 @@ describe("levelled log", () => {
     prefixed.info("ok");
     prefixed.debug("trace");
     assert.deepStrictEqual(lines, [
-      `${STAMP} [error] chat: bad`,
-      `${STAMP} [warn] chat: odd`,
-      `${STAMP} [info] chat: ok`,
-      `${STAMP} [debug] chat: trace`,
+      `${FIXED_STAMP} [error] chat: bad`,
+      `${FIXED_STAMP} [warn] chat: odd`,
+      `${FIXED_STAMP} [info] chat: ok`,
+      `${FIXED_STAMP} [debug] chat: trace`,
     ]);
   });
 });

@@ -7,17 +7,12 @@
 // soakBudgets.spec.ts is EXCLUDED here: its beforeAll deletes and rebuilds the
 // dist bundles this suite reads, so it runs alone (workers 1) through
 // playwright.soakBudgets.config.ts.
-import { defineConfig } from "@playwright/test";
+import { defineSuiteConfig } from "./playwrightBase";
 
-export default defineConfig({
-  testDir: "../test/browser",
-  outputDir: "../test-results",
+export default defineSuiteConfig("browser", {
   // 48-02: the native-duplication proof runs only via playwright.proof.config.ts.
   // 49.1-05: the harness-cleanup proof runs only via playwright.harnessProof.config.ts.
   testIgnore: ["**/webapp/**", "**/proof/**", "**/harnessProof/**", "**/soakBudgets.spec.ts"],
   timeout: 30_000,
-  fullyParallel: false,
   workers: 4,
-  reporter: [["list"]],
-  projects: [{ name: "chromium", use: { browserName: "chromium" } }],
 });

@@ -2,37 +2,16 @@
 // any extra key, text or path smuggling is refused before any dispatch.
 
 import assert from "node:assert/strict";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { MAX_TOOL_CALL_ID_LENGTH } from "../src/domain/acpProjection.js";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
 import type { PanelHostState } from "../src/wire/intentValidator.js";
 
 const tabId = "tab-a";
-const facts: AuthorityFacts = {
-  lease: () => "active",
-  tabId: () => tabId,
-  boundProjectId: () => undefined,
-  projectExists: (id) => id === "p1",
-  chatExists: (projectId, chatId) => projectId === "p1" && chatId === "c1",
-  generationOf: (projectId, chatId) => (projectId === "p1" && chatId === "c1" ? 3 : undefined),
-  turnTokenOf: () => 7,
-  requestOwnerOf: () => "unknown",
-  authRetryable: () => false,
-  authFlowState: () => undefined,
-  restartOfferedChatIds: () => [],
-};
-const state: PanelHostState = {
-  view: "show-chat",
-  chatId: "c1",
-  live: true,
-  crashed: false,
-  openChatIds: ["c1"],
-  pendingCloseChatId: undefined,
-  pendingForm: undefined,
-  pendingRemoveAgent: undefined,
-  authFlow: undefined,
-  pendingInteractions: [],
-};
+const facts: AuthorityFacts = authorityFacts({ tabId: () => "tab-a", turnTokenOf: () => 7 });
+const state: PanelHostState = panelHostState();
 
 function envelope(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {

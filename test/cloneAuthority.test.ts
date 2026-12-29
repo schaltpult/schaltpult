@@ -3,6 +3,8 @@
 // any bound connection. Both are strict-key and fail closed with zero effect.
 
 import assert from "node:assert/strict";
+import { authorityFacts } from "./support/authorityFixture.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { randomBytes } from "node:crypto";
 import { validateCommandAuthority } from "../src/server/commandAuthority.js";
 import type { AuthorityFacts } from "../src/server/authority/types.js";
@@ -12,34 +14,17 @@ import { createViewContext, type ChatViewContext, type PartialForm } from "../sr
 const tabId = randomBytes(8).toString("hex");
 
 function makeFacts(overrides: Partial<AuthorityFacts> = {}): AuthorityFacts {
-  return {
-    lease: () => "active",
+  return authorityFacts({
     tabId: () => tabId,
-    boundProjectId: () => undefined,
     projectExists: projectId => projectId === "p1" || projectId === "p2",
     chatExists: (projectId, chatId) => chatId === "c1",
     generationOf: () => 3,
-    turnTokenOf: () => undefined,
-    requestOwnerOf: () => "unknown",
-    authRetryable: () => false,
-    authFlowState: () => undefined,
     ...overrides,
-  };
+  });
 }
 
 function chatState(): PanelHostState {
-  return {
-    view: "show-chat",
-    chatId: "c1",
-    live: true,
-    crashed: false,
-    openChatIds: ["c1"],
-    pendingCloseChatId: undefined,
-    pendingForm: undefined,
-    pendingRemoveAgent: undefined,
-    authFlow: undefined,
-    pendingInteractions: [],
-  };
+  return panelHostState();
 }
 
 describe("clone authority: tab/duplicate is project-bound", () => {

@@ -7,8 +7,9 @@
 import assert from "node:assert/strict";
 import { workStateLabel } from "../../src/subagents/workStateLabels.js";
 import { withCancelPending, type WorkStateView } from "../../src/subagents/workState.js";
-import { makeTreeFixture, waitFor, type TreeFixture } from "../support/sessionTreeHarness.js";
-import { settle } from "../support/ticks.js";
+import { makeTreeFixture, rowsOf, waitFor, type TreeFixture } from "../support/sessionTreeHarness.js";
+import { CHILD_CHANGE_DEBOUNCE_MS, createChildChangeNotifier } from "../../src/subagents/childChangeNotifier.js";
+import { createManualClock, manualWakeAfter } from "../support/manualClock.js";
 
 // --- 21-01 Task 2: work-state label vocabulary (UI-SPEC Copywriting) -------
 
@@ -70,9 +71,6 @@ async function treeFixture(chatId: string, extraDeps: Parameters<typeof makeTree
 
 const totalRows = (f: TreeFixture): number =>
   f.chat.subagentTree().groups.reduce((n, g) => n + g.rows.length, 0);
-// 22-01: every branch — main rows plus idle-grouped rows.
-const flattenRows = (f: TreeFixture) =>
-  f.chat.subagentTree().groups.flatMap((g) => [...g.rows, ...(g.idleRows ?? [])]);
 
 describe("subagents/treeView — subagentTree() rows over a 3-level tree (OVER-01)", () => {
   it("joins node + record into ordered rows with depth, ancestor titles and per-parent groups", async () => {
@@ -124,7 +122,7 @@ describe("subagents/treeView — subagentTree() rows over a 3-level tree (OVER-0
       await waitFor(() => totalRows(f) === 1, "child row");
       const row = f.chat.subagentTree().groups[0]!.rows[0]!;
       assert.equal(row.needsInput, true);
-      assert.equal(row.stateLabel, "Needs input");
+      assert.equal(row.stateLabel, workStateLabel(NEEDS_INPUT).label);
       assert.equal(row.unread, false, "no view slot has been touched — no phantom unread");
     } finally {
       await f.dispose();
@@ -144,7 +142,7 @@ describe("subagents/treeView — idle↔running reuse lifecycle (22-05, IDLE-03)
     try {
       f.mock.announceSubagent("s1", "child-1", { title: "Steady", state: { state: "idle", stopReason: "end_turn" } });
       f.mock.announceSubagent("s1", "child-2", { title: "Worker", state: { state: "running" } });
-      await waitFor(() => flattenRows(f).length === 2, "two children");
+      await waitFor(() => rowsOf(f.chat.subagentTree()).length === 2, "two children");
       assert.deepEqual(grouped(f), ["c1"], "c1 confirmed idle groups");
       assert.deepEqual(mainRows(f).map((r) => r.childId), ["c2"], "the running sibling stays main");
       // Reuse: the idle child receives a running patch — it leaves the group.
@@ -165,30 +163,40 @@ describe("subagents/treeView — idle↔running reuse lifecycle (22-05, IDLE-03)
 
 // --- 21-01 Task 3: onSubagentsChange notification seam (RESEARCH Q8) -------
 
-type ChildChange = { rootChatId: string; childId: string };
+type ChildChange = { rootChatId: string; childId: string; bulk?: true };
 
 async function changeFixture(chatId: string) {
   const emissions: ChildChange[] = [];
-  const f = await treeFixture(chatId, { onSubagentsChange: (c) => emissions.push(c) });
-  return { f, emissions };
+  const clock = createManualClock();
+  const f = await treeFixture(chatId, {
+    onSubagentsChange: (c) => emissions.push(c),
+    wakeAfter: manualWakeAfter(clock),
+  });
+  return { f, emissions, flushChange: () => { clock.advance(CHILD_CHANGE_DEBOUNCE_MS); } };
 }
 
 
 describe("subagents/treeView — onSubagentsChange seam (RESEARCH Q8)", () => {
   it("emits host identifiers on announce, on a work-state patch, and on a child timeline op", async () => {
-    const { f, emissions } = await changeFixture("tree-change-1");
+    const { f, emissions, flushChange } = await changeFixture("tree-change-1");
     try {
       f.mock.announceSubagent("s1", "child-1", { title: "Emit", state: { state: "running" } });
-      await waitFor(() => emissions.length === 1, "announce emission");
+      await waitFor(() => f.chat.childNodes().length === 1, "announce applied");
+      flushChange();
+      assert.equal(emissions.length, 1, "announce emission");
       assert.deepEqual(emissions[0], { rootChatId: "tree-change-1", childId: "c1" }, "identifiers only");
       f.mock.announceSubagent("s1", "child-1", { state: { state: "idle", stopReason: "end_turn" } });
-      await waitFor(() => emissions.length === 2, "state-patch emission");
+      await waitFor(() => rowsOf(f.chat.subagentTree())[0]?.workStateTag === "idle", "state patch applied");
+      flushChange();
+      assert.equal(emissions.length, 2, "state-patch emission");
       f.mock.sendChildUpdate("child-1", {
         sessionUpdate: "agent_message_chunk",
         messageId: "m1",
         content: { type: "text", text: "hi" },
       } as never);
-      await waitFor(() => emissions.length === 3, "timeline-op emission");
+      await waitFor(() => f.chat.childNodes()[0]!.snapshot().items.length > 0, "timeline op applied");
+      flushChange();
+      assert.equal(emissions.length, 3, "timeline-op emission");
       assert.ok(emissions.every((c) => Object.keys(c).length === 2), "never wire ops or timeline items");
     } finally {
       await f.dispose();
@@ -196,37 +204,81 @@ describe("subagents/treeView — onSubagentsChange seam (RESEARCH Q8)", () => {
   });
 
   it("coalesces a burst of child frames into ONE emission per child per turn", async () => {
-    const { f, emissions } = await changeFixture("tree-change-2");
+    const { f, emissions, flushChange } = await changeFixture("tree-change-2");
     try {
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
-      await waitFor(() => emissions.length === 1, "announce emission");
+      await waitFor(() => f.chat.childNodes().length === 1, "announce applied");
+      flushChange();
+      assert.equal(emissions.length, 1, "announce emission");
       emissions.length = 0;
       // One host turn: a state patch + two child timeline ops in one burst.
       f.mock.announceSubagent("s1", "child-1", { state: { state: "requires_action" } });
       f.mock.sendChildUpdate("child-1", { sessionUpdate: "agent_message_chunk", messageId: "m2", content: { type: "text", text: "a" } } as never);
       f.mock.sendChildUpdate("child-1", { sessionUpdate: "agent_message_chunk", messageId: "m3", content: { type: "text", text: "b" } } as never);
-      await settle();
-      await new Promise((r) => setTimeout(r, 50));
+      await waitFor(() => f.chat.childNodes()[0]!.snapshot().items.length === 2, "burst frames applied");
+      flushChange();
       assert.equal(emissions.filter((c) => c.childId === "c1").length, 1, "N frames → 1 emission");
       // A LATER change still emits — coalescing never swallows a real change.
       f.mock.sendChildUpdate("child-1", { sessionUpdate: "agent_message_chunk", messageId: "m4", content: { type: "text", text: "c" } } as never);
-      await waitFor(() => emissions.length === 2, "later change emits again");
+      await waitFor(() => f.chat.childNodes()[0]!.snapshot().items.length === 3, "later frame applied");
+      flushChange();
+      assert.equal(emissions.length, 2, "later change emits again");
     } finally {
       await f.dispose();
     }
   });
 
   it("root-only chatService events never emit the seam", async () => {
-    const { f, emissions } = await changeFixture("tree-change-3");
+    const { f, emissions, flushChange } = await changeFixture("tree-change-3");
     try {
+      const rootItems = (): number => f.chat.snapshot().items.length;
       f.mock.emitSessionUpdate("s1", { sessionUpdate: "agent_message_chunk", messageId: "root-m1", content: { type: "text", text: "root" } } as never);
+      await waitFor(() => rootItems() === 1, "first root update applied");
+      flushChange();
+      assert.equal(emissions.length, 0, "root-only updates emit nothing");
       f.mock.announceSubagent("s1", "child-1", { state: { state: "running" } });
-      await waitFor(() => emissions.length === 1, "child emission only");
+      await waitFor(() => f.chat.childNodes().length === 1, "child announced");
+      flushChange();
+      assert.equal(emissions.length, 1, "child emission only");
       f.mock.emitSessionUpdate("s1", { sessionUpdate: "agent_message_chunk", messageId: "root-m2", content: { type: "text", text: "root2" } } as never);
-      await new Promise((r) => setTimeout(r, 50));
+      await waitFor(() => rootItems() === 2, "second root update applied");
+      flushChange();
       assert.equal(emissions.length, 1, "root-only updates emit nothing");
     } finally {
       await f.dispose();
+    }
+  });
+
+  it("uses the injected wakeAfter timer seam, coalescing per child and preserving bulk", () => {
+    const clock = createManualClock();
+    const emitted: ChildChange[] = [];
+    let childrenChanged = 0;
+    const notifier = createChildChangeNotifier({
+      chatId: "root",
+      deps: { onSubagentsChange: (c) => emitted.push(c), wakeAfter: manualWakeAfter(clock) },
+      isDisposed: () => false,
+      childrenChanged: () => { childrenChanged += 1; },
+    });
+    notifier.schedule("c1");
+    notifier.schedule("c2");
+    notifier.schedule("c1", { bulk: true });
+    assert.equal(clock.pending(), 1, "one trailing debounce timer is armed");
+    assert.deepEqual(emitted, [], "nothing emitted before the debounce elapses");
+    clock.advance(CHILD_CHANGE_DEBOUNCE_MS);
+    assert.deepEqual(emitted, [
+      { rootChatId: "root", childId: "c1", bulk: true },
+      { rootChatId: "root", childId: "c2" },
+    ]);
+    assert.equal(childrenChanged, 1);
+  });
+});
+
+describe("subagents/treeView — prototype-named idle stop reasons", () => {
+  it("renders the raw reason verbatim instead of an inherited Object member", () => {
+    for (const reason of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      const labeled = workStateLabel(idle(reason, "unrecognized"));
+      assert.equal(labeled.label, `Idle · ${reason}`);
+      assert.equal(labeled.error, false);
     }
   });
 });

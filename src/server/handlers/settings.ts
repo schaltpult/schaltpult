@@ -3,17 +3,13 @@
 // `settleSettingsResult` moves with its only callers. No module-scope mutable
 // state.
 
-import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import type { AuthorizedOf } from "../authority/types.js";
 import type { ConfigLayer } from "../../wire/browserCommands.js";
 import type { SettingsKey } from "../settings.js";
-import { type toSettingsProjection } from "../settings.js";
 import type { SettingsMutationResult } from "../settingsStore.js";
-import type { ConnectionAccess } from "../connectionAccess.js";
+import type { SettingsChannelDeps, ViewChannelDeps, ViewPort } from "../channelDeps.js";
 
-import type { PermissionRules } from "../../chat/permissionRules.js";
 import type { PermissionRulesAnswer } from "../../wire/protocol.js";
-import type { Log } from "../../util/log.js";
 export const SETTINGS_COMMANDS = [
   "settings/read",
   "settings/save",
@@ -22,39 +18,20 @@ export const SETTINGS_COMMANDS = [
   "settings/permission-rule-remove",
 ] as const;
 
-export type SettingsCommand = (typeof SETTINGS_COMMANDS)[number];
+type SettingsCommand = (typeof SETTINGS_COMMANDS)[number];
 type SettingsAuthorized = AuthorizedOf<SettingsCommand>;
 
 /** The connection facts and broadcasts this family reads. Reassigned closure
  * variables are functions, so the call site reads the live value. */
 export type SettingsHandlersCtx = {
-  readonly deps: {
-    readonly permissionRules?: PermissionRules;
-    readonly settings?: {
-      save(request: {
-        projectId: string;
-        scope: ConfigLayer;
-        key: SettingsKey;
-        value: unknown;
-        expectedRevision: string | null;
-      }): Promise<SettingsMutationResult>;
-      remove(request: {
-        projectId: string;
-        scope: ConfigLayer;
-        key: SettingsKey;
-        expectedRevision: string | null;
-      }): Promise<SettingsMutationResult>;
-    };
+  readonly deps: Pick<ViewChannelDeps, "permissionRules"> & {
+    readonly settings?: Pick<SettingsChannelDeps, "save" | "remove">;
   };
-  readonly send: (message: ServerFrame) => void;
-  readonly log: Log;
-  settingsProjectionFor(projectId: string | undefined): {
-    revision: string;
-    settings: ReturnType<typeof toSettingsProjection>;
-  } | undefined;
-  publishSettingsEverywhere(changed: SettingsKey[]): void;
-  publishSettingsScoped(projectId: string, changed: SettingsKey[]): void;
-} & Pick<ConnectionAccess, "runSafely">;
+} & Pick<
+  ViewPort,
+  | "send" | "log" | "settingsProjectionFor" | "publishSettingsEverywhere"
+  | "publishSettingsScoped" | "runSafely"
+>;
 
 export type SettingsHandlers = {
   handle(authorized: SettingsAuthorized): void;

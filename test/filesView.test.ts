@@ -5,8 +5,17 @@
 import assert from "node:assert/strict";
 import { FILES_HINT_KEY, FILES_HINT_VERSION } from "../src/files/contract.js";
 import { encodeFilesHint } from "../src/webapp/filesState.js";
-import { createFilesView, type FilesFrame, type FilesView, type FilesViewHandlers } from "../src/webapp/filesView.js";
-import { minimalContext, textOf, type Element as FakeElement } from "./support/fakeDom.js";
+import { textOf, type Element as FakeElement } from "./support/fakeDom.js";
+import {
+  byId,
+  filesContent,
+  filesListing,
+  mountFilesView,
+  restoreFilesDocuments,
+  rowNamed,
+  rowsOf,
+  type FilesViewHarness,
+} from "./support/filesViewHarness.js";
 
 /** The storage keeps one hint per project; these tests store one. */
 function onlyHint(storage: { get(key: string): string | undefined }): unknown {
@@ -15,53 +24,14 @@ function onlyHint(storage: { get(key: string): string | undefined }): unknown {
   return hints[0];
 }
 
-type Storage = { getItem(key: string): string | null; setItem(key: string, value: string): void };
-
-type Calls = {
-  lists: string[];
-  reads: Array<[string, number | undefined]>;
-  hidden: boolean[];
-  wrap: boolean[];
-  refresh: number;
-  close: number;
-  projects: number;
-};
-
-type Harness = {
-  ctx: ReturnType<typeof minimalContext>;
-  root: FakeElement;
-  view: FilesView;
-  calls: Calls;
-  storage: Map<string, string>;
-  doc: { activeElement: FakeElement | null; createElement(tag: string): FakeElement };
-};
-
-const byId = (root: FakeElement, id: string): FakeElement | undefined => root.find((node) => node.id === id);
-
-// Renderer modules create nodes from the ambient document (see
-// pendingRequestsStrip.test.ts); install the harness document for each mount.
-const GLOBAL = globalThis as { document?: unknown };
-const ORIGINAL_DOCUMENT = GLOBAL.document;
-afterEach(() => { GLOBAL.document = ORIGINAL_DOCUMENT; });
-
 function mount(options: {
   projectId?: string | null;
   hint?: Partial<Parameters<typeof encodeFilesHint>[0]>;
   storage?: Map<string, string>;
   viewportWidth?: number;
   railWidth?: number;
-} = {}): Harness {
-  const ctx = minimalContext();
-  const doc = ctx.context.document as unknown as Harness["doc"];
-  GLOBAL.document = doc;
-  const root = doc.createElement("section");
-  ctx.root.append(root);
-  const calls: Calls = { lists: [], reads: [], hidden: [], wrap: [], refresh: 0, close: 0, projects: 0 };
+} = {}): FilesViewHarness {
   const storage = options.storage ?? new Map<string, string>();
-  const store: Storage = {
-    getItem: (key) => storage.get(key) ?? null,
-    setItem: (key, value) => { storage.set(key, value); },
-  };
   const projectId = options.projectId === undefined ? "project-1" : options.projectId;
   if (options.hint !== undefined && projectId !== null) {
     storage.set(FILES_HINT_KEY, `[${encodeFilesHint({
@@ -76,46 +46,25 @@ function mount(options: {
       ...options.hint,
     })}]`);
   }
-  const handlers: FilesViewHandlers = {
-    onList: (path) => calls.lists.push(path),
-    onRead: (path, line) => calls.reads.push([path, line]),
-    onToggleHidden: (showHidden) => calls.hidden.push(showHidden),
-    onToggleWrap: (wrap) => calls.wrap.push(wrap),
-    onRefresh: () => { calls.refresh += 1; },
-    onClose: () => { calls.close += 1; },
-    onOpenProjects: () => { calls.projects += 1; },
-  };
-  const view = createFilesView({
-    root: root as unknown as HTMLElement,
-    on: handlers,
+  return mountFilesView({
+    storage,
     projectId,
-    storage: store,
     viewportWidth: options.viewportWidth ?? 1440,
     railWidth: options.railWidth ?? 300,
   });
-  return { ctx, root, view, calls, storage, doc };
 }
 
-const rowsOf = (root: FakeElement): FakeElement[] => (byId(root, "files-tree")?.querySelectorAll('[role="treeitem"]') ?? []);
-const rowNamed = (root: FakeElement, name: string): FakeElement | undefined =>
-  rowsOf(root).find((row) => row.querySelector(".files-row-name")?.textContent === name);
 const contentBody = (root: FakeElement): FakeElement => byId(root, "files-content")!.querySelector(".files-body")!;
 const stateOf = (root: FakeElement): FakeElement | undefined => byId(root, "files-content")!.querySelector(".files-state") ?? undefined;
 const treeState = (root: FakeElement): FakeElement => byId(root, "files-tree-state")!;
 const announcer = (root: FakeElement): FakeElement => byId(root, "files-announcer")!;
 
-function listing(entries: Array<{ name: string; kind: "dir" | "file"; symlink?: boolean; linkTarget?: "inside" | "outside" | "missing" }>, path = ""): FilesFrame {
-  return { t: "files/listing", projectId: "project-1", path, entries: entries.map((entry) => ({ symlink: false, ...entry })) };
-}
-
-function content(text: string, path = "a.txt"): FilesFrame {
-  return { t: "files/content", projectId: "project-1", path, text, lineCount: text.split("\n").length };
-}
-
 describe("files view tree (53-03)", () => {
+  afterEach(restoreFilesDocuments);
+
   it("renders dirs-first treeitem rows with one roving tabindex and hidden rows absent", () => {
     const h = mount();
-    h.view.update(listing([
+    h.view.update(filesListing([
       { name: "b.txt", kind: "file" },
       { name: ".secret", kind: "file" },
       { name: "A", kind: "dir" },
@@ -134,7 +83,7 @@ describe("files view tree (53-03)", () => {
 
   it("marks symlink rows with the glyph and accessible words, and refuses an outside target", () => {
     const h = mount();
-    h.view.update(listing([
+    h.view.update(filesListing([
       { name: "inside-link", kind: "file", symlink: true, linkTarget: "inside" },
       { name: "outside-link", kind: "file", symlink: true, linkTarget: "outside" },
     ]));
@@ -157,13 +106,13 @@ describe("files view tree (53-03)", () => {
 
   it("expands a directory with one lazy list request and keeps children on collapse", () => {
     const h = mount();
-    h.view.update(listing([{ name: "src", kind: "dir" }]));
+    h.view.update(filesListing([{ name: "src", kind: "dir" }]));
     assert.deepEqual(h.calls.lists, [""], "creation requests the root listing");
     rowNamed(h.root, "src")!.click();
     assert.deepEqual(h.calls.lists, ["", "src"]);
     assert.equal(rowNamed(h.root, "src")!.getAttribute("aria-expanded"), "true");
 
-    h.view.update(listing([{ name: "main.ts", kind: "file" }], "src"));
+    h.view.update(filesListing([{ name: "main.ts", kind: "file" }], "src"));
     assert.deepEqual(rowsOf(h.root).map((row) => row.dataset.path), ["src", "src/main.ts"]);
     assert.equal(rowNamed(h.root, "main.ts")!.getAttribute("aria-level"), "2");
 
@@ -175,9 +124,9 @@ describe("files view tree (53-03)", () => {
 
   it("expands a nested directory without the bubbled click also collapsing its parent", () => {
     const h = mount();
-    h.view.update(listing([{ name: "src", kind: "dir" }]));
+    h.view.update(filesListing([{ name: "src", kind: "dir" }]));
     rowNamed(h.root, "src")!.click();
-    h.view.update(listing([{ name: "lib", kind: "dir" }, { name: "main.ts", kind: "file" }], "src"));
+    h.view.update(filesListing([{ name: "lib", kind: "dir" }, { name: "main.ts", kind: "file" }], "src"));
 
     // Real DOM: the nested row lives inside the parent row's <li>, so its
     // click bubbles through the ancestor row's listener unless stopped.
@@ -194,9 +143,9 @@ describe("files view tree (53-03)", () => {
 
   it("handles a nested row's key only once, never the ancestor row's too", () => {
     const h = mount();
-    h.view.update(listing([{ name: "src", kind: "dir" }]));
+    h.view.update(filesListing([{ name: "src", kind: "dir" }]));
     rowNamed(h.root, "src")!.click();
-    h.view.update(listing([{ name: "main.ts", kind: "file" }], "src"));
+    h.view.update(filesListing([{ name: "main.ts", kind: "file" }], "src"));
 
     rowNamed(h.root, "main.ts")!.dispatchBubbling("keydown", { key: "Enter" });
 
@@ -207,9 +156,9 @@ describe("files view tree (53-03)", () => {
 
   it("keeps the parent expanded when an unsafe-link row is clicked", () => {
     const h = mount();
-    h.view.update(listing([{ name: "src", kind: "dir" }]));
+    h.view.update(filesListing([{ name: "src", kind: "dir" }]));
     rowNamed(h.root, "src")!.click();
-    h.view.update(listing([{ name: "escape", kind: "dir", symlink: true, linkTarget: "outside" }], "src"));
+    h.view.update(filesListing([{ name: "escape", kind: "dir", symlink: true, linkTarget: "outside" }], "src"));
 
     rowNamed(h.root, "escape")!.dispatchBubbling("click");
 
@@ -238,10 +187,12 @@ describe("files view tree (53-03)", () => {
 });
 
 describe("files view content (53-03)", () => {
+  afterEach(restoreFilesDocuments);
+
   it("renders file text as inert nodes, never markup", () => {
     const h = mount();
     const payload = "<script>alert(1)</script><svg onload=\"alert(2)\"></svg>";
-    h.view.update(content(payload, "<b>x</b>"));
+    h.view.update(filesContent(payload, "<b>x</b>"));
 
     const body = contentBody(h.root);
     assert.equal(body.children.length, 0, "the whole one-line body is one text node");
@@ -253,7 +204,7 @@ describe("files view content (53-03)", () => {
 
   it("labels a loading file by its trailing segment when the name contains a backslash (1E basename)", () => {
     const h = mount();
-    h.view.update(listing([{ name: "a\\b.ts", kind: "file" }]));
+    h.view.update(filesListing([{ name: "a\\b.ts", kind: "file" }]));
     rowNamed(h.root, "a\\b.ts")!.click();
     assert.deepEqual(h.calls.reads, [["a\\b.ts", undefined]]);
     assert.equal(byId(h.root, "files-content")!.querySelector(".files-state-body")!.textContent, "Loading b.ts…");
@@ -263,7 +214,7 @@ describe("files view content (53-03)", () => {
     const h = mount();
     h.view.update({ t: "files/open", projectId: "project-1", path: "a.txt", line: 2 });
     assert.deepEqual(h.calls.reads, [["a.txt", 2]]);
-    h.view.update(content("a\nb\nc"));
+    h.view.update(filesContent("a\nb\nc"));
 
     const markers = byId(h.root, "files-content")!.querySelectorAll(".files-line").filter((node) => node.dataset.requested === "true");
     assert.equal(markers.length, 1);
@@ -279,7 +230,7 @@ describe("files view content (53-03)", () => {
   it("opens a file with no marker and the past-end announcement when the stored line is gone", () => {
     const h = mount();
     h.view.update({ t: "files/open", projectId: "project-1", path: "a.txt", line: 50 });
-    h.view.update(content("a\nb\nc"));
+    h.view.update(filesContent("a\nb\nc"));
 
     assert.equal(byId(h.root, "files-content")!.querySelectorAll(".files-line").length, 0);
     assert.equal(byId(h.root, "files-content-line")!.textContent, "");
@@ -291,8 +242,8 @@ describe("files view content (53-03)", () => {
     h.view.setOpen(true);
     h.view.openFile("src/a.ts", 7);
     h.view.refresh();
-    h.view.update(content(Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n"), "src/a.ts"));
-    h.view.update(content(Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n"), "src/a.ts"));
+    h.view.update(filesContent(Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n"), "src/a.ts"));
+    h.view.update(filesContent(Array.from({ length: 10 }, (_, index) => `line ${index + 1}`).join("\n"), "src/a.ts"));
 
     const markers = byId(h.root, "files-content")!.querySelectorAll(".files-line").filter((node) => node.dataset.requested === "true");
     assert.equal(markers.length, 1, "the second answer kept the line mark");
@@ -304,12 +255,12 @@ describe("files view content (53-03)", () => {
     const h = mount();
     h.view.setOpen(true);
     h.view.openFile("src/a.ts", 7);
-    h.view.update(content("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", "src/a.ts"));
+    h.view.update(filesContent("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", "src/a.ts"));
     assert.equal(byId(h.root, "files-content-line")!.textContent, "Line 7");
 
     h.view.refresh();
     assert.deepEqual(h.calls.reads.at(-1), ["src/a.ts", 7]);
-    h.view.update(content("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", "src/a.ts"));
+    h.view.update(filesContent("one\ntwo\nthree\nfour\nfive\nsix\nseven\neight", "src/a.ts"));
     assert.equal(byId(h.root, "files-content")!.querySelector(".files-line")?.textContent, "seven");
     assert.deepEqual(byId(h.root, "files-content")!.querySelector(".files-line")?.scrollCalls, [], "the reader stays where they are");
     assert.equal(byId(h.root, "files-content-line")!.textContent, "Line 7");
@@ -319,30 +270,30 @@ describe("files view content (53-03)", () => {
     const h = mount();
     h.view.setOpen(true);
     h.view.openFile("a.ts", 2);
-    h.view.update(content("one\ntwo\nthree", "a.ts"));
+    h.view.update(filesContent("one\ntwo\nthree", "a.ts"));
     assert.equal(byId(h.root, "files-content-line")!.textContent, "Line 2");
 
     h.view.openFile("a.ts");
-    h.view.update(content("one\ntwo\nthree", "a.ts"));
+    h.view.update(filesContent("one\ntwo\nthree", "a.ts"));
     assert.equal(byId(h.root, "files-content-line")!.textContent, "");
 
     h.view.openFile("a.ts", 2);
-    h.view.update(content("one\ntwo\nthree", "a.ts"));
-    h.view.update(listing([{ name: "a.ts", kind: "file" }, { name: "b.ts", kind: "file" }]));
+    h.view.update(filesContent("one\ntwo\nthree", "a.ts"));
+    h.view.update(filesListing([{ name: "a.ts", kind: "file" }, { name: "b.ts", kind: "file" }]));
     rowNamed(h.root, "b.ts")!.click();
-    h.view.update(content("alpha\nbeta", "b.ts"));
+    h.view.update(filesContent("alpha\nbeta", "b.ts"));
     assert.equal(byId(h.root, "files-content-line")!.textContent, "");
 
     h.view.openFile("a.ts", 2);
-    h.view.update(content("one\ntwo\nthree", "a.ts"));
+    h.view.update(filesContent("one\ntwo\nthree", "a.ts"));
     rowNamed(h.root, "a.ts")!.click();
-    h.view.update(content("one\ntwo\nthree", "a.ts"));
+    h.view.update(filesContent("one\ntwo\nthree", "a.ts"));
     assert.equal(byId(h.root, "files-content-line")!.textContent, "", "choosing the open file again without a line removes the mark");
   });
 
   it("keeps valid root rows and renders a refused nested folder under its row (53-WR-01)", () => {
     const h = mount();
-    h.view.update(listing([{ name: "src", kind: "dir" }, { name: "a.txt", kind: "file" }]));
+    h.view.update(filesListing([{ name: "src", kind: "dir" }, { name: "a.txt", kind: "file" }]));
     rowNamed(h.root, "src")!.click();
 
     h.view.update({ t: "files/refused", projectId: "project-1", request: "list", path: "src", reason: "missing" });
@@ -357,7 +308,7 @@ describe("files view content (53-03)", () => {
 
   it("renders the whole-tree state only for a refused root listing", () => {
     const h = mount();
-    h.view.update(listing([{ name: "src", kind: "dir" }]));
+    h.view.update(filesListing([{ name: "src", kind: "dir" }]));
     h.view.update({ t: "files/refused", projectId: "project-1", request: "list", path: "", reason: "unreadable" });
     assert.equal(treeState(h.root).querySelector(".files-state-heading")!.textContent, "Folder not found");
     assert.equal(treeState(h.root).querySelector(".files-state-body")!.textContent, "This folder is no longer in the project.");
@@ -365,9 +316,9 @@ describe("files view content (53-03)", () => {
 
   it("clears the previous selection on an unspecified-path read refusal (IN-06)", () => {
     const h = mount();
-    h.view.update(listing([{ name: "a.txt", kind: "file" }]));
+    h.view.update(filesListing([{ name: "a.txt", kind: "file" }]));
     rowNamed(h.root, "a.txt")!.click();
-    h.view.update(content("body", "a.txt"));
+    h.view.update(filesContent("body", "a.txt"));
     assert.equal(rowNamed(h.root, "a.txt")!.getAttribute("aria-selected"), "true");
 
     h.view.update({ t: "files/refused", projectId: "project-1", request: "read", reason: "outside-project" });
@@ -380,26 +331,26 @@ describe("files view content (53-03)", () => {
 
   it("does not issue a second read when the open file is selected again", () => {
     const h = mount();
-    h.view.update(listing([{ name: "a.txt", kind: "file" }]));
+    h.view.update(filesListing([{ name: "a.txt", kind: "file" }]));
     const row = rowNamed(h.root, "a.txt")!;
     row.click();
-    h.view.update(content("hello"));
+    h.view.update(filesContent("hello"));
     rowNamed(h.root, "a.txt")!.click();
     assert.deepEqual(h.calls.reads, [["a.txt", undefined]]);
   });
 
   it("drops a stale files/content for a superseded selection (53-WR-03)", () => {
     const h = mount();
-    h.view.update(listing([{ name: "a.txt", kind: "file" }, { name: "b.txt", kind: "file" }]));
+    h.view.update(filesListing([{ name: "a.txt", kind: "file" }, { name: "b.txt", kind: "file" }]));
     rowNamed(h.root, "a.txt")!.click();
     rowNamed(h.root, "b.txt")!.click();
     assert.deepEqual(h.calls.reads, [["a.txt", undefined], ["b.txt", undefined]]);
 
-    h.view.update(content("A body", "a.txt"));
+    h.view.update(filesContent("A body", "a.txt"));
     assert.equal(byId(h.root, "files-content")!.dataset.outcome, "loading", "the late A answer is dropped");
     assert.equal(textOf(byId(h.root, "files-content-path")!), "b.txt");
 
-    h.view.update(content("B body", "b.txt"));
+    h.view.update(filesContent("B body", "b.txt"));
     assert.equal(contentBody(h.root).textContent, "B body");
     assert.equal(rowNamed(h.root, "b.txt")!.getAttribute("aria-selected"), "true");
     assert.equal(rowNamed(h.root, "a.txt")!.getAttribute("aria-selected"), null);
@@ -407,9 +358,11 @@ describe("files view content (53-03)", () => {
 });
 
 describe("files view controls (53-03)", () => {
+  afterEach(restoreFilesDocuments);
+
   it("toggles hidden rows and announces the change", () => {
     const h = mount();
-    h.view.update(listing([{ name: ".git", kind: "dir" }, { name: "src", kind: "dir" }]));
+    h.view.update(filesListing([{ name: ".git", kind: "dir" }, { name: "src", kind: "dir" }]));
     const toggle = byId(h.root, "files-hidden-toggle")!;
     assert.equal(toggle.getAttribute("aria-pressed"), "false");
     assert.equal(toggle.getAttribute("aria-label"), "Show hidden");
@@ -452,11 +405,11 @@ describe("files view controls (53-03)", () => {
 
   it("re-lists every open folder and re-reads the open file on refresh (53-WR-02)", () => {
     const h = mount();
-    h.view.update(listing([{ name: "src", kind: "dir" }]));
+    h.view.update(filesListing([{ name: "src", kind: "dir" }]));
     rowNamed(h.root, "src")!.click();
-    h.view.update(listing([{ name: "a.txt", kind: "file" }], "src"));
+    h.view.update(filesListing([{ name: "a.txt", kind: "file" }], "src"));
     rowNamed(h.root, "a.txt")!.click();
-    h.view.update(content("hello", "src/a.txt"));
+    h.view.update(filesContent("hello", "src/a.txt"));
 
     const listsBefore = h.calls.lists.length;
     const readsBefore = h.calls.reads.length;
@@ -467,7 +420,7 @@ describe("files view controls (53-03)", () => {
 
   it("handles tree keys and never an Escape listener", () => {
     const h = mount();
-    h.view.update(listing([{ name: "a.txt", kind: "file" }, { name: "b.txt", kind: "file" }]));
+    h.view.update(filesListing([{ name: "a.txt", kind: "file" }, { name: "b.txt", kind: "file" }]));
     const first = rowNamed(h.root, "a.txt")!;
     first.dispatch("keydown", { key: "ArrowDown" });
     assert.equal(h.doc.activeElement, rowNamed(h.root, "b.txt"), "ArrowDown moves to the next visible row");
@@ -481,9 +434,9 @@ describe("files view controls (53-03)", () => {
 
   it("Space moves the selection without opening a second file (53-WR-05)", () => {
     const h = mount();
-    h.view.update(listing([{ name: "a.txt", kind: "file" }, { name: "b.txt", kind: "file" }]));
+    h.view.update(filesListing([{ name: "a.txt", kind: "file" }, { name: "b.txt", kind: "file" }]));
     rowNamed(h.root, "a.txt")!.click();
-    h.view.update(content("A body", "a.txt"));
+    h.view.update(filesContent("A body", "a.txt"));
 
     rowNamed(h.root, "b.txt")!.dispatch("keydown", { key: " " });
     assert.equal(rowNamed(h.root, "b.txt")!.getAttribute("aria-selected"), "true", "the highlight moves");
@@ -494,16 +447,18 @@ describe("files view controls (53-03)", () => {
 
   it("keeps the focused row across a tree re-render (53-WR-04)", () => {
     const h = mount();
-    h.view.update(listing([{ name: "a.txt", kind: "file" }, { name: "b.txt", kind: "file" }]));
+    h.view.update(filesListing([{ name: "a.txt", kind: "file" }, { name: "b.txt", kind: "file" }]));
     rowNamed(h.root, "a.txt")!.dispatch("keydown", { key: "ArrowDown" });
     assert.equal(h.doc.activeElement, rowNamed(h.root, "b.txt"));
 
-    h.view.update(content("hello", "a.txt"));
+    h.view.update(filesContent("hello", "a.txt"));
     assert.equal(h.doc.activeElement, rowNamed(h.root, "b.txt"), "focus survives the content-driven re-render");
   });
 });
 
 describe("files view hint (53-03)", () => {
+  afterEach(restoreFilesDocuments);
+
   it("never clobbers a stored hint before a project is bound (53-CR-01)", () => {
     const storage = new Map<string, string>();
     storage.set(FILES_HINT_KEY, `[${encodeFilesHint({
@@ -572,13 +527,13 @@ describe("files view hint (53-03)", () => {
     const h = mount({ hint: { selectedPath: "src/main.ts", expandedDirs: ["src"] } });
     assert.deepEqual(rowsOf(h.root), [], "seeded paths are requests, not DOM");
     assert.equal(byId(h.root, "files-content")!.dataset.outcome, "none");
-    h.view.update(listing([{ name: "src", kind: "dir" }]));
+    h.view.update(filesListing([{ name: "src", kind: "dir" }]));
     assert.equal(rowNamed(h.root, "src")!.getAttribute("aria-expanded"), "true", "the seeded ancestor expands when listed");
   });
 
   it("writes one hint per gesture, including scroll end and a width change", () => {
     const h = mount();
-    h.view.update(listing([{ name: "a.txt", kind: "file" }]));
+    h.view.update(filesListing([{ name: "a.txt", kind: "file" }]));
     byId(h.root, "files-tree")!.scrollTop = 42;
     byId(h.root, "files-content-scroll")!.scrollTop = 120;
     byId(h.root, "files-content-scroll")!.scrollLeft = 7;
@@ -590,13 +545,54 @@ describe("files view hint (53-03)", () => {
     assert.equal((onlyHint(h.storage) as { filesWidth: number }).filesWidth, 884);
   });
 
+  it("persists content scroll offsets on the scrolling element's scrollend (21)", () => {
+    const h = mount();
+    h.view.update(filesListing([{ name: "a.txt", kind: "file" }]));
+    h.view.update(filesContent("body", "a.txt"));
+    const scroll = byId(h.root, "files-content-scroll")!;
+    scroll.scrollTop = 120;
+    scroll.scrollLeft = 7;
+    scroll.dispatch("scrollend", {});
+    assert.deepEqual((onlyHint(h.storage) as { scroll: unknown }).scroll,
+      { treeTop: 0, contentTop: 120, contentLeft: 7 });
+  });
+
+  it("keeps stored scroll offsets while restored offsets wait for the first render (31)", () => {
+    const storage = new Map<string, string>();
+    storage.set(FILES_HINT_KEY, `[${encodeFilesHint({
+      v: FILES_HINT_VERSION,
+      projectId: "project-2",
+      selectedPath: "a.txt",
+      expandedDirs: [],
+      wrap: false,
+      hidden: false,
+      scroll: { treeTop: 77, contentTop: 88, contentLeft: 5 },
+      filesWidth: 360,
+    })}]`);
+    const first = mount({ projectId: null, storage });
+    first.view.setProject("project-2");
+    assert.deepEqual((onlyHint(storage) as { scroll: unknown }).scroll,
+      { treeTop: 77, contentTop: 88, contentLeft: 5 }, "binding before the first listing keeps the stored offsets");
+
+    // Reload before any listing arrived: restoring again still has both offsets.
+    const second = mount({ projectId: null, storage });
+    second.view.setProject("project-2");
+    assert.deepEqual((onlyHint(storage) as { scroll: unknown }).scroll,
+      { treeTop: 77, contentTop: 88, contentLeft: 5 });
+    second.view.update(filesListing([{ name: "a.txt", kind: "file" }]));
+    assert.equal(byId(second.root, "files-tree")!.scrollTop, 77);
+    second.view.update(filesContent("a\nb", "a.txt"));
+    assert.equal(byId(second.root, "files-content-scroll")!.scrollTop, 88);
+    assert.equal(byId(second.root, "files-content-scroll")!.scrollLeft, 5);
+  });
+
   it("restores the hint's scroll offsets after the first render (53-WR-12)", () => {
     const h = mount({ hint: { scroll: { treeTop: 42, contentTop: 120, contentLeft: 7 } } });
-    h.view.update(listing([{ name: "a.txt", kind: "file" }]));
+    h.view.update(filesListing([{ name: "a.txt", kind: "file" }]));
     assert.equal(byId(h.root, "files-tree")!.scrollTop, 42);
     assert.equal(byId(h.root, "files-tree")!.scrollLeft, 0, "only the tree top is stored");
 
-    h.view.update(content("a\nb", "a.txt"));
+    h.view.update(filesContent("a\nb", "a.txt"));
     assert.equal(byId(h.root, "files-content-scroll")!.scrollTop, 120);
     assert.equal(byId(h.root, "files-content-scroll")!.scrollLeft, 7);
   });
@@ -623,13 +619,14 @@ describe("files view hint (53-03)", () => {
   });
 });
 
-
 describe("files view project switch (53-05)", () => {
+  afterEach(restoreFilesDocuments);
+
   it("resets tree, content, selection and hint when the project changes", () => {
     const h = mount({ projectId: "project-1" });
     h.view.setOpen(true);
-    h.view.update(listing([{ name: "a-only.txt", kind: "file" }]));
-    h.view.update(content("alpha", "a-only.txt"));
+    h.view.update(filesListing([{ name: "a-only.txt", kind: "file" }]));
+    h.view.update(filesContent("alpha", "a-only.txt"));
     assert.notEqual(rowNamed(h.root, "a-only.txt"), undefined);
 
     const listsBefore = h.calls.lists.length;
@@ -641,7 +638,7 @@ describe("files view project switch (53-05)", () => {
     assert.equal(hints.find(hint => hint.projectId === "project-2")?.selectedPath, null, "the old selection is not taken over");
     assert.equal(hints.find(hint => hint.projectId === "project-1")?.selectedPath, "a-only.txt", "the old project keeps its own");
 
-    h.view.update(listing([{ name: "b-only.txt", kind: "file" }]));
+    h.view.update(filesListing([{ name: "b-only.txt", kind: "file" }]));
     assert.notEqual(rowNamed(h.root, "b-only.txt"), undefined);
     assert.equal(rowNamed(h.root, "a-only.txt"), undefined);
   });
@@ -684,11 +681,12 @@ describe("files view project switch (53-05)", () => {
   });
 });
 
-
 describe("files view connection loss (F18)", () => {
+  afterEach(restoreFilesDocuments);
+
   it("retries a folder listing lost with the connection after the reconnect", () => {
     const h = mount();
-    h.view.update(listing([{ name: "src", kind: "dir" }]));
+    h.view.update(filesListing([{ name: "src", kind: "dir" }]));
     assert.deepEqual(h.calls.lists, [""]);
 
     rowNamed(h.root, "src")!.click();
@@ -699,7 +697,7 @@ describe("files view connection loss (F18)", () => {
     h.view.connectionRestored();
     assert.deepEqual(h.calls.lists, ["", "src", "src"], "the lost folder listing is retried on reconnect");
 
-    h.view.update(listing([{ name: "lib", kind: "dir" }], "src"));
+    h.view.update(filesListing([{ name: "lib", kind: "dir" }], "src"));
     assert.notEqual(rowNamed(h.root, "lib"), undefined, "the folder loads again");
   });
 
@@ -711,13 +709,13 @@ describe("files view connection loss (F18)", () => {
     h.view.connectionRestored();
     assert.deepEqual(h.calls.lists, ["", ""], "the lost root listing is retried on reconnect");
 
-    h.view.update(listing([{ name: "a.txt", kind: "file" }]));
+    h.view.update(filesListing([{ name: "a.txt", kind: "file" }]));
     assert.notEqual(rowNamed(h.root, "a.txt"), undefined);
   });
 
   it("does not retry a lost folder listing after the user collapsed that folder", () => {
     const h = mount();
-    h.view.update(listing([{ name: "src", kind: "dir" }]));
+    h.view.update(filesListing([{ name: "src", kind: "dir" }]));
     rowNamed(h.root, "src")!.click();
     h.view.connectionLost();
     rowNamed(h.root, "src")!.click();
@@ -738,7 +736,7 @@ describe("files view connection loss (F18)", () => {
     h.view.connectionRestored();
     assert.deepEqual(h.calls.reads, [["src/a.ts", 7], ["src/a.ts", 7]], "the lost read is retried with its line");
 
-    h.view.update(content("body", "src/a.ts"));
+    h.view.update(filesContent("body", "src/a.ts"));
     h.view.connectionLost();
     h.view.connectionRestored();
     assert.deepEqual(h.calls.reads, [["src/a.ts", 7], ["src/a.ts", 7]], "a shown file is not re-read");

@@ -5,31 +5,25 @@
 // createPanel and shared by reference.
 
 import { consentIdentityChangedNotice, flushConsentDurably, grantShownConsent } from "../../application/chatCommands.js";
+import { panelLogLine } from "../panelLog.js";
 import type { SessionRef } from "../../application/chatService.js";
 import { errorSummary } from "../../messages/boundary.js";
 import { WELCOME_COMMANDS } from "./families.js";
 import type { FamilyHandlers } from "./types.js";
-import type { ConsentContinuation, LaunchState, PanelDeps } from "../panelTypes.js";
-import type { CatalogEntry } from "../../discovery/catalog.js";
-import type { PanelViewName } from "../../wire/intentValidator.js";
-import type { FlowTransition } from "../../wire/panelState.js";
-import type { HostMessage } from "../../wire/protocol.js";
+import type { ConsentContinuation, LaunchState, PanelHost } from "../panelTypes.js";
+import { entryFor, type CatalogEntry } from "../../discovery/catalog.js";
 import type { createAgentManagementController } from "../agentManagementController.js";
 
 
-export type WelcomeHandlerCtx = {
-  readonly deps: PanelDeps;
+export type WelcomeHandlerCtx = Pick<
+  PanelHost,
+  "deps" | "flow" | "applyFlow" | "post" | "ui" | "focusChat" | "showWelcome" | "refreshWelcome"
+> & {
   readonly launch: LaunchState;
   readonly mgmt: ReturnType<typeof createAgentManagementController>;
-  post(frame: HostMessage): void;
   beginChat(entry: CatalogEntry, cwdDir?: string): Promise<void>;
   startChat(entry: CatalogEntry, cwdDir?: string): Promise<void>;
   reopenSession(ref: SessionRef): Promise<void>;
-  refreshWelcome(): void;
-  showWelcome(): void;
-  focusChat(chatId: string): void;
-  applyFlow(transition: FlowTransition, expectEpoch?: number): boolean;
-  ui(): { view: PanelViewName; chatId: string };
   showAddForm(): void;
 };
 
@@ -43,18 +37,18 @@ export function createWelcomeHandlers(ctx: WelcomeHandlerCtx): FamilyHandlers<ty
     ctx.showWelcome();
   }
 
-  function refuseConsent(continuation: ConsentContinuation): void {
+  function refuseConsent(continuation: ConsentContinuation, coveredChatId: string): void {
     if (continuation.kind === "reconnect") {
       continuation.answer(false);
       restoreCovered(continuation.coveredChatId);
       return;
     }
-    ctx.showWelcome();
+    restoreCovered(coveredChatId);
   }
 
   return {
       "welcome/click": async (intent) => {
-        const entry = ctx.deps.catalog().find((e) => e.name === intent.name);
+        const entry = entryFor(ctx.deps.catalog(), intent.name);
         if (!entry) return; // unknown agent definition — checked against host catalog
         // The launcher's selected directory (explicit intent cwd or
         // the open launcher's prefill) rides the start; consent keeps it.
@@ -93,6 +87,8 @@ export function createWelcomeHandlers(ctx: WelcomeHandlerCtx): FamilyHandlers<ty
           ctx.showWelcome();
           return;
         }
+        const pendingFlow = ctx.flow().flow;
+        const coveredChatId = pendingFlow.t === "consent" ? pendingFlow.coveredChatId : "";
         // Consume the decision synchronously and neutralize the view so a
         // duplicate/late accept cannot validate again while the start is in flight.
         ctx.applyFlow({ t: "welcome" });
@@ -100,17 +96,17 @@ export function createWelcomeHandlers(ctx: WelcomeHandlerCtx): FamilyHandlers<ty
         // entry (shared with the server); a changed definition withdraws it.
         const granted = grantShownConsent(ctx.deps.catalog(), ctx.deps.consent, { agentName: entry.name, agentDefinition: entry.agentDefinition });
         if (granted.kind === "identity-changed") {
-          ctx.deps.log.warn("panel: consent identity changed since display — grant withdrawn");
+          ctx.deps.log.warn(panelLogLine.consentIdentityChanged());
           ctx.post(consentIdentityChangedNotice());
-          refuseConsent(continuation);
+          refuseConsent(continuation, coveredChatId);
           return;
         }
         // Never start on a claimed-but-unwritten grant: a failed flush refuses the launch.
         const flushed = await flushConsentDurably(ctx.deps.consent, granted.entry);
         if (!flushed.ok) {
-          ctx.deps.log.error(`panel: consent could not be saved — launch refused: ${errorSummary(flushed.error)}`);
+          ctx.deps.log.error(panelLogLine.consentNotSaved(errorSummary(flushed.error)));
           ctx.post(flushed.notice);
-          refuseConsent(continuation);
+          refuseConsent(continuation, coveredChatId);
           return;
         }
         switch (continuation.kind) {

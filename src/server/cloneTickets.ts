@@ -12,17 +12,17 @@ export type CloneTicketSource = {
   notify(event: "cloned" | "expired" | "failed"): void;
 };
 
-export type CloneTicketClaim = { boundProjectId: string | undefined };
+type CloneTicketClaim = { boundProjectId: string | undefined };
 
-export type CloneTicketRefusal = "used" | "expired" | "foreign";
+type CloneTicketRefusal = "used" | "expired" | "foreign";
 
-export type CloneTicketOutcome<T> =
+type CloneTicketOutcome<T> =
   // The transaction is still open — the caller applies the payload
   // and only then notifies the source.
   | { ok: true; projectId: string; sourceTabId: string; payload: T; notify: (event: "cloned" | "failed") => void }
   | { ok: false; reason: CloneTicketRefusal };
 
-export type CloneTicketsOptions = {
+type CloneTicketsOptions = {
   ttlMs?: number;
   now?: () => number;
   mintId?: () => string;

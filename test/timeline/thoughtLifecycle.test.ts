@@ -4,25 +4,24 @@
 // carries it.
 
 import assert from "node:assert/strict";
-import { createV1TimelineReducer } from "../support/v1Updates.js";
+import { FIXED_NOW, pinnedReducer } from "../support/v1Updates.js";
 import {
   createPresentationScheduler,
   type PresentationPorts,
 } from "../../src/timeline/presentationScheduler.js";
 import type { Envelope, ThoughtItem } from "../../src/timeline/types.js";
 
-const FIXED_NOW = 1_760_000_000_000;
 const text = (t: string) => ({ type: "text", text: t });
-const thought = (r: ReturnType<typeof createV1TimelineReducer>) =>
+const thought = (r: ReturnType<typeof pinnedReducer>) =>
   r.apply({ sessionUpdate: "agent_thought_chunk", content: text("thinking") });
-const agent = (r: ReturnType<typeof createV1TimelineReducer>, messageId = "a1") =>
+const agent = (r: ReturnType<typeof pinnedReducer>, messageId = "a1") =>
   r.apply({ sessionUpdate: "agent_message_chunk", messageId, content: text("answer") });
 
-function make(opts: Parameters<typeof createV1TimelineReducer>[1] = {}) {
-  return createV1TimelineReducer("c", { now: () => FIXED_NOW, ...opts });
+function make(opts: Parameters<typeof pinnedReducer>[0] = {}) {
+  return pinnedReducer(opts);
 }
 
-const thoughtOf = (r: ReturnType<typeof createV1TimelineReducer>): ThoughtItem => {
+const thoughtOf = (r: ReturnType<typeof pinnedReducer>): ThoughtItem => {
   const item = r.snapshot().find((i) => i.type === "thought");
   assert.ok(item, "thought row present");
   return item;

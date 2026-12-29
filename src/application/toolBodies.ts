@@ -12,15 +12,15 @@ export type CapturedRefusalReason =
   | "stale"
   | "child-scope-unavailable";
 
-export type CapturedRefusal = { ok: false; reason: CapturedRefusalReason };
+type CapturedRefusal = { ok: false; reason: CapturedRefusalReason };
 
-export type CapturedRawRequest = {
+type CapturedRawRequest = {
   ok: true;
   text: string;
 };
 
 /** Explicit scope argument: child items are never mounted by these helpers. */
-export type CapturedScope = "root" | "child";
+type CapturedScope = "root" | "child";
 
 const refuse = (reason: CapturedRefusalReason): CapturedRefusal => ({ ok: false, reason });
 

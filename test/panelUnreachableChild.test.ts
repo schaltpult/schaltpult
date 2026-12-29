@@ -4,7 +4,7 @@
 // presentChild for a child that left the tree while displayed.
 
 import assert from "node:assert/strict";
-import { flushTwice, loadHostPanel, startChat, waitFor } from "./support/panelHostHarness.js";
+import { flushTwice, loadHostPanel, startChat, waitForValue, waitUntil } from "./support/panelHostHarness.js";
 
 describe("panel presentChild: a vanished child is unreachable", function () {
   this.timeout(60_000);
@@ -15,16 +15,17 @@ describe("panel presentChild: a vanished child is unreachable", function () {
       const chatId = await startChat(h);
       const tools = h.toolsFor(chatId);
       await h.receive({ command: "chat/send", chatId, text: "root turn" });
-      await waitFor(() => (tools.mock.received.prompt.length === 1 ? true : undefined));
+      await waitUntil(() => tools.mock.received.prompt.length === 1 ? true : undefined);
       tools.mock.announceSubagent("s1", "child-1", { title: "Researcher", state: { state: "running" }, capabilities: { cancel: {} } });
-      const childId = await waitFor(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
+      const childId = await waitForValue(() => h.panel.overview.childIdsByChat()[chatId]?.[0]);
       assert.notEqual(h.panel.overview.activateChild(chatId, childId), false);
       await flushTwice();
 
       // The child leaves the tree while it is displayed.
-      const chat = h.registry.get(chatId)!.chat;
-      chat.childNodes = () => [];
-      chat.subagentTree = () => ({ rootChatId: chatId, groups: [] });
+      h.overrideChat(chatId, {
+        childNodes: () => [],
+        subagentTree: () => ({ rootChatId: chatId, groups: [] }),
+      });
 
       const from = h.posts.length;
       h.reResolve();

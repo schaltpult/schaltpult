@@ -5,7 +5,6 @@
 // ordering, and the item-count-derived empty state. Settled
 // interaction cards stay with the coordinator and render separately.
 
-import type { EmitCommand } from "../wire/clientCommands.js";
 import { createToolRowHost } from "./toolRow.js";
 import { isSuccessStatus, toolRuns } from "../presentation/toolRuns.js";
 import type { ToolRowItem } from "./toolRowTypes.js";
@@ -14,6 +13,7 @@ import {
   isToolRunContainer,
   registerTimelineToolRunSync,
   resolveAnchorRow,
+  runAnchorId,
   setToolRunOpen,
   toolRunBody,
   updateToolRunSummary,
@@ -24,12 +24,20 @@ import { createTranscript, type Transcript } from "../client/transcript.js";
 import { awaySummary } from "../presentation/awaySummary.js";
 import { changesReceipts, turnReceipts } from "../presentation/turnReceipt.js";
 import { createTurnReceiptRows } from "./turnReceiptRows.js";
-import { createUnseenMarker, type UnseenLinks } from "./unseenMarker.js";
-import { ViewPreferences } from "./viewPreferences.js";
-import type { VisibilityKey, VisibilityState } from "./chatVisibility.js";
+import { createUnseenMarker } from "./unseenMarker.js";
+import { disclosureKey } from "./viewPreferences.js";
 import type { VisibilityMode } from "../wire/visibilityMode.js";
 import { childElements, h, offsetHeight } from "./dom.js";
-import { cssEscape } from "./cssEscape.js";
+import { hasRowId, rowIdOf, rowOf, topLevelRow } from "./timelineDom.js";
+import type {
+  Item,
+  RowCacheState,
+  RowHandle,
+  ScrollTarget,
+  TimelineEnv,
+  TimelineView,
+} from "./timelineTypes.js";
+import { rowId } from "./timelineTypes.js";
 import { buildStderrRow } from "./timelineRows/stderr.js";
 import { buildCompactionRow } from "./timelineRows/compaction.js";
 import { buildPlanRow } from "./timelineRows/plan.js";
@@ -43,6 +51,20 @@ import { buildCrashRow } from "./timelineRows/crash.js";
 import { buildNoticeRow } from "./timelineRows/notice.js";
 import { buildToolFailureRow } from "./timelineRows/toolFailure.js";
 
+// Row-builder contracts live in timelineTypes.ts; the decoration helpers keep
+// their historical export path for tests and other importers.
+export type {
+  Item,
+  RowCacheState,
+  RowHandle,
+  ScrollTarget,
+  TimelineEnv,
+  TimelineView,
+  ViewportState,
+} from "./timelineTypes.js";
+export { decorateCodeBlocks } from "./codeBlocks.js";
+export { formatElapsed } from "./elapsed.js";
+
 type TranscriptOp = Parameters<Transcript["apply"]>[0];
 /** Reading every unseen row for each streamed word would cost too much. */
 const UNSEEN_SUMMARY_MS = 1_000;
@@ -51,133 +73,8 @@ const RECEIPT_MS = 300;
 /** Space above a message that was jumped to. */
 const MESSAGE_JUMP_GAP_PX = 8;
 
-export type Item = Record<string, unknown> & { type?: string; id?: string };
-
-export interface ScrollTarget {
-  firstUnseenItemId?: string | null;
-  anchorItemId?: string | null;
-  pinned?: boolean;
-}
-
-/** The one geometry projection the control renders from. */
-export interface ViewportState {
-  /** Exactly `!nearBottom()` — the single AUTOSCROLL_PIN_PX threshold. */
-  detached: boolean;
-  /** One-shot: content landed below the viewport during this emission only.
-   * Never latched here — the control owns the cue latch. */
-  grewBelow: boolean;
-}
-
-export interface TimelineEnv {
-  chatId(): string;
-  /** Transcript identity — "root" or the mounted child's id. */
-  scope(): string;
-  prefs: ViewPreferences;
-  /** The banner-backed visibility store — optional so older
-   * test mounts keep the default resolution unchanged. */
-  visibility?: {
-    reasoningMode(k: VisibilityKey): VisibilityMode;
-    /** The tool-call display mode — same seam, same scope. */
-    toolMode(k: VisibilityKey): VisibilityMode;
-    subscribe(k: VisibilityKey, listener: (state: VisibilityState) => void): () => void;
-  };
-  readonly emit: EmitCommand;
-  /** Forward the browser/native copy capability to tool rows. */
-  hostConfirmedCopy?: boolean;
-  /** Forward the host native diff review capability to tool rows. */
-  hostDiffReview?: boolean;
-  /** Where the counts on the first-unseen marker lead. */
-  unseenLinks?: UnseenLinks;
-  /** A line after each finished turn; absent in a subagent's transcript. */
-  receipts?: boolean;
-  /** The empty transcript names the agent and its state. Absent in a
-   * subagent's transcript, which reads as ready. */
-  sessionState?(): { agentName: string; ready: boolean };
-  /** 3d.7: the browser copy bridge for the code-block chrome. Absent means no
-   * Copy button; the renderer owns no clipboard fallback. */
-  copyText?(text: string): Promise<"copied" | "copy-failed">;
-  /** Crash-row side effects (composer state) stay with the coordinator. */
-  onCrashSeen(): void;
-  /** Optional viewport-state seam — absent mounts behave
-   * exactly as before. */
-  onViewport?(state: ViewportState): void;
-  /** A tool row arrived, changed or went. */
-  onToolsChanged?(): void;
-}
-
-/** One mounted row. A row without `update` is built again when its item changes. */
-export interface RowHandle {
-  readonly el: HTMLElement;
-  /** Takes the whole item; identity, disclosure and focus survive. */
-  update?(next: Item): void;
-  /** Openness again from the display mode and the user's choices. */
-  reResolve?(): void;
-  /** Stops what outlives the element. */
-  dispose?(): void;
-  /** 3d.5: a stderr row inside a consecutive run. The head owns the run
-   * disclosure; members only render their own text while the run is open. */
-  readonly stderr?: {
-    readonly textId: string;
-    applyRun(
-      role: "head" | "member",
-      open: boolean,
-      count: number,
-      controls: string[],
-      startup: boolean,
-      tail: boolean,
-    ): void;
-  };
-}
-
-export interface TimelineView {
-  readonly el: HTMLElement;
-  append(item: Item): void;
-  patch(id: string, patch: Item): void;
-  /** Withdraw a row (unclaimed prompt echo) — removal only. */
-  remove(id: string): void;
-  /** One op's DOM mutation inside the batched scroll-compensation burst. */
-  apply(mutate: () => void): void;
-  replaceSnapshot(items: Item[], target: ScrollTarget): void;
-  /** The browser-only first-unseen marker, placed before the
-   * named row (re-applied on every re-render) or removed on null. */
-  setUnseenMarker(itemId: string | null): void;
-  /** How many questions wait now, for that marker. */
-  setQuestionsWaiting(count: number): void;
-  /** Every tool row's data in transcript order, whatever is displayed. */
-  toolItems(): readonly Item[];
-  /** Every row's data in transcript order, whatever is displayed. */
-  items(): readonly object[];
-  /** Scroll to the user's message before or after the top of the view. */
-  jumpToMessage(direction: "previous" | "next"): void;
-  /** Scroll to a row and put the reading focus on it; false when it is not shown. */
-  goTo(id: string): boolean;
-  /** Whether a turn is running, for the line after each finished one. */
-  setTurnRunning(running: boolean): void;
-  /** Unfold a row and the tool run holding it; undefined when the row is not shown. */
-  revealRow(id: string): HTMLElement | undefined;
-  /** Re-render the guidance from the current session facts. */
-  refreshEmpty(): void;
-  /** First row at/under the viewport top, for anchor reporting. */
-  anchorFromViewport(): string | undefined;
-  nearBottom(): boolean;
-  /** One-shot bottom assignment for the host visibility reveal. */
-  scrollToBottom(): void;
-  /** Re-derive the viewport state from live geometry and emit it. */
-  refreshViewport(): void;
-  /** Programmatic reading target — newest row, else the
-   * timeline itself; false when there is no row to focus. */
-  focusNewest(): boolean;
-  /** Clear the crash-row single-shot after the host fact moved. */
-  resetReconnect(): void;
-  /** Route a chat-scoped host copy outcome to the keyed row. */
-  copyOutcome(chatId: string, toolCallId: string, field: "input" | "output", outcome: "copied" | "missing" | "no-adapter" | "failed"): boolean;
-  /** Route a chat-scoped captured diff state to the keyed row. */
-  dispose(): void;
-}
 
 const AUTOSCROLL_PIN_PX = 40;
-/** 3d.7: the Copied state's life before the button returns to "Copy". */
-const COPY_FEEDBACK_MS = 1500;
 /** Hard cap on cached image rows — insertion-order LRU, the
  * bound that keeps the heap budget row true with the cache live. */
 const IMAGE_ROW_CACHE_CAP = 256;
@@ -190,76 +87,6 @@ function reducedMotion(): boolean {
   // unconditional in replaceSnapshot).
   return (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false)
     || (document.body?.classList.contains("vscode-reduce-motion") ?? false);
-}
-
-/** An elapsed duration, not a date — the one renderer-side
- * format in the timeline (mm:ss, zero-padded, minutes may pass 59). */
-export function formatElapsed(ms: number): string {
-  const total = Math.max(0, Math.floor(ms / 1000));
-  return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
-}
-
-/** 3d.7: the fence info string marked writes as `language-*` on `<code>`.
- * Host-sanitized class text only — the label is rendered via textContent. */
-function codeLanguage(className: string): string | null {
-  for (const part of className.split(/\s+/)) {
-    if (part.startsWith("language-") && part.length > "language-".length) {
-      return part.slice("language-".length);
-    }
-  }
-  return null;
-}
-
-/** 3d.7: browser-only code-block chrome for a host-sanitized markdown body —
- * a language label and a Copy action around each `pre`, never around the row.
- * Idempotent per `pre` (`data-decorated`), and a no-op without either
- * affordance, so the native mount keeps marked's own markup untouched. */
-export type DecorateCodeBlocks = (
-  body: HTMLElement,
-  copyText?: (text: string) => Promise<"copied" | "copy-failed">,
-) => void;
-
-export function decorateCodeBlocks(
-  body: HTMLElement,
-  copyText?: (text: string) => Promise<"copied" | "copy-failed">,
-): void {
-  for (const pre of Array.from(body.querySelectorAll("pre"))) {
-    if (pre.dataset.decorated === "1") continue;
-    pre.dataset.decorated = "1";
-    const language = codeLanguage(pre.querySelector("code")?.className ?? "");
-    const wrapper = h("div", "code-block");
-    const head = h("div", "code-head");
-    if (language !== null) {
-      const label = h("span", "code-lang");
-      label.textContent = language;
-      head.appendChild(label);
-    }
-    if (copyText !== undefined) {
-      const button = h("button", "code-copy acp-btn");
-      button.setAttribute("type", "button");
-      button.setAttribute("data-variant", "ghost");
-      button.textContent = "Copy";
-      button.addEventListener("click", () => {
-        // The body is read at click time: a streaming re-render may have
-        // replaced the code since this button was built.
-        const text = pre.textContent ?? "";
-        try {
-          void copyText(text).then((outcome) => {
-            if (outcome !== "copied") return;
-            button.textContent = "Copied";
-            if (typeof setTimeout !== "function") return;
-            setTimeout(() => { button.textContent = "Copy"; }, COPY_FEEDBACK_MS);
-          }, () => undefined);
-        } catch {
-          /* a bridge that throws instead of rejecting is a failed copy */
-        }
-      });
-      head.appendChild(button);
-    }
-    if (head.children.length === 0) continue;
-    pre.replaceWith(wrapper);
-    wrapper.append(head, pre);
-  }
 }
 
 interface ScrollBurst {
@@ -297,28 +124,6 @@ function beforeNextFrame(run: () => void): () => void {
   }
   void Promise.resolve().then(once);
   return () => { done = true; };
-}
-
-/** The row-building state the timeline's builders and snapshot paths share,
- * owned by createTimelineView (one record, not scattered closure lets). */
-export interface RowCacheState {
-  /** One Reconnect activation at a time; host facts clear it. */
-  reconnectInFlight: boolean;
-  /** Transient played GIF ids — view-local only, cleared on
-   * replaceSnapshot so replay deterministically shows the unplayed row. */
-  played: Set<string>;
-  /** Item id → host-computed image hash of its last built
-  * `.row.image` — the harvest key. Owner decision 2026-10-28: ONE targeted
-  * switch-path optimization under the retained Option A transport. */
-  rowHashById: Map<string, string>;
-  /** Id → the reducedMotion() value the row was BUILT under — a row
-   * harvested after a mid-lifetime motion flip must never be re-served as if
-   * it matched the new shape. */
-  rowMotionById: Map<string, boolean>;
-  /** Hash → harvested row node + the motion shape it was
-   * built under. Reuse skips re-parsing the data: URI; the cached shape is
-   * never served across a reducedMotion() transition. */
-  imageRowCache: Map<string, { row: HTMLElement; reducedMotion: boolean }>;
 }
 
 export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineView {
@@ -382,8 +187,8 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     if (disposed || receiptRows === undefined) return;
     const items = transcript.items();
     const topOf = (id: string): HTMLElement | undefined => {
-      const row = el.querySelector<HTMLElement>(`[data-id="${cssEscape(id)}"]`);
-      return row != null ? topLevelNode(row) : undefined;
+      const row = rowOf(el, id);
+      return row != null ? topLevelRow(el, row) : undefined;
     };
     const changed = receiptRows.sync(turnReceipts(items, { running: turnRunning }), ({ rowId, nextIndex }) => {
       if (nextIndex === undefined) return null;
@@ -500,18 +305,9 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   function itemOf(id: string): Item | undefined {
     return transcript.get(id) as Item | undefined;
   }
-  const idOf = (item: Item): string => typeof item.id === "string" ? item.id : "";
-  const elementOf = (id: string): HTMLElement | undefined =>
-    el.querySelector<HTMLElement>(`[data-id="${cssEscape(id)}"]`) ?? undefined;
-  function toolRunPrefsKey(firstId: string): { chatId: string; scope: string; itemId: string; kind: "tool-run" } {
-    return { chatId: env.chatId(), scope: env.scope(), itemId: firstId, kind: "tool-run" };
-  }
-  function topLevelNode(node: HTMLElement): HTMLElement | undefined {
-    let cur: HTMLElement | undefined = node;
-    while (cur !== undefined && cur.parentElement !== el) {
-      cur = cur.parentElement as HTMLElement | undefined;
-    }
-    return cur;
+  const elementOf = (id: string): HTMLElement | undefined => rowOf(el, id) ?? undefined;
+  function toolRunPrefsKey(firstId: string) {
+    return disclosureKey(env, firstId, "tool-run");
   }
   function groupByContainer(container: HTMLElement): ToolRunGroup | undefined {
     for (const group of groups.values()) if (group.container === container) return group;
@@ -584,11 +380,11 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     setToolRunOpen(group, next);
   }
   function revealRow(id: string): HTMLElement | undefined {
-    const row = el.querySelector<HTMLElement>(`[data-id="${cssEscape(id)}"]`);
+    const row = rowOf(el, id);
     if (row == null) return undefined;
     settle();
     if (foldedRunMember(row)) {
-      const container = topLevelNode(row);
+      const container = topLevelRow(el, row);
       const group = container === undefined ? undefined : groupByContainer(container);
       if (group !== undefined) toggleToolRun(group);
     }
@@ -597,7 +393,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   }
   function runnableToolRow(node: HTMLElement): boolean {
     if (!node.classList.contains("tool") || !node.classList.contains("row")) return false;
-    const id = node.dataset.id ?? "";
+    const id = rowIdOf(node);
     if (id === "") return false;
     const item = itemOf(id);
     if (item?.type !== "tool") return false;
@@ -610,7 +406,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     let lo: number | undefined;
     let hi: number | undefined;
     for (const row of rows) {
-      const seq = transcript.positionOf(row.dataset.id ?? "");
+      const seq = transcript.positionOf(rowIdOf(row));
       if (seq === undefined) continue;
       if (lo === undefined || seq < lo) lo = seq;
       if (hi === undefined || seq > hi) hi = seq;
@@ -631,7 +427,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     type LogicalRow = { node: HTMLElement; id?: string };
     const logical: LogicalRow[] = [];
     const add = (node: HTMLElement): void => {
-      logical.push(runnableToolRow(node) ? { node, id: node.dataset.id ?? "" } : { node });
+      logical.push(runnableToolRow(node) ? { node, id: rowIdOf(node) } : { node });
     };
     for (const child of childElements(el)) {
       const body = isToolRunContainer(child) ? toolRunBody(child) : undefined;
@@ -710,7 +506,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   /** Put a built row in its place: before the first row that arrived after it. */
   function insertRow(row: HTMLElement, item: Item): void {
     applyTimestamp(row, item);
-    const id = idOf(item);
+    const id = rowId(item);
     const seq = transcript.positionOf(id);
     // An id-less question card records the item it follows; a
     // re-mounted row must land before it rather than after.
@@ -733,7 +529,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
             if (seq <= range[1]) { split = groupByContainer(c); break; }
             continue;
           }
-          const s = transcript.positionOf(c.dataset.id ?? "");
+          const s = transcript.positionOf(rowIdOf(c));
           if (s !== undefined && s > seq) { ref = c; break; }
         }
         if (split !== undefined) {
@@ -757,16 +553,16 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   /** A display mode changed: rows whose shape differs go or come back in their
    * true place, every other row re-resolves its openness and keeps identity
    * and focus. */
-  const unsubVisibility = env.visibility?.subscribe(
+  const unsubVisibility = env.visibility?.subscribe?.(
     { chatId: env.chatId(), scope: env.scope() },
     () => {
       if (disposed) return;
       withScrollAnchor(() => {
         if (toolsHidden() || toolMode() === "show") dissolveAllGroups();
         const items = transcript.items() as unknown as readonly Item[];
-        for (const item of items) if (rows.has(idOf(item)) && rows.get(idOf(item))!.shape !== shapeOf(item)) unmount(idOf(item));
+        for (const item of items) if (rows.has(rowId(item)) && rows.get(rowId(item))!.shape !== shapeOf(item)) unmount(rowId(item));
         for (const item of items) {
-          const row = rows.get(idOf(item));
+          const row = rows.get(rowId(item));
           if (row === undefined) mount(item);
           else row.reResolve?.();
         }
@@ -924,7 +720,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   function syncEmpty(): void {
     const existing = el.querySelector("[data-role='timeline-empty']");
     const hasReal = childElements(el).some((c) =>
-      (c.dataset.id !== undefined && c.dataset.id !== "")
+      hasRowId(c)
       || c.classList.contains("question-turn")
       || isToolRunContainer(c));
     if (hasReal) {
@@ -960,7 +756,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     if (from === undefined) return undefined;
     let next: { row: HTMLElement; seq: number } | undefined;
     for (const row of Array.from(el.querySelectorAll<HTMLElement>("[data-id]"))) {
-      const seq = transcript.positionOf(row.dataset.id ?? "");
+      const seq = transcript.positionOf(rowIdOf(row));
       if (seq !== undefined && seq > from && (next === undefined || seq < next.seq)) next = { row, seq };
     }
     return next?.row;
@@ -978,7 +774,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     if (disposed || unseenItemId === null) unseenMarker.remove();
     else {
       const row = shownRowFrom(unseenItemId);
-      const top = row !== undefined ? topLevelNode(row) : undefined;
+      const top = row !== undefined ? topLevelRow(el, row) : undefined;
       unseenMarker.place(el, top ?? null);
     }
     const after = unseenMarker.element();
@@ -991,8 +787,10 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     const firstUnseen = target.firstUnseenItemId ?? null;
     if (firstUnseen !== null) {
       const shown = shownRowFrom(firstUnseen);
-      const row = shown === undefined ? null : resolveAnchorRow(el, shown.dataset.id ?? "");
-      if (row) {
+      // The marker precedes the top-level row, so a member of an open run
+      // scrolls to the run container, not to the member row below the summary.
+      const row = shown === undefined ? undefined : topLevelRow(el, shown);
+      if (row !== undefined) {
         el.scrollTop = rowTop(row); // anchored row at the viewport top
         return;
       }
@@ -1040,17 +838,17 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     while (end < siblings.length - 1 && isStderrRow(siblings[end + 1])) end++;
     const run = siblings.slice(start, end + 1);
     const head = run[0]!;
-    const headId = head.dataset.id ?? "";
+    const headId = rowIdOf(head);
     if (rows.get(headId)?.stderr === undefined) return;
     // A run above the first user message is start-up output.
     const firstUser = siblings.findIndex((row) => row.classList.contains("user"));
     const startup = firstUser === -1 || start < firstUser;
-    const open = env.prefs.isOpen({ chatId: env.chatId(), scope: env.scope(), itemId: headId, kind: "stderr" });
+    const open = env.prefs.isOpen(disclosureKey(env, headId, "stderr"));
     const controls = run
-      .map((member) => rows.get(member.dataset.id ?? "")?.stderr?.textId)
+      .map((member) => rows.get(rowIdOf(member))?.stderr?.textId)
       .filter((textId): textId is string => textId !== undefined);
     for (let i = 0; i < run.length; i++) {
-      rows.get(run[i]!.dataset.id ?? "")?.stderr?.applyRun(
+      rows.get(rowIdOf(run[i]!))?.stderr?.applyRun(
         i === 0 ? "head" : "member",
         open,
         run.length,
@@ -1076,12 +874,12 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
       case "user":
         return buildUserRow(item, env);
       case "agent":
-        return buildAgentRow(item, env, decorateCodeBlocks);
+        return buildAgentRow(item, env);
       case "thought":
-        return buildThoughtRow(item, env, decorateCodeBlocks, formatElapsed);
+        return buildThoughtRow(item, env);
       case "tool": {
         // The keyed tool-row component owns this row.
-        const id = idOf(item);
+        const id = rowId(item);
         return {
           el: toolRows.build({ ...item } as ToolRowItem),
           update: next => { toolRows.update(id, next as ToolRowItem); },
@@ -1100,9 +898,9 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
       case "plan":
         return buildPlanRow(item);
       case "compaction":
-        return buildCompactionRow(item, env, decorateCodeBlocks);
+        return buildCompactionRow(item, env);
       case "sessionMessage":
-        return buildDirectedRow(item, env, decorateCodeBlocks);
+        return buildDirectedRow(item, env);
       case "crash":
         env.onCrashSeen();
         return buildCrashRow(item, env, rowCache);
@@ -1114,7 +912,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   }
 
   function adopt(item: Item, shape: string, handle: RowHandle): HTMLElement {
-    const id = idOf(item);
+    const id = rowId(item);
     if (id !== "") rows.set(id, { ...handle, shape });
     return handle.el;
   }
@@ -1127,8 +925,8 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   }
 
   function replaceRow(existing: HTMLElement, item: Item): void {
-    rows.get(idOf(item))?.dispose?.();
-    rows.delete(idOf(item));
+    rows.get(rowId(item))?.dispose?.();
+    rows.delete(rowId(item));
     const next = buildRow(item);
     if (next === null) return;
     applyTimestamp(next, item);
@@ -1211,10 +1009,10 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     const motion = reducedMotion();
     for (const row of childElements(el)) {
       if (!row.classList.contains("row") || !row.classList.contains("image")) continue;
-      const id = row.dataset.id;
-      const hash = id !== undefined && id !== "" ? rowCache.rowHashById.get(id) : undefined;
+      const id = rowIdOf(row);
+      const hash = hasRowId(row) ? rowCache.rowHashById.get(id) : undefined;
       // Only rows built under the CURRENT motion shape may be re-served.
-      if (hash === undefined || rowCache.rowMotionById.get(id!) !== motion || rowCache.played.has(id!)) continue;
+      if (hash === undefined || rowCache.rowMotionById.get(id) !== motion || rowCache.played.has(id)) continue;
       rowCache.imageRowCache.delete(hash); // re-set marks the entry fresh (LRU touch)
       rowCache.imageRowCache.set(hash, { row, reducedMotion: motion });
       if (rowCache.imageRowCache.size > IMAGE_ROW_CACHE_CAP) {
@@ -1232,11 +1030,11 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
         if (cached && cached.reducedMotion === motion && reuseMatchesItem(cached.row, item)) {
           rowCache.imageRowCache.delete(item.hash);
           row = adopt(item, "image", { el: cached.row });
-          const id = typeof item.id === "string" ? item.id : "";
+          const id = rowId(item);
           if (row.dataset.id !== id) {
             // Duplicate hash across items: keep id↔hash bookkeeping coherent.
-            if (row.dataset.id !== undefined && row.dataset.id !== "") rowCache.rowHashById.delete(row.dataset.id);
-            if (row.dataset.id !== undefined && row.dataset.id !== "") rowCache.rowMotionById.delete(row.dataset.id);
+            if (hasRowId(row)) rowCache.rowHashById.delete(rowIdOf(row));
+            if (hasRowId(row)) rowCache.rowMotionById.delete(rowIdOf(row));
             row.dataset.id = id;
             rowCache.rowHashById.set(id, item.hash);
             rowCache.rowMotionById.set(id, motion);
@@ -1281,13 +1079,26 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
   return {
     el,
     append(item) {
-      const id = idOf(item);
+      const id = rowId(item);
       const known = transcript.positionOf(id) !== undefined;
       transcript.apply({ kind: "append", item } as unknown as TranscriptOp);
       if (known) patch(id);
       else append(item);
       receiptsChanged(item);
       if (item.type === "tool") env.onToolsChanged?.();
+    },
+    appendNoticeRow(notice) {
+      const item: Item = {
+        type: "notice",
+        id: notice.id,
+        tone: notice.tone,
+        text: notice.text,
+        ...(notice.local === true ? { local: true } : {}),
+      };
+      const known = transcript.positionOf(notice.id) !== undefined;
+      transcript.apply({ kind: "append", item } as unknown as TranscriptOp);
+      if (known) patch(notice.id);
+      else append(item);
     },
     patch(id, change) {
       transcript.apply({ kind: "patch", id, patch: change } as unknown as TranscriptOp);
@@ -1356,6 +1167,9 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
       // The unseen marker is a direct child with no item id. It is a
       // separator, not a reading position — skip it instead of reporting none.
       for (const row of childElements(el)) {
+        // Local notices never appear in a host snapshot; naming one would make
+        // the replay lose its anchor and jump to the bottom.
+        if (row.dataset.local === "true") continue;
         if (isToolRunContainer(row)) {
           const firstId = row.dataset.runId ?? "";
           if (firstId === "") continue;
@@ -1369,12 +1183,12 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
           if (summary !== undefined) {
             const top = rowTop(summary);
             const bottom = top + offsetHeight(summary);
-            if (bottom > el.scrollTop) return firstId;
+            if (bottom > el.scrollTop) return runAnchorId(firstId);
           }
           const body = groupByContainer(row)?.body ?? toolRunBody(row);
           if (body !== undefined) {
             for (const member of childElements(body)) {
-              const id = member.dataset.id ?? "";
+              const id = rowIdOf(member);
               if (id === "") continue;
               const top = rowTop(member);
               const bottom = top + offsetHeight(member);
@@ -1383,8 +1197,8 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
           }
           continue;
         }
-        const id = row.dataset.id;
-        if (id === undefined || id === "") continue;
+        const id = rowIdOf(row);
+        if (id === "") continue;
         const top = rowTop(row);
         const bottom = top + offsetHeight(row);
         if (bottom > el.scrollTop) return id;
@@ -1411,7 +1225,7 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
       if (rows.length === 0) return false;
       let target: HTMLElement | undefined;
       for (const node of rows) {
-        if ((node.dataset.id !== undefined && node.dataset.id !== "") || isToolRunContainer(node)) target = node;
+        if (hasRowId(node) || isToolRunContainer(node)) target = node;
       }
       if (target === undefined) {
         for (const node of rows) if (node.classList.contains("question-turn")) target = node;
@@ -1421,9 +1235,12 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     },
     resetReconnect() {
       rowCache.reconnectInFlight = false;
-      for (const button of Array.from(el.querySelectorAll<HTMLElement>(".row.crash .btn-secondary"))) {
-        button.removeAttribute("aria-busy");
-        button.removeAttribute("aria-disabled");
+      for (const row of rows.values()) row.resetReconnect?.();
+    },
+    restoreRewindActions() {
+      for (const actions of Array.from(el.querySelectorAll<HTMLElement>(".row-actions"))) {
+        // A question still open on another row keeps its actions hidden.
+        if (actions.parentElement?.querySelector(".row-rewind-confirm") == null) actions.hidden = false;
       }
     },
     dispose() {

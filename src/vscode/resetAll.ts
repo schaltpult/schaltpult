@@ -16,6 +16,7 @@ import {
   type ResetSurface,
 } from "../application/resetAll.js";
 import type { WebviewStateClearResult } from "../wire/resetState.js";
+import { RESET_COPY_TITLE } from "../wire/resetPhrase.js";
 import { createConfigurationSurface, createMementoSurface, type ConfigPort, type MementoPort } from "./resetConfiguration.js";
 import type { Log } from "../util/log.js";
 
@@ -53,7 +54,7 @@ export type ResetAllDeps = {
 function vscodeResetCopy(remote: boolean): ResetCopy {
   const userSettings = remote ? "user settings on this computer and on the remote" : "user settings of the current profile";
   return buildResetCopy({
-    title: "Reset Schaltpult settings and state",
+    title: RESET_COPY_TITLE,
     removes: [
       `Removes Schaltpult ${userSettings} (every window of the profile) and this workspace's settings.`,
       "Removes Schaltpult's stored state for this workspace and the profile-wide display modes.",

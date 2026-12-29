@@ -24,6 +24,7 @@ const overviewIntent: Authorizer<OverviewAuthorityCommand> = (envelope, ctx) => 
     return intentVerdict(intent.command, { kind: "connection", projectId }, intent);
   }
   if (projectId === null) return refuse(`${overviewCommand} without a project authority`);
+  if (intent.command === "overview/mark-all-read") return intentVerdict(intent.command, { kind: "project", projectId }, intent);
   return intentVerdict(intent.command, { kind: "chat", projectId, chatId: intent.chatId }, intent);
 };
 
@@ -35,6 +36,7 @@ export const OVERVIEW_AUTHORIZERS = {
   "overview/rename": overviewIntent,
   "overview/pin": overviewIntent,
   "overview/mark-unread": overviewIntent,
+  "overview/mark-all-read": overviewIntent,
   "overview/close-request": overviewIntent,
   "overview/close-confirm": overviewIntent,
   "overview/close-cancel": overviewIntent,

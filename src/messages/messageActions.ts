@@ -32,6 +32,12 @@ export type MessageActionTable = {
   openChat?(message: UserMessage): void;
 };
 
+/** The two log lines of an unanswered message intent; hosts supply their prefix. */
+export const messageDismissMissingLog = (logPrefix: string): string =>
+  `${logPrefix}: message/dismiss for a message that is not live`;
+export const messageActionMissingLog = (logPrefix: string): string =>
+  `${logPrefix}: message/action without a live message or handler`;
+
 /** Does `message` offer this action id? */
 export function offersAction(message: UserMessage, actionId: string): boolean {
   if (actionId === DETAILS_ACTION_ID) return message.diagnosticRef !== undefined;
@@ -62,7 +68,7 @@ export function dispatchMessageAction(
   return false;
 }
 
-export type MessageIntent =
+type MessageIntent =
   | ({ command: "message/dismiss" } & MessageDismissFields)
   | ({ command: "message/action" } & MessageActionFields);
 
@@ -79,12 +85,12 @@ export function handleMessageIntent(
   switch (intent.command) {
     case "message/dismiss":
       if (!center.dismiss(intent.key, intent.episode)) {
-        log.warn(`${logPrefix}: message/dismiss for a message that is not live`);
+        log.warn(messageDismissMissingLog(logPrefix));
       }
       return;
     case "message/action":
       if (!dispatchMessageAction(center, intent.key, intent.actionId, table)) {
-        log.warn(`${logPrefix}: message/action without a live message or handler`);
+        log.warn(messageActionMissingLog(logPrefix));
       }
       return;
   }

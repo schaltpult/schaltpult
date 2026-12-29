@@ -28,6 +28,9 @@ export type SummaryCounts = {
 export type OverviewPermittedAction =
   | "rename" | "pin" | "mark-unread" | "cancel-turn" | "restart-request" | "stop-and-close" | "new-with-agent";
 
+/** Kinds a root-owned pending request can carry on the wire — never payloads. */
+export type PendingRequestKind = "permission" | "elicitation-form" | "elicitation-url";
+
 /** Independent inactivity health detail — a browser-safe mirror of
  * the host watchdog's "possibly stalled" truth. Explains uncertainty only;
  * it never replaces the card's primary state and owns no timers. */
@@ -44,7 +47,7 @@ export type OverviewTurnHealth = {
 
 /** Absent session state is explicit — provisional vs established,
  * never an empty-string session id or a sentinel chatId. */
-export type SessionIdentityView =
+type SessionIdentityView =
   | { state: "provisional" }
   | { state: "established"; sessionId: string };
 
@@ -150,7 +153,7 @@ export type CardSummary = {
   descendantSummary?: string;
   /** Browser-only additive carrier; native snapshots omit it.
    * Kinds only — never request payload, prompt or URL text. */
-  pendingRequests?: readonly ("permission" | "elicitation-form" | "elicitation-url")[];
+  pendingRequests?: readonly PendingRequestKind[];
 };
 
 /** §10.4 card-local close confirmation: the affected chat plus whether a
@@ -158,6 +161,8 @@ export type CardSummary = {
 export type CardConfirmation = {
   chatId: string;
   hasDraft: boolean;
+  /** Host-assigned identity of the stop question; absent = legacy content key. */
+  question?: number;
   /** Background tasks still running; absent = none. */
   background?: number;
   /** Queued prompts still waiting; absent = none. */
@@ -204,6 +209,7 @@ export type OverviewIntentCommand =
   | "overview/rename"
   | "overview/pin"
   | "overview/mark-unread"
+  | "overview/mark-all-read"
   | "overview/cancel-turn"
   | "overview/restart-request"
   | "overview/close-request"
@@ -233,6 +239,8 @@ export type OverviewIntent =
   | { command: "overview/rename"; chatId: string; title: string }
   | { command: "overview/pin"; chatId: string; pinned: boolean }
   | { command: "overview/mark-unread"; chatId: string }
+  /** Every running chat and subagent of the project, for this client only. */
+  | { command: "overview/mark-all-read" }
   | { command: "overview/cancel-turn"; chatId: string }
   /** Request the host-owned Restart confirmation for the NAMED chat
    * (the conversationRecovery lease — never a direct process action). */

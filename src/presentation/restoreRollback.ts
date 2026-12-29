@@ -4,7 +4,7 @@
 import type { LifecycleState } from "../connection/lifecycle.js";
 import type { SessionBinding } from "../connection/sessionBinding.js";
 
-export type RestoreRollbackWatch = {
+type RestoreRollbackWatch = {
   /** Call for every state change of every chat; true = install a fresh snapshot now. */
   rolledBack(chatId: string, state: { lifecycle: LifecycleState; binding?: SessionBinding }): boolean;
 };

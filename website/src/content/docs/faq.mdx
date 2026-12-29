@@ -4,6 +4,7 @@ description: Frequently asked questions about Schaltpult.
 ---
 
 import Kbd from '../../components/Kbd.astro';
+import NoOpenPort from '../../components/docs/NoOpenPort.astro';
 
 ## Does it work on VSCodium?
 
@@ -19,7 +20,7 @@ No. The standalone web app runs the same chat experience in a browser, on deskto
 
 ## Can I use it from my phone?
 
-Yes, through the web app: at widths of 600 px or less it collapses the rail to an icon strip and opens each region in a drawer. See the [mobile gallery](/gallery/mobile/). The server still runs on your computer, so connect the phone and server over a VPN — **WireGuard in particular** — and reach it through the tunnel. **Do not open or port-forward the Schaltpult port:** it has no per-user accounts and speaks plain HTTP (the optional single-operator password gate does not add TLS). See [Security and sandboxing](/security/). From the terminal client, [**Continue in the browser…**](/guides/tui/#continue-in-the-browser) gives you a sign-in link to the open chat. The phone layout is tested with Chromium mobile emulation, not on physical phones.
+Yes, through the web app: at widths of 600 px or less it collapses the rail to an icon strip and opens each region in a drawer. See the [mobile gallery](/gallery/mobile/). <NoOpenPort as="span" /> See [Security and sandboxing](/security/). From the terminal client, [**Continue in the browser…**](/guides/tui/#continue-in-the-browser) gives you a sign-in link to the open chat. The phone layout is tested with Chromium mobile emulation, not on physical phones.
 
 ## Can I use it in a terminal or over SSH?
 
@@ -46,7 +47,7 @@ Transcripts are not stored as a durable archive.
 
 ## Can I access the web app from another computer or phone?
 
-Keep the server on loopback and reach it through a tunnel: a **VPN such as WireGuard** is the simplest choice for a phone, or use an SSH port forward (for example `ssh -L 41234:127.0.0.1:41234 <vm>`) or an authenticating reverse proxy that terminates TLS. **Never open or port-forward the Schaltpult port** — it has no per-user accounts and speaks plain HTTP; the optional single-operator password gate is safe only over loopback, a VPN or an SSH-forwarded port. See [Security and sandboxing](/security/).
+Keep the server on loopback. <NoOpenPort /> For a phone, an SSH port forward (for example `ssh -L 41234:127.0.0.1:41234 <vm>`) or an authenticating reverse proxy that terminates TLS works too. See [Security and sandboxing](/security/).
 
 ## What happens to running agents when I close the tab or stop the server?
 

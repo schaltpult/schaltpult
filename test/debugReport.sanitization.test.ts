@@ -6,42 +6,20 @@
 import assert from "node:assert/strict";
 import { buildDebugReport, type DebugReportInputs } from "../src/util/debugReport.js";
 
+import { assertStructuralAllowList, type SanitizationOracle } from "./support/sanitizationOracle.js";
+
 /** Nested key allow-list: every key reachable in a serialized report. */
-const ALLOWED_KEYS: Record<string, string[]> = {
-  "": ["platform", "arch", "searchPath", "workspaceFolders", "configLayers", "agents", "agentInfo"],
-  workspaceFolders: ["name", "path"],
-  configLayers: ["global", "workspace", "workspaceFolder"],
-  agents: ["name", "command", "argCount", "hasEnv", "hasDisplayName"],
-  agentInfo: [], // keys are agent names (dynamic); leaf values checked by type
-  "agentInfo.*": ["name", "version"],
+const ORACLE: SanitizationOracle = {
+  allowedKeys: {
+    "": ["platform", "arch", "searchPath", "workspaceFolders", "configLayers", "agents", "agentInfo"],
+    workspaceFolders: ["name", "path"],
+    configLayers: ["global", "workspace", "workspaceFolder"],
+    agents: ["name", "command", "argCount", "hasEnv", "hasDisplayName"],
+    agentInfo: [], // keys are agent names (dynamic); leaf values checked by type
+    "agentInfo.*": ["name", "version"],
+  },
+  dynamicPrefixes: ["agentInfo"],
 };
-
-function collectFindings(value: unknown, path: string, findings: string[]): void {
-  if (Array.isArray(value)) {
-    for (const item of value) collectFindings(item, path, findings);
-    return;
-  }
-  if (typeof value === "object" && value !== null) {
-    const allowed = ALLOWED_KEYS[path] ?? [];
-    const dynamic = path === "agentInfo";
-    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-      if (!dynamic && !allowed.includes(key)) {
-        findings.push(`unexpected key "${key}" under "${path}"`);
-      }
-      collectFindings(child, dynamic ? "agentInfo.*" : path === "" ? key : `${path}.${key}`, findings);
-    }
-    return;
-  }
-  if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") {
-    findings.push(`non-primitive leaf at "${path}": ${typeof value}`);
-  }
-}
-
-function assertStructuralAllowList(report: unknown, serialized: string): void {
-  const findings: string[] = [];
-  collectFindings(report, "", findings);
-  assert.deepStrictEqual(findings, [], `structural violations in: ${serialized}`);
-}
 
 const adversarialEntries = [
   {
@@ -80,7 +58,7 @@ describe("buildDebugReport sanitization (AGT-05, D-13)", () => {
       agentInfo: { "demo-agent": { name: "demo-agent", version: "1.2.3" } },
     });
     const serialized = JSON.stringify(report);
-    assertStructuralAllowList(report, serialized);
+    assertStructuralAllowList(report, serialized, ORACLE);
   });
 
   it("adversarial agent definition: no env values/keys, no arg values; launch shape is the A3 projection", () => {
@@ -230,5 +208,24 @@ describe("buildDebugReport sanitization (AGT-05, D-13)", () => {
       const report = buildDebugReport(baseInput({ catalogEntries: c.raw }));
       assert.deepStrictEqual(report.agents, c.expected, c.label);
     }
+  });
+});
+
+describe("buildDebugReport sanitization — prototype-named agents", () => {
+  it("keeps own agentInfo entries for __proto__/constructor and reads only own protocol records", () => {
+    const report = buildDebugReport(baseInput({
+      catalogEntries: [
+        { name: "__proto__", agentDefinition: { command: "p" } },
+        { name: "constructor", agentDefinition: { command: "c" } },
+        { name: "normal", agentDefinition: { command: "n" } },
+      ],
+      agentInfo: JSON.parse('{"__proto__":{"name":"P","version":"1.0"},"constructor":{"name":"C","version":"2.0"},"normal":{"name":"N","version":"3.0"}}'),
+      protocolInfo: JSON.parse('{"__proto__":{"version":2,"fellBackFromV2":true},"normal":{"version":1,"fellBackFromV2":false}}'),
+    }));
+    assert.deepStrictEqual(Object.keys(report.agentInfo).sort(), ["__proto__", "constructor", "normal"]);
+    assert.deepStrictEqual(report.agentInfo["__proto__"], { name: "P", version: "1.0", protocolVersion: 2, fellBackFromV2: true });
+    assert.deepStrictEqual(report.agentInfo["constructor"], { name: "C", version: "2.0" }, "no inherited protocol record");
+    assert.deepStrictEqual(report.agentInfo["normal"], { name: "N", version: "3.0", protocolVersion: 1 });
+    assert.deepStrictEqual(report.agents.map((agent) => agent.name), ["__proto__", "constructor", "normal"]);
   });
 });

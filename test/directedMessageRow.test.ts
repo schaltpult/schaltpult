@@ -34,10 +34,6 @@ function directedRows(r: ReturnType<typeof renderer>): Element[] {
   return r.rows().filter((row) => row.classList.contains("directed"));
 }
 
-function rowById(r: ReturnType<typeof renderer>, id: string): Element | undefined {
-  return r.rows().find((row) => row.dataset.id === id);
-}
-
 function labelOf(row: Element): Element {
   return row.children.find((c) => c.classList.contains("directed-label"))!;
 }

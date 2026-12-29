@@ -23,7 +23,7 @@ export type StoredLayer = { present: false } | { present: true; value: SettingsV
 /** A setting in one scope as the view shows it. `value` and `revision` are what
  * the scope stores itself, "" and null when it stores nothing, until the user
  * changes the value; a broadcast never advances the revision of a changed one. */
-export type SettingsEdit = {
+type SettingsEdit = {
   readonly key: SettingsKey;
   readonly scope: SettingsScope;
   value: string;
@@ -44,7 +44,7 @@ export type SettingsRequest = {
 };
 type OpenRequest = SettingsRequest & { readonly edit: SettingsEdit; readonly seq: number };
 
-export type SettingsEdits = {
+type SettingsEdits = {
   edit(key: SettingsKey, scope: SettingsScope): SettingsEdit | undefined;
   /** Take what the server stores; a changed value stays. */
   sync(facts: SettingsFacts): void;

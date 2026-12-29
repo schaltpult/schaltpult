@@ -1,12 +1,14 @@
 // The menu pages of the messages that wait, and the question for a time.
 
+import { QUEUE_COPY } from "../presentation/queueActions.js";
+import { QUEUED_STRIP_LABEL } from "../presentation/queueAnnouncements.js";
 import { canSendQueued } from "../presentation/queueText.js";
 import { missingAttachmentsText, parseWhen, scheduledText, SEND_LATER_COPY } from "../presentation/sendLater.js";
 import type { EmitChatCommand } from "../wire/clientCommands.js";
 import type { QueuedPromptView } from "../wire/protocol.js";
 import type { Dialog, MenuHost, MenuPage } from "./chatMenu.js";
 import type { TuiClient } from "./client.js";
-import { createQuestions, words } from "./questions.js";
+import { createQuestions, runPageRequest, words } from "./questions.js";
 import { cleanLine, cleanText } from "./sanitize.js";
 import type { Theme } from "./theme.js";
 
@@ -17,7 +19,7 @@ export function createQueuePages(client: TuiClient, theme: Theme, host: Pick<Men
 
   function queuePage(): MenuPage {
     return {
-      title: "Queued messages",
+      title: QUEUED_STRIP_LABEL,
       empty: "Nothing is queued.",
       entries: () => {
         const queue = feed.model.compose.queuedPrompts;
@@ -31,7 +33,7 @@ export function createQueuePages(client: TuiClient, theme: Theme, host: Pick<Men
         return [
           ...(queue.paused === true ? [{ id: "resume", label: "Send the queue", run: command("chat/queue-resume") }] : []),
           {
-            id: "clear", label: queue.paused === true ? "Discard all" : "Clear all",
+            id: "clear", label: queue.paused === true ? "Discard all" : QUEUE_COPY.clearAll,
             run: command("chat/queue-clear", queue.paused === true ? { includeNext: true } : {}),
           },
           ...waiting.map(item => ({
@@ -81,7 +83,7 @@ export function createQueuePages(client: TuiClient, theme: Theme, host: Pick<Men
       if (text.trim() === "") host.tell(SEND_LATER_COPY.empty);
       else command("chat/queue-update", { id, text })();
     };
-    void client.queuedText(id).then(text => {
+    runPageRequest(() => client.queuedText(id), text => {
       const problem = text === undefined ? "This message is not scheduled any more."
         : text.includes("\n") && host.editText === undefined ? "This message has several lines, and no editor can be started here. Cancel it and write it again." : undefined;
       form = problem !== undefined || text === undefined

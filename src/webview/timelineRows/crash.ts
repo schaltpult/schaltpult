@@ -3,11 +3,12 @@
 
 import { h } from "../dom.js";
 import { stderrTail } from "./stderr.js";
-import type { Item, RowHandle, RowCacheState, TimelineEnv } from "../timelineView.js";
+import type { CrashRowEnv, Item, RowHandle, RowCacheState } from "../timelineTypes.js";
+import { rowId } from "../timelineTypes.js";
 
 /** The prominent crash item: snippet pre-expanded, Reconnect action. */
-export function buildCrashRow(item: Item, env: TimelineEnv, rowCache: RowCacheState): RowHandle {
-  const id = typeof item.id === "string" ? item.id : "";
+export function buildCrashRow(item: Item, env: CrashRowEnv, rowCache: RowCacheState): RowHandle {
+  const id = rowId(item);
   // Prominent crash item, snippet pre-expanded, Reconnect action
   const row = h("div", "row crash");
   row.dataset.id = id;
@@ -32,5 +33,12 @@ export function buildCrashRow(item: Item, env: TimelineEnv, rowCache: RowCacheSt
     env.emit("chat/reconnect", { chatId: env.chatId() });
   });
   row.append(title, text, reconnect);
-  return { el: row };
+  return {
+    el: row,
+    resetReconnect() {
+      rowCache.reconnectInFlight = false;
+      reconnect.removeAttribute("aria-busy");
+      reconnect.removeAttribute("aria-disabled");
+    },
+  };
 }

@@ -12,7 +12,7 @@ import {
 } from "../src/timeline/presentationScheduler";
 import type { Envelope, TimelineItem } from "../src/timeline/types";
 import { renderMarkdown } from "../src/timeline/markdown";
-import { TEST_CLIENT_VERSION, testV1Connection } from "./support/testInitialize.js";
+import { testV1Connection } from "./support/testInitialize.js";
 
 const chunk = (text: string, id?: string) =>
   ({ sessionUpdate: "agent_message_chunk", ...(id === undefined ? {} : { messageId: id }), content: { type: "text", text } });
@@ -141,31 +141,26 @@ describe("A05 measured volume reduction", () => {
 
   const ADVERSARIAL = ["<scr", "ipt>alert(1)</script> ", "```js\n", "const x = ", "<img src=x onerror=alert(1)>;", "\n```\n", "[ok](https://example.com/ok)"];
 
-  for (const [label, deltas] of [
-    ["large chunks", ADVERSARIAL],
-  ] as const) {
-    it(`final Markdown equals the unbatched reference exactly (${label})`, () => {
-      const full = deltas.join("");
-      const run = (scheduler?: PresentationScheduler): TimelineItem[] => {
-        const m = manualPorts();
-        const r = createV1TimelineReducer("c", {
-          now: () => CLOCK,
-          ...(scheduler !== undefined ? { scheduler, onPresent() {} } : {}),
-        });
-        deltas.forEach((d, i) => r.apply(chunk(d, i === 0 ? "m" : "m")));
-        r.boundary();
-        return r.snapshot();
-      };
-      const reference = run();
-      const scheduled = run(createPresentationScheduler(manualPorts().ports));
-      const refItem = reference[0] as { text: string; html: string };
-      const schedItem = scheduled[0] as { text: string; html: string };
-      assert.equal(schedItem.text, refItem.text);
-      assert.equal(schedItem.html, renderMarkdown(full), "scheduled final html is the exact existing Markdown output");
-      assert.equal(schedItem.html, refItem.html, "identical to the unbatched reference");
-      assert.ok(!schedItem.html.includes("<script"));
-    });
-  }
+  it("final Markdown equals the unbatched reference exactly (large chunks)", () => {
+    const full = ADVERSARIAL.join("");
+    const run = (scheduler?: PresentationScheduler): TimelineItem[] => {
+      const r = createV1TimelineReducer("c", {
+        now: () => CLOCK,
+        ...(scheduler !== undefined ? { scheduler, onPresent() {} } : {}),
+      });
+      ADVERSARIAL.forEach((d) => r.apply(chunk(d, "m")));
+      r.boundary();
+      return r.snapshot();
+    };
+    const reference = run();
+    const scheduled = run(createPresentationScheduler(manualPorts().ports));
+    const refItem = reference[0] as { text: string; html: string };
+    const schedItem = scheduled[0] as { text: string; html: string };
+    assert.equal(schedItem.text, refItem.text);
+    assert.equal(schedItem.html, renderMarkdown(full), "scheduled final html is the exact existing Markdown output");
+    assert.equal(schedItem.html, refItem.html, "identical to the unbatched reference");
+    assert.ok(!schedItem.html.includes("<script"));
+  });
 });
 
 // --- Task 2: flush/invalidate at every authority boundary ---------------------
@@ -209,31 +204,21 @@ describe("A05 authority boundaries", () => {
 
 // --- Task 2: aggregate/panel boundary coverage --------------------------------
 
-import type { ChildProcess } from "node:child_process";
 import { createChatAggregate } from "../src/chat/chatAggregate";
 import type { OutEnvelope } from "../src/chat/chatTypes.js";
-import type { CrashInfo, SpawnedAgent } from "../src/connection/spawnTypes.js";
+import type { CrashInfo } from "../src/connection/spawnTypes.js";
 import { createMockAgent } from "./mocks/agent";
 import type { AcpPeer } from "../src/protocol/peer.js";
 import { settle } from "./support/ticks.js";
 import { noopLog } from "../src/util/log.js";
+import { fakeSpawned } from "./support/fakeSpawned.js";
 
 
 function aggregateFixture() {
   const envelopes: OutEnvelope[] = [];
   let deliver: (params: unknown) => void = () => {};
-  const stderrCbs: Array<(line: string) => void> = [];
-  const crashCbs: Array<(info: CrashInfo) => void> = [];
   const mock = createMockAgent();
-  const spawned = {
-    child: {} as ChildProcess, mechanism: "posix" as const, exited: new Promise<never>(() => {}),
-    onStderrLine(cb: (l: string) => void) { stderrCbs.push(cb); },
-    onCrash(cb: (i: CrashInfo) => void) { crashCbs.push(cb); },
-    async kill() {},
-    // Required force signature ahead of the public contract (28-05).
-    forceKill() {},
-    emitCrash(info: CrashInfo) { for (const cb of crashCbs) cb(info); },
-  } satisfies SpawnedAgent & { forceKill(): void; emitCrash(i: CrashInfo): void };
+  const spawned = fakeSpawned();
   const chat = createChatAggregate({ agentDefinition: { command: "mock" }, cwd: "/ws", chatId: "c", deps: {
     spawnAgent: () => spawned,
     createConnection: (_c, hooks) => {

@@ -6,14 +6,9 @@ import assert from "node:assert/strict";
 import { createAgentsBridge } from "../src/webapp/agentsBridge.js";
 import type { AgentsIntent } from "../src/agentsView/contract.js";
 import type { CopyOutcome } from "../src/webapp/browserActions.js";
+import { deferred } from "./support/deferred.js";
 
 type Posted = Record<string, unknown>;
-
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>(done => { resolve = done; });
-  return { promise, resolve };
-}
 
 function bridgeWith(write: (text: string) => Promise<CopyOutcome>) {
   const posts: Posted[] = [];

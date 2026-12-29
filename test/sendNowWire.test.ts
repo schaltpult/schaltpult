@@ -2,15 +2,12 @@
 // includeNext flag for chat/queue-clear, plus the stored acceptance mode.
 
 import assert from "node:assert/strict";
-import { validatePanelIntent, type PanelHostState } from "../src/wire/intentValidator.js";
+import { validatePanelIntent } from "../src/wire/intentValidator.js";
+import { panelHostState } from "./support/panelHostState.js";
 import { createSubmissionAcceptance } from "../src/application/submissionAcceptance.js";
 import { noopLog } from "../src/util/log.js";
 
-const STATE = {
-  view: "show-chat",
-  chatId: "c1",
-  live: true,
-} as unknown as PanelHostState;
+const STATE = panelHostState();
 
 describe("send-now wire validation (queue-steer §10)", () => {
   it("accepts queue and send-now modes and defaults to queue when absent", () => {

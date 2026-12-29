@@ -5,10 +5,13 @@
 
 import assert from "node:assert/strict";
 import { STANDALONE_STYLESHEET } from "../src/webview/standaloneStyles.js";
-import { STANDALONE_TOKENS } from "../src/webview/standalone/tokens.js";
+import { STANDALONE_TOKENS } from "../src/webview/standalone/vscodeTokens.js";
 import { CHAT_COMPOSER_RULES } from "../src/webview/chatStyles.js";
 import { COMPONENT_RULES } from "../src/webview/componentStyles.js";
+import { STANDALONE_DENSITY } from "../src/webview/standalone/density.js";
 import { REFRESH_POLISH } from "../src/webview/standalone/polish.js";
+import { SCALE } from "../src/webview/standalone/tokens.js";
+import { BROWSER_UI_TOKENS } from "../src/webview/uiTokens.js";
 import { REFRESH_SHELL, STANDALONE_SHELL_STYLES } from "../src/webview/standalone/shell.js";
 import { PANEL_RULES, PANEL_STYLES } from "../src/webview/styles.js";
 import { OVERVIEW_STYLES } from "../src/webview/overviewStyles.js";
@@ -120,24 +123,6 @@ describe("standalone shell layer (UI refresh stage 5)", () => {
 });
 
 describe("standalone polish layer (UI refresh stage 7)", () => {
-  // 7.2: compact is the shipped geometry. Both density knobs therefore have to
-  // be zero there, and every consuming rule has to calc() over its compact
-  // base — a bare var() would move the floor.
-  const ruleBody = (selector: string): string => {
-    const at = REFRESH_POLISH.indexOf(`${selector} {`);
-    assert.ok(at >= 0, `${selector} rule missing from the polish layer`);
-    return REFRESH_POLISH.slice(at + selector.length + 1, REFRESH_POLISH.indexOf("}", at));
-  };
-
-  it("makes compact contribute no space and comfortable only add it", () => {
-    const compact = ruleBody(`#app[data-density="compact"]`);
-    assert.ok(compact.includes("--acp-row-y: 0px;"));
-    assert.ok(compact.includes("--acp-gap: 0px;"));
-    const comfortable = ruleBody(`#app[data-density="comfortable"]`);
-    assert.match(comfortable, /--acp-row-y: [1-9][0-9]*px;/);
-    assert.match(comfortable, /--acp-gap: [1-9][0-9]*px;/);
-  });
-
   it("keeps the palette a textContent-only modal with its own guards", () => {
     assert.match(REFRESH_POLISH, /\.palette-backdrop \{[^}]*z-index: 60;/);
     assert.match(REFRESH_POLISH, /\.palette-option mark \{ background: transparent;/);
@@ -150,5 +135,32 @@ describe("standalone polish layer (UI refresh stage 7)", () => {
     assert.match(REFRESH_POLISH, /#appearance-panel, #notifications-panel, #running-groups-panel \{[^}]*padding: var\(--acp-3\) var\(--acp-4\) var\(--acp-4\);/);
     assert.match(REFRESH_POLISH, /\.appearance-choice\[aria-checked="true"\] \{[^}]*box-shadow: inset 0 0 0 1px var\(--acp-accent\)/);
     assert.match(REFRESH_POLISH, /\.appearance-choice\[aria-checked="true"\] \{ outline: 2px solid Highlight;/);
+  });
+});
+
+describe("standalone density layer", () => {
+  const block = (density: string): Map<string, string> => {
+    const selector = `:root:has(#app[data-density${density === "dense" ? "$" : ""}="${density}"]) {`;
+    const at = STANDALONE_DENSITY.indexOf(selector);
+    assert.ok(at >= 0, `${density} block missing`);
+    const body = STANDALONE_DENSITY.slice(at + selector.length, STANDALONE_DENSITY.indexOf("}", at)).replace(/\/\*[\s\S]*?\*\//g, "");
+    return new Map([...body.matchAll(/--([\w-]+): ([^;]+);/g)].map(m => [m[1]!, m[2]!] as const));
+  };
+  const base = new Map<string, string>([
+    ...Object.entries(SCALE).map(([name, value]) => [`acp-${name}`, value] as const),
+    ...Object.entries(BROWSER_UI_TOKENS).map(([name, value]) => [`ui-${name}`, value] as const),
+  ]);
+  const spacing = (names: Iterable<string>): string[] => [...names].filter(name => /^(acp-\d|ui-space-\w+)$/.test(name)).sort();
+
+  it("moves every spacing token, down for Dense and up for Comfortable, and leaves Compact alone", () => {
+    assert.ok(!STANDALONE_DENSITY.includes(`data-density="compact"`));
+    const all = spacing(base.keys());
+    for (const [density, sign] of [["extra-dense", -1], ["dense", -1], ["comfortable", 1]] as const) {
+      const tokens = block(density);
+      assert.deepEqual(spacing(tokens.keys()), all, density);
+      for (const name of all) {
+        assert.ok(Math.sign(parseFloat(tokens.get(name)!) - parseFloat(base.get(name)!)) === sign, `${density} --${name}`);
+      }
+    }
   });
 });

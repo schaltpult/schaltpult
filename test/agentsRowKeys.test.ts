@@ -2,13 +2,21 @@
 // inside the row (Forget, Cancel, Grant) must keep their native behaviour.
 
 import assert from "node:assert/strict";
-import { agentsRenderer, type Element as FakeElement } from "./support/fakeDom.js";
-import type { AgentsRowConfirm, AgentsRowView, AgentsSnapshot } from "../src/agentsView/contract.js";
+import { agentsRenderer } from "./support/fakeDom.js";
+import type { AgentsRowConfirm, AgentsRowView } from "../src/agentsView/contract.js";
+import {
+  agentRow as agentRowFixture,
+  agentsSnapshot,
+  hintRow,
+  intentsSent,
+  localSessionRow,
+  rowById,
+} from "./support/agentsViewFixtures.js";
 
-const agentRow: AgentsRowView = {
-  id: "agent:demo-agent", type: "agent", level: 1, label: "Demo Agent",
-  expanded: true, agentName: "demo-agent",
-};
+const agentRow: AgentsRowView = agentRowFixture({
+  id: "agent:demo-agent", label: "Demo Agent", agentName: "demo-agent",
+  description: undefined, tooltip: undefined,
+});
 const forgetConfirm: AgentsRowConfirm = {
   kind: "forget",
   prompt: "Forget 'Session s1' from local history?",
@@ -25,30 +33,16 @@ const consentConfirm: AgentsRowConfirm = {
   cancelLabel: "Cancel grant",
   revision: "rev-1",
 };
-const sessionRow: AgentsRowView = {
-  id: "session:demo-agent:/ws:s1", type: "session", level: 2,
-  label: "Session s1", source: "local",
-  agentName: "demo-agent", cwd: "/ws", sessionId: "s1",
+const sessionRow: AgentsRowView = localSessionRow({
+  id: "session:demo-agent:/ws:s1", label: "Session s1",
+  description: undefined, agentName: "demo-agent", sessionId: "s1",
   confirm: forgetConfirm,
-};
-const consentRow: AgentsRowView = {
-  id: "agent:demo-agent:consent", type: "hint", level: 2,
-  label: "Grant access…", commandHint: "schaltpult.grantAgentAccess",
-  agentName: "demo-agent", confirm: consentConfirm,
-};
+} as Partial<AgentsRowView>);
+const consentRow: AgentsRowView = hintRow({
+  id: "agent:demo-agent:consent", agentName: "demo-agent", confirm: consentConfirm,
+});
 
-const snapshotOf = (rows: readonly AgentsRowView[]): AgentsSnapshot =>
-  ({ rev: 1, rows, focusedRowId: null });
-
-function rowById(root: FakeElement, id: string): FakeElement {
-  const row = root.find((el) => el.dataset.rowId === id);
-  assert.ok(row, `row ${id} rendered`);
-  return row!;
-}
-
-function intentsSent(view: { sent: Record<string, unknown>[] }, command: string): Record<string, unknown>[] {
-  return view.sent.filter((m) => m.command === command);
-}
+const snapshotOf = (rows: readonly AgentsRowView[]) => agentsSnapshot({ rev: 1, rows });
 
 describe("agents row keydown target guard (F33)", () => {
   it("Enter and Space from inline Forget, Cancel and Grant buttons are not consumed by the row", () => {

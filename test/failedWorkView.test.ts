@@ -1,118 +1,47 @@
 // 51-07 (D-04/D-05, UI-SPEC §7/§8/§12/§13): the shell-owned `Failed to send`
 // surface, proven through the shared fake DOM. Rows are chat-owned, patched in
 // place by item id, and never leak an action, item or recovery id into the DOM.
-// Every string asserted here is the exact UI-SPEC §13 copy.
+// Every string asserted here is the exact UI-SPEC §13 copy, shared with the
+// production copy module.
 
 import assert from "node:assert/strict";
+import { serializeTree, type Element as FakeElement } from "./support/fakeDom.js";
 import {
-  createFailedWorkView,
-  type DiscardTarget,
-  type FailedWorkRow,
-  type FailedWorkView,
-  type RecoverTarget,
-} from "../src/webapp/failedWorkView.js";
-import { minimalContext, serializeTree, type Element as FakeElement } from "./support/fakeDom.js";
+  failedWorkRow as row,
+  withFailedWorkHarness,
+  type FailedWorkHarness as Harness,
+} from "./support/failedWorkViewHarness.js";
 import { BYTES_UNAVAILABLE_SENTENCE } from "../src/webapp/uploadCopy.js";
-
-const row = (itemId: string, extra: Partial<FailedWorkRow> = {}): FailedWorkRow => ({
-  itemId,
-  sequence: 1,
-  text: "line one",
-  attachments: [],
-  outcome: "failed",
-  ...extra,
-});
-
-type EscapeRig = {
-  open: boolean;
-  handler: (() => boolean) | undefined;
-  registerEscape(handler: () => boolean): () => void;
-  release(): void;
-  fire(): boolean;
-};
-
-function escapeRig(): EscapeRig {
-  const rig: EscapeRig = {
-    open: false,
-    handler: undefined,
-    registerEscape(handler) {
-      rig.open = true;
-      rig.handler = handler;
-      return () => rig.release();
-    },
-    release() {
-      rig.open = false;
-      rig.handler = undefined;
-    },
-    fire() {
-      return rig.handler === undefined ? false : rig.handler();
-    },
-  };
-  return rig;
-}
-
-type Harness = {
-  section: FakeElement;
-  list: FakeElement;
-  overflow: FakeElement;
-  status: FakeElement;
-  fallback: FakeElement;
-  view: FailedWorkView;
-  recovered: RecoverTarget[];
-  discarded: DiscardTarget[];
-  live: { value: boolean };
-  escape: EscapeRig;
-  documentBackup: unknown;
-};
-
-function harness(): Harness {
-  const env = minimalContext();
-  const doc = env.context.document as { createElement(tag: string): FakeElement };
-  const section = doc.createElement("section");
-  section.id = "failed-work";
-  section.hidden = true;
-  const list = doc.createElement("ul");
-  list.id = "failed-work-list";
-  const overflow = doc.createElement("p");
-  overflow.hidden = true;
-  const status = doc.createElement("p");
-  const fallback = doc.createElement("button");
-  fallback.id = "new-conversation";
-  section.append(list, overflow);
-  env.root.append(section, status, fallback);
-
-  const holder = globalThis as { document?: unknown };
-  const documentBackup = holder.document;
-  holder.document = env.context.document;
-
-  let minted = 0;
-  const recovered: RecoverTarget[] = [];
-  const discarded: DiscardTarget[] = [];
-  const live = { value: true };
-  const escape = escapeRig();
-  const view = createFailedWorkView({
-    section: section as unknown as HTMLElement,
-    list: list as unknown as HTMLElement,
-    overflow: overflow as unknown as HTMLElement,
-    status: status as unknown as HTMLElement,
-    mintId: () => `rec-${++minted}`,
-    isLive: () => live.value,
-    onRecover: (target) => recovered.push(target),
-    onDiscard: (target) => discarded.push(target),
-    registerEscape: (handler) => escape.registerEscape(handler),
-    focusFallback: () => fallback as unknown as HTMLElement,
-  });
-  return { section, list, overflow, status, fallback, view, recovered, discarded, live, escape, documentBackup };
-}
+import {
+  CONFLICT_APPEND,
+  CONFLICT_BODY,
+  CONFLICT_CANCEL,
+  CONFLICT_HEADING_DRAFT,
+  CONFLICT_REPLACE,
+  DETAIL_HIDE,
+  DETAIL_SHOW,
+  DISCARDED_SENTENCE,
+  DISCARD_CANCELLED,
+  DISCARD_LABEL,
+  DISCARD_PROMPT,
+  INSERTED_FAILED,
+  INSERTED_UNCERTAIN,
+  MEANING_FAILED,
+  MEANING_UNCERTAIN,
+  OUTCOME_FAILED,
+  OUTCOME_UNCERTAIN,
+  RECOVERED_DRAFT,
+  RECOVERY_NOT_CONFIRMED,
+  RECOVER_LABEL,
+  conflictCancelled,
+  conflictNames,
+  conflictOpened,
+  couldntDiscard,
+  couldntRecover,
+} from "../src/presentation/failedWorkCopy.js";
 
 function withHarness(run: (h: Harness) => void): void {
-  const h = harness();
-  try {
-    run(h);
-  } finally {
-    h.view.clear();
-    (globalThis as { document?: unknown }).document = h.documentBackup;
-  }
+  withFailedWorkHarness(run, { escape: true });
 }
 
 const items = (h: Harness): FakeElement[] => h.list.children;
@@ -135,16 +64,16 @@ describe("failed-work view: one row and the recover cycle (51-07)", () => {
     assert.equal(item.dataset.outcome, "failed");
 
     const outcome = item.querySelector(".failed-work-outcome")!;
-    assert.equal(outcome.textContent, "Not delivered");
+    assert.equal(outcome.textContent, OUTCOME_FAILED);
     assert.equal(outcome.dataset.outcome, "failed");
     assert.equal(item.querySelector(".failed-work-preview")!.textContent, "line one");
 
-    assert.equal(item.querySelector(".failed-work-detail")!.textContent, "Show full message");
+    assert.equal(item.querySelector(".failed-work-detail")!.textContent, DETAIL_SHOW);
     const recover = item.querySelector(".failed-work-recover")!;
-    assert.equal(recover.textContent, "Recover");
+    assert.equal(recover.textContent, RECOVER_LABEL);
     assert.equal(recover.getAttribute("aria-label"), "Recover failed message");
     const discard = item.querySelector(".failed-work-discard")!;
-    assert.equal(discard.textContent, "Discard");
+    assert.equal(discard.textContent, DISCARD_LABEL);
     assert.equal(discard.getAttribute("aria-label"), "Discard failed message");
   }));
 
@@ -175,7 +104,7 @@ describe("failed-work view: one row and the recover cycle (51-07)", () => {
     assert.equal(items(h).length, 0);
     assert.equal(h.section.hidden, true, "zero rows hide the section");
     assert.equal(h.section.dataset.count, "0");
-    assert.equal(h.status.textContent, "Recovered the failed message into this tab's draft. It is not sent.");
+    assert.equal(h.status.textContent, RECOVERED_DRAFT);
   }));
 
   it("keeps the item id, the recovery id and every title out of the rendered section", () => withHarness((h) => {
@@ -233,13 +162,13 @@ describe("failed-work view: detail and outcome copy (51-07)", () => {
 
     detail.click();
 
-    assert.equal(detail.textContent, "Hide full message");
+    assert.equal(detail.textContent, DETAIL_HIDE);
     assert.equal(detail.getAttribute("aria-expanded"), "true");
     assert.equal(body.hidden, false);
     assert.equal(body.querySelector(".failed-work-text")!.textContent, "line one\nline two");
     assert.equal(body.querySelector(".failed-work-attachments")!.children[0]!.textContent, "a.png (image, 12 kB)");
     assert.equal(body.querySelector(".failed-work-reason")!.textContent, "Reason: agent refused");
-    assert.equal(body.querySelector(".failed-work-meaning")!.textContent, "The agent did not run this message.");
+    assert.equal(body.querySelector(".failed-work-meaning")!.textContent, MEANING_FAILED);
     assert.equal(h.recovered.length, 0, "the detail emits no command");
 
     h.view.render("c1", [row("failed-1", {
@@ -265,29 +194,29 @@ describe("failed-work view: detail and outcome copy (51-07)", () => {
       row("failed-2", { sequence: 2, outcome: "uncertain", text: "maybe one" }),
     ]);
     const [first, second] = items(h);
-    assert.equal(first!.querySelector(".failed-work-outcome")!.textContent, "Not delivered");
-    assert.equal(second!.querySelector(".failed-work-outcome")!.textContent, "Delivery uncertain");
+    assert.equal(first!.querySelector(".failed-work-outcome")!.textContent, OUTCOME_FAILED);
+    assert.equal(second!.querySelector(".failed-work-outcome")!.textContent, OUTCOME_UNCERTAIN);
     assert.equal(second!.dataset.outcome, "uncertain");
 
     second!.querySelector(".failed-work-detail")!.click();
     assert.equal(
       second!.querySelector(".failed-work-detail-body")!.querySelector(".failed-work-meaning")!.textContent,
-      "The agent may have run this message. It was not sent again.",
+      MEANING_UNCERTAIN,
     );
   }));
 
   it("announces an inserted row once, and nothing on a plain render", () => withHarness((h) => {
     h.view.render("c1", [row("failed-1")], { announceInsertedItemId: "failed-1", insertedOutcome: "failed" });
-    assert.equal(h.status.textContent, "A message failed to send. It is under Failed to send.");
+    assert.equal(h.status.textContent, INSERTED_FAILED);
 
     h.view.render("c1", [row("failed-1")]);
-    assert.equal(h.status.textContent, "A message failed to send. It is under Failed to send.", "a snapshot announces nothing");
+    assert.equal(h.status.textContent, INSERTED_FAILED, "a snapshot announces nothing");
 
     h.view.render("c1", [row("failed-1"), row("failed-2", { sequence: 2 })], {
       announceInsertedItemId: "failed-2",
       insertedOutcome: "uncertain",
     });
-    assert.equal(h.status.textContent, "A message's delivery is uncertain. It is under Failed to send.");
+    assert.equal(h.status.textContent, INSERTED_UNCERTAIN);
   }));
 
   it("renumbers ordinals and accessible names when a row is removed", () => withHarness((h) => {
@@ -316,22 +245,22 @@ describe("failed-work view: the recovery conflict (51-07)", () => {
     const conflict = item.querySelector(".failed-work-conflict")!;
     assert.equal(conflict.hidden, false);
     assert.equal(conflict.getAttribute("role"), "group");
-    assert.equal(conflict.querySelector(".failed-work-conflict-heading")!.textContent, "This tab already has a draft");
-    assert.equal(conflict.querySelector(".failed-work-conflict-body")!.textContent, "Choose how to recover the failed message.");
+    assert.equal(conflict.querySelector(".failed-work-conflict-heading")!.textContent, CONFLICT_HEADING_DRAFT);
+    assert.equal(conflict.querySelector(".failed-work-conflict-body")!.textContent, CONFLICT_BODY);
     assert.equal(active(), conflict.querySelector(".failed-work-replace"), "focus moves to the first explicit choice");
-    assert.equal(h.status.textContent, "This tab already has a draft. Choose Replace, Append or Cancel.");
+    assert.equal(h.status.textContent, conflictOpened("draft"));
     assert.equal(item.querySelector(".failed-work-actions")!.hidden, true);
     assert.equal(item.getAttribute("aria-busy"), null);
 
     const replace = conflict.querySelector(".failed-work-replace")!;
     const append = conflict.querySelector(".failed-work-append")!;
     const cancel = conflict.querySelector(".failed-work-cancel")!;
-    assert.equal(replace.textContent, "Replace");
-    assert.equal(append.textContent, "Append");
-    assert.equal(cancel.textContent, "Cancel");
-    assert.equal(replace.getAttribute("aria-label"), "Replace this tab's draft with the failed message");
-    assert.equal(append.getAttribute("aria-label"), "Append the failed message to this tab's draft");
-    assert.equal(cancel.getAttribute("aria-label"), "Cancel recovery and keep both");
+    assert.equal(replace.textContent, CONFLICT_REPLACE);
+    assert.equal(append.textContent, CONFLICT_APPEND);
+    assert.equal(cancel.textContent, CONFLICT_CANCEL);
+    assert.equal(replace.getAttribute("aria-label"), conflictNames("draft").replace);
+    assert.equal(append.getAttribute("aria-label"), conflictNames("draft").append);
+    assert.equal(cancel.getAttribute("aria-label"), conflictNames("draft").cancel);
 
     append.click();
     assert.equal(h.recovered.length, 2);
@@ -355,7 +284,7 @@ describe("failed-work view: the recovery conflict (51-07)", () => {
     assert.equal(item.querySelector(".failed-work-conflict")!.hidden, true);
     assert.equal(item.querySelector(".failed-work-actions")!.hidden, false);
     assert.equal(active(), item.querySelector(".failed-work-recover"), "focus returns to Recover");
-    assert.equal(h.status.textContent, "Recovery cancelled. The failed message and this tab's draft were not changed.");
+    assert.equal(h.status.textContent, conflictCancelled("draft"));
     assert.equal(h.status.textContent.includes("Discard cancelled"), false);
     assert.equal(h.recovered.length, 0);
     assert.equal(h.escape.open, false, "the Escape entry is released when the conflict closes");
@@ -364,7 +293,7 @@ describe("failed-work view: the recovery conflict (51-07)", () => {
     assert.equal(h.escape.open, true);
     assert.equal(h.escape.fire(), true, "Escape is consumed");
     assert.equal(item.querySelector(".failed-work-conflict")!.hidden, true);
-    assert.equal(h.status.textContent, "Recovery cancelled. The failed message and this tab's draft were not changed.");
+    assert.equal(h.status.textContent, conflictCancelled("draft"));
     assert.equal(h.recovered.length, 0);
   }));
 
@@ -380,6 +309,26 @@ describe("failed-work view: the recovery conflict (51-07)", () => {
     assert.equal(h.recovered.length, 0);
   }));
 
+  it("keeps a busy conflict open and busy when another row's conflict opens", () => withHarness((h) => {
+    h.view.render("c1", [row("failed-1"), row("failed-2", { sequence: 2 })]);
+    const [first, second] = items(h);
+    h.view.openConflict("failed-1", "draft", 1);
+    first!.querySelector(".failed-work-append")!.click();
+    assert.equal(h.recovered.length, 1);
+    assert.equal(first!.getAttribute("aria-busy"), "true");
+
+    h.view.openConflict("failed-2", "draft", 1);
+
+    assert.equal(first!.querySelector(".failed-work-conflict")!.hidden, false, "the in-flight commit keeps its conflict");
+    assert.equal(first!.querySelector(".failed-work-actions")!.hidden, true, "the busy row shows no actions");
+    assert.equal(first!.getAttribute("aria-busy"), "true");
+    assert.equal(first!.querySelector(".failed-work-append")!.getAttribute("aria-busy"), "true");
+    assert.equal(first!.querySelector(".failed-work-append")!.getAttribute("aria-disabled"), "true");
+    assert.equal(second!.querySelector(".failed-work-conflict")!.hidden, false, "the second row shows its conflict");
+    first!.querySelector(".failed-work-recover")!.click();
+    assert.equal(h.recovered.length, 1, "the busy row cannot emit a second recovery");
+  }));
+
   it("re-renders the choices on a failed resolution and keeps the row", () => withHarness((h) => {
     h.view.render("c1", [row("failed-1")]);
     const item = items(h)[0]!;
@@ -393,7 +342,7 @@ describe("failed-work view: the recovery conflict (51-07)", () => {
     assert.equal(conflict.querySelector(".failed-work-replace")!.getAttribute("aria-disabled"), null);
     assert.equal(active(), conflict.querySelector(".failed-work-replace"));
     assert.equal(item.getAttribute("aria-busy"), null);
-    assert.equal(h.status.textContent, "Couldn't recover this message: destination busy. It is still listed.");
+    assert.equal(h.status.textContent, couldntRecover("destination busy"));
     assert.equal(items(h).length, 1);
   }));
 
@@ -411,7 +360,7 @@ describe("failed-work view: the recovery conflict (51-07)", () => {
     assert.equal(append.getAttribute("aria-busy"), null, "Append is no longer busy");
     assert.equal(append.getAttribute("aria-disabled"), null, "Append is usable again");
     assert.equal(item.getAttribute("aria-busy"), null);
-    assert.equal(h.status.textContent, "Couldn't recover this message: destination busy. It is still listed.");
+    assert.equal(h.status.textContent, couldntRecover("destination busy"));
     append.click();
     assert.equal(h.recovered.length, 2);
     assert.equal(h.recovered[1]!.resolution, "append");
@@ -439,10 +388,10 @@ describe("failed-work view: discard and confirmation (51-07)", () => {
     assert.equal(confirm.hidden, false);
     assert.equal(confirm.getAttribute("role"), "group");
     assert.equal(item.querySelector(".failed-work-actions")!.hidden, true);
-    assert.equal(confirm.querySelector(".failed-work-confirm-prompt")!.textContent, "Discard this message? It cannot be recovered.");
+    assert.equal(confirm.querySelector(".failed-work-confirm-prompt")!.textContent, DISCARD_PROMPT);
     const confirmDiscard = confirm.querySelector(".failed-work-discard")!;
     const keep = confirm.querySelector(".failed-work-keep")!;
-    assert.equal(confirmDiscard.textContent, "Discard");
+    assert.equal(confirmDiscard.textContent, DISCARD_LABEL);
     assert.equal(confirmDiscard.getAttribute("aria-label"), "Confirm discard of failed message 1 of 1");
     assert.equal(keep.textContent, "Keep");
     assert.equal(keep.getAttribute("aria-label"), "Keep failed message 1 of 1");
@@ -452,7 +401,7 @@ describe("failed-work view: discard and confirmation (51-07)", () => {
     assert.equal(confirm.hidden, true);
     assert.equal(item.querySelector(".failed-work-actions")!.hidden, false);
     assert.equal(active(), item.querySelector(".failed-work-discard"), "focus returns to Discard");
-    assert.equal(h.status.textContent, "Discard cancelled. The failed message is still listed.");
+    assert.equal(h.status.textContent, DISCARD_CANCELLED);
     assert.equal(h.discarded.length, 0);
     assert.equal(h.escape.open, false);
   }));
@@ -475,7 +424,7 @@ describe("failed-work view: discard and confirmation (51-07)", () => {
     h.view.applyOutcome({ kind: "discarded", itemId: "failed-1", recoveryId: "rec-1" });
     assert.equal(items(h).length, 0);
     assert.equal(h.section.hidden, true);
-    assert.equal(h.status.textContent, "Discarded the failed message.");
+    assert.equal(h.status.textContent, DISCARDED_SENTENCE);
   }));
 
   it("moves focus to the next row's Recover, else the previous, else the fallback", () => withHarness((h) => {
@@ -505,7 +454,7 @@ describe("failed-work view: discard and confirmation (51-07)", () => {
 
     assert.equal(items(h).length, 1);
     assert.equal(item.getAttribute("aria-busy"), null);
-    assert.equal(h.status.textContent, "Recovery was not confirmed. The failed message is still listed.");
+    assert.equal(h.status.textContent, RECOVERY_NOT_CONFIRMED);
   }));
 
   it("keeps the detail toggle and Cancel usable while the connection is not live", () => withHarness((h) => {
@@ -530,7 +479,7 @@ describe("failed-work view: discard and confirmation (51-07)", () => {
 
     cancel.click();
     assert.equal(conflict.hidden, true);
-    assert.equal(h.status.textContent, "Recovery cancelled. The failed message and this tab's draft were not changed.");
+    assert.equal(h.status.textContent, conflictCancelled("draft"));
   }));
 
   it("exposes one pending recovery per emitted intent", () => withHarness((h) => {
@@ -538,6 +487,43 @@ describe("failed-work view: discard and confirmation (51-07)", () => {
     assert.deepEqual(h.view.pendingRecoveries(), []);
     items(h)[0]!.querySelector(".failed-work-recover")!.click();
     assert.deepEqual(h.view.pendingRecoveries(), [{ itemId: "failed-1", recoveryId: "rec-1" }]);
+  }));
+
+  it("drops a failed, refused or unconfirmed recovery from pendingRecoveries", () => withHarness((h) => {
+    h.view.render("c1", [row("failed-1"), row("failed-2", { sequence: 2 }), row("failed-3", { sequence: 3 })]);
+    for (const item of items(h)) item.querySelector(".failed-work-recover")!.click();
+    assert.equal(h.view.pendingRecoveries().length, 3);
+    h.view.applyOutcome({ kind: "failed", itemId: "failed-1", reason: "destination busy" });
+    h.view.applyOutcome({ kind: "refused", itemId: "failed-2", reason: "not-presented" });
+    h.view.recoveryNotConfirmed("failed-3");
+    assert.deepEqual(h.view.pendingRecoveries(), []);
+  }));
+
+  it("keeps a pending outcome pending and treats a conflict as answered until a resolution is sent", () => withHarness((h) => {
+    h.view.render("c1", [row("failed-1")]);
+    const item = items(h)[0]!;
+    item.querySelector(".failed-work-recover")!.click();
+    h.view.applyOutcome({ kind: "pending", itemId: "failed-1" });
+    assert.deepEqual(h.view.pendingRecoveries(), [{ itemId: "failed-1", recoveryId: "rec-1" }], "pending is not an answer");
+
+    h.view.applyOutcome({ kind: "conflict", itemId: "failed-1", destination: "draft", destinationRevision: 1 });
+    assert.deepEqual(h.view.pendingRecoveries(), [], "the conflict answers the recovery");
+    item.querySelector(".failed-work-append")!.click();
+    assert.deepEqual(h.view.pendingRecoveries(), [{ itemId: "failed-1", recoveryId: "rec-1" }], "the sent resolution is pending");
+
+    h.view.applyOutcome({ kind: "failed", itemId: "failed-1", reason: "destination busy" });
+    assert.deepEqual(h.view.pendingRecoveries(), [], "a failed resolution leaves nothing pending");
+    assert.equal(item.querySelector(".failed-work-conflict")!.hidden, false, "the conflict stays open");
+    item.querySelector(".failed-work-append")!.click();
+    assert.equal(h.recovered.length, 3, "the conflict can be resolved again");
+    assert.equal(h.recovered[2]!.resolution, "append");
+    assert.equal(h.recovered[2]!.recoveryId, "rec-1", "the retry keeps its recovery id");
+  }));
+
+  it("reports no pending recovery for a conflict opened without an emitted resolution", () => withHarness((h) => {
+    h.view.render("c1", [row("failed-1")]);
+    h.view.openConflict("failed-1", "draft", 1);
+    assert.deepEqual(h.view.pendingRecoveries(), []);
   }));
 });
 
@@ -555,7 +541,7 @@ describe("failed-work view: the remaining exact copy (51-07)", () => {
     assert.equal(item.querySelector(".failed-work-confirm")!.hidden, true);
     assert.equal(item.querySelector(".failed-work-actions")!.hidden, false);
     assert.equal(item.getAttribute("aria-busy"), null);
-    assert.equal(h.status.textContent, "Couldn't discard this message: still owned. It is still listed.");
+    assert.equal(h.status.textContent, couldntDiscard("still owned"));
   }));
 });
 
@@ -601,6 +587,6 @@ describe("failed-work view: bytes unavailable (55-06, UI-SPEC §7.6/§11)", () =
     assert.equal(active(), item.querySelector(".failed-work-recover"), "focus returns to the row's Recover");
 
     h.view.applyOutcome({ kind: "failed", itemId: "failed-1", reason: "destination busy" });
-    assert.equal(h.status.textContent, "Couldn't recover this message: destination busy. It is still listed.");
+    assert.equal(h.status.textContent, couldntRecover("destination busy"));
   }));
 });

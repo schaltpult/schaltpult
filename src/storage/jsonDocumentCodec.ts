@@ -6,6 +6,7 @@
 // result types, fault mapping, payload schemas, diagnostics and mutation
 // protocols stay with each store.
 
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { errorMessage } from "../util/errorMessage.js";
@@ -15,12 +16,12 @@ import { isPlainObject } from "../util/guards.js";
 type JsonDocumentErrorKind = "unreadable" | "malformed" | "unsupported-version";
 type JsonRecordStoreErrorKind = JsonDocumentErrorKind | "state-dir";
 
-export type JsonDocumentRead =
+type JsonDocumentRead =
   | { status: "empty" }
   | { status: "ready"; document: Record<string, unknown> }
   | { status: "error"; kind: JsonDocumentErrorKind; detail: string };
 
-export type ReadJsonDocumentOptions = {
+type ReadJsonDocumentOptions = {
   /** Accepted envelope versions; a missing version takes the failure branch. */
   versions: readonly number[];
   /** Document label in the version detail (`settings`, `model favorites`, …);
@@ -38,6 +39,22 @@ export async function readJsonDocument(path: string, options: ReadJsonDocumentOp
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "empty" };
     return { status: "error", kind: "unreadable", detail: `cannot read ${path}: ${errorMessage(error)}` };
   }
+  return parseJsonDocument(path, raw, options);
+}
+
+/** Synchronous twin for stores whose read is part of a synchronous query path. */
+export function readJsonDocumentSync(path: string, options: ReadJsonDocumentOptions): JsonDocumentRead {
+  let raw: string;
+  try {
+    raw = readFileSync(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "empty" };
+    return { status: "error", kind: "unreadable", detail: `cannot read ${path}: ${errorMessage(error)}` };
+  }
+  return parseJsonDocument(path, raw, options);
+}
+
+function parseJsonDocument(path: string, raw: string, options: ReadJsonDocumentOptions): JsonDocumentRead {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -63,7 +80,7 @@ export function serializeJsonDocument(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-export type VersionedRecordsState<Entry> =
+type VersionedRecordsState<Entry> =
   | { state: "ready"; entries: Entry[]; extras: Record<string, unknown>; diagnostics: string[] }
   | { state: "error"; error: { kind: JsonRecordStoreErrorKind; detail: string }; diagnostics: string[] };
 
@@ -78,7 +95,7 @@ export type VersionedRecordValidation<Entry> =
       onAccepted?: () => void;
     };
 
-export type VersionedRecordsReadOptions<Entry> = {
+type VersionedRecordsReadOptions<Entry> = {
   /** Already-resolved state root, or its error detail. */
   stateDir: { ok: true; stateDir: string } | { ok: false; detail: string };
   /** Diagnostics a state-dir failure reports (default: the detail alone). */

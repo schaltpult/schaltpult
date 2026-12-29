@@ -3,24 +3,16 @@
 // Ownership is acquired at spawn and released only on confirmed exit, so a
 // later setup failure (transport/initialize) never strands a live process.
 
-import { spawnAgent } from "../connection/spawn.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
-import { connectTransport } from "../connection/transport.js";
-import { client } from "@agentclientprotocol/sdk/unstable";
-import { registerAgentRequestHandlers, SHARED_CLIENT_CAPABILITIES, type ClientProfile } from "../connection/connection.js";
+import { SHARED_CLIENT_CAPABILITIES, type ClientProfile } from "../connection/connection.js";
 import type { CapabilityRecord, InitializeResult } from "../connection/initializeTypes.js";
-import { createV1Peer } from "../protocol/v1/peer.js";
 import type { PermissionRules } from "../chat/permissionRules.js";
-import { observePermissionRequests } from "../connection/rawPermissionRequests.js";
-import { connectV2Agent } from "../protocol/v2/connect.js";
 import { v2ClientProfile, type V2ClientProfile } from "../protocol/v2/initialize.js";
-import { protocolOf } from "../protocol/peer.js";
-import { initializeFailureOutcome, type ProtocolVersionCache } from "../protocol/negotiate.js";
+import type { ProtocolVersionCache } from "../protocol/negotiate.js";
 import { negotiatedProtocolLabel } from "../presentation/protocolLabel.js";
 import type { ChatConnection, ChatHooks } from "../chat/chatTypes.js";
 import type { ConnectionIdentity } from "../domain/connectionIdentity.js";
-import { registerSessionUpdateListener } from "../protocol/sessionUpdateListener.js";
-import { createProcessOwnership, spawnOwned, type ProcessOwnership } from "../host/processOwnership.js";
+import { createProcessOwnership, type ProcessOwnership } from "../host/processOwnership.js";
 import type { HostAggregateDeps } from "../application/chatService.js";
 import { chatMessagePort } from "../messages/chatPort.js";
 import type { ProjectMessageCenters } from "./messageCenters.js";
@@ -39,9 +31,15 @@ import type { DurableAutoApproveSetting } from "../subagents/interactions.js";
 import type { SlashCommandView, SessionOptionsView } from "../domain/acpProjection.js";
 import { fieldsOf } from "../util/guards.js";
 import type { Log } from "../util/log.js";
+import { errorMessage } from "../util/errorMessage.js";
+import {
+  BROWSER_CLIENT_NAME,
+  connectBrowserPeer,
+  initializeWithFailureOutcome,
+  spawnBrowserChild,
+} from "./browserAgentConnection.js";
 
-/** Truthful standalone client identity: packaged manifest name. */
-export const BROWSER_CLIENT_NAME = "schaltpult-standalone-webapp";
+export { BROWSER_CLIENT_NAME };
 
 /**
  * The single switch behind BOTH the advertised elicitation
@@ -117,7 +115,7 @@ export type StandalonePorts = {
 
 /** Durable session facts captured from the real initialize/options/
  * commands paths, written into the project's documents. */
-export type SessionFactsPort = {
+type SessionFactsPort = {
   initialized(projectId: string, agentName: string, capabilities: CapabilityRecord): void;
   sessionOptions(projectId: string, agentName: string, view: SessionOptionsView, spawnedFingerprint: string): void;
   sessionCommands(projectId: string, agentName: string, commands: SlashCommandView[]): void;
@@ -233,27 +231,14 @@ export function createStandalonePorts(deps: {
           // The original definition still carries `auto`; per-attempt
           // definitions are only for createConnection.
           spawnedDefinitionProtocol = agentDefinition.protocol;
-          // The launch is recorded before spawn: a missing executable is
-          // itself a launch failure the browser must be able to inspect.
-          record({ kind: "launch", executable: agentDefinition.command, argCount: (agentDefinition.args ?? []).length, cwd });
-          let spawned;
-          try {
-            spawned = spawnOwned(ownership, onRetired => spawnAgent(agentDefinition, cwd, { onRetired }));
-          } catch (error) {
-            record({ kind: "error", outcome: "spawn-failed", detail: redact(error instanceof Error ? error.message : String(error)) });
-            throw error;
-          }
-          spawned.onStderrLine(line => record({ kind: "stderr", text: redact(line) }));
-          spawned.onCrash(info => {
-            record({
-              kind: "crash",
-              outcome: `exit code=${info.code === null ? "none" : info.code} signal=${info.signal ?? "none"}`,
-              text: redact(info.stderr),
-            });
-            deps.log.debug(`standalone ports: agent crashed (code=${info.code} signal=${info.signal})`);
+          return spawnBrowserChild({
+            ownership,
+            definition: agentDefinition,
+            cwd,
+            record: entry => record(entry),
+            onCrash: info => deps.log.debug(`standalone ports: agent crashed (code=${info.code} signal=${info.signal})`),
+            onSpawned: () => deps.log.info(`standalone ports: spawned agent (${agentDefinition.command})`),
           });
-          deps.log.info(`standalone ports: spawned agent (${agentDefinition.command})`);
-          return spawned;
         },
         createConnection(
           child: ChildProcess,
@@ -262,57 +247,45 @@ export function createStandalonePorts(deps: {
           agentDefinition: AgentDefinition,
         ): ChatConnection {
           const hooks = settleUnsupportedBrowserElicitations(aggregateHooks, deps.log, support);
-          if (protocolOf(agentDefinition) === 2) {
-            return connectV2Agent({
-              child,
-              hooks,
-              clientName: BROWSER_CLIENT_NAME,
-              clientVersion: deps.clientVersion,
-              profile: browserV2ClientProfile(deps.clientVersion, support),
-              tap: traffic.tapFor(projectId, {
-                kind: "chat",
-                chatId: identity.chatId,
-                generation: identity.generation,
-              }),
-              log: deps.log,
-            });
-          }
-          const requests = observePermissionRequests(connectTransport(child, traffic.tapFor(projectId, {
-            kind: "chat",
-            chatId: identity.chatId,
-            generation: identity.generation,
-          })));
-          const app = registerAgentRequestHandlers(registerSessionUpdateListener(client({ name: BROWSER_CLIENT_NAME }), hooks), hooks, {}, requests.take);
-          const conn = app.connect(requests.stream);
-          return {
-            peer: createV1Peer(conn, profile, { clientVersion: deps.clientVersion }),
-            close: error => conn.close(error),
-          };
+          return connectBrowserPeer({
+            child,
+            definitionProtocol: agentDefinition.protocol,
+            clientVersion: deps.clientVersion,
+            profile,
+            v2Profile: browserV2ClientProfile(deps.clientVersion, support),
+            hooks,
+            tap: traffic.tapFor(projectId, {
+              kind: "chat",
+              chatId: identity.chatId,
+              generation: identity.generation,
+            }),
+            log: deps.log,
+          });
         },
         async initialize(peer, negotiated): Promise<InitializeResult> {
-          try {
-            const result = await peer.initialize();
-            record({ kind: "lifecycle", outcome: "initialized" });
-            // Every successful initialize names the negotiated version.
-            if (negotiated !== undefined) {
-              record({ kind: "handshake", outcome: "initialized", detail: negotiatedProtocolLabel(negotiated) });
-            }
-            // The last agentInfo per agentName, overwritten on
-            // every successful initialize. In-memory only — never persisted.
-            agentInfo.update(agentName, result.agentInfo);
-            // The capability record survives restart in the document.
-            deps.sessionFacts?.initialized(projectId, agentName, result.capabilities);
-            return result;
-          } catch (error) {
+          return initializeWithFailureOutcome({
+            protocol: spawnedDefinitionProtocol,
+            negotiated,
+            initialize: async () => {
+              const result = await peer.initialize();
+              record({ kind: "lifecycle", outcome: "initialized" });
+              // Every successful initialize names the negotiated version.
+              if (negotiated !== undefined) {
+                record({ kind: "handshake", outcome: "initialized", detail: negotiatedProtocolLabel(negotiated) });
+              }
+              // The last agentInfo per agentName, overwritten on
+              // every successful initialize. In-memory only — never persisted.
+              agentInfo.update(agentName, result.agentInfo);
+              // The capability record survives restart in the document.
+              deps.sessionFacts?.initialized(projectId, agentName, result.capabilities);
+              return result;
+            },
             // Missing executable / failed handshake stays inspectable even
             // though no chat ever registers.
-            record({
-              kind: "handshake",
-              outcome: initializeFailureOutcome(spawnedDefinitionProtocol, negotiated, error),
-              detail: redact(error instanceof Error ? error.message : String(error)),
-            });
-            throw error;
-          }
+            onFailure: (outcome, error) => {
+              record({ kind: "handshake", outcome, detail: redact(errorMessage(error)) });
+            },
+          });
         },
         // The chat's messages ride the project's center to every tab; the agent's full
         // (redacted) text is kept in a diagnostics entry that "Details" opens.

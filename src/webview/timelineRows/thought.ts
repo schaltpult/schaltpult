@@ -5,17 +5,19 @@ import { allocateDomId } from "../domId.js";
 import { createDisclosureGlyph } from "../disclosureGlyph.js";
 import { applyDisclosureOpen } from "../disclosure.js";
 import { icon } from "../icons.js";
-import { type DisclosureKey } from "../viewPreferences.js";
+import { disclosureKey, resolveDisclosureOpen } from "../viewPreferences.js";
 import { h } from "../dom.js";
-import { createHtmlBody } from "../htmlBody.js";
-import type { DecorateCodeBlocks, Item, RowHandle, TimelineEnv } from "../timelineView.js";
+import { formatElapsed } from "../elapsed.js";
+import { markdownBody } from "../markdownBody.js";
+import type { Item, RowHandle, ThoughtRowEnv } from "../timelineTypes.js";
+import { rowId } from "../timelineTypes.js";
 
 /** Collapsible thought row with a truthful mm:ss clock.
  * Running defaults open and ticks; done defaults collapsed and freezes at
  * endedAt − createdAt. An explicit toggle always wins over both defaults. */
-export function buildThoughtRow(item: Item, env: TimelineEnv, decorateCodeBlocks: DecorateCodeBlocks, formatElapsed: (ms: number) => string): RowHandle {
-  const id = typeof item.id === "string" ? item.id : "";
-  const key = (): DisclosureKey => ({ chatId: env.chatId(), scope: env.scope(), itemId: id, kind: "thought" });
+export function buildThoughtRow(item: Item, env: ThoughtRowEnv): RowHandle {
+  const id = rowId(item);
+  const key = () => disclosureKey(env, id, "thought");
   const row = h("article", "row md thought");
   row.dataset.id = id;
   const bodyId = allocateDomId("thought-body");
@@ -87,11 +89,8 @@ export function buildThoughtRow(item: Item, env: TimelineEnv, decorateCodeBlocks
     // `collapsed` folds everything, `auto` keeps the running/done
     // default; `hide` is the timeline's mount filter and never changes a
     // mounted row's openness here.
-    if (env.prefs.hasExplicitChoice(key())) return env.prefs.isOpen(key());
     const mode = env.visibility?.reasoningMode({ chatId: env.chatId(), scope: env.scope() }) ?? "auto";
-    if (mode === "show") return true;
-    if (mode === "collapsed") return false;
-    return endedAtOf() === undefined;
+    return resolveDisclosureOpen(env.prefs, key(), mode, endedAtOf() === undefined);
   };
   toggle.addEventListener("click", () => {
     const open = resolveOpen();
@@ -99,7 +98,7 @@ export function buildThoughtRow(item: Item, env: TimelineEnv, decorateCodeBlocks
     applyOpen(!open);
   });
 
-  const showHtml = createHtmlBody(body, added => decorateCodeBlocks(added, env.copyText));
+  const showHtml = markdownBody(body, env);
   const update = (next: Item): void => {
     const hadEnded = endedAtOf() !== undefined;
     current = { ...next };

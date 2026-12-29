@@ -17,24 +17,11 @@ import { fakeSpawned } from "./support/fakeSpawned.js";
 import { deferred } from "./support/deferred.js";
 import { settle } from "./support/ticks.js";
 import { noopLog } from "../src/util/log.js";
-import { loadHostPanel, startChatted, waitFor } from "./support/panelHostHarness.js";
+import { loadHostPanel, startChatted, waitForValue, waitUntil } from "./support/panelHostHarness.js";
 import { minimalContext, loadWebviewModule, type Element } from "./support/fakeDom.js";
 import { join } from "node:path";
-
-const cursor = (cursorId: string, type: string, id: string, position: string, extra: Record<string, unknown> = {}) => ({
-  sessionUpdate: "cursor_update",
-  cursorId,
-  capabilities: { fork: {} },
-  anchor: { type, position, [type === "tool_call" ? "toolCallId" : "messageId"]: id },
-  ...extra,
-});
-const chunk = (role: "user" | "agent", messageId: string, text: string) => ({
-  sessionUpdate: `${role}_message_chunk`, messageId, content: { type: "text", text },
-});
-const PNG_1X1_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-const image = (role: "user" | "agent", messageId: string) => ({
-  sessionUpdate: `${role}_message_chunk`, messageId, content: { type: "image", data: PNG_1X1_B64, mimeType: "image/png" },
-});
+import { ChatVisibility } from "../src/webview/chatVisibility.js";
+import { chunk, cursor, image } from "./support/sessionUpdates.js";
 
 describe("fork cursors", () => {
   const rows = [
@@ -349,13 +336,13 @@ describe("chat/fork command", () => {
     }));
     try {
       const chatId = await startChatted(h);
-      await waitFor(() => h.registry.get(chatId)?.chat.forkOffered() === true || undefined);
+      await waitUntil(() => h.registry.get(chatId)?.chat.forkOffered() === true);
       await h.receive({ command: "chat/send", chatId, text: "second" });
-      const row = await waitFor(() => h.registry.get(chatId)!.chat.snapshot().items
+      const row = await waitForValue(() => h.registry.get(chatId)!.chat.snapshot().items
         .find((item) => item.type === "user" && item.text === "second" && item.forkAction === "edit"));
-      await waitFor(() => h.posts.find((post) => post.t === "turn" && post.forkOffered === true));
+      await waitForValue(() => h.posts.find((post) => post.t === "turn" && post.forkOffered === true));
       await h.receive({ command: "chat/fork", chatId, rowId: row.id });
-      const view = await waitFor(() => h.posts.find((post) => post.view === "show-chat" && post.draft === "second"));
+      const view = await waitForValue(() => h.posts.find((post) => post.view === "show-chat" && post.draft === "second"));
       assert.notEqual(view.chatId, chatId);
       assert.equal(h.registry.all().length, 2);
       assert.equal(mocks[0]!.received.fork[0]?.cursorId, "c1");
@@ -392,7 +379,7 @@ describe("fork controls", () => {
       };
     };
     let forks = 0;
-    const controls = buildVisibilityControls(() => ({ chatId: "c1", scope: "root" }), undefined, undefined, () => { forks++; });
+    const controls = buildVisibilityControls(() => ({ chatId: "c1", scope: "root" }), new ChatVisibility(), undefined, () => { forks++; });
     ctx.mountPoint("host").appendChild(controls.span);
     const find = () => controls.span.querySelector("[data-role='fork-chat']");
     assert.ok(!find());
