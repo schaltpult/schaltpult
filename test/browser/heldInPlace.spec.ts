@@ -63,7 +63,7 @@ test("agents: sessions follow the host's order, and a click on a question opens 
   await expect.poll(() => r.page.locator("[data-role='agents-row']").evaluateAll(rows => rows.map(row => (row as HTMLElement).dataset.rowId)))
     .toEqual([agent.id, s2.id, s1.id]);
   await r.page.locator(`[data-role='agents-row'][data-row-id='${s2.id}']`).click({ button: "right" });
-  await r.page.getByRole("menuitem", { name: "Forget Session" }).click();
+  await r.page.getByRole("menuitem", { name: "Forget session" }).click();
   await r.page.locator("[data-role='agents-inline-prompt']", { hasText: "Forget it?" }).click();
   await expect(r.page.locator("[data-role='agents-inline-prompt']", { hasText: "Forget it?" })).toBeVisible();
   expect((await r.sent()).filter(m => m.command !== "agents/ready")).toEqual([]);
@@ -152,10 +152,10 @@ test("the inactivity warning keeps the focus over a turn update", async ({ rende
   await chat(r);
   await r.receive({ t: "turn", chatId: "c1", phase: "running", ready: true });
   await r.receive({ t: "turn-health", chatId: "c1", health: { thresholdSeconds: 300, secondsSinceProgress: 305 }, dismissed: false });
-  await r.page.locator("[data-role=stalled-card]").getByRole("button", { name: "Cancel turn" }).focus();
+  await r.page.locator("[data-role=stalled-card]").getByRole("button", { name: "Stop turn" }).focus();
   await r.receive({ t: "turn", chatId: "c1", phase: "running", ready: true, sendNowOffered: true });
   await expect(r.page.locator("[data-role='composer-send-now']")).toBeVisible();
-  expect(await focusedText(r.page)).toBe("Cancel turn");
+  expect(await focusedText(r.page)).toBe("Stop turn");
 });
 
 test("a finished tool call loses its Stop button", async ({ renderer: r }) => {

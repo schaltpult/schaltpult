@@ -2,12 +2,13 @@
 // Each builder creates its elements exactly as the frame always did and returns the ones the
 // controller wires; `createShell` appends them and owns all behaviour.
 
-import { SIDEBAR_COPY } from "../client/chatSidebar.js";
+import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import { FILES_MIN_WIDTH } from "../files/contract.js";
 import { icon, type IconName } from "../webview/icons.js";
 import { el } from "../webview/dom.js";
 import { keyText } from "../webview/shortcuts.js";
 import { brandLockup } from "./brand.js";
+import { foldHeadingButton } from "./foldHeading.js";
 import { RAIL_MIN, REGION_MIN } from "./shellSplit.js";
 import { focusableIn } from "./focusable.js";
 import { createMessageBarHandle, type MessageBarHandle } from "../webview/messageView.js";
@@ -61,11 +62,11 @@ export function buildHeader() {
   const projectsToggle = button("projects-toggle", "", "project-switcher");
   projectsToggle.setAttribute("aria-controls", "shell-drawer");
   projectsToggle.setAttribute("aria-expanded", "false");
-  projectsToggle.setAttribute("aria-label", "Projects");
+  projectsToggle.setAttribute("aria-label", SHARED_TERMS.panels.projects);
   const switcherName = el("span", undefined, "project-switcher-name");
-  switcherName.textContent = "No project selected";
+  switcherName.textContent = SHARED_TERMS.emptyStates.noProjectSelected;
   projectsToggle.append(switcherName, icon("chevron-down", 14));
-  projectName.textContent = "No project selected";
+  projectName.textContent = SHARED_TERMS.emptyStates.noProjectSelected;
   projectPath.hidden = true;
   identity.append(brandLockup(20), projectName, projectsToggle, projectPath, projectBranch);
   const headerActions = el("div", "shell-header-actions");
@@ -93,18 +94,18 @@ export function buildHeader() {
 /** The left rail: narrow strip, agents region, the split and the running region, then the rail separator. */
 export function buildRail(on: ShellHandlers) {
   const rail = el("aside", "shell-rail");
-  rail.setAttribute("aria-label", "Conversations");
+  rail.setAttribute("aria-label", SHARED_TERMS.panels.chats);
 
   const stripNav = el("nav", "shell-strip-nav");
   stripNav.setAttribute("aria-label", "Shell surfaces");
-  const stripAgents = stripIcon("strip-agents", "Agents/history", "list-checks", "Agents");
-  const stripRunning = stripIcon("strip-running", "Running agents", "play", "Running");
-  const stripFiles = stripIcon("strip-files", "Files", "folder-tree", "Files");
+  const stripAgents = stripIcon("strip-agents", COMMAND_COPY["panel.savedSessions"].surfaces.panel, "list-checks", COMMAND_COPY["panel.savedSessions"].surfaces.panel);
+  const stripRunning = stripIcon("strip-running", SHARED_TERMS.panels.chats, "play", SHARED_TERMS.panels.chats);
+  const stripFiles = stripIcon("strip-files", COMMAND_COPY["panel.files"].label, "folder-tree", COMMAND_COPY["panel.files"].label);
   stripFiles.setAttribute("aria-controls", "shell-drawer");
-  const stripProjects = stripIcon("strip-projects", "Projects", "folder-open", "Projects");
-  const stripSettings = stripIcon("strip-settings", "Settings", "settings", "Settings");
-  const stripAgentManagement = stripIcon("strip-agent-management", "Agent management", "bot", "Manage");
-  const stripDiagnostics = stripIcon("strip-diagnostics", "Diagnostics", "activity", "Diagnostics");
+  const stripProjects = stripIcon("strip-projects", SHARED_TERMS.panels.projects, "folder-open", SHARED_TERMS.panels.projects);
+  const stripSettings = stripIcon("strip-settings", SHARED_TERMS.panels.settings, "settings", SHARED_TERMS.panels.settings);
+  const stripAgentManagement = stripIcon("strip-agent-management", COMMAND_COPY["panel.agentDefinitions"].label, "bot", COMMAND_COPY["panel.agentDefinitions"].short);
+  const stripDiagnostics = stripIcon("strip-diagnostics", SHARED_TERMS.panels.diagnostics, "activity", SHARED_TERMS.panels.diagnostics);
   // Round 3 mobile tab bar: the fifth visible tab opens the drawer extras.
   const stripMore = stripIcon("strip-more", "More", "ellipsis", "More");
   stripMore.setAttribute("aria-haspopup", "menu");
@@ -131,16 +132,24 @@ export function buildRail(on: ShellHandlers) {
   agents.setAttribute("aria-labelledby", "agents-heading");
   const agentsHead = el("div", undefined, "region-head");
   const agentsHeading = el("h2", "agents-heading");
-  agentsHeading.textContent = "Agents";
+  const agentsLabel = COMMAND_COPY["panel.savedSessions"].surfaces.panel;
+  const agentsToggle = foldHeadingButton({
+    key: "fold:agents", label: agentsLabel, expanded: true, controls: "agents-body",
+    onToggle: () => { on.onToggleFold?.("agents"); },
+  });
+  const agentsPlain = el("span", undefined, "region-heading-text");
+  agentsPlain.textContent = agentsLabel;
+  agentsHeading.append(agentsToggle, agentsPlain);
   agentsHead.appendChild(agentsHeading);
   const agentsMount = el("div", undefined, "region-body");
+  agentsMount.id = "agents-body";
   agentsMount.dataset.role = "agents-mount";
   agents.append(agentsHead, agentsMount);
 
   const split = el("div", "rail-split");
   split.setAttribute("role", "separator");
   split.setAttribute("aria-orientation", "horizontal");
-  split.setAttribute("aria-label", "Resize agents and running agents");
+  split.setAttribute("aria-label", "Resize agents and chats");
   split.setAttribute("aria-valuemin", String(REGION_MIN));
   split.tabIndex = 0;
 
@@ -149,12 +158,19 @@ export function buildRail(on: ShellHandlers) {
   running.setAttribute("aria-labelledby", "running-heading");
   const runningHead = el("div", undefined, "region-head");
   const runningHeading = el("h2", "running-heading");
-  runningHeading.textContent = "Running agents";
-  const runningSearch = iconButton("running-search", "Search conversations", "search");
+  const runningLabel = SHARED_TERMS.panels.chats;
+  const runningToggle = foldHeadingButton({
+    key: "fold:chats", label: runningLabel, expanded: true, controls: "running-body",
+    onToggle: () => { on.onToggleFold?.("chats"); },
+  });
+  const runningPlain = el("span", undefined, "region-heading-text");
+  runningPlain.textContent = runningLabel;
+  runningHeading.append(runningToggle, runningPlain);
+  const runningSearch = iconButton("running-search", COMMAND_COPY["command.findChat"].searchAria, "search");
   runningSearch.setAttribute("aria-expanded", "false");
   runningSearch.setAttribute("aria-controls", "running-search-row");
   // The launcher gets a rail entry point beside search.
-  const runningNew = iconButton("running-new", "New conversation in rail", "plus");
+  const runningNew = iconButton("running-new", `${COMMAND_COPY["chat.new"].label} in rail`, "plus");
   runningNew.addEventListener("click", () => on.onNewConversation?.());
   runningHead.append(runningHeading, runningSearch, runningNew);
   const searchRow = el("div", "running-search-row");
@@ -162,8 +178,8 @@ export function buildRail(on: ShellHandlers) {
   searchRow.hidden = true;
   const searchInput = el("input", "running-search-input");
   searchInput.type = "search";
-  searchInput.placeholder = "Search title, agent or directory";
-  searchInput.setAttribute("aria-label", "Search conversations");
+  searchInput.placeholder = COMMAND_COPY["command.findChat"].placeholder;
+  searchInput.setAttribute("aria-label", COMMAND_COPY["command.findChat"].searchAria);
   const searchClose = button("running-search-close", "Close search");
   searchRow.append(searchInput, searchClose);
   const searchStatus = el("p", "running-search-status");
@@ -174,6 +190,7 @@ export function buildRail(on: ShellHandlers) {
   searchResults.setAttribute("aria-label", "Search results");
   searchResults.hidden = true;
   const runningMount = el("div", undefined, "region-body");
+  runningMount.id = "running-body";
   runningMount.dataset.role = "running-mount";
   running.append(runningHead, searchRow, searchStatus, searchResults, runningMount);
 
@@ -189,6 +206,7 @@ export function buildRail(on: ShellHandlers) {
     rail, stripNav, stripAgents, stripRunning, stripFiles, stripProjects, stripSettings, stripAgentManagement,
     stripDiagnostics, stripMore, agents, agentsMount, split, running, runningSearch, searchRow, searchInput, searchClose,
     searchStatus, searchResults, runningMount, railResize,
+    agentsHeading, agentsToggle, agentsPlain, runningHeading, runningToggle, runningPlain,
   };
 }
 
@@ -201,7 +219,7 @@ export function buildChatHead() {
   chat.setAttribute("aria-labelledby", "chat-region-title");
   const chatHead = el("div", "chat-region-head");
   const chatTitle = el("h2", "chat-region-title");
-  chatTitle.textContent = "Chat";
+  chatTitle.textContent = SHARED_TERMS.panels.chat;
   // The live state word and the "agent · project" subtitle.
   // `[data-role='banner-state']` stays the renderer's projection; main.ts
   // mirrors the same frame here.
@@ -224,13 +242,13 @@ export function buildChatHead() {
   // button stays out of #chat-actions so the action order is untouched.
   const headTools = el("div", "chat-head-tools");
   // Files is a panel toggle beside the View button, not a top-bar icon.
-  const filesToggle = iconButton("files-toggle", "Files", "folder-tree");
+  const filesToggle = iconButton("files-toggle", COMMAND_COPY["panel.files"].label, "folder-tree");
   filesToggle.setAttribute("aria-controls", "files-region");
   filesToggle.setAttribute("aria-expanded", "false");
-  const sidebarToggle = iconButton("chat-sidebar-toggle", `${SIDEBAR_COPY.title} (${keyText("chatSidebar")})`, "panel-right");
+  const sidebarToggle = iconButton("chat-sidebar-toggle", `${SHARED_TERMS.thisChat} (${keyText("chatSidebar")})`, "panel-right");
   sidebarToggle.setAttribute("aria-controls", "files-region");
   sidebarToggle.setAttribute("aria-expanded", "false");
-  const viewMenuToggle = iconButton("chat-view-toggle", "View options", "eye");
+  const viewMenuToggle = iconButton("chat-view-toggle", COMMAND_COPY["view.options"].label, "eye");
   viewMenuToggle.setAttribute("aria-controls", "chat-view-menu");
   viewMenuToggle.setAttribute("aria-expanded", "false");
   viewMenuToggle.hidden = true;
@@ -238,7 +256,7 @@ export function buildChatHead() {
   viewMenu.id = "chat-view-menu";
   viewMenu.hidden = true;
   viewMenu.setAttribute("role", "group");
-  viewMenu.setAttribute("aria-label", "View options");
+  viewMenu.setAttribute("aria-label", COMMAND_COPY["view.options"].label);
   const viewMenuBody = el("div", "chat-view-menu-body");
   viewMenu.append(viewMenuBody);
   headTools.append(sidebarToggle, filesToggle, viewMenuToggle, viewMenu);
@@ -246,22 +264,22 @@ export function buildChatHead() {
   // The scoped stop control targets the presented root only;
   // visibility follows the host-confirmed selection, never an optimistic click.
   // This control ends the agent process; the composer's Stop owns
-  // the red turn-cancel. Neutral ghost, a neutral glyph, the word "End".
-  const stop = button("stop-chat", "End");
-  stop.setAttribute("aria-label", "End conversation");
-  stop.title = "End conversation";
+  // the red turn-cancel. Neutral ghost, a neutral glyph, the word "Close".
+  const stop = button("stop-chat", COMMAND_COPY["chat.stopAndClose"].short);
+  stop.setAttribute("aria-label", COMMAND_COPY["chat.stopAndClose"].accessibleName);
+  stop.title = COMMAND_COPY["chat.stopAndClose"].accessibleName;
   stop.prepend(icon("x", 14));
   stop.hidden = true;
-  const newConversation = button("new-conversation", "New");
-  newConversation.setAttribute("aria-label", "New conversation");
-  newConversation.title = "New conversation";
+  const newConversation = button("new-conversation", COMMAND_COPY["chat.new"].short);
+  newConversation.setAttribute("aria-label", COMMAND_COPY["chat.new"].label);
+  newConversation.title = COMMAND_COPY["chat.new"].label;
   newConversation.prepend(icon("plus", 14));
   // Third action, project-gated like New. The
   // label rides beside the icon from 900px; below it the accessible name and
   // title carry the icon-only control.
-  const duplicateTab = iconButton("duplicate-tab", "Duplicate tab", "copy", 14);
+  const duplicateTab = iconButton("duplicate-tab", COMMAND_COPY["command.duplicate"].label, "copy", 14);
   const duplicateLabel = el("span", undefined, "duplicate-label");
-  duplicateLabel.textContent = "Duplicate";
+  duplicateLabel.textContent = COMMAND_COPY["command.duplicate"].short;
   duplicateTab.append(duplicateLabel);
   duplicateTab.hidden = true;
   chatActions.append(stop, newConversation, duplicateTab);

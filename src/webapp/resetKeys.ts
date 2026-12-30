@@ -13,6 +13,7 @@ import {
 } from "./appearance.js";
 import { DISPLAY_MODES_STORAGE_KEY } from "./displayModes.js";
 import { CHAT_SIDEBAR_STORAGE_KEY } from "./features/chatSidebarFeature.js";
+import { FOLD_STORAGE_KEY } from "./foldStorage.js";
 import { NOTIFICATIONS_STORAGE_KEY, SOUND_STORAGE_KEY } from "./features/notificationsFeature.js";
 import { COLLAPSED_GROUPS_KEY, OTHER_SUBAGENTS_STORAGE_KEY } from "./features/runningGroupsFeature.js";
 import { PENDING_ACTIONS_KEY, RESUME_KEY } from "../client/resumeToken.js";
@@ -38,6 +39,7 @@ export const RESET_LOCAL_STORAGE_KEYS: readonly string[] = [
   SOUND_STORAGE_KEY,
   OTHER_SUBAGENTS_STORAGE_KEY,
   CHAT_SIDEBAR_STORAGE_KEY,
+  FOLD_STORAGE_KEY,
 ];
 
 export const RESET_SESSION_STORAGE_KEYS: readonly string[] = [

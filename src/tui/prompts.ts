@@ -3,12 +3,13 @@
 // order they were asked.
 
 import type { PartialFormValue } from "../application/partialForms.js";
+import { COMMAND_COPY, withEllipsis } from "../presentation/commandCopy.js";
 import type { PendingElicitationCard, PendingPermissionCard } from "../client/chatModel.js";
 import { isLivePhase } from "../client/chatModel.js";
 import { authChoices, authGuidance, authHeadline, authManualGuidance } from "../presentation/authChoices.js";
 import { chooseText, reviewLine, unsupportedFieldsText, urlWarningText } from "../presentation/elicitationCopy.js";
 import {
-  CONFLICT_APPEND, CONFLICT_CANCEL, CONFLICT_REPLACE, DISCARD_LABEL, DISCARD_PROMPT,
+  CONFLICT_APPEND, CONFLICT_CANCEL, CONFLICT_REPLACE, DISCARD_PROMPT,
   MEANING_FAILED, MEANING_UNCERTAIN, OUTCOME_FAILED, OUTCOME_UNCERTAIN, PREVIEW_NO_TEXT,
 } from "../presentation/failedWorkCopy.js";
 import { messageText } from "../messages/catalog.js";
@@ -51,14 +52,15 @@ export type Prompts = {
  * about a chat that is not on the screen, or come while none is. */
 export function stopQuestion(client: Pick<TuiClient, "feed" | "cards" | "answerStop">, decision: StopDecision): PromptModel {
   const { chatId, consequences } = decision;
+  const copy = COMMAND_COPY["chat.stopAndClose"];
   const title = chatId === client.feed.model.session.currentChatId ? undefined : client.cards().find(card => card.chatId === chatId)?.title;
   return {
     key: `stop:${chatId}`,
-    title: `Stop ${title === undefined ? "this conversation" : cleanLine(title)}?`,
+    title: title === undefined ? copy.questionThis : copy.question({ title: cleanLine(title) }),
     rows: [
       ...consequences.map((line): PromptRow => words(`- ${cleanLine(line)}`)),
-      choice("Keep it", () => client.answerStop(false)),
-      choice("Stop and close", () => client.answerStop(true)),
+      choice(copy.cancel, () => client.answerStop(false)),
+      choice(copy.confirm, () => client.answerStop(true)),
     ],
   };
 }
@@ -99,11 +101,11 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     if (close === undefined) return undefined;
     const answer = (command: "chat/close-keep" | "chat/close-stop") => () => { feed.prompts.close = undefined; client.command(command); };
     return {
-      key: "close", title: "Close this chat?",
+      key: "close", title: COMMAND_COPY["chat.stopAndClose"].questionThis,
       rows: [
-        words(cleanText(close.text ?? "This chat has a running turn or an unsent draft.")),
-        choice("Keep chat", answer("chat/close-keep")),
-        choice("Stop & close", answer("chat/close-stop")),
+        words(cleanText(close.text ?? COMMAND_COPY["chat.stopAndClose"].closeReason)),
+        choice(COMMAND_COPY["chat.stopAndClose"].cancel, answer("chat/close-keep")),
+        choice(COMMAND_COPY["chat.stopAndClose"].confirm, answer("chat/close-stop")),
       ],
     };
   }
@@ -142,7 +144,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     if (card !== null) {
       return {
         key: `recovery:${card.kind}:${card.confirmNewSession === true}`,
-        title: card.confirmNewSession === true ? "Start a new session?" : "This chat needs a decision",
+        title: card.confirmNewSession === true ? COMMAND_COPY["recovery.startNewSession"].question : "This chat needs a decision",
         rows: [
           words(cleanText(recoveryCopy(card))),
           ...recoveryConsequences(card).map(line => words(cleanText(line))),
@@ -153,11 +155,11 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     if (!isLivePhase(session.turnPhase)) return undefined;
     if (facts.restartState !== null) {
       return {
-        key: "restart", title: "Restart the agent?",
+        key: "restart", title: COMMAND_COPY["chat.restart"].question,
         rows: [
           words(cleanText(restartCopy(facts.restartState))), words(RESTART_DETAIL),
-          send({ label: "Keep waiting", command: "recovery/restart-cancel" }),
-          send({ label: "Restart now", command: "recovery/restart-confirm" }),
+          send({ label: COMMAND_COPY["chat.restart"].cancel, command: "recovery/restart-cancel" }),
+          send({ label: COMMAND_COPY["chat.restart"].confirm, command: "recovery/restart-confirm" }),
         ],
       };
     }
@@ -169,12 +171,12 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     if (health === null || health.dismissed || !isLivePhase(session.turnPhase)) return undefined;
     const turn = session.turnIdentity ?? {};
     return {
-      key: "stalled", title: "No activity",
+      key: "stalled", title: COMMAND_COPY["turn.stalledTitle"].label,
       rows: [
         words(stalledCopy(health)), words(STALLED_DETAIL), words(STALLED_RESTART_DETAIL),
-        send({ label: "Keep waiting", command: "chat/dismiss-health", extra: turn }),
-        send({ label: "Cancel turn", command: "chat/cancel-turn", extra: turn }),
-        send({ label: "Restart…", command: "recovery/restart-request" }),
+        send({ label: COMMAND_COPY["chat.restart"].cancel, command: "chat/dismiss-health", extra: turn }),
+        send({ label: COMMAND_COPY["turn.stop"].label, command: "chat/cancel-turn", extra: turn }),
+        send({ label: withEllipsis(COMMAND_COPY["chat.restart"].label), command: "recovery/restart-request" }),
       ],
     };
   }
@@ -224,7 +226,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
         rows: [
           ...rows,
           choice("Keep", () => { discarding = undefined; }),
-          choice(DISCARD_LABEL, () => client.failed.discard(itemId)),
+          choice(COMMAND_COPY["failedWork.discard"].label, () => client.failed.discard(itemId)),
         ],
       };
     }
@@ -232,9 +234,9 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
       key: `failed:${itemId}`, title,
       rows: [
         ...rows,
-        choice("Put it back in the message box", () => client.failed.recover(itemId)),
-        ...(canRetry ? [choice("Send it again", () => client.failed.retry(itemId))] : []),
-        choice(`${DISCARD_LABEL}…`, () => { discarding = itemId; }),
+        choice(COMMAND_COPY["failedWork.recover"].label, () => client.failed.recover(itemId)),
+        ...(canRetry ? [choice(COMMAND_COPY["failedWork.retry"].label, () => client.failed.retry(itemId))] : []),
+        choice(withEllipsis(COMMAND_COPY["failedWork.discard"].label), () => { discarding = itemId; }),
       ],
     };
   }
@@ -244,7 +246,7 @@ export function createPrompts(client: TuiClient, theme: Theme): Prompts {
     if (!session.crashed || !session.crashSeen) return undefined;
     return {
       key: "crashed", title: "The agent stopped unexpectedly",
-      rows: [words("The chat is kept. Its last messages say why."), send({ label: "Reconnect", command: "chat/reconnect" })],
+      rows: [words("The chat is kept. Its last messages say why."), send({ label: COMMAND_COPY["recovery.reconnect"].label, command: "chat/reconnect" })],
     };
   }
 

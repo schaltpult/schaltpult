@@ -5,9 +5,13 @@
 // Run: npm run videos:tui (needs `npm run build:tui`).
 import { join } from "node:path";
 import { test } from "@playwright/test";
+import { SHARED_TERMS } from "../../src/presentation/commandCopy.js";
+import { foldSign } from "../../src/tui/foldSign.js";
 import { FIRST_PROMPT, OTHER_PROJECT_NAME, PROJECT_NAME, SECOND_PROMPT } from "../screenshots/shared";
 import { KEYS, openOtherProject, openTuiGallery } from "../screenshots/tuiSession";
 import { withVideo } from "./video";
+
+const DEMO_AGENT_ROW = `${foldSign(false)}Demo Agent`;
 
 for (const scheme of ["dark", "light"] as const) test(`tui video (${scheme})`, async ({ browser }) => {
   test.setTimeout(120_000);
@@ -24,7 +28,7 @@ for (const scheme of ["dark", "light"] as const) test(`tui video (${scheme})`, a
       await video.pause(1400);
       await click("demo-project");
       await waitFor("Connected");
-      await waitFor("+ Demo Agent");
+      await waitFor(DEMO_AGENT_ROW);
       await video.pause(700);
 
       // 2: start an agent; the first launch asks.
@@ -70,7 +74,7 @@ for (const scheme of ["dark", "light"] as const) test(`tui video (${scheme})`, a
 
       // 6: saved sessions, and the borders.
       await video.caption("Reopen saved sessions from the Agents pane, and drag its borders.", { side: "right" });
-      await click("+ Demo Agent");
+      await click(DEMO_AGENT_ROW);
       await waitFor("Update the retry delay test");
       await video.pause(900);
       const row = 16;
@@ -87,7 +91,7 @@ for (const scheme of ["dark", "light"] as const) test(`tui video (${scheme})`, a
       await waitFor("Another directory…");
       await video.pause(900);
       await click(join(session.root, PROJECT_NAME));
-      await waitFor(new RegExp(`^${PROJECT_NAME} ▾[\\s\\S]*Needs input`));
+      await waitFor(new RegExp(`^${PROJECT_NAME} ▾[\\s\\S]*${SHARED_TERMS.needsInput}`));
       await video.pause(1500);
       press(KEYS.f7);
       await waitFor(new RegExp(`^${OTHER_PROJECT_NAME} ▾[\\s\\S]*Always allow edits`));

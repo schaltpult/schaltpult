@@ -88,6 +88,7 @@ function makeHarness(withChange = true): Harness {
     announcementValue: () => "signature",
     diagnostic: () => {},
     cancelCard: (_owner, card) => { cancelledCards.push(card.interactionId); },
+    abandonedBy: () => [],
     reducer: { applyDirectedMessage: () => null },
     emitOp: () => {},
   };

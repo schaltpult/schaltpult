@@ -6,9 +6,6 @@ import { fieldsOf } from "../util/guards.js";
 import { blockDiff, structuredChanges, structuredFiles } from "./diffView.js";
 
 export const FIND_COPY = {
-  action: "Find in this chat…",
-  help: "Search the messages and the tools, folded ones too",
-  label: "Find in this chat",
   previous: "Previous match",
   next: "Next match",
   close: "Close",

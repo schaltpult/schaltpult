@@ -29,9 +29,9 @@
     },
     "historicalBanner": "Agent-reported history — may be incomplete",
     "cancelConfirmation": {
-      "prompt": "Stop this subagent's current work?",
-      "confirm": "Cancel work",
-      "keep": "Keep waiting"
+      "prompt": "Stop this subagent's work?",
+      "confirm": "Stop work",
+      "keep": "Keep working"
     },
     "currentCrumb": true,
     "draft": null,

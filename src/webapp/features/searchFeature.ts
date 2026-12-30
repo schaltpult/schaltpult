@@ -3,6 +3,7 @@
 // module-scope mutable state. The pending-request strip lives in
 // pendingRequestsFeature.ts.
 
+import { SHARED_TERMS } from "../../presentation/commandCopy.js";
 import { PRIMARY_STATE_LABELS } from "../../agentOverview/projection.js";
 import { backgroundTaskText } from "../../presentation/backgroundText.js";
 import { queuedBadgeLabel } from "../../presentation/queueText.js";
@@ -125,7 +126,7 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
     const child = hit.kind === "child";
     const badges: string[] = [];
     if (child) {
-      if (hit.row.needsInput) badges.push("Needs input");
+      if (hit.row.needsInput) badges.push(SHARED_TERMS.needsInput);
       else if (hit.row.unread) badges.push("New activity");
     } else {
       if (card.unread) badges.push("New activity");
@@ -169,7 +170,7 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
       title: child?.title ?? card.title,
       meta: `Project ${group.name} · ${child === undefined ? card.agentDisplayName : card.title}`,
       state: child === undefined ? PRIMARY_STATE_LABELS[card.primary] : "Subagent",
-      badges: child?.needsInput === true ? ["Needs input"] : [],
+      badges: child?.needsInput === true ? [SHARED_TERMS.needsInput] : [],
       onActivate: () => {
         const now = ctx.otherProjects?.().find(candidate => candidate.projectId === group.projectId)?.cards.find(candidate => candidate.chatId === card.chatId);
         if (now === undefined || (child !== undefined && now.activeChildren?.some(candidate => candidate.childId === child.childId) !== true)) {
@@ -257,9 +258,9 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
       const block = document.createElement("div");
       block.className = "search-empty";
       const heading = document.createElement("p");
-      heading.textContent = `No conversations match "${searchQuery.trim()}".`;
+      heading.textContent = SHARED_TERMS.emptyStates.noChatsMatch({ query: searchQuery.trim() });
       const body = document.createElement("p");
-      body.textContent = "Search matches conversation titles, agent names, directory labels and subagent titles.";
+      body.textContent = "Search matches chat titles, agent names, directory labels and subagent titles.";
       block.append(heading, body);
       shell.regions.searchResults.replaceChildren(block);
     } else {
@@ -283,6 +284,7 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
     shell.regions.searchResults.replaceChildren();
     shell.regions.searchStatus.textContent = "";
     shell.regions.runningSearch.setAttribute("aria-expanded", "true");
+    shell.setSearchOpen?.(true);
     shell.regions.searchInput.focus();
   }
 
@@ -300,6 +302,7 @@ export function createSearchFeature(ctx: SearchFeatureCtx): SearchFeature {
     delete shell.regions.running.dataset.searching;
     shell.regions.runningSearch.setAttribute("aria-expanded", "false");
     shell.regions.searchStatus.textContent = hadQuery ? "Search cleared." : "";
+    shell.setSearchOpen?.(false);
     if (restoreFocus) shell.regions.runningSearch.focus();
   }
 

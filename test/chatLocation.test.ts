@@ -509,8 +509,8 @@ describe("package.json: chat location contributions", () => {
 
   it("contributes both commands with codicons and the matching titles", () => {
     const byId = new Map(pkg.contributes.commands.map((c) => [c.command, c]));
-    assert.equal(byId.get("schaltpult.openChatInEditor")?.title, "Schaltpult: Open Chat in Editor");
-    assert.equal(byId.get("schaltpult.moveChatToSidebar")?.title, "Schaltpult: Move Chat to Sidebar");
+    assert.equal(byId.get("schaltpult.openChatInEditor")?.title, "Open Chat in Editor");
+    assert.equal(byId.get("schaltpult.moveChatToSidebar")?.title, "Move Chat to Sidebar");
     for (const id of ["schaltpult.openChatInEditor", "schaltpult.moveChatToSidebar"]) {
       assert.match(byId.get(id)?.icon ?? "", /^\$\([a-z-]+\)$/);
     }
@@ -535,7 +535,7 @@ describe("package.json: chat location contributions", () => {
     const chat = pkg.contributes.views.schaltpult!.find((v) => v.id === "schaltpult.chat.view");
     assert.equal(chat?.when, `!${CHAT_IN_EDITOR_CONTEXT_KEY}`);
     assert.ok(pkg.contributes.views.schaltpult!.some((v) => v.id === "schaltpult-sessions"), "Agents stays");
-    assert.ok(pkg.contributes.views.schaltpult!.some((v) => v.id === "schaltpult.overview.view"), "Running agents stays");
+    assert.ok(pkg.contributes.views.schaltpult!.some((v) => v.id === "schaltpult.overview.view"), "Chats stays");
     assert.deepEqual(pkg.activationEvents, [`onWebviewPanel:${CHAT_PANEL_VIEW_TYPE}`]);
   });
 

@@ -1,4 +1,4 @@
-// "Schaltpult: Always Allowed Requests…": the rules of this workspace; picking
+// "Schaltpult: Always Allowed": the rules of this workspace; picking
 // one asks and removes it.
 
 import * as vscode from "vscode";

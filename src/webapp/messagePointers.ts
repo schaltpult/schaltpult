@@ -75,7 +75,7 @@ export function createMessagePointers(args: {
       pointer.dataset.severity = severity;
       pointer.setAttribute("role", "img");
       pointer.setAttribute("aria-label", `${WORD[severity]}: open the message list`);
-      pointer.title = "This conversation has messages";
+      pointer.title = "This chat has messages";
       pointer.replaceChildren(icon(GLYPH[severity], 14, row.ownerDocument));
       if (existing === null) row.append(pointer);
     }

@@ -68,7 +68,7 @@ export async function answerMarker(ctx: Ctx): Promise<Record<string, unknown> | 
 
 export const receivedFrames = (page: Page): WireFrame[] => sharedReceivedFrames<WireFrame>(page);
 
-export const STALE_COPY = "This conversation could not be refreshed. Reload the page to continue.";
+export const STALE_COPY = "This chat could not be refreshed. Reload the page to continue.";
 
 export const parseFrame = (message: string | Buffer): WireFrame | undefined => {
   try {

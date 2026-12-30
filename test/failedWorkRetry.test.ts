@@ -54,10 +54,10 @@ describe("failed-work Retry (V9)", () => {
   it("keeps the row with the new reason when the host reports a failed retry", () => withHarness((h) => {
     h.view.render("c1", [row("failed-1", { outcome: "uncertain" })], { retry: true });
     retryOf(h)!.click();
-    h.view.retryFailed("failed-1", "the conversation is not connected over ACP v2");
+    h.view.retryFailed("failed-1", "the chat is not connected over ACP v2");
     assert.equal(h.list.children.length, 1, "the row stays");
     assert.equal(rowEl(h).getAttribute("aria-busy"), null);
-    assert.equal(h.status.textContent, couldntRetry("the conversation is not connected over ACP v2"));
+    assert.equal(h.status.textContent, couldntRetry("the chat is not connected over ACP v2"));
   }));
 
   it("drops a failed retry from pendingRecoveries while a pending one stays", () => withHarness((h) => {

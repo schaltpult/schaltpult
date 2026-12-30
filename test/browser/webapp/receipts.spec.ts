@@ -238,7 +238,7 @@ test("two uncertain deliveries are two Failed to send rows", async ({ page }) =>
     await typePrompt(page, "vanish one");
     await expect(failedRows(page)).toHaveCount(1, { timeout: 30_000 });
     // A vanished agent (exit code 0) leaves the root presented and recoverable.
-    await page.locator("#app [data-role='timeline'] .row.crash").getByRole("button", { name: "Reconnect" }).click();
+    await page.locator("#app [data-role='timeline'] .row.crash").getByRole("button", { name: "Reconnect the agent" }).click();
     await expect(composer(page)).toBeEnabled({ timeout: 30_000 });
     await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
     await typePrompt(page, "vanish two");

@@ -6,7 +6,8 @@ import type { EmitCommand } from "../wire/clientCommands.js";
 import type { ChatViewState } from "./chatViewState.js";
 import { h } from "./dom.js";
 import { El } from "./chatElements.js";
-import { REMOVE_AGENT_LABEL, removalConfirmText } from "../presentation/agentManagement.js";
+import { AGENT_MANAGEMENT_COPY, REMOVE_AGENT_LABEL, removalConfirmText } from "../presentation/agentManagement.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 
 type ChatCardsPort = {
   readonly root: HTMLElement;
@@ -35,7 +36,7 @@ function renderRemoveConfirmCard(m: { agentName: string; liveChats: number }): v
   confirm.textContent = REMOVE_AGENT_LABEL;
   confirm.addEventListener("click", () => emit("welcome/remove-confirm", { agentName: m.agentName }));
   const cancel = h("button", "btn-secondary");
-  cancel.textContent = "Cancel";
+  cancel.textContent = AGENT_MANAGEMENT_COPY.cancel;
   cancel.addEventListener("click", () => emit("welcome/remove-cancel", { agentName: m.agentName }));
   actions.append(confirm, cancel);
   card.append(text, actions);
@@ -59,7 +60,7 @@ function renderLoadOverlay(): void {
   spinner.textContent = "◐"; // static glyph under prefers-reduced-motion (CSS)
   const title = h("div", "load-title");
   title.dataset.role = "load-title";
-  title.textContent = "Loading session…";
+  title.textContent = COMMAND_COPY["load.cancel"].progress;
   const sub = h("div", "load-sub");
   sub.dataset.role = "load-sub";
   sub.textContent = viewState.session.loadOverlay.label;
@@ -67,7 +68,7 @@ function renderLoadOverlay(): void {
   hint.textContent = LOAD_ESCAPE_HINT;
   const cancel = h("button", "cancel-load");
   cancel.dataset.role = "cancel-load";
-  cancel.textContent = "Cancel Load";
+  cancel.textContent = COMMAND_COPY["load.cancel"].label;
   cancel.addEventListener("click", () => emit("chat/cancel-load", { chatId: viewState.session.currentChatId }));
   cancel.addEventListener("keydown", (e) => {
     if (e.key !== "Escape") return;
@@ -91,13 +92,13 @@ function renderCloseConfirm(m: { chatId: string; text?: string }): void {
   const card = h("div", "consent close-confirm");
   card.dataset.chatId = m.chatId;
   const text = h("div");
-  text.textContent = m.text ?? "This chat has a running turn or an unsent draft.";
+  text.textContent = m.text ?? COMMAND_COPY["chat.stopAndClose"].closeReason;
   const actions = h("div", "btn-row");
   const stopBtn = h("button", "btn-secondary");
-  stopBtn.textContent = "Stop & close";
+  stopBtn.textContent = COMMAND_COPY["chat.stopAndClose"].confirm;
   stopBtn.addEventListener("click", () => { card.remove(); emit("chat/close-stop", { chatId: m.chatId }); });
   const keepBtn = h("button", "btn-secondary");
-  keepBtn.textContent = "Keep chat";
+  keepBtn.textContent = COMMAND_COPY["chat.stopAndClose"].cancel;
   keepBtn.addEventListener("click", () => { card.remove(); emit("chat/close-keep", { chatId: m.chatId }); });
   actions.append(stopBtn, keepBtn);
   card.append(text, actions);

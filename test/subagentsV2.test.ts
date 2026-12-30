@@ -142,7 +142,7 @@ describe("subagents on ACP v2 (V7)", () => {
       assert.equal(rootRow.content, "Please investigate");
       await until(() => childMessages(node).length > 0, "child directed row");
       const childRow = childMessages(node)[0]!;
-      assert.equal(childRow.type === "sessionMessage" ? childRow.label : undefined, "From Root conversation");
+      assert.equal(childRow.type === "sessionMessage" ? childRow.label : undefined, "From Root chat");
       // The directed message is its own kind: never a user/agent prompt row.
       assert.equal(
         f.chat.snapshot().items.some((item) => item.type === "user" && "text" in item && item.text === "Please investigate"),

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { joinTui, openTui, openTuiMenu, pastGuard, startChatFromMenu, startTuiServer, typeAndSend, type RunningTui, type TuiServer, ALLOW_AND_START, CONNECTED, READY, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
+import { joinTui, openTui, openTuiMenu, pastGuard, promptTitle, startChatFromMenu, startTuiServer, typeAndSend, type RunningTui, type TuiServer, ALLOW_AND_START, CONNECTED, READY, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
 import { KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
 import { openKeptTexts } from "../src/tui/keptText.js";
 import { readForAttachment } from "../src/tui/attachmentFile.js";
@@ -51,9 +51,11 @@ describe("terminal client: menu and mouse", function () {
     assert.match(child, /Subagent · Researcher/);
     assert.doesNotMatch(child, /Enter: queue/, "a subagent has no message box");
     await menu(terminal, "This chat", "Stop this subagent");
-    await terminal.waitForText("Stop this subagent?");
+    const stopDialog = await terminal.waitForText("Stop this subagent's work?");
+    assert.equal(promptTitle(stopDialog), "Stop this subagent's work?");
+    assert.equal(stopDialog.split("Stop this subagent's work?").length - 1, 1, "the question shows once");
     terminal.press(KEYS.escape);
-    await terminal.waitForText("Go to: Conversation 1");
+    await terminal.waitForText("Go to: Chat 1");
     terminal.press(KEYS.escape);
     await terminal.waitForText("This chat");
     terminal.press(KEYS.escape);
@@ -68,7 +70,7 @@ describe("terminal client: menu and mouse", function () {
     say(terminal, "subagents");
     await terminal.waitForText(/Researcher +Needs input/);
     terminal.press(KEYS.f7);
-    await terminal.waitForText("Conversation 1");
+    await terminal.waitForText("Chat 1");
     await terminal.click("* Researcher");
     await terminal.waitForText("Subagent · Researcher");
     await terminal.waitForText("Child permission");
@@ -86,11 +88,11 @@ describe("terminal client: menu and mouse", function () {
     say(terminal, "permission");
     await terminal.waitForText("Needs input");
     await server.startChat("from the browser");
-    await terminal.waitForText(/\n[ *]+Conversation 2/);
-    await terminal.click("Conversation 2  ");
+    await terminal.waitForText(/\n[ *]+Chat 2/);
+    await terminal.click("Chat 2  ");
     await terminal.waitForText("from the browser");
     terminal.press(KEYS.f7);
-    await terminal.waitForText(/> Conversation 1/);
+    await terminal.waitForText(/> Chat 1/);
   });
 
   it("opens a saved session, forks at an answer and goes back before a message", async () => {
@@ -98,10 +100,10 @@ describe("terminal client: menu and mouse", function () {
     await start(terminal);
     say(terminal, "hello");
     await terminal.waitForText("Answer to: hello");
-    await menu(terminal, "Project", "Saved sessions", "+ Scripted", "V2 Earlier", "Open this session");
+    await menu(terminal, "Project", "Saved sessions", "▸ Scripted", "V2 Earlier", "Open this session");
     await terminal.waitForText("Replayed answer");
     await terminal.waitForText(READY);
-    await menu(terminal, "This chat", "Fork or go back at a message");
+    await menu(terminal, "This chat", "Fork or go back at a message…");
     const page = await terminal.waitForText("Agent: Replayed answer");
     assert.match(page, /You: Earlier question/);
     await terminal.click("Edit here (rewind)");
@@ -145,7 +147,7 @@ describe("terminal client: menu and mouse", function () {
     say(terminal, "hello");
     await terminal.waitForText("Answer to: hello");
     await menu(terminal, "This chat", "Fork this chat");
-    await terminal.waitForText(/\n[> *]+Conversation 1[^\n]*\n +Scripted[\s\S]*\n[> *]+(Conversation 1|Conversation 2|Fork)[^\n]*\n +Scripted/);
+    await terminal.waitForText(/\n[> *]+Chat 1[^\n]*\n +Scripted[\s\S]*\n[> *]+(Chat 1|Chat 2|Fork)[^\n]*\n +Scripted/);
   });
 
   it("renames a chat", async () => {
@@ -158,7 +160,7 @@ describe("terminal client: menu and mouse", function () {
     terminal.type(" renamed");
     await pastGuard();
     await terminal.click("  Rename");
-    await terminal.waitForText(/> \* Conversation 1 renamed/);
+    await terminal.waitForText(/> \* Chat 1 renamed/);
   });
 
   it("says why an agent did not start, with its own output", async () => {

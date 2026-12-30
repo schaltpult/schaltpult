@@ -12,6 +12,7 @@ import { chatSidebar, sidebarIsBusy, type ChatSidebar } from "../../client/chatS
 import type { TranscriptChange } from "../../client/transcript.js";
 import { counts, selectLine, TRANSIENT_MS } from "../../presentation/messagePlacement.js";
 import { autoApprovalText, elicitationOutcome, permissionReceipt } from "../../presentation/interactionReceipts.js";
+import { COMMAND_COPY, SHARED_TERMS } from "../../presentation/commandCopy.js";
 import { queueActions, queueRowActions } from "../../presentation/queueActions.js";
 import { queuedOnItsWay, queuedStateText, queuedText, queueSummary } from "../../presentation/queueText.js";
 import { missingAttachmentsText } from "../../presentation/sendLater.js";
@@ -75,6 +76,9 @@ type ChatScreenOptions = {
   columns(): number;
   /** Sizes the user chose by dragging a border. */
   sizes(): PaneSizes;
+  /** Which sections of "This chat" and the left panes are folded. */
+  folded(): ReadonlySet<string>;
+  onToggleFold(id: string): void;
   /** `done`: the border was released. */
   onResize(change: PaneSizes, done: boolean): void;
   /** "This chat" right of the conversation: whether there is room, whether the
@@ -167,30 +171,58 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     },
   });
   const scroll: ReturningScroll = new ReturningScroll(transcript, { follow: "end", primary: true, scrollbar: "auto", scrollbarTrackStyle: () => " ", scrollbarThumbStyle: theme.accent });
-  const list = new ListView({
-    theme, title: () => `Chats (${keys.name("find")}: find)`, empty: "No chats in this project", scrollbars: options.scrollbars, dense: options.dense,
-    height: () => options.listHeight() - (agentsVisible() ? agentsHeight() + 1 : 0), onOpen: open,
-    onToggle: id => {
-      const row = targetOf(id);
-      if (row?.kind === "group") options.onNewChat(row.projectId);
-    },
-    onMenu: (id, at) => options.onChatMenu(id, rowTarget(id), at),
-  });
   let agentRows: readonly ListRow[] = [];
   const agentsVisible = (): boolean => options.listDocked() && options.agentsShown();
+  const agentsFolded = (): boolean => options.listDocked() && options.folded().has("agents");
+  const chatsFolded = (): boolean => options.listDocked() && options.folded().has("chats");
   /** As many lines as it has rows, and at most half of the column. */
   const agentsHeight = (): number => {
     const column = options.listHeight();
     const automatic = Math.min(Math.max(1, agentRows.length) + 1, Math.floor(column / 2));
     return clamp(options.sizes().agentsHeight ?? automatic, MIN_PANE_HEIGHT, column - 1 - MIN_PANE_HEIGHT);
   };
+  /** A folded pane is its heading line; the other pane takes the free height. */
+  const agentsPaneHeight = (): number => {
+    if (agentsFolded()) return 1;
+    if (chatsFolded()) return Math.max(1, options.listHeight() - 1);
+    return agentsHeight();
+  };
+  const borderShown = (): boolean => agentsVisible() && !agentsFolded() && !chatsFolded();
+  const listPaneHeight = (): number => {
+    if (chatsFolded()) return 1;
+    const used = agentsVisible() ? agentsPaneHeight() + (borderShown() ? 1 : 0) : 0;
+    return options.listHeight() - used;
+  };
+  const chatListLabel = (): string => `Chats (${keys.name("find")}: find)`;
+  const list = new ListView({
+    theme, title: () => options.listDocked() ? "" : chatListLabel(),
+    heading: {
+      label: chatListLabel, folded: chatsFolded, onToggle: () => options.onToggleFold("chats"),
+      shown: () => options.listDocked(),
+    },
+    empty: SHARED_TERMS.emptyStates.noChatsInProject, scrollbars: options.scrollbars, dense: options.dense,
+    height: listPaneHeight, onOpen: open,
+    onToggle: id => {
+      const row = targetOf(id);
+      if (row?.kind === "group") options.onNewChat(row.projectId);
+    },
+    onMenu: (id, at) => options.onChatMenu(id, rowTarget(id), at),
+  });
   const columnWidth = (): number => clamp(options.sizes().columnWidth ?? LIST_WIDTH, MIN_LIST_WIDTH, options.columns() - DIVIDER_WIDTH - MIN_CHAT_WIDTH - (sidebarDocked() ? sidebarWidth() + DIVIDER_WIDTH : 0));
   let sidebarContent: ChatSidebar | undefined;
-  const sidebar = new SidebarView({ theme, content: () => sidebarContent, height: options.sidebarHeight, scrollbars: options.scrollbars, onAction: options.onSidebar });
+  const sidebar = new SidebarView({
+    theme, content: () => sidebarContent, height: options.sidebarHeight, scrollbars: options.scrollbars,
+    folded: options.folded, onToggleFold: options.onToggleFold, onAction: options.onSidebar,
+  });
   const sidebarDocked = (): boolean => sidebarContent !== undefined && options.sidebarFits() && (options.sidebarWanted() ?? sidebarIsBusy(sidebarContent));
   const sidebarWidth = (): number => clamp(options.sizes().sidebarWidth ?? SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, options.columns() - MIN_LIST_WIDTH - 2 * DIVIDER_WIDTH - MIN_CHAT_WIDTH);
   const agents = new ListView({
-    theme, title: "Agents (type to filter)", filter: "tree", empty: "No agents", height: agentsHeight, scrollbars: options.scrollbars, dense: options.dense, onOpen: options.onAgentRow, onMenu: options.onAgentMenu,
+    theme, title: "",
+    heading: {
+      label: () => "Agents (type to filter)", folded: agentsFolded, onToggle: () => options.onToggleFold("agents"),
+      shown: agentsVisible,
+    },
+    filter: "tree", empty: SHARED_TERMS.emptyStates.noAgents, height: agentsPaneHeight, scrollbars: options.scrollbars, dense: options.dense, onOpen: options.onAgentRow, onMenu: options.onAgentMenu,
   });
   let shownChat: string | undefined;
   /** Where the user was reading, per chat; absent: at the newest text. */
@@ -221,7 +253,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   function childRows(card: CardSummary): ListRow[] {
     return (card.children ?? []).filter(child => !child.hidden).map(child => {
       const label = `${"  ".repeat(Math.min(child.depth, 4))}${child.unread ? "* " : ""}${cleanLine(child.title)}`;
-      const word = child.needsInput ? "Needs input" : cleanLine(child.stateLabel ?? "");
+      const word = child.needsInput ? SHARED_TERMS.needsInput : cleanLine(child.stateLabel ?? "");
       return {
         id: rowId(card.chatId, child.childId), label,
         ...(word === "" ? {} : { mark: child.needsInput ? theme.warning(word) : child.errorTag ? theme.error(word) : theme.dim(word) }),
@@ -287,7 +319,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     const child = client.feed.child();
     if (child !== undefined) {
       const usage = child.usage === null ? "" : contextText(child.usage);
-      const facts = ["Esc: back to the chat", child.cancelPending ? "Stopping" : "", usage, child.costLine ?? "", child.pinnedNotice].filter(fact => fact !== "");
+      const facts = ["Esc: back to the chat", child.cancelPending ? COMMAND_COPY["child.stop"].progress : "", usage, child.costLine ?? "", child.pinnedNotice].filter(fact => fact !== "");
       const more = [child.recovery, child.historicalBanner, ...(child.gapLines ?? [])].filter((line): line is string => line !== undefined);
       return [theme.bold(cleanLine(child.designation)), theme.dim(facts.map(cleanLine).join(" | ")), ...more.map(line => theme.warning(cleanLine(line)))];
     }
@@ -314,8 +346,9 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     const { compose: { queuedPrompts }, session } = client.feed.model;
     const { items, limit } = queuedPrompts;
     if ((items.length === 0 && limit === undefined) || client.feed.surface() !== "chat") return { lines: [], more: false };
-    // The sidebar lists those that wait; only the ones on their way are left.
-    const beside = sidebarDocked() && sidebarContent?.queue !== undefined;
+    // The sidebar lists those that wait while its Queued section is expanded;
+    // only the ones on their way are left.
+    const beside = sidebarDocked() && sidebarContent?.queue !== undefined && !options.folded().has("queue");
     const { total, shown, more } = queueSummary(beside ? { count: 0, items: items.filter(queuedOnItsWay) } : queuedPrompts, QUEUE_LINES);
     const line = (text: string): QueueLine => ({ text, actions: [] });
     const lines = [
@@ -353,11 +386,11 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
   }
 
   function placeholder(): string[] {
-    if (client.starting()) return ["", "Starting the chat…"];
+    if (client.starting()) return ["", SHARED_TERMS.emptyStates.startChat.progress];
     if (client.feed.surface() === "setup") return client.feed.prompts.consent === undefined ? ["", "This page is not available in the terminal client. Use the web app."] : [];
     const text = client.emptyText() ?? client.overview()?.emptyBody;
-    if (client.cards().length > 0) return ["", ...(text === undefined ? [] : [cleanLine(text)]), `Choose a chat in the list (${keys.name("chats")}), or start a new one (${keys.name("newChat")}).`];
-    return ["", ...(client.emptyText() === undefined ? [] : [cleanLine(client.emptyText()!)]), client.overview() === undefined ? "Loading…" : `This project has no chats. Press ${keys.name("newChat")} to start one.`];
+    if (client.cards().length > 0) return ["", ...(text === undefined ? [] : [cleanLine(text)]), SHARED_TERMS.emptyStates.chooseChatInList({ chatsKey: keys.name("chats"), newChatKey: keys.name("newChat") })];
+    return ["", ...(client.emptyText() === undefined ? [] : [cleanLine(client.emptyText()!)]), client.overview() === undefined ? "Loading…" : SHARED_TERMS.emptyStates.noChatsPressKey({ newChatKey: keys.name("newChat") })];
   }
 
   function messageLine(): string[] {
@@ -418,7 +451,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     const word = CONNECTION_WORDS[state as keyof typeof CONNECTION_WORDS] ?? cleanLine(state);
     const facts = [
       state === "live" ? theme.success(word) : theme.warning(word),
-      ...(overview?.needsInput ? [theme.warning(`${overview.needsInput} need input`)] : []),
+      ...(overview?.needsInput ? [theme.warning(SHARED_TERMS.counts.needsInput({ count: overview.needsInput }))] : []),
       ...(overview?.working ? [`${overview.working} working`] : []),
       ...(scroll.isFollowingEnd ? [] : ["Scrolled (End: newest)"]),
     ];
@@ -433,16 +466,16 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
       component: new Columns(columnWidth, sidebarWidth, [
         {
           component: new VStack([
-            { component: new FixedHeight(agents, agentsHeight), shrink: 0, visible: agentsVisible },
+            { component: new FixedHeight(agents, agentsPaneHeight), shrink: 0, visible: agentsVisible },
             {
               component: new Border(
                 width => [theme.border("─".repeat(width))],
                 // The pane starts below the project line at the top edge of the screen.
                 (event, done) => options.onResize({ agentsHeight: event === undefined ? undefined : event.screenY - PROJECT_LINE_HEIGHT }, done),
               ),
-              shrink: 0, visible: agentsVisible,
+              shrink: 0, visible: borderShown,
             },
-            { component: list, basis: 0, grow: 1 },
+            { component: new FixedHeight(list, listPaneHeight), shrink: 0, visible: options.listDocked },
           ]),
           shrink: 0, visible: options.listDocked,
         },

@@ -42,7 +42,7 @@ test.describe("explicit restart (52-06)", () => {
       await composer(page).fill("unsent restart draft");
 
       // Arm: focus lands on Restart now exactly once.
-      await stalledCard(page).getByRole("button", { name: "Restart…" }).click();
+      await stalledCard(page).getByRole("button", { name: "Restart the agent…" }).click();
       await expect(restartCard(page)).toBeVisible();
       await expect(restartCard(page).locator(".msg")).toHaveText(/^Restart Stall Agent in .+\? The running turn stops immediately\.$/);
       await expect.poll(() => page.evaluate(() => document.activeElement?.textContent ?? "")).toBe("Restart now");
@@ -53,17 +53,17 @@ test.describe("explicit restart (52-06)", () => {
       // Escape cancels only the confirmation and returns focus to the opener.
       await page.keyboard.press("Escape");
       await expect(restartCard(page)).toHaveCount(0);
-      await expect.poll(() => page.evaluate(() => document.activeElement?.textContent ?? "")).toBe("Restart…");
+      await expect.poll(() => page.evaluate(() => document.activeElement?.textContent ?? "")).toBe("Restart the agent…");
 
       // Keep waiting does the same and withdraws silently.
-      await stalledCard(page).getByRole("button", { name: "Restart…" }).click();
+      await stalledCard(page).getByRole("button", { name: "Restart the agent…" }).click();
       await restartCard(page).getByRole("button", { name: "Keep waiting" }).click();
       await expect(restartCard(page)).toHaveCount(0);
-      await expect.poll(() => page.evaluate(() => document.activeElement?.textContent ?? "")).toBe("Restart…");
+      await expect.poll(() => page.evaluate(() => document.activeElement?.textContent ?? "")).toBe("Restart the agent…");
       await expect(noticeRows(page).filter({ hasText: "no longer valid" })).toHaveCount(0);
 
       // Confirm restores the same chat through session/resume.
-      await stalledCard(page).getByRole("button", { name: "Restart…" }).click();
+      await stalledCard(page).getByRole("button", { name: "Restart the agent…" }).click();
       await restartCard(page).getByRole("button", { name: "Restart now" }).click();
       await expect(composer(page)).toHaveValue("unsent restart draft", { timeout: 30_000 });
       await expect.poll(() => ctx.restoreCount("resume")).toBe(1);
@@ -94,7 +94,7 @@ test.describe("crash-row reconnect (52-06)", () => {
       await composer(page).fill("draft after crash");
 
       const before = ctx.spawnedCount();
-      const reconnect = crashRow(page).getByRole("button", { name: "Reconnect" });
+      const reconnect = crashRow(page).getByRole("button", { name: "Reconnect the agent" });
       await reconnect.click();
       await expect(reconnect).toHaveAttribute("aria-busy", "true");
       await expect(reconnect).toHaveAttribute("aria-disabled", "true");
@@ -151,13 +151,13 @@ test.describe("explicit new session (52-06)", () => {
       expect(new Set(agentPaths)).toEqual(new Set([ctx.project]));
 
       // The draft moved to the new chat only after the host confirmed it.
-      const newCard = cards(page).filter({ has: page.locator("[data-role='card-title']", { hasText: "Conversation 2" }) });
+      const newCard = cards(page).filter({ has: page.locator("[data-role='card-title']", { hasText: "Chat 2" }) });
       await expect(newCard).toHaveCount(1);
       await newCard.locator("[data-role='card-main']").click();
-      await expect(page.locator("#chat-region-title")).toHaveText("Conversation 2");
+      await expect(page.locator("#chat-region-title")).toHaveText("Chat 2");
       await expect(composer(page)).toHaveValue("unsent fresh-session draft", { timeout: 20_000 });
       // The old chat kept its transcript and no longer holds the moved draft.
-      const oldCard = cards(page).filter({ has: page.locator("[data-role='card-title']", { hasText: "Conversation 1" }) });
+      const oldCard = cards(page).filter({ has: page.locator("[data-role='card-title']", { hasText: "Chat 1" }) });
       await oldCard.locator("[data-role='card-main']").click();
       await expect(composer(page)).toHaveValue("");
       await expect(timeline(page)).toContainText("Smoke stream");

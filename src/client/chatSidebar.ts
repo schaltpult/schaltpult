@@ -5,6 +5,7 @@
 import { activeChildRows } from "../agentOverview/projectFeed.js";
 import type { CardSummary } from "../agentOverview/contract.js";
 import { BACKGROUND_KIND_LABELS } from "../presentation/backgroundText.js";
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import { contextIsFull } from "../presentation/contextNotice.js";
 import { queueActions, queueRowActions, type QueueAction } from "../presentation/queueActions.js";
 import { queuedOnItsWay, queuedStateText, queuedText, queueSummary } from "../presentation/queueText.js";
@@ -14,20 +15,6 @@ import type { PlanEntryView, PlanItem, TimelineItem } from "../timeline/types.js
 import type { BackgroundItemView, QuotaView, UsageView } from "../wire/protocol.js";
 import type { ChatFeed } from "./chatFeed.js";
 import type { ChatModel } from "./chatModel.js";
-
-export const SIDEBAR_COPY = {
-  title: "This chat",
-  context: "Context",
-  quota: "Plan usage",
-  plan: "Plan",
-  running: "Running",
-  queued: "Queued",
-  showAll: "Show all",
-  stop: "Stop",
-  full: "Nearly full",
-  empty: "The agent has reported no context use, plan or running work yet, and no message waits.",
-  gone: "This is not shown in the conversation. Its display may be set to hidden.",
-} as const;
 
 type SidebarContext = {
   /** `42k/200k`, or a bare token count; empty when only the cost is known. */
@@ -111,6 +98,64 @@ export type ChatSidebar = {
   readonly queue?: SidebarQueue;
 };
 
+export type SidebarSectionId = "context" | "quota" | "queue" | "plan" | "running";
+
+/** One heading of "This chat": what is present, in the order it is drawn. */
+export type SidebarSection = {
+  /** The same id the fold state uses. */
+  readonly id: SidebarSectionId;
+  readonly label: string;
+  readonly fact: string;
+  /** Shown with the heading only while the section is folded; the body shows it otherwise. */
+  readonly warning?: string;
+};
+
+/** The headings of the sections that are present, in order. */
+export function sidebarSections(sidebar: ChatSidebar): readonly SidebarSection[] {
+  const sections: SidebarSection[] = [];
+  if (sidebar.context !== undefined) {
+    const { share, full } = sidebar.context;
+    sections.push({
+      id: "context", label: SHARED_TERMS.sidebar.context,
+      fact: share === undefined ? "" : `${Math.round(share * 100)}%`,
+      ...(full ? { warning: SHARED_TERMS.sidebar.nearlyFull } : {}),
+    });
+  }
+  if (sidebar.quota !== undefined) {
+    let highest = "";
+    let highestValue = -Infinity;
+    for (const { percent } of sidebar.quota) {
+      const value = Number.parseFloat(percent);
+      if (Number.isFinite(value) && value > highestValue) {
+        highestValue = value;
+        highest = percent;
+      }
+    }
+    sections.push({
+      id: "quota", label: SHARED_TERMS.sidebar.planUsage, fact: highest,
+      ...(sidebar.quota.some(({ warn }) => warn) ? { warning: SHARED_TERMS.sidebar.nearLimit } : {}),
+    });
+  }
+  if (sidebar.queue !== undefined) {
+    const { total, rows } = sidebar.queue;
+    sections.push({
+      id: "queue", label: SHARED_TERMS.sidebar.queued,
+      fact: total !== "" ? total : String(rows.length),
+      ...(rows.some(({ held }) => held) ? { warning: SHARED_TERMS.sidebar.held } : {}),
+    });
+  }
+  if (sidebar.plan !== undefined) {
+    sections.push({ id: "plan", label: SHARED_TERMS.sidebar.plan, fact: sidebar.plan.progress });
+  }
+  if (sidebar.running.length > 0) {
+    sections.push({
+      id: "running", label: SHARED_TERMS.sidebar.running, fact: String(sidebar.running.length),
+      ...(sidebar.running.some(({ needsInput }) => needsInput) ? { warning: SHARED_TERMS.needsInput } : {}),
+    });
+  }
+  return sections;
+}
+
 /** There is something to follow, not only numbers. */
 export const sidebarIsBusy = ({ plan, running }: ChatSidebar): boolean => plan !== undefined || running.length > 0;
 
@@ -160,7 +205,7 @@ function runningOf(card: CardSummary | undefined, background: readonly Backgroun
   return [
     ...children.map((child): SidebarWork => ({
       key: `child:${child.childId}`, label: child.title, depth: child.depth - 1, needsInput: child.needsInput,
-      about: about(BACKGROUND_KIND_LABELS.subagent, child.needsInput ? "Needs input" : child.stateLabel),
+      about: about(BACKGROUND_KIND_LABELS.subagent, child.needsInput ? SHARED_TERMS.needsInput : child.stateLabel),
       target: { kind: "child", childId: child.childId },
       ...stopOf(background.find(item => item.childId === child.childId)),
     })),

@@ -131,7 +131,7 @@ export async function crash(page: Page): Promise<void> {
 export async function reachRestoreFailed(page: Page): Promise<void> {
   await typePrompt(page, "hold this turn");
   await expect(stalledCard(page)).toBeVisible({ timeout: 20_000 });
-  await stalledCard(page).getByRole("button", { name: "Restart…" }).click();
+  await stalledCard(page).getByRole("button", { name: "Restart the agent…" }).click();
   await expect(restartCard(page)).toBeVisible();
   await restartCard(page).getByRole("button", { name: "Restart now" }).click();
   await expect(recoveryCard(page)).toBeVisible({ timeout: 30_000 });

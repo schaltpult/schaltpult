@@ -8,6 +8,7 @@
 // document (retainContextWhenHidden: false), so replay beats belief. The
 // provider holds no conversation ownership: disposing it closes nothing.
 
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import { describeUiCommand, logRefusedCommand } from "../wire/intentTrace.js";
 import * as vscode from "vscode";
 import { createHtmlShell } from "../host/webviewHtml.js";
@@ -96,7 +97,7 @@ export function createOverviewProvider(
     const needs = snapshot.counts.needsInput ?? 0;
     const withDescription = view as { description?: string };
     if ("description" in withDescription) {
-      withDescription.description = needs > 0 ? `${needs} need input` : "";
+      withDescription.description = needs > 0 ? SHARED_TERMS.counts.needsInput({ count: needs }) : "";
     }
     void view.webview.postMessage({ t: "overview", snapshot });
   }
@@ -124,7 +125,7 @@ export function createOverviewProvider(
         webview: webviewView.webview,
         extensionUri: deps.extensionUri,
         scriptSegments: ["dist", "src", "webview", "agentOverview.js"],
-        title: "Running agents",
+        title: SHARED_TERMS.panels.chats,
         styles: OVERVIEW_STYLES,
       });
       if (isNew) {

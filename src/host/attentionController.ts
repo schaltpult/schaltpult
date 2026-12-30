@@ -25,7 +25,7 @@
 
 import type { Log } from "../util/log.js";
 
-export const OPEN_ACTION = "Open conversation";
+export const OPEN_ACTION = "Open chat";
 
 /** Read-only observation of one chat's authoritative attention state. */
 export type ChatAttention = {

@@ -49,7 +49,7 @@ async function stopChat(page: Page): Promise<void> {
   const confirm = page.locator("#stop-decision [data-role='stop-confirm']");
   const confirmed = await confirm.waitFor({ state: "visible", timeout: 3_000 }).then(() => true).catch(() => false);
   if (confirmed) await confirm.click();
-  await expect(statusLine(page)).toContainText("Conversation stopped", { timeout: 20_000 });
+  await expect(statusLine(page)).toContainText("Chat stopped", { timeout: 20_000 });
 }
 
 test("a failed attachment send keeps its bytes and Recover returns text and a usable chip", async ({ page }) => {

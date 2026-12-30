@@ -4,6 +4,7 @@
 // Chromium, scripted demo agent.
 // Run: npm run screenshots:mobile (needs `npm run build:webapp`).
 import { expect, type Page } from "@playwright/test";
+import { COMMAND_COPY, SHARED_TERMS } from "../../src/presentation/commandCopy.js";
 import { openProject, startAgent } from "../../test/browser/webapp/support/openChat";
 import { test } from "../../test/browser/webapp/support/serverHarness";
 import { FIRST_PROMPT, MOBILE_CSS_VIEWPORT, MOBILE_SCALE, MOBILE_VIEWPORT, SECOND_PROMPT, capturePage, scrollRowToTop, writeManifest, type Scheme, type Shot } from "./shared";
@@ -50,7 +51,7 @@ for (const scheme of ["dark", "light"] as const) {
       await page.locator("#shell-drawer-close").click();
       await expect(page.locator("#shell-drawer")).toBeHidden();
       await page.locator("#chat-head-more").click();
-      await page.getByRole("menuitem", { name: "New", exact: true }).click();
+      await page.getByRole("menuitem", { name: COMMAND_COPY["chat.new"].short, exact: true }).click();
       await expect(page.locator("[data-role='launcher']")).toBeVisible();
       await page.locator("#launcher-agent").selectOption("demo");
       await expect(page.locator("[data-role='launcher-directory-chip']")).toBeVisible();
@@ -103,7 +104,7 @@ for (const scheme of ["dark", "light"] as const) {
       await expect(palette).toBeHidden();
 
       await page.locator("#strip-more").click();
-      await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
+      await page.getByRole("menuitem", { name: SHARED_TERMS.panels.settings, exact: true }).click();
       await expect(page.locator("#shell-drawer")).toBeVisible();
       await expect(page.locator("#settings-panel")).toBeVisible();
       await expect(page.locator("#appearance-panel")).toBeVisible();

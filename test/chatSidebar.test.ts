@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import type { CardSummary, ChildRowSummary } from "../src/agentOverview/contract.js";
 import { createChatFeed, type ChatFeed } from "../src/client/chatFeed.js";
-import { chatSidebar, sidebarIsBusy } from "../src/client/chatSidebar.js";
+import { chatSidebar, sidebarIsBusy, sidebarSections, type ChatSidebar } from "../src/client/chatSidebar.js";
 import type { BackgroundItemView, HostMessage } from "../src/wire/protocol.js";
 
 const entry = (content: string, status: string) => ({ content, status, priority: "medium", glyph: "○", statusLabel: status, priorityLabel: "Medium" });
@@ -110,5 +110,60 @@ describe("chat sidebar content", () => {
     const running = chatSidebar(feed, undefined, undefined)!.queue!;
     assert.deepEqual(running.actions.map(({ run }) => run), [{ command: "chat/queue-clear" }]);
     assert.deepEqual(running.rows[0]!.actions.map(({ run }) => run), [{ command: "chat/queue-send", id: "a" }, { command: "chat/queue-remove", id: "a" }]);
+  });
+});
+
+describe("chat sidebar headings", () => {
+  const base = (more: Partial<ChatSidebar> = {}): ChatSidebar => ({ title: "Chat", facts: [], running: [], ...more });
+  const ids = (sidebar: ChatSidebar) => sidebarSections(sidebar).map(({ id }) => id);
+
+  it("keeps today's order and leaves out absent sections", () => {
+    assert.deepEqual(sidebarSections(base()), []);
+    assert.deepEqual(ids(base({
+      running: [{ key: "k", label: "Work", about: "Terminal · Running", needsInput: false, depth: 0 }],
+      plan: { rowId: "p", progress: "1 of 2", entries: [] },
+      queue: { total: "2 queued", actions: [], rows: [] },
+      quota: [{ label: "5-hour limit", percent: "85%", share: 0.85, about: "", warn: true }],
+      context: { tokens: "50k/200k", cost: "", full: false, share: 0.25 },
+    })), ["context", "quota", "queue", "plan", "running"]);
+  });
+
+  it("gives context its percentage and the warning only when full", () => {
+    const context = (context: NonNullable<ChatSidebar["context"]>) => sidebarSections(base({ context }))[0]!;
+    assert.deepEqual(context({ tokens: "50k/200k", cost: "", full: false, share: 0.25 }), { id: "context", label: "Context", fact: "25%" });
+    assert.deepEqual(context({ tokens: "900", cost: "", full: false }), { id: "context", label: "Context", fact: "" });
+    assert.deepEqual(context({ tokens: "160k/200k", cost: "", full: true, share: 0.8 }), { id: "context", label: "Context", fact: "80%", warning: "Nearly full" });
+  });
+
+  it("gives plan usage the highest known percentage and warns on any limit", () => {
+    const quota = (quota: NonNullable<ChatSidebar["quota"]>) => sidebarSections(base({ quota }))[0]!;
+    assert.deepEqual(quota([
+      { label: "Weekly", percent: "12%", share: 0.12, about: "", warn: false },
+      { label: "5-hour", percent: "85%", share: 0.85, about: "", warn: true },
+    ]), { id: "quota", label: "Plan usage", fact: "85%", warning: "Near limit" });
+    assert.deepEqual(quota([{ label: "Cap", percent: "", about: "1 USD of 5 USD", warn: true }]),
+      { id: "quota", label: "Plan usage", fact: "", warning: "Near limit" }, "the warning stands without a percentage");
+    assert.deepEqual(quota([{ label: "Cap", percent: "", about: "1 USD of 5 USD", warn: false }]),
+      { id: "quota", label: "Plan usage", fact: "" });
+  });
+
+  it("gives queued the total, or the waiting count when it is empty, and warns on a held message", () => {
+    const row = (held = false) => ({ id: "q", text: "later", truncated: false, state: held ? "Not sent" : "", held, actions: [] });
+    const queue = (total: string, rows: ReturnType<typeof row>[]) => sidebarSections(base({ queue: { total, rows, actions: [] } }))[0]!;
+    assert.deepEqual(queue("2 queued, 1 scheduled", [row(), row()]), { id: "queue", label: "Queued", fact: "2 queued, 1 scheduled" });
+    assert.deepEqual(queue("", [row()]), { id: "queue", label: "Queued", fact: "1" });
+    assert.deepEqual(queue("2 queued", [row(true), row()]), { id: "queue", label: "Queued", fact: "2 queued", warning: "Held" });
+  });
+
+  it("gives plan the progress and running its count and a needs-input warning", () => {
+    assert.deepEqual(sidebarSections(base({ plan: { rowId: "p", progress: "1 of 3", entries: [] } })),
+      [{ id: "plan", label: "Plan", fact: "1 of 3" }]);
+    assert.deepEqual(sidebarSections(base({ plan: { rowId: "p", progress: "", entries: [] } })),
+      [{ id: "plan", label: "Plan", fact: "" }]);
+    const work = (needsInput: boolean) => ({ key: "k", label: "Work", about: "", needsInput, depth: 0 });
+    assert.deepEqual(sidebarSections(base({ running: [work(false), work(false)] })),
+      [{ id: "running", label: "Running", fact: "2" }]);
+    assert.deepEqual(sidebarSections(base({ running: [work(false), work(true)] })),
+      [{ id: "running", label: "Running", fact: "2", warning: "Needs input" }]);
   });
 });

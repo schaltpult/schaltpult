@@ -1,6 +1,6 @@
 // 56-07 (SUB-08/SUB-09, AC-11, UI-SPEC §10, §13.2, §14.2): observed-work
 // cancellation in real Chromium against the real built server and bundle. The
-// child strip's shipped Cancel current work / Cancelling… pair is host-fact
+// child strip's shipped Stop this subagent's work / Stopping… pair is host-fact
 // driven, one activation sends one host-validated child/cancel-work, pending is
 // distinct from outcome, a non-plain grant shows no control, cancelling an
 // ancestor never touches its descendant, a fresh episode re-authorizes, and
@@ -90,7 +90,7 @@ const KNOWN_COMMANDS = new Set([
   "child/viewport",
 ]);
 
-test("Cancel current work sends one host-validated cancel and Cancelling… gives way to the reported outcome", async ({ page }) => {
+test("Stop this subagent's work sends one host-validated cancel and Stopping… gives way to the reported outcome", async ({ page }) => {
   const ctx = await childServer();
   const sent = sentFrames<WireFrame>(page);
   const consoleErrors: string[] = [];
@@ -136,13 +136,13 @@ test("Cancel current work sends one host-validated cancel and Cancelling… give
       expect(box).not.toBeNull();
       expect(box!.height).toBeGreaterThanOrEqual(24);
     }
-    await expect(confirmBox(page).locator("[data-role='child-cancel-confirm-text']")).toHaveText("Stop this subagent's current work?");
-    await expect(confirmStop(page)).toHaveText("Cancel work");
-    await expect(confirmKeep(page)).toHaveText("Keep waiting");
+    await expect(confirmBox(page).locator("[data-role='child-cancel-confirm-text']")).toHaveText("Stop this subagent's work?");
+    await expect(confirmStop(page)).toHaveText("Stop work");
+    await expect(confirmKeep(page)).toHaveText("Keep working");
     await expect(cancelControl(page)).toHaveCount(0);
     expect(await ctx.cancels(RESEARCHER_SESSION)).toEqual([]);
 
-    // Keep waiting dismisses without a frame and restores the button.
+    // Keep working dismisses without a frame and restores the button.
     await confirmKeep(page).click();
     await expect(confirmBox(page)).toHaveCount(0);
     await expect(cancelControl(page)).toHaveText(CANCEL_CURRENT_WORK);
@@ -156,9 +156,9 @@ test("Cancel current work sends one host-validated cancel and Cancelling… give
     await expect(cancelControl(page)).toBeVisible();
     expect(await ctx.cancels(RESEARCHER_SESSION)).toEqual([]);
 
-    // Cancel work is the single send site: exactly one host-validated frame.
+    // Stop work is the single send site: exactly one host-validated frame.
     await confirmCancel(page);
-    await expect(cancelling(page)).toHaveText("Cancelling…");
+    await expect(cancelling(page)).toHaveText("Stopping…");
     // 56-19 (UI-SPEC §4): pending is label copy, never italic.
     await expect(cancelling(page)).toHaveCSS("font-style", "normal");
     await expect(cancelling(page)).toHaveCSS("font-size", "12px");
@@ -277,7 +277,7 @@ test("closing the root retires the child tree once and leaves the project usable
 
     // Close the root from the overview card menu and its inline confirmation.
     await card(page).locator("[data-role='card-menu']").click();
-    await page.locator("[data-role='card-menu-popup'] [data-role='card-menu-item']", { hasText: "Stop and close conversation" }).click();
+    await page.locator("[data-role='card-menu-popup'] [data-role='card-menu-item']", { hasText: "Stop and close chat" }).click();
     await page.locator("[data-role='card-confirm-stop']", { hasText: "Stop and close" }).click();
     await expect(page.locator("#running-region [data-role='running-card']")).toHaveCount(0, { timeout: 30_000 });
 

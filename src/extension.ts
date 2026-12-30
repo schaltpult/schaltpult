@@ -1192,7 +1192,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     // --- Overview view-title actions --------------
     // One launcher behavior behind every New entry point:
-    // the view-title New and Schaltpult: New Conversation invoke the same handler.
+    // the view-title New and Schaltpult: New Chat from Overview invoke the same handler.
     registerCommand("schaltpult.overview.newConversation", () => {
       void revealPanel();
       void panel.commands.newConversation();

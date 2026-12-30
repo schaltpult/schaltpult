@@ -1,6 +1,7 @@
 // The rows and small questions that the menus share.
 
 import type { Dialog } from "./chatMenu.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { cleanLine } from "./sanitize.js";
 import type { Theme } from "./theme.js";
 import type { PromptRow } from "./views/promptPanel.js";
@@ -53,7 +54,7 @@ export function createQuestions(theme: Theme, close: () => void) {
   }
 
   const askTitle = (current: string, rename: (title: string) => void): Dialog =>
-    askFor("rename", "Rename this chat", "Title", current, "Rename", title => { if (title.trim() !== "") rename(title.trim().slice(0, 1000)); });
+    askFor("rename", COMMAND_COPY["chat.rename"].thisChat, "Title", current, "Rename", title => { if (title.trim() !== "") rename(title.trim().slice(0, 1000)); });
 
   return { answer, askFor, askTitle };
 }

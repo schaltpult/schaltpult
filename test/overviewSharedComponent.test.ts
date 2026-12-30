@@ -1,4 +1,4 @@
-// 47-02: the shared Running agents (overview) component mounts through the host
+// 47-02: the shared Chats (overview) component mounts through the host
 // adapter with no host globals, disposes idempotently, survives rename under a
 // background snapshot, and coexists with the Agents component in one document
 // (one activeElement, independent roots). Uses the shared fake DOM — never a

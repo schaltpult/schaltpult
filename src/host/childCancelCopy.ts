@@ -7,14 +7,15 @@
 // browser-safe host module like its siblings in src/host/.
 
 import type { ChildFactsView } from "../wire/protocol.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 
 type ChildCancelConfirmation = NonNullable<ChildFactsView["cancelConfirmation"]>;
 
-const PROMPT = "Stop this subagent's current work?";
-const CONFIRM = "Cancel work";
-const KEEP = "Keep waiting";
-
-const CONFIRMATION: ChildCancelConfirmation = Object.freeze({ prompt: PROMPT, confirm: CONFIRM, keep: KEEP });
+const CONFIRMATION: ChildCancelConfirmation = Object.freeze({
+  prompt: COMMAND_COPY["child.stop"].question,
+  confirm: COMMAND_COPY["child.stop"].confirm,
+  keep: COMMAND_COPY["child.stop"].cancel,
+});
 
 /** The three §13.1 strings, literal and uncomposed. */
 export function childCancelConfirmation(): ChildCancelConfirmation {

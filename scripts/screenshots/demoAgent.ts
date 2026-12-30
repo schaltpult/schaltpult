@@ -4,6 +4,7 @@
 import { Readable, Writable } from 'node:stream';
 import { join } from 'node:path';
 import { agent, methods, ndJsonStream, type AgentConnection } from '@agentclientprotocol/sdk/unstable';
+import { SHARED_TERMS } from '../../src/presentation/commandCopy.ts';
 
 let connection: AgentConnection;
 let projectDir = process.cwd();
@@ -27,7 +28,7 @@ const clockNow = (): number => Number.isFinite(SHOTS_START) ? SHOTS_START : Date
 const quotaStatus = () => ({
   pools: [{
     poolId: 'plan',
-    label: 'Plan usage',
+    label: SHARED_TERMS.sidebar.planUsage,
     state: 'available',
     meters: [
       { meterId: 'five-hour', label: '5-hour', usedPercent: 42, resetsAt: new Date(clockNow() + 3 * 3_600_000).toISOString() },

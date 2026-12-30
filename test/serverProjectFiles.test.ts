@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { submitUntilAsked } from "./support/submitted.js";
 import { panelHostState } from "./support/panelHostState.js";
 import * as fsp from "node:fs/promises";
 import { mkdir, stat, writeFile } from "node:fs/promises";
@@ -366,10 +367,9 @@ async function startStoredLocationServer(): Promise<StoredFixture> {
               ],
             });
             // Leave one permission card pending so the request-location branch
-            // (interactionId + index) has a live card to resolve. The request is
-            // not awaited: the turn must settle for submission to be accepted,
-            // while the card stays registered until it is answered or dismissed.
-            void agent.requestPermission({
+            // (interactionId + index) has a live card to resolve; the turn waits
+            // for it, because the end of a turn cancels what it asked.
+            await agent.requestPermission({
               sessionId: params.sessionId,
               toolCall: {
                 toolCallId: "permission-tool",
@@ -411,14 +411,13 @@ async function startStoredLocationServer(): Promise<StoredFixture> {
     runtime.activate(channel.ports);
     const started = await runtime.application()!.service.startConversation(STORED_ENTRY, { cwdDir: runtime.canonicalDir });
     if (started.status !== "started") throw new Error(`conversation failed: ${started.status}`);
-    const accepted = await runtime.application()!.service.acceptSubmission({
+    await submitUntilAsked(runtime.application()!, {
       chatId: started.chatId,
       text: "read it",
       actionId: "stored-1",
       draftRevision: 1,
       identity: { runtimeId: selected.projectId, projectId: selected.projectId, tabId: "t-stored" },
     });
-    if (accepted.status === "refused") throw new Error(`submission refused: ${accepted.reason}`);
     await settleTicks(25);
 
     const source = await connectClient(channel.origin, channel.cookie);

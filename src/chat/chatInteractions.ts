@@ -13,6 +13,7 @@ import type { AnsweredElicitation, AnsweredPermission, OfferedRule, PendingInter
 import { fieldsOf } from "../util/guards.js";
 import { errorMessage } from "../util/errorMessage.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
+import { createAbandonedRequests, type AbandonedRequests } from "./abandonedRequests.js";
 import { chatDebug } from "./chatDebug.js";
 import { describeDraft } from "./permissionRules.js";
 import { scopeName } from "./permissionScope.js";
@@ -59,6 +60,8 @@ export type ChatInteractions = {
   publishInteractions(owner: GenerationOwner): void;
   openRequest<R>(owner: GenerationOwner, requestId: string | number, options: OpenRequestOptions<R>, scope?: RequestOwnerScope): TrackedRequest<R>;
   cancelCard(owner: GenerationOwner, card: PendingInteraction): boolean;
+  /** The work that asked these ended without withdrawing them. */
+  abandoned(owner: GenerationOwner, by: (requests: AbandonedRequests) => readonly string[]): PendingInteraction[];
   reanchor(owner: GenerationOwner, removed: ReadonlySet<string>, previous: string | null, settled: "keep" | "drop"): void;
   completeElicitationOn(owner: GenerationOwner, elicitationId: string): boolean;
   resolveInteraction(interactionId: string, result: unknown): boolean;
@@ -187,10 +190,23 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
     owner.answered = [...owner.answered, answer].slice(-10);
   }
 
+  /** What each connection's sessions asked and whether they still wait. */
+  const abandonedOf = new WeakMap<GenerationOwner, AbandonedRequests>();
+  function requestsOf(owner: GenerationOwner): AbandonedRequests {
+    let requests = abandonedOf.get(owner);
+    if (requests === undefined) abandonedOf.set(owner, requests = createAbandonedRequests());
+    return requests;
+  }
+  function abandoned(owner: GenerationOwner, by: (requests: AbandonedRequests) => readonly string[]): PendingInteraction[] {
+    const ids = by(requestsOf(owner));
+    return owner.interactions.filter((card) => ids.includes(card.interactionId));
+  }
+
   /** Takes a card out of the pending ones, exactly once, and leaves its record. */
   function close(owner: GenerationOwner, card: PendingInteraction, as: SettledAs): void {
     if (!owner.interactions.includes(card)) return;
     owner.interactions = owner.interactions.filter((c) => c !== card);
+    requestsOf(owner).closed(card, card.child?.childId);
     clearSettledRequestContext(owner, card);
     record(owner, card, as);
     publishInteractions(owner);
@@ -238,6 +254,7 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
     const card = input === undefined ? undefined : cardOf(owner, key, input);
     if (card !== undefined) {
       owner.interactions.push(card);
+      requestsOf(owner).opened(card, card.child?.childId);
       chatDebug(deps, owner.identity, `interaction requested (kind=${card.kind}, interactionId=${card.interactionId}, subagent=${childScoped})`);
     }
     // The turn that waits for this request; a later turn is not its business.
@@ -349,6 +366,7 @@ export function createChatInteractions(ctx: ChatInteractionsCtx): ChatInteractio
     publishInteractions,
     openRequest,
     cancelCard,
+    abandoned,
     reanchor,
     completeElicitationOn,
     resolveInteraction,

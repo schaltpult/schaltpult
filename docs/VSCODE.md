@@ -49,7 +49,7 @@ npm run package
 ```
 
 `build:vscode` runs four webpack configurations: the extension host
-(`dist/extension.js`), the chat webview (`dist/webview.js`), the Running agents
+(`dist/extension.js`), the chat webview (`dist/webview.js`), the Chats
 view (`dist/src/webview/agentOverview.js`) and the Agents view
 (`dist/src/webview/agentsView.js`).
 
@@ -105,7 +105,7 @@ The **Schaltpult** Activity Bar container holds three webview views:
 | View | View id | Role |
 |---|---|---|
 | **Agents** | `schaltpult-sessions` | Agent rows and per-agent history/discovery |
-| **Running agents** | `schaltpult.overview.view` | Live-conversation cards, navigation and attention |
+| **Chats** | `schaltpult.overview.view` | Live-chat cards, navigation and attention |
 | **Chat** | `schaltpult.chat.view` | The chat surface, welcome/launcher, consent, agent forms, child view |
 
 The Chat view is hidden while the chat lives in an editor tab (`when:
@@ -115,7 +115,7 @@ All three documents are CSP-restricted, nonce-carried webviews
 (`default-src 'none'; script-src 'nonce-…'; style-src 'nonce-…'; img-src data:`)
 with `localResourceRoots` limited to the extension directory. Webviews are not
 allowed to retain their hidden context: a hidden or recreated document is
-rebuilt from host state. The Agents and Running agents views receive
+rebuilt from host state. The Agents and Chats views receive
 snapshot-only frames; the Chat view receives host-projected view frames, a
 snapshot on presentation and incremental ops; persisted resolve state is never
 trusted. Every view→host message is
@@ -173,37 +173,37 @@ Row actions and the view-title overflow use native host commands:
   not deleted.`; buttons `Forget` and `Cancel`). It removes the one local
   metadata entry, sends no `session/delete`, and never stops a live chat. A
   stale or live row is refused with its own notice.
-- **Delete Session at the Agent…** — only when the agent offers it and the
+- **Delete session at the agent…** — only when the agent offers it and the
   session is not open in Chat. Two questions in the row itself, then the agent
   deletes its own record, and the messages sent in the session leave **Search
   earlier messages**. A failure is a message. The rules are in
   `docs/WEBAPP.md` (**Delete a session at the agent**).
-- **Edit Agent** / **Remove Agent** — agent definition flows (see **Agent
+- **Edit agent** / **Remove agent** — agent definition flows (see **Agent
   definitions and consent**).
 - **Grant access / Authenticate** — the consent card lives in the Chat panel
   and discovery sign-in uses a native Quick Pick (see **History**).
 
-### Running agents view
+### Chats view
 
 The view renders the shared overview card list (compact layout) from one
-host-owned coordinator snapshot stream: one card per live root conversation
+host-owned coordinator snapshot stream: one card per live root chat
 with its title, agent, directory, state word, pending-request state, unread
 dot, queued count and nested child rows. Cards are ordered by attention
 (needs-input / sign-in, then crash/recovery, then unread, then creation order).
-Every card action — activate, New Conversation, Find Conversation, Next needing
-input, rename, Cancel turn, Restart conversation…, Stop and close conversation
+Every card action — activate, New chat, Find chat, Next needing
+input, rename, Stop turn, Restart the agent…, Stop and close chat
 / Keep open, child selection, child expansion/idle-group disclosure and child
-Cancel — is an allow-listed intent revalidated against the live coordinator.
+stop — is an allow-listed intent revalidated against the live coordinator.
 Selection, navigation, rename, Find and next-input never issue an ACP
 navigation call or spawn a process; cancel and restart are explicit actions.
 
-The view description shows `<n> need input` while the count is non-zero. The
-view-title button **Go to Next Conversation Needing Input** is visible only
+The view description shows `1 needs input` or `<n> need input` while the count is non-zero. The
+view-title button **Go to Next Chat Needing Input** is visible only
 while that count is non-zero (`schaltpult.overviewNextInput`); invoking it with
-no owner raises `No conversation needs input.` and never answers a request.
-**Mark all read** beside the counts is visible while a conversation or child is
+no owner raises `No chat needs input.` and never answers a request.
+**Mark all read** beside the counts is visible while a chat or child is
 unread, and clears the marks of this window only.
-**Find Conversation** and the `Schaltpult: Switch Chat` Quick Pick share the
+**Find Chat** and the `Schaltpult: Switch Chat` Quick Pick share the
 same attention ranking; the Quick Pick lists roots and known children (child
 detail names the root and ancestors). Escape in overview-local UI (menu, rename
 input, inline close confirmation) is consumed by the renderer and the global
@@ -215,10 +215,10 @@ The Chat view hosts the shared chat renderer:
 
 - The welcome/launcher surface lists agent cards, offers **Change folder…**
   through the native folder picker, and starts with **consent → working
-  directory → chat**. **New Conversation** (palette, overview view title,
+  directory → chat**. **New Chat** (palette, overview view title,
   Agents view title) opens the same launcher, prefilled from the current
-  conversation or the most recent matching agent; cancelling returns to the
-  previous conversation and creates no card.
+  chat or the most recent matching agent; cancelling returns to the
+  previous chat and creates no card.
 - The consent card covers the view while an existing chat keeps running
   underneath; Decline restores the covered chat's view or returns to welcome.
   The add/edit agent form is rendered in the same surface.
@@ -241,7 +241,7 @@ The Chat view hosts the shared chat renderer:
   is in the message box of the open chat, and nothing is sent. Paths are
   relative to the chat's directory.
 - **Always allow…** on a permission card shows in full what a rule would cover,
-  then saves it and allows the request. **Schaltpult: Always Allowed Requests...**
+  then saves it and allows the request. **Schaltpult: Always Allowed**
   lists the workspace's rules and removes them. What a rule compares, and what it
   does not protect from, is in `docs/WEBAPP.md` (**Always-allow rules**). VS Code
   keeps the rules in its workspace storage, apart from those of a standalone
@@ -264,7 +264,7 @@ The Chat view hosts the shared chat renderer:
 an editor tab in the active group titled **Schaltpult Chat**, with the light
 and dark Schaltpult icon. **Move Chat to Sidebar** (also the editor tab's title
 button), or the tab's own close button, moves it back. There is always exactly
-one chat surface: conversations, running turns, processes and drafts carry
+one chat surface: the messages, running turns, processes and drafts carry
 over, and the location is remembered per workspace in
 `workspaceState["schaltpult.chatLocation"]`. In a workspace with no remembered
 location, `schaltpult.defaultChatLocation` (`sidebar`, the default, or
@@ -316,7 +316,7 @@ configuration layering (user/profile, workspace, workspace folder).
 | `schaltpult.keepUnsent` | `save` | Whether drafts and waiting messages are kept in this workspace's storage, so that they survive a restart. Only text. They can contain secrets. `off` also removes the saved ones. |
 | `schaltpult.notifyWhenFinished` | `false` | Show a notification when an agent finishes or fails while its chat is not in front. |
 | `schaltpult.inactivityWarningSeconds` | `300` | Seconds without meaningful activity before the Chat shows the inactivity warning. Not an ACP deadline. `0` disables it; malformed values fall back to 300 with a diagnostic. |
-| `schaltpult.responseReasoningDisplay` | `auto` | Starting reasoning display mode in each conversation: `auto`, `collapsed`, `show` or `hide`. The banner toggle wins for that conversation and the last toggle is remembered. Malformed values fall back to `auto`. |
+| `schaltpult.responseReasoningDisplay` | `auto` | Starting reasoning display mode in each chat: `auto`, `collapsed`, `show` or `hide`. The banner toggle wins for that chat and the last toggle is remembered. Malformed values fall back to `auto`. |
 | `schaltpult.responseToolCallDisplay` | `auto` | Same modes for tool calls. With `hide`, a failed call keeps its failure notice. |
 | `schaltpult.logLevel` | `info` | Least severe level written to the **Schaltpult** output channel: `error`, `warn`, `info` or `debug`. Window scope. **Schaltpult Traffic** is controlled separately by `logTraffic`. Malformed values fall back to `info` with a diagnostic. |
 
@@ -344,13 +344,13 @@ location. During reset-all these reactions are quiesced.
   subsequent requests. The effective policy is `ask` or `allowAll`; an effective
   `allowAll` wins over the per-chat toggle and its audit card names the layer
   (`Auto-approval enabled by Settings (global)` or `Auto-approval enabled by
-  Settings (this project)`). The per-chat **Auto-approve in this chat** toggle
+  Settings (this project)`). The per-chat **Auto-approve permission requests in this chat** toggle
   is non-persistent, lives on the root chat, is inherited by children and is
-  audited as `Auto-approval enabled for this conversation`. Elicitations and
+  audited as `Auto-approval enabled for this chat`. Elicitations and
   URL cards are never auto-answered.
 - **Inactivity warning.** After the threshold without meaningful agent progress
   in a running turn, the Chat shows the **possibly stalled** card with
-  **Cancel turn** and **Restart…** actions, and the Running agents card carries
+  **Stop turn** and **Restart the agent…** actions, and the Chats card carries
   the same fact as one line. Progress is accepted agent messages, tool calls
   and updates, plan changes and usage changes for the live session. Time
   waiting for input or sign-in is not counted, nor are an idle chat, setup or
@@ -382,7 +382,7 @@ location. During reset-all these reactions are quiesced.
   fingerprint (command, args, env key names and configured protocol; env values
   never enter the fingerprint). `hiddenOptions` is display-only and takes
   effect in open chats of that agent without reconnecting.
-- **Adding and editing.** **Add Agent Configuration** / **Edit Agent** open the
+- **Adding and editing.** **Add Agent Definition** / **Edit Agent Definition** open the
   in-panel form: name, display name, command, one argument per line and ACP
   protocol (`v1`/`v2`/`auto`). Validation errors stay inline in the form. An
   overwrite of an existing name from another layer raises the override
@@ -393,8 +393,8 @@ location. During reset-all these reactions are quiesced.
   environment or `hiddenOptions` control: those fields are edited in
   `settings.json` (`schaltpult.agents`) and are preserved across a form edit;
   renaming an agent folds the old key's deletion into the same write.
-- **Removing.** **Remove Agent** is a row action (the palette entry shows a
-  hint). An entry is removed from its defining scope after confirmation,
+- **Removing.** **Remove agent** is a row action; the palette entry is
+  **Remove Agent Definition**. An entry is removed from its defining scope after confirmation,
   stating the affected live chats and stopping them through the normal
   teardown before the settings write. All of them are closed, also when one does
   not stop; the entry then stays, and a message says how many did not stop.
@@ -475,7 +475,7 @@ identity; a stale folder's events or rows never appear under the new folder.
   process per session). Otherwise one chat is reserved and one load or resume
   request is sent; reservation deduplicates rapid/concurrent opens of the same
   session. While opening, the Chat shows the `Loading session…` overlay with
-  the session label and **Cancel Load** (Escape also cancels; cancelling
+  the session label and **Cancel loading** (Escape also cancels; cancelling
   restores the previous state and notices `Load cancelled`).
 - **Outcomes** are notices in the Chat/panel or native bar when the panel is
   closed: a session that the agent no longer has removes its local entry and
@@ -523,14 +523,14 @@ not — reopening a session re-establishes it through the agent's load/resume.
 
 ## Chat workflow
 
-- **Parallel conversations.** Every chat is a live root with its own agent
+- **Parallel chats.** Every chat is a live root with its own agent
   process, turn, pending interactions and transcript. Starting another
-  conversation never replaces the previous one. Switching chats (overview card,
+  chat never replaces the previous one. Switching chats (overview card,
   palette, Quick Pick, history row) is presentation-only: it sends no
   `session/new`, `session/load`, `session/resume`, prompt or cancel, and never
   pauses the previous turn.
 - **Titles.** User rename > agent session title > historical metadata title >
-  `Conversation N` (creation-order ordinal). Rename commits through the shared
+  `Chat N` (creation-order ordinal). Rename commits through the shared
   rename path and sends `session/set_title` when the agent advertises it (a
   connection that died retries on the next established session).
 - **Prompts and streaming.** First send creates exactly one lazy ACP session;
@@ -597,24 +597,24 @@ not — reopening a session re-establishes it through the agent's load/resume.
   wins for the scope while mounted; hiding tool calls still surfaces a failed
   hidden call as `Tool call failed: <title>`; explicitly disclosed rows win
   over the mode.
-- **Stop and close.** Every stop entry point (**Stop Chat**, overview card
+- **Stop and close.** Every stop entry point (**Stop and Close Chat**, overview card
   close, agent removal and the panel's `chat/stop` / `chat/close-stop`
-  intents) uses the same conversation-scoped guard. With no running turn,
+  intents) uses the same chat-scoped guard. With no running turn,
   pending requests (a subagent's included), queued
   rows, background tasks or unsent draft the close proceeds directly; otherwise
-  an inline chat-scoped card with **Stop & close** / **Keep chat** decides. It
+  an inline chat-scoped card with **Stop and close** / **Keep open** decides. It
   names what would be lost: `This chat has a running turn or an unsent draft.`,
   `<n> request(s) are still waiting for your answer.` beside an idle turn,
   `<n> queued prompt(s) will be lost.` and `<n> background task(s) are still
   running.` Confirming revalidates the live
   consequences; a changed consequence set renews the card. On confirm the
   overview card shows `Stopping`, the chat retires once (queue cleared with a
-  notice, attachments dropped, focus moved to the next surviving conversation,
+  notice, attachments dropped, focus moved to the next surviving chat,
   else the preceding one, else the launcher), and teardown failure is reported
   honestly (`Stop and close failed for <title> — the agent process may still be
   running.`). The outcome names the successor (`Stopped <title>. Showing
-  <successor>.` or `Stopped <title>. No other conversation is open; showing the
-  new-conversation launcher.`).
+  <successor>.` or `Stopped <title>. No other chat is open; showing the
+  new-chat launcher.`).
 - **Close and process ownership.** An explicit close retires the root's process
   tree (`session/close` when advertised, then transport close, then tracked
   tree kill). Children never get their own process or `session/close`; closing
@@ -623,7 +623,7 @@ not — reopening a session re-establishes it through the agent's load/resume.
 - **Forking.** Fork actions appear when the agent advertises `session/fork`
   and the session can be replayed (v1 `loadSession`; v2 replay-capable
   resume), and the chat is ready, established and idle. **Fork chat** in the
-  View options menu copies the whole conversation into a new chat with its own
+  View options menu copies the whole chat into a new chat with its own
   agent process. Message rows the agent anchors with `cursor_update` offer
   **Edit in new chat** beside a prompt (the prompt returns in the new chat's
   composer, above any text already typed there; attachments are not carried
@@ -655,7 +655,7 @@ not — reopening a session re-establishes it through the agent's load/resume.
   row or terminal, or opens its subagent view; **Stop** appears where the item
   advertises cancellation (a subagent is stopped from its own view, not from
   this list). Changes update the open list live, and it closes with the last
-  item. Running agents cards show the count. Closing a chat with background
+  item. Chats cards show the count. Closing a chat with background
   work asks first, names how many tasks are still running, and asks again only
   for work that is new; a listed tool call stays live and stoppable when a
   turn is stopped or the session is reopened.
@@ -754,8 +754,8 @@ ignored — the existing flow stays the authority for that chat.
 - **Account and sign-out.** While the agent advertises authentication status or
   accepts logout, the View options menu shows an **Agent account** section:
   the state (`Signed in`, `Not signed in`, `No sign-in needed`, `Sign-in
-  status unknown`), the accounts in use (display only), **Sign in…** when
-  signed out and a method exists, and **Sign out…** when logout is available
+  status unknown`), the accounts in use (display only), **Sign in to the agent…** when
+  signed out and a method exists, and **Sign out of the agent…** when logout is available
   (v1 `auth.logout`; on v2 a non-empty `authMethods` list). Sign-out asks first
   (`Sign out of the agent? It may end chats that are already running.`,
   **Stay signed in** / **Sign out**), reports `Signed out of the agent.` or
@@ -772,7 +772,7 @@ ignored — the existing flow stays the authority for that chat.
   args, and environment precedence shell < definition < method. The terminal is
   revealed with `Terminal.show()` (which focuses it). Closing it with exit code
   0 marks authentication succeeded and reconnects the same chat; the auth
-  card's **Return to chat** action reveals and focuses the owning conversation
+  card's **Return to chat** action reveals and focuses the owning chat
   (`chat/auth-return`). A non-zero exit or terminated terminal is an auth
   failure. Environment values are never logged.
 - **Terminal launch review.** Before a terminal sign-in — chat or discovery —
@@ -847,7 +847,7 @@ process and no child chat.
 - Child rows appear nested under their root card in announcement order, with
   inactive children grouped under `Inactive subagents (n)`, the same parent
   rollup sentence, ancestor context and attention rollup as the shared model.
-  Child rows are reachable from the Running agents view, the Switch Chat Quick
+  Child rows are reachable from the Chats view, the Switch Chat Quick
   Pick and the Chat breadcrumb.
 - Selecting a child replaces the Chat surface with the restricted child view
   (`Subagent · <title>`, ancestor breadcrumb, pinned assignment notice
@@ -858,8 +858,8 @@ process and no child chat.
   subagent.`
 - Child permissions, forms and URL elicitations are answered on their own
   cards once across the host; child cancellation goes through the shared
-  observed-work confirmation (`Stop this subagent's current work?`, **Cancel
-  work** / **Keep waiting**) and never cascades to descendants. Closing the
+  observed-work confirmation (`Stop this subagent's work?`, **Stop
+  work** / **Keep working**) and never cascades to descendants. Closing the
   root retires the tree once. Child location reads use the child's
   receipt-time directory, and captured tool items resolve under the displayed
   child's own scope. The shared child-copy contract and exact
@@ -870,12 +870,12 @@ process and no child chat.
 ## Live health and recovery
 
 - **Inactivity/stall health** is observe-only (see **Settings**): it publishes a
-  warning card and a Running agents line, never an attention rank, badge,
+  warning card and a Chats line, never an attention rank, badge,
   cancel, restart, prompt replay or process spawn.
 - **Crash.** A crashed agent keeps its transcript in a `Crashed` card with the
   shared `⚠ Agent process exited unexpectedly` row and its **Reconnect**
   button. No crash ever respawns on its own.
-- **Restart conversation…** (stalled card or Running agents menu) arms the
+- **Restart the agent…** (stalled card or Chats menu) arms the
   shared confirmation (`Restart <agent> in <cwd>? The running turn stops
   immediately.`); only **Restart now** retires the captured generation. Arming
   revalidates current launch authority first (current agent definition and
@@ -896,7 +896,7 @@ process and no child chat.
 - **Recovery cards.** The Chat shows the shared `restore-failed`, `gone`,
   `unsupported`, `Sign-in required` and **Start a new session** states.
   `recovery/retry` re-issues the retained establishment with the load overlay
-  and **Cancel Load**; `recovery/new-session` arms the in-chat confirmation
+  and **Cancel loading**; `recovery/new-session` arms the in-chat confirmation
   (`Start a new session with <agent> in <cwd>? The previous agent context will
   not carry over. Your unsent message will be kept.`, **Keep this chat**), and
   only the confirmed action creates the new chat with the same agent and
@@ -919,17 +919,17 @@ process and no child chat.
 - **Attention ranking** orders overview cards and the Switch/Stop Quick Picks:
   needs-input / sign-in > crash / recovery > unread > other, creation order
   within a group. The root's own unresolved requests and descendants' requests
-  both make it a Next-input owner; **Go to Next Conversation Needing Input**
+  both make it a Next-input owner; **Go to Next Chat Needing Input**
   reveals the owner without answering. A revealed target is revalidated against
   the live tree before presentation.
 - **Attention toast.** One outstanding `window.showInformationMessage` toast per
-  conversation and attention episode, with the **Open conversation** action.
-  Its copy names only conversation identity and a snapshot count
+  chat and attention episode, with the **Open chat** action.
+  Its copy names only the chat identity and a snapshot count
   (`<title>: <n> request(s) need your answer`; sign-in variants `<title>:
   sign-in required` / `<title>: sign-in required — <n> request(s) waiting`).
   Bursts never stack or replace a toast; dismissal suppresses that episode
   (a new episode offers again after the outstanding promise settles). **Open
-  conversation** revalidates the live owner and reveals the owning root or
+  chat** revalidates the live owner and reveals the owning root or
   child view: the root when it asks itself, else the subagent that asks. Presenter failure is logged, never treated as dismissal; when no
   Chat surface can be reached, requests are retained or cancelled only through
   the shared reachability rule.
@@ -940,7 +940,7 @@ process and no child chat.
   carry the message's own actions plus **Open chat** for chat-scoped
   messages). Dismissals are persisted in
   `workspaceState["schaltpult.messageDismissals"]`. A command sentence raised
-  from the Agents/Running agents views or the palette shows in the bar while
+  from the Agents/Chats views or the palette shows in the bar while
   the panel is open, otherwise as a native info/error notification with the
   same catalog copy.
 
@@ -959,7 +959,7 @@ process and no child chat.
   confirmation first when logging is disabled. It is separate from `logLevel`.
   Captured traffic can include prompts, file contents and credentials; turning
   logging off stops capture but does not remove files already written.
-- **Schaltpult: Debug Agents Config** builds a sanitized JSON report — platform,
+- **Schaltpult: Debug Agent Definitions** builds a sanitized JSON report — platform,
   arch, PATH directories, workspace folders (name, path), the inspected
   `schaltpult.agents` layers, the catalog, last reported agent info and
   negotiated protocol records — and opens it as an untitled JSON document. It is
@@ -980,7 +980,7 @@ process and no child chat.
 
 ## Reset settings and state
 
-**Schaltpult: Reset Settings and State...** (Agents view overflow, sorted
+**Schaltpult: Reset Settings and State…** (Agents view overflow, sorted
 last) is the single destructive maintenance command. It requires typing the
 exact phrase `Yes, I want  to reset` (two spaces between `want` and `to`,
 character-for-character; no trimming or case folding) in a non-focused-out
@@ -1023,19 +1023,19 @@ All contributed commands are prefixed `Schaltpult:` in the Command Palette.
 |---|---|
 | `schaltpult.showLog` | Schaltpult: Show Log |
 | `schaltpult.showTraffic` | Schaltpult: Show Protocol Traffic |
-| `schaltpult.resetAll` | Schaltpult: Reset Settings and State... |
+| `schaltpult.resetAll` | Schaltpult: Reset Settings and State… |
 | `schaltpult.about` | Schaltpult: About |
 | `schaltpult.openSettings` | Schaltpult: Settings |
-| `schaltpult.permissionRules` | Schaltpult: Always Allowed Requests... |
+| `schaltpult.permissionRules` | Schaltpult: Always Allowed |
 | `schaltpult.connectToAgent` | Schaltpult: Connect to Agent |
-| `schaltpult.addAgent` | Schaltpult: Add Agent Configuration |
-| `schaltpult.removeAgent` | Schaltpult: Remove Agent |
-| `schaltpult.editAgent` | Schaltpult: Edit Agent |
-| `schaltpult.debugAgentsConfig` | Schaltpult: Debug Agents Config |
-| `schaltpult.newConversation` | Schaltpult: New Conversation |
+| `schaltpult.addAgent` | Schaltpult: Add Agent Definition |
+| `schaltpult.removeAgent` | Schaltpult: Remove Agent Definition |
+| `schaltpult.editAgent` | Schaltpult: Edit Agent Definition |
+| `schaltpult.debugAgentsConfig` | Schaltpult: Debug Agent Definitions |
+| `schaltpult.newConversation` | Schaltpult: New Chat |
 | `schaltpult.switchChat` | Schaltpult: Switch Chat |
-| `schaltpult.cancelCurrentTurn` | Schaltpult: Cancel Current Turn |
-| `schaltpult.stopChat` | Schaltpult: Stop Chat |
+| `schaltpult.cancelCurrentTurn` | Schaltpult: Stop Turn |
+| `schaltpult.stopChat` | Schaltpult: Stop and Close Chat |
 | `schaltpult.openChatPanel` | Schaltpult: Open Chat Panel |
 | `schaltpult.openChatInEditor` | Schaltpult: Open Chat in Editor |
 | `schaltpult.moveChatToSidebar` | Schaltpult: Move Chat to Sidebar |
@@ -1046,9 +1046,9 @@ All contributed commands are prefixed `Schaltpult:` in the Command Palette.
 | `schaltpult.forgetSession` | Schaltpult: Forget Session |
 | `schaltpult.loadMoreSessions` | Schaltpult: Load More Sessions |
 | `schaltpult.refreshSessions` | Schaltpult: Refresh Sessions |
-| `schaltpult.overview.newConversation` | Schaltpult: New Conversation from Overview |
-| `schaltpult.overview.findConversation` | Schaltpult: Find Conversation from Overview |
-| `schaltpult.overview.nextInput` | Schaltpult: Go to Next Conversation Needing Input |
+| `schaltpult.overview.newConversation` | Schaltpult: New Chat from Overview |
+| `schaltpult.overview.findConversation` | Schaltpult: Find Chat |
+| `schaltpult.overview.nextInput` | Schaltpult: Go to Next Chat Needing Input |
 
 The palette hides `editAgent`, `copySessionId`, `forgetSession`,
 `loadMoreSessions`, `overview.newConversation`, `overview.findConversation` and
@@ -1057,18 +1057,18 @@ according to the chat location. Internal commands not contributed to the
 palette route validated view/command inputs: `schaltpult.openSession`,
 `schaltpult.grantAgentAccess` and `schaltpult.treeAuthenticate`.
 
-View-title menus: Agents carries **New Conversation**, **Refresh Sessions**,
-**Add Agent Configuration**, **About**, **Settings**, **Debug Agents Config**,
-**Choose History Folder** and the trailing **Reset Settings and State...**;
-Running agents carries **New Conversation from Overview**, **Find Conversation
-from Overview** and **Go to Next Conversation Needing Input** (only while a
-conversation needs input); Chat carries **Open Chat in Editor**; the chat
+View-title menus: Agents carries **New Chat**, **Refresh Sessions**,
+**Add Agent Definition**, **About**, **Settings**, **Debug Agent Definitions**,
+**Choose History Folder** and the trailing **Reset Settings and State…**;
+Chats carries **New Chat from Overview**, **Find Chat** and
+**Go to Next Chat Needing Input** (only while a chat needs input); Chat
+carries **Open Chat in Editor**; the chat
 editor tab's title carries **Move Chat to Sidebar** while it is active.
 
-The single keybinding is <kbd>Escape</kbd> → **Cancel Current Turn**, active
+The single keybinding is <kbd>Escape</kbd> → **Stop Turn**, active
 only while a turn is in progress, the chat webview holds keyboard focus, and no
 renderer popup, load overlay or overview-local UI is open. The renderer consumes
-Escape locally first for open popups/menus and for **Cancel Load** over the load
+Escape locally first for open popups/menus and for **Cancel loading** over the load
 overlay.
 
 ## Appearance, accessibility and shared UI
@@ -1141,7 +1141,7 @@ overlay.
 - **No automatic continuity.** There is no automatic agent startup, prompt
   replay, reconnect to an old generation, session restore after a window
   reload, or retained replay of a prompt/answer; `shutdown` skips the optional
-  graceful close RPC, and every explicit stop/close is conversation-scoped.
+  graceful close RPC, and every explicit stop/close is chat-scoped.
 - **Telemetry and diagnostics.** Telemetry is the built-in VS Code logger with a
   no-op sender (no remote backend); traffic capture is default off and, when
   enabled, is written to VS Code's output-channel log files on disk. Turning

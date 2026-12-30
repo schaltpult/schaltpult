@@ -1,6 +1,7 @@
 // One wording for the queued badge and its accessible name across both hosts.
 
 import type { HostMessage, QueuedPromptView } from "../wire/protocol.js";
+import { SHARED_TERMS } from "./commandCopy.js";
 import { scheduledText } from "./sendLater.js";
 
 /** What a message on its way says. Only the agent decides when it takes a sent
@@ -21,7 +22,7 @@ export function canSendQueued(row: Pick<QueuedPromptView, "state">, facts: { rea
 
 /** Visible queued badge (`N queued`); undefined hides the badge at 0. */
 export function queuedBadgeLabel(count: number): string | undefined {
-  return count > 0 ? `${count} queued` : undefined;
+  return count > 0 ? SHARED_TERMS.counts.queuedBadge({ count }) : undefined;
 }
 
 type QueueSummary = {
@@ -65,7 +66,7 @@ export function queuedStateText(item: QueuedPromptView, now: number): string {
 
 /** Accessible name for the composer queued chip (`1 message queued` / `N messages queued`). */
 export function queuedChipAriaLabel(count: number): string {
-  return count === 1 ? "1 message queued" : `${count} messages queued`;
+  return SHARED_TERMS.counts.queuedChipAria({ count });
 }
 
 /** One connection-scoped answer to `chat/queue-show`; absent is explicit. */

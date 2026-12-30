@@ -1,5 +1,6 @@
 // "Search earlier messages" over the transcript, in the web app and in VS Code.
 
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { noPromptsText, PROMPT_SEARCH_COPY, searchPrompts } from "../presentation/promptSearch.js";
 import type { EarlierPrompt } from "../wire/protocol.js";
 import { h } from "./dom.js";
@@ -21,7 +22,7 @@ export function createPromptSearchPanel(container: HTMLElement, env: PromptSearc
   let saving = true;
   const panel = createPickPanel<EarlierPrompt>(container, {
     role: "prompt-search",
-    copy: { ...PROMPT_SEARCH_COPY, label: PROMPT_SEARCH_COPY.action.replace("…", "") },
+    copy: { ...PROMPT_SEARCH_COPY, label: COMMAND_COPY["transcript.searchEarlier"].label },
     request: env.request,
     search: searchPrompts,
     row(prompt) {

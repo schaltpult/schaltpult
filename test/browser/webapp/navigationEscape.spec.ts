@@ -40,7 +40,7 @@ test("Escape dismisses a picker surface without cancelling an unrelated running 
     const from = frames.length;
     await page.locator("#running-search").click();
     await expect(page.locator("#running-search-row")).toBeVisible();
-    await page.locator("#running-search-input").fill("Conversation");
+    await page.locator("#running-search-input").fill("Chat");
     await expect(page.locator("#running-search-results")).toBeVisible();
 
     await page.keyboard.press("Escape");
@@ -53,7 +53,7 @@ test("Escape dismisses a picker surface without cancelling an unrelated running 
     // The unrelated turn is still running and the selection is unchanged.
     await expect(composerButton(page)).toHaveText("Stop");
     await expect(page.locator("#running-region [data-role='running-card'] [data-role='card-state']")).toHaveText("Working");
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 1");
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 1");
     expect((await ctx.markerLines()).filter(line => line === "session-cancel")).toHaveLength(0);
 
     // Release the held turn before teardown.

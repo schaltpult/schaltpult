@@ -4,6 +4,8 @@
 // are drawn by the video helper.
 // Run: npm run videos:webapp (needs `npm run build:webapp`).
 import { expect } from "@playwright/test";
+import { COMMAND_COPY } from "../../src/presentation/commandCopy.js";
+import { THEMES } from "../../src/presentation/themes.js";
 import { test } from "../../test/browser/webapp/support/serverHarness";
 import { FIRST_PROMPT, SECOND_PROMPT, VIEWPORT, scrollRowToTop, type Scheme } from "../screenshots/shared";
 import { goToOtherProject, openWebappGallery, startOtherProject } from "../screenshots/webappSession";
@@ -11,12 +13,13 @@ import { installScrubber } from "./scrubber";
 import { withVideo } from "./video";
 
 const DEMO_PACE_MS = "460";
+const MACCHIATO = THEMES.find(({ id }) => id === "macchiato")!.label;
 
 /** The palette step stays within Catppuccin and never flips the clip between
  * light and dark: Mocha switches to Macchiato; Latte, the only light flavour,
  * shows the theme list and keeps its theme. */
 const PALETTE_THEME: Record<Scheme, { query: string; switchTo?: { option: string; id: string } }> = {
-  dark: { query: "macchiato", switchTo: { option: "Theme: Catppuccin Macchiato", id: "macchiato" } },
+  dark: { query: "macchiato", switchTo: { option: `${COMMAND_COPY["panel.theme"].label}: ${MACCHIATO}`, id: "macchiato" } },
   light: { query: "catppuccin" },
 };
 

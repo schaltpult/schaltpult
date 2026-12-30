@@ -1,13 +1,14 @@
 // The menu of the displayed chat: everything that is used now and then and
 // would otherwise need its own key.
 
-import { MARK_ALL_READ_LABEL, anyUnread } from "../agentOverview/cardActions.js";
+import { anyUnread } from "../agentOverview/cardActions.js";
 import type { EmitChatCommand } from "../wire/clientCommands.js";
 import { visibleWidth } from "@earendil-works/pi-tui";
 import { isLivePhase } from "../client/chatModel.js";
 import { buildOptionsPanel, findCategoryOption, takesFavorites } from "../presentation/sessionOptions.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
-import { AUTO_CONTINUE, continueLabel, USAGE_LIMIT_COPY, usageLimitText } from "../presentation/usageLimit.js";
+import { COMMAND_COPY, SHARED_TERMS, withEllipsis } from "../presentation/commandCopy.js";
+import { continueLabel, USAGE_LIMIT_COPY, usageLimitText } from "../presentation/usageLimit.js";
 import { SEND_LATER_COPY } from "../presentation/sendLater.js";
 import { displayedChatActions } from "../presentation/chatActionCopy.js";
 import { FORK_COPY, REWIND_COPY } from "../presentation/rowActionCopy.js";
@@ -16,19 +17,17 @@ import { getOwnValue } from "../storage/dictionary.js";
 import { isResetPhrase } from "../wire/resetPhrase.js";
 import { MODE_LABEL, MODE_SUBJECT } from "../presentation/displayModeCopy.js";
 import { DISPLAY_MODE_KINDS, MODE_CYCLE, type DisplayModeKind, type VisibilityMode } from "../wire/visibilityMode.js";
-import { reviewSummary, REVIEW_COPY } from "../presentation/changeReview.js";
+import { reviewSummary } from "../presentation/changeReview.js";
 import { changesPage, chatReview } from "./changesPage.js";
 import { permissionRulesPage } from "./permissionRulesPage.js";
-import { PERMISSION_RULE_COPY } from "../presentation/permissionRulesView.js";
 import { agentDefinitionsPage } from "./agentDefinitions.js";
-import { AGENT_MANAGEMENT_COPY } from "../presentation/agentManagement.js";
 import { savedPromptsPage } from "./savedPromptsPage.js";
 import { SAVED_PROMPTS_COPY } from "../presentation/savedPromptsView.js";
 import { CONTEXT_NOTICE_COPY } from "../presentation/contextNotice.js";
 import { QUOTE_COPY, quoted } from "../presentation/messageParts.js";
 import type { ChatMemory } from "../presentation/chatMemory.js";
 import { copyPage, quotePage } from "./copyPage.js";
-import { browserDialog, KEEP_SERVER, type BrowserLink } from "./browserPage.js";
+import { browserDialog, type BrowserLink } from "./browserPage.js";
 import { historyPage } from "./agentRows.js";
 import type { TuiClient } from "./client.js";
 import type { KeptText } from "./keptText.js";
@@ -39,7 +38,6 @@ import type { Setting } from "./views/settingsLine.js";
 import type { Theme } from "./theme.js";
 import type { ViewSettings } from "./viewSettings.js";
 import { chatMarkdown, hasMessages, markdownFileName, SAVE_MARKDOWN_COPY } from "../presentation/chatMarkdown.js";
-import { FIND_COPY } from "../presentation/findInChat.js";
 import { OWN_PROMPTS_COPY } from "../presentation/ownPrompts.js";
 import { PROMPT_SEARCH_COPY } from "../presentation/promptSearch.js";
 import { THEMES, type ThemeId } from "../presentation/themes.js";
@@ -57,6 +55,8 @@ export type MenuEntry = {
   readonly thenSelect?: string;
   readonly id: string;
   readonly label: string;
+  /** Extra words the filter finds without showing them. */
+  readonly keywords?: string;
   readonly detail?: string;
   readonly mark?: string;
   /** Another page, a question, or an action that closes the menu. */
@@ -189,7 +189,7 @@ type MenuGroup = {
 };
 
 const GROUP_LABEL = {
-  chat: "This chat",
+  chat: SHARED_TERMS.thisChat,
   write: "Write & read",
   project: "Project",
   display: "Display",
@@ -301,7 +301,7 @@ function optionPage(client: TuiClient, theme: Theme, id: string, title: string):
   return {
     title,
     ...(starred ? { keys: "Letters: filter  Ctrl+F or ☆: favourite" } : {}),
-    empty: "The agent no longer offers this option.",
+    empty: SHARED_TERMS.emptyStates.panelEmpty.noOptionByAgent,
     current: () => row()?.currentValue,
     entries: () => (row()?.values ?? []).map(value => optionValueEntry(theme, value)),
   };
@@ -340,9 +340,9 @@ export function settingsPage(client: TuiClient, theme: Theme): MenuPage {
     });
   };
   return {
-    title: "Session options",
+    title: COMMAND_COPY["panel.sessionOptions"].label,
     keys: "Letters: filter  Ctrl+F or ☆: favourite",
-    empty: "The agent has not named any options. Some agents do so after the first message.",
+    empty: SHARED_TERMS.emptyStates.panelEmpty.noOptionsNamed,
     entries: () => rows(id => id === unfolded),
     all: () => rows(() => true),
   };
@@ -382,7 +382,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
         ...(problem === undefined ? [] : [words(theme.error(cleanLine(problem)))]),
         { kind: "input", id: "phrase", value: "", set: next => { typed = next; } },
         answer("Cancel"),
-        choice("Reset settings and state", () => {
+        choice(COMMAND_COPY["panel.resetSettings"].label, () => {
           if (!isResetPhrase(typed)) { problem = "This is not the phrase. Nothing was reset."; return; }
           if (!client.reset(typed)) { problem = "Not connected to the server. Nothing was reset."; return; }
           host.close();
@@ -395,8 +395,8 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
 
   function rowsPage(): MenuPage {
     return {
-      title: "Fork or go back at a message",
-      empty: "The agent offers this for no message now.",
+      title: COMMAND_COPY["chat.forkAtMessage"].label,
+      empty: SHARED_TERMS.emptyStates.panelEmpty.noOfferForMessage,
       entries: () => feed.transcript.items().flatMap((item): MenuEntry[] => {
         if (item.type !== "user" && item.type !== "agent") return [];
         const about = cleanLine(item.text).slice(0, 200) || "(no text)";
@@ -405,7 +405,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
         return [
           ...(fork === undefined ? [] : [{ id: `fork:${item.id}`, label: FORK_COPY[fork].label, detail: `${who}: ${about}`, run: command("chat/fork", { rowId: item.id }) }]),
           ...(item.type === "user" && item.rewind === "offered" ? [{
-            id: `rewind:${item.id}`, label: `${REWIND_COPY.label}…`, detail: `${who}: ${about}`,
+            id: `rewind:${item.id}`, label: withEllipsis(REWIND_COPY.label), detail: `${who}: ${about}`,
             ask: (): Dialog => () => ({
               key: `rewind:${item.id}`, title: REWIND_COPY.label,
               rows: [
@@ -437,13 +437,13 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       });
       client.refresh();
     });
-    return { title: directory === "" ? "Project files" : cleanLine(directory), empty: "Nothing to show here.", entries: () => entries ?? [{ id: "wait", label: "Loading…", stays: true }] };
+    return { title: directory === "" ? COMMAND_COPY["panel.files"].label : cleanLine(directory), empty: SHARED_TERMS.emptyStates.panelEmpty.nothingToShow, entries: () => entries ?? [{ id: "wait", label: "Loading…", stays: true }] };
   }
 
   function messagesPage(): MenuPage {
     return {
-      title: "Messages",
-      empty: "No messages.",
+      title: COMMAND_COPY["panel.messages"].label,
+      empty: SHARED_TERMS.emptyStates.panelEmpty.noMessages,
       entries: () => [...client.messages()].sort((a, b) => b.createdAt - a.createdAt).map(message => ({
         id: message.key,
         label: cleanLine(`${message.severity}: ${message.text}`),
@@ -464,8 +464,8 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
 
   function keptPage(): MenuPage {
     return {
-      title: "Unsent texts of ended chats",
-      empty: "No unsent text is kept.",
+      title: COMMAND_COPY["panel.unsentTexts"].title,
+      empty: SHARED_TERMS.emptyStates.panelEmpty.noUnsentText,
       entries: () => host.keptTexts().map(kept => ({
         id: kept.id, label: cleanLine(kept.text).slice(0, 200),
         detail: `${cleanLine(kept.title)}, ${new Date(kept.at).toLocaleString()}`,
@@ -488,12 +488,12 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
 
   function attachmentsPage(): MenuPage {
     return {
-      title: "Files for the next message",
-      empty: "No files.",
+      title: COMMAND_COPY["transcript.attachFiles"].title,
+      empty: SHARED_TERMS.emptyStates.panelEmpty.noFiles,
       entries: () => [
         {
           id: "path", label: "Attach a file by its path…",
-          ask: () => askFor("attach", "Attach a file", "Path (relative to the project, or starting with / or ~)", "", "Attach", host.attachPath),
+          ask: () => askFor("attach", "Attach a file", "Path (relative to the project, or starting with / or ~)", "", COMMAND_COPY["transcript.attachFiles"].short, host.attachPath),
         },
         { id: "clipboard", label: `Attach the image in the clipboard (${host.keys.name("pasteImage")})`, run: host.attachClipboard },
         ...feed.model.compose.attachments.map(file => ({
@@ -506,13 +506,13 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
 
   function backgroundPage(): MenuPage {
     return {
-      title: "Background work",
-      empty: "Nothing runs in the background.",
+      title: COMMAND_COPY["panel.backgroundTasks"].label,
+      empty: SHARED_TERMS.emptyStates.panelEmpty.nothingRunningInBackground,
       entries: () => (feed.header()?.backgroundItems ?? []).map(item => ({
         id: item.key, label: cleanLine(item.label), mark: cleanLine(item.status), stays: false,
         ...(item.detail === undefined ? {} : { detail: cleanLine(item.detail) }),
         open: (): MenuPage => ({
-          title: cleanLine(item.label), empty: "The agent offers nothing for this entry.",
+          title: cleanLine(item.label), empty: SHARED_TERMS.emptyStates.panelEmpty.noEntryForAgent,
           entries: () => [
             ...(item.childId === undefined ? [] : [{ id: "open", label: "Open the subagent", run: () => client.openChild(feed.model.session.currentChatId, item.childId!) }]),
             ...(item.canStop === true && item.rowId !== undefined ? [{ id: "stop", label: "Stop it", run: command("tool/cancel-item", { toolRowId: item.rowId }) }] : []),
@@ -532,12 +532,12 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
 
   /** The conversation on the screen as a new file on this computer. */
   function saveMarkdown(): Dialog {
-    const about = { title: feed.header()?.title ?? "Chat", agent: feed.header()?.agent ?? "Agent" };
+    const about = { title: feed.header()?.title ?? SHARED_TERMS.panels.chat, agent: feed.header()?.agent ?? "Agent" };
     let path = host.newFilePath(markdownFileName(about.title));
     let problem: string | undefined;
     let saving = false;
     return () => ({
-      key: "save-markdown", title: "Save as Markdown",
+      key: "save-markdown", title: COMMAND_COPY["transcript.saveMarkdown"].title,
       rows: [
         words(SAVE_MARKDOWN_COPY.help),
         words(theme.bold("New file on this computer")),
@@ -564,7 +564,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       id: id ?? "terminal", label, detail, stays: true, ...(host.view().theme === id ? { mark: "chosen" } : {}), run: () => host.setView({ theme: id }),
     });
     return {
-      title: "Theme",
+      title: COMMAND_COPY["panel.theme"].label,
       note: () => !theme.colored ? "NO_COLOR is set for this client, so a theme has no effect."
         : host.themeRefused() ? THEME_REFUSED : "Your own colours in tui-settings.json count before a theme's.",
       current: () => host.view().theme ?? "terminal",
@@ -577,13 +577,13 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
 
   function clientPage(): MenuPage {
     const toggle = (id: string, label: string, on: boolean, change: Partial<ViewSettings>): MenuEntry =>
-      ({ id, label, mark: on ? "on" : "off", stays: true, run: () => host.setView(change) });
+      ({ id, label, mark: on ? SHARED_TERMS.marks.on : SHARED_TERMS.marks.off, stays: true, run: () => host.setView(change) });
     return {
-      title: "This terminal client",
+      title: COMMAND_COPY["panel.thisTerminalClient"].label,
       entries: () => {
         const { quiet = false, askProject = false, otherSubagents, scrollbars = true, dense = false, menuLayout } = host.view();
         return [
-          { id: "theme", label: "Theme…", mark: THEMES.find(entry => entry.id === host.view().theme)?.label ?? "terminal", open: themePage },
+          { id: "theme", label: withEllipsis(COMMAND_COPY["panel.theme"].label), mark: THEMES.find(entry => entry.id === host.view().theme)?.label ?? "terminal", open: themePage },
           toggle("notify", "Bell and notification when an agent finishes or needs you, while this terminal is in the background", !quiet, { quiet: !quiet }),
           toggle("reopen", "Start with the project and chat of the last time", !askProject, { askProject: !askProject }),
           toggle("other-subagents", "List all active subagents of other projects, not only those that wait for you", otherSubagents === "all", { otherSubagents: otherSubagents === "all" ? "waiting" : "all" }),
@@ -615,7 +615,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
         title: "Context window", note: () => notice.text,
         entries: () => [
           ...(compact === undefined ? [] : [{ id: "compact", label: `Shorten the conversation (/${cleanLine(compact)})`, run: () => { if (!host.runCommand(compact)) host.tell(CONTEXT_NOTICE_COPY.boxInUse); } }]),
-          { id: "new", label: CONTEXT_NOTICE_COPY.newChat, run: host.newChat },
+          { id: "new", label: withEllipsis(CONTEXT_NOTICE_COPY.newChat), keywords: "conversation", run: host.newChat },
           { id: "dismiss", label: CONTEXT_NOTICE_COPY.dismiss, run: () => { host.memory().contextNotices.dismiss(chatId); client.refresh(); } },
         ],
       }),
@@ -624,7 +624,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
 
   function sentMessagesPage(): MenuPage {
     return {
-      title: "Saving messages",
+      title: COMMAND_COPY["panel.savingMessages"].title,
       note: () => "The server keeps the last messages you sent in each project, so that every client can search them, and your drafts and queued messages, so that they survive a restart. They can contain secrets.",
       entries: () => [
         { id: "save", label: "Save sent messages", run: () => client.saveMessages("promptHistory", true) },
@@ -644,18 +644,19 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     const { chatId, childId } = childSelection;
     const stopIt = (): void => { client.projectCommand({ command: "child/cancel-work", chatId, childId }); };
     const { cancelConfirmation: question } = child;
+    const stopQuestion = COMMAND_COPY["child.stop"].question;
     return [
       ...child.breadcrumb.slice(0, -1).map((crumb, index) => ({
         id: `crumb:${index}`, label: `Go to: ${cleanLine(crumb.label)}`,
         run: () => crumb.childId === undefined ? client.openChat(crumb.chatId) : client.openChild(crumb.chatId, crumb.childId),
       })),
       ...(child.cancelPermitted && !child.cancelPending ? [{
-        id: "cancel-child", label: "Stop this subagent…",
+        id: "cancel-child", label: withEllipsis(COMMAND_COPY["child.stop"].label),
         ask: (): Dialog => () => ({
-          key: `cancel:${childId}`, title: "Stop this subagent?",
+          key: `cancel:${childId}`, title: stopQuestion,
           rows: [
-            ...(question === undefined ? [] : [words(cleanText(question.prompt))]),
-            answer(cleanLine(question?.keep ?? "Keep it")), answer(cleanLine(question?.confirm ?? "Stop it"), stopIt),
+            ...(question === undefined || cleanLine(question.prompt) === stopQuestion ? [] : [words(cleanText(question.prompt))]),
+            answer(cleanLine(question?.keep ?? COMMAND_COPY["child.stop"].cancel)), answer(cleanLine(question?.confirm ?? COMMAND_COPY["child.stop"].confirm), stopIt),
           ],
         }),
       }] : []),
@@ -685,7 +686,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
   function sessionOptionsEntry(): MenuEntry {
     const mark = optionSummary();
     return {
-      id: "options", label: "Session options…",
+      id: "options", label: COMMAND_COPY["panel.sessionOptions"].label,
       ...(mark === undefined ? {} : { mark }),
       open: () => settingsPage(client, theme),
     };
@@ -694,26 +695,27 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
   function autoApproveEntry(): MenuEntry {
     const { interactions } = feed.model;
     return {
-      id: "auto-approve", label: "Allow every permission request in this chat",
-      mark: interactions.autoApprove ? theme.warning("on") : "off",
+      id: "auto-approve", label: COMMAND_COPY["turn.autoApprove"].label,
+      mark: interactions.autoApprove ? theme.warning(SHARED_TERMS.marks.on) : SHARED_TERMS.marks.off,
       run: command("chat/auto-approve-toggle", { enabled: !interactions.autoApprove }),
     };
   }
 
   function autoContinueEntry(): MenuEntry {
     const current = (): string => feed.model.compose.queuedPrompts.autoContinue ?? "off";
+    const auto = COMMAND_COPY["turn.autoContinue"];
     return {
-      id: "auto-continue", label: `${AUTO_CONTINUE.label}…`,
-      mark: AUTO_CONTINUE.choices.find(({ mode }) => mode === current())!.label,
+      id: "auto-continue", label: withEllipsis(auto.label),
+      mark: auto.choices.find(({ mode }) => mode === current())!.label,
       open: () => ({
-        title: AUTO_CONTINUE.label, note: () => AUTO_CONTINUE.about, current,
-        entries: () => AUTO_CONTINUE.choices.map(({ mode, label, detail }) => ({ id: mode, label, detail, run: command("chat/limit-auto", { mode }) })),
+        title: auto.label, note: () => auto.about, current,
+        entries: () => auto.choices.map(({ mode, label, detail }) => ({ id: mode, label, detail, run: command("chat/limit-auto", { mode }) })),
       }),
     };
   }
 
   const sendLaterEntries = (): MenuEntry[] => isChat() ? [{
-    id: "send-later", label: `${SEND_LATER_COPY.action}…`,
+    id: "send-later", label: withEllipsis(SEND_LATER_COPY.action),
     ask: () => askWhen(SEND_LATER_COPY.action, SEND_LATER_COPY.confirm, host.sendLater),
   }] : [];
 
@@ -722,7 +724,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     const { compose } = feed.model;
     if (compose.attachSupported !== true) return [];
     const files = compose.attachments.length;
-    return [{ id: "attach", label: "Attach files…", ...(files === 0 ? {} : { mark: String(files) }), open: attachmentsPage }];
+    return [{ id: "attach", label: withEllipsis(COMMAND_COPY["transcript.attachFiles"].label), ...(files === 0 ? {} : { mark: String(files) }), open: attachmentsPage }];
   }
 
   /** The agent stopped at a usage limit: go on after the reset, or not. */
@@ -732,7 +734,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     const label = continueLabel(limit, Date.now());
     return [
       limit.continueAt === undefined
-        ? { id: "limit-continue", label, ask: () => askWhen(USAGE_LIMIT_COPY.confirm, USAGE_LIMIT_COPY.confirm, at => command("chat/limit-continue", { sendAt: at })()) }
+        ? { id: "limit-continue", label: withEllipsis(label), ask: () => askWhen(USAGE_LIMIT_COPY.confirm, USAGE_LIMIT_COPY.confirm, at => command("chat/limit-continue", { sendAt: at })()) }
         : { id: "limit-continue", label, detail: cleanLine(usageLimitText(limit, Date.now())), run: command("chat/limit-continue") },
       { id: "limit-dismiss", label: "Do not continue after the usage limit", run: command("chat/limit-dismiss") },
     ];
@@ -740,14 +742,14 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
 
   function queueEntries(): MenuEntry[] {
     const queued = queuedDescription();
-    return queued === "" ? [] : [{ id: "queue", label: "Queued messages…", mark: queued, open: queuePage }];
+    return queued === "" ? [] : [{ id: "queue", label: "Queued messages", mark: queued, open: queuePage }];
   }
 
   function backgroundEntries(): MenuEntry[] {
     if (!isChat()) return [];
     const header = feed.header();
     return (header?.backgroundItems?.length ?? 0) === 0 ? [] : [{
-      id: "background", label: "Background work…", mark: cleanLine(header?.backgroundText ?? ""), open: backgroundPage,
+      id: "background", label: COMMAND_COPY["panel.backgroundTasks"].label, mark: cleanLine(header?.backgroundText ?? ""), open: backgroundPage,
     }];
   }
 
@@ -755,23 +757,23 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     if (!isChat()) return [];
     const { session } = feed.model;
     return [
-      ...(working() ? [{ id: "stop-turn", label: "Stop this turn", run: command("chat/cancel-turn", session.turnIdentity ?? {}) }] : []),
-      ...(restartable() ? [{ id: "restart", label: "Restart the agent…", run: command("recovery/restart-request") }] : []),
+      ...(working() ? [{ id: "stop-turn", label: COMMAND_COPY["turn.stop"].thisChat, run: command("chat/cancel-turn", session.turnIdentity ?? {}) }] : []),
+      ...(restartable() ? [{ id: "restart", label: withEllipsis(COMMAND_COPY["chat.restart"].label), run: command("recovery/restart-request") }] : []),
     ];
   }
 
   function reconnectEntries(): MenuEntry[] {
     if (!isChat()) return [];
     const { session } = feed.model;
-    return session.crashed && session.crashSeen ? [{ id: "reconnect", label: "Reconnect the agent", run: command("chat/reconnect") }] : [];
+    return session.crashed && session.crashSeen ? [{ id: "reconnect", label: COMMAND_COPY["recovery.reconnect"].label, run: command("chat/reconnect") }] : [];
   }
 
   function forkEntries(): MenuEntry[] {
     if (!isChat()) return [];
     const header = feed.header();
     return [
-      ...(header?.forkOffered === true ? [{ id: "fork", label: "Fork this chat", run: command("chat/fork") }] : []),
-      ...(offersRows() ? [{ id: "rows", label: "Fork or go back at a message…", open: rowsPage }] : []),
+      ...(header?.forkOffered === true ? [{ id: "fork", label: COMMAND_COPY["chat.fork"].thisChat, run: command("chat/fork") }] : []),
+      ...(offersRows() ? [{ id: "rows", label: withEllipsis(COMMAND_COPY["chat.forkAtMessage"].label), open: rowsPage }] : []),
     ];
   }
 
@@ -779,13 +781,13 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     if (!isChat()) return [];
     const account = feed.header()?.account;
     return [
-      ...(account?.signIn ? [{ id: "sign-in", label: "Sign in to the agent…", mark: cleanLine(account.text), run: command("chat/auth-sign-in") }] : []),
-      ...(account?.signOut ? [{ id: "sign-out", label: "Sign out of the agent", mark: cleanLine(account.text), run: command("chat/auth-sign-out") }] : []),
+      ...(account?.signIn ? [{ id: "sign-in", label: withEllipsis(COMMAND_COPY["auth.signIn"].label), mark: cleanLine(account.text), run: command("chat/auth-sign-in") }] : []),
+      ...(account?.signOut ? [{ id: "sign-out", label: COMMAND_COPY["auth.signOut"].label, mark: cleanLine(account.text), run: command("chat/auth-sign-out") }] : []),
     ];
   }
 
   const searchPromptsEntries = (): MenuEntry[] => isChat() ? [{
-    id: "search-prompts", label: PROMPT_SEARCH_COPY.action, mark: host.keys.name("earlierMessages"), run: host.searchPrompts,
+    id: "search-prompts", label: withEllipsis(PROMPT_SEARCH_COPY.action), mark: host.keys.name("earlierMessages"), run: host.searchPrompts,
   }] : [];
 
   const savedPromptsEntries = (): MenuEntry[] => isChat() ? [{
@@ -795,14 +797,14 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
   function quoteEntries(): MenuEntry[] {
     if (!isChat()) return [];
     return feed.transcript.items().some(item => item.type === "agent") ? [{
-      id: "quote", label: `${QUOTE_COPY.action}…`,
+      id: "quote", label: withEllipsis(QUOTE_COPY.action),
       open: () => quotePage(feed.transcript.items, text => append(quoted(text))),
     }] : [];
   }
 
   function editorEntries(): MenuEntry[] {
     return isChat() && host.writeInEditor !== undefined ? [{
-      id: "editor", label: "Write in your editor…", mark: host.keys.name("writeInEditor"), run: host.writeInEditor,
+      id: "editor", label: COMMAND_COPY["transcript.writeInEditor"].label, mark: host.keys.name("writeInEditor"), run: host.writeInEditor,
     }] : [];
   }
 
@@ -815,25 +817,25 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       switch (id) {
         case "rename":
           return {
-            id, label,
+            id, label, keywords: "conversation",
             ask: () => askTitle(header?.title ?? "", title => { client.projectCommand({ command: "overview/rename", chatId, title }); }),
           };
         case "mark-unread":
-          return { id, label, run: () => client.projectCommand({ command: "overview/mark-unread", chatId }) };
+          return { id, label, keywords: "conversation", run: () => client.projectCommand({ command: "overview/mark-unread", chatId }) };
         case "pin":
           return {
-            id, label,
+            id, label, keywords: "conversation",
             run: () => client.projectCommand({ command: "overview/pin", chatId, pinned: card?.pinned !== true }),
           };
         case "stop-and-close":
-          return { id: "close", label, run: command("chat/stop") };
+          return { id: "close", label, keywords: "conversation", run: command("chat/stop") };
       }
     });
   }
 
   function sidebarEntries(): MenuEntry[] {
     return feed.surface() === "chat" || feed.surface() === "child"
-      ? [{ id: "sidebar", label: "Sidebar: context, plan, running and queued work", mark: host.keys.name("sidebar"), run: host.sidebar }]
+      ? [{ id: "sidebar", label: COMMAND_COPY["panel.sidebar"].label, mark: host.keys.name("sidebar"), run: host.sidebar }]
       : [];
   }
 
@@ -842,62 +844,62 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
   function reviewEntries(): MenuEntry[] {
     const review = currentReview();
     return review === undefined || review.files.length === 0 ? [] : [{
-      id: "review", label: `${REVIEW_COPY.action}…`, mark: reviewSummary(review), open: () => chatChanges(client, theme, host),
+      id: "review", label: COMMAND_COPY["transcript.reviewChanges"].label, mark: reviewSummary(review), open: () => chatChanges(client, theme, host),
     }];
   }
 
   const copyEntries = (): MenuEntry[] => feed.transcript.items().length === 0 ? [] : [{
-    id: "copy", label: "Copy from this chat…", open: () => copyPage(feed.transcript.items, host.copy),
+    id: "copy", label: withEllipsis(COMMAND_COPY["transcript.copy"].label), open: () => copyPage(feed.transcript.items, host.copy),
   }];
 
   const messageActionEntries = (): MenuEntry[] => !hasMessages(feed.transcript.items()) ? [] : [
-    { id: "save-markdown", label: SAVE_MARKDOWN_COPY.action, ask: saveMarkdown },
-    { id: "find", label: FIND_COPY.action, mark: host.keys.name("findInChat"), run: host.findInChat },
-    { id: "previous", label: "Go to your message before", mark: host.keys.name("previousMessage"), run: () => host.jump(-1) },
-    { id: "next", label: "Go to your next message", mark: host.keys.name("nextMessage"), run: () => host.jump(1) },
+    { id: "save-markdown", label: withEllipsis(SAVE_MARKDOWN_COPY.action), ask: saveMarkdown },
+    { id: "find", label: withEllipsis(COMMAND_COPY["transcript.find"].label), mark: host.keys.name("findInChat"), run: host.findInChat },
+    { id: "previous", label: COMMAND_COPY["transcript.previousMessage"].label, mark: host.keys.name("previousMessage"), run: () => host.jump(-1) },
+    { id: "next", label: COMMAND_COPY["transcript.nextMessage"].label, mark: host.keys.name("nextMessage"), run: () => host.jump(1) },
     { id: "own-messages", label: OWN_PROMPTS_COPY.action, mark: host.keys.name("ownMessages"), run: host.ownMessages },
   ];
 
   const displayEntries = (): MenuEntry[] => DISPLAY_MODE_KINDS.map(kind => ({
-    id: `display:${kind}`, label: `Display of ${MODE_SUBJECT[kind].toLowerCase()}…`,
+    id: `display:${kind}`, label: withEllipsis(COMMAND_COPY["panel.displayOf"].label({ subject: MODE_SUBJECT[kind].toLowerCase() })),
     mark: MODE_LABEL[host.displayMode(kind)], open: () => displayPage(kind),
   }));
 
-  const historyEntries = (): MenuEntry[] => [{ id: "history", label: "Saved sessions…", open: () => historyPage(client, theme, host) }];
-  const filesEntries = (): MenuEntry[] => [{ id: "files", label: "Project files…", open: () => filesPage("") }];
+  const historyEntries = (): MenuEntry[] => [{ id: "history", label: COMMAND_COPY["panel.savedSessions"].label, open: () => historyPage(client, theme, host) }];
+  const filesEntries = (): MenuEntry[] => [{ id: "files", label: COMMAND_COPY["panel.files"].label, open: () => filesPage("") }];
 
   function nextInputEntries(): MenuEntry[] {
     const waiting = host.waiting();
-    return waiting === 0 ? [] : [{ id: "next-input", label: "Go to the next chat that needs input", mark: String(waiting), run: host.nextInput }];
+    return waiting === 0 ? [] : [{ id: "next-input", label: COMMAND_COPY["chat.nextNeedingInput"].label, keywords: "conversation", mark: String(waiting), run: host.nextInput }];
   }
 
   const markAllReadEntries = (): MenuEntry[] => anyUnread(client.cards())
-    ? [{ id: "mark-all-read", label: MARK_ALL_READ_LABEL, run: client.markAllRead }] : [];
+    ? [{ id: "mark-all-read", label: COMMAND_COPY["chat.markAllRead"].label, run: client.markAllRead }] : [];
 
-  const messageListEntries = (): MenuEntry[] => [{ id: "messages", label: "Messages…", mark: String(client.messages().length), open: messagesPage }];
+  const messageListEntries = (): MenuEntry[] => [{ id: "messages", label: COMMAND_COPY["panel.messages"].label, mark: String(client.messages().length), open: messagesPage }];
 
   function keptEntries(): MenuEntry[] {
     const count = host.keptTexts().length;
-    return count === 0 ? [] : [{ id: "kept", label: "Unsent texts…", mark: String(count), open: keptPage }];
+    return count === 0 ? [] : [{ id: "kept", label: COMMAND_COPY["panel.unsentTexts"].label, mark: String(count), open: keptPage }];
   }
 
   const browserEntries = (): MenuEntry[] => [{
-    id: "browser", label: "Continue in the browser…",
+    id: "browser", label: COMMAND_COPY["panel.continueInBrowser"].label,
     ask: () => browserDialog(theme, host.browserLink(), { copy: host.copy, close: host.close, refresh: client.refresh }),
   }];
 
-  const keepServerEntries = (): MenuEntry[] => host.keepServer === undefined ? [] : [{ id: "keep-server", label: KEEP_SERVER, run: host.keepServer }];
+  const keepServerEntries = (): MenuEntry[] => host.keepServer === undefined ? [] : [{ id: "keep-server", label: COMMAND_COPY["panel.keepServer"].label, run: host.keepServer }];
 
   function stopServerEntries(): MenuEntry[] {
     const stop = host.stopServer;
     if (stop === undefined) return [];
     return [{
-      id: "stop-server", label: "Stop the server and quit…",
+      id: "stop-server", label: withEllipsis(COMMAND_COPY["panel.stopServer"].label),
       ask: (): Dialog => () => ({
-        key: "stop-server", title: "Stop the server?",
+        key: "stop-server", title: COMMAND_COPY["panel.stopServer"].question,
         rows: [
           words("Running turns stop in every project, and every browser and terminal loses its connection. Saved sessions stay."),
-          answer("Keep it"), answer("Stop the server and quit", stop),
+          answer("Keep it"), answer(COMMAND_COPY["panel.stopServer"].label, stop),
         ],
       }),
     }];
@@ -905,30 +907,30 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
 
   const { changeKeys } = host;
   const keysEntries = (): MenuEntry[] => changeKeys === undefined ? [] : [
-    { id: "keys", label: `${KEYS_TITLE}: show and change…`, open: () => keysPage(theme, { ...host, changeKeys }) },
+    { id: "keys", label: KEYS_TITLE, open: () => keysPage(theme, { ...host, changeKeys }) },
   ];
 
-  const clientEntries = (): MenuEntry[] => [{ id: "client", label: "This terminal client…", open: clientPage }];
+  const clientEntries = (): MenuEntry[] => [{ id: "client", label: COMMAND_COPY["panel.thisTerminalClient"].label, open: clientPage }];
   const agentEntries = (): MenuEntry[] => [{
-    id: "agent-definitions", label: `${AGENT_MANAGEMENT_COPY.title}…`,
+    id: "agent-definitions", label: COMMAND_COPY["panel.agentDefinitions"].label,
     open: () => agentDefinitionsPage(client.agentDefinitions, theme, { close: host.close, newChat: host.newChat }),
   }];
   const permissionRuleEntries = (): MenuEntry[] => [{
-    id: "permission-rules", label: `${PERMISSION_RULE_COPY.title}…`,
+    id: "permission-rules", label: COMMAND_COPY["panel.alwaysAllowed"].label,
     open: () => permissionRulesPage({ ask: client.permissionRules, tell: host.tell, refresh: client.refresh, close: host.close }),
   }];
-  const sentMessagesEntries = (): MenuEntry[] => [{ id: "sent-messages", label: "Saving messages…", open: sentMessagesPage }];
-  const resetEntries = (): MenuEntry[] => [{ id: "reset", label: "Reset settings and state…", ask: reset }];
+  const sentMessagesEntries = (): MenuEntry[] => [{ id: "sent-messages", label: COMMAND_COPY["panel.savingMessages"].label, open: sentMessagesPage }];
+  const resetEntries = (): MenuEntry[] => [{ id: "reset", label: withEllipsis(COMMAND_COPY["panel.resetSettings"].label), ask: reset }];
 
   function optionSearchLeaves(): SearchLeaf[] {
     if (!isChat()) return [];
-    const path = [GROUP_LABEL.chat, "Session options…"];
+    const path = [GROUP_LABEL.chat, COMMAND_COPY["panel.sessionOptions"].label];
     const key = ["chat", "options"];
     return optionRows(client).flatMap((row): SearchLeaf[] => {
       const parent: SearchLeaf = {
         key: [...key, row.id], path,
         entry: row.flip === undefined
-          ? { id: `option:${row.id}`, label: `${row.name}…`, mark: `${row.value}${row.changing ? theme.dim(" (changing)") : ""}`, open: () => optionPage(client, theme, row.id, row.name) }
+          ? { id: `option:${row.id}`, label: withEllipsis(row.name), mark: `${row.value}${row.changing ? theme.dim(" (changing)") : ""}`, open: () => optionPage(client, theme, row.id, row.name) }
           : { id: `option:${row.id}`, label: row.name, mark: row.value, stays: true, run: row.flip },
       };
       return [parent, ...row.values.map((value): SearchLeaf => ({
@@ -938,18 +940,18 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
   }
 
   const displaySearchLeaves = (): SearchLeaf[] => DISPLAY_MODE_KINDS.flatMap(kind => {
-    const label = `Display of ${MODE_SUBJECT[kind].toLowerCase()}…`;
+    const label = withEllipsis(COMMAND_COPY["panel.displayOf"].label({ subject: MODE_SUBJECT[kind].toLowerCase() }));
     return displayPage(kind).entries().map((entry): SearchLeaf => ({
       key: ["display", kind, entry.id], path: [GROUP_LABEL.display, label], entry,
     }));
   });
 
   function clientSearchLeaves(): SearchLeaf[] {
-    const base = [GROUP_LABEL.display, "This terminal client…"];
+    const base = [GROUP_LABEL.display, COMMAND_COPY["panel.thisTerminalClient"].label];
     return clientPage().entries().flatMap((entry): SearchLeaf[] => [
       { key: ["display", "client", entry.id], path: base, entry },
       ...(entry.id === "theme" ? themePage().entries().map((themeEntry): SearchLeaf => ({
-        key: ["display", "client", "theme", themeEntry.id], path: [...base, "Theme…"], entry: themeEntry,
+        key: ["display", "client", "theme", themeEntry.id], path: [...base, withEllipsis(COMMAND_COPY["panel.theme"].label)], entry: themeEntry,
       })) : []),
     ]);
   }
@@ -964,28 +966,28 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
       .filter(entry => entry.id !== "wait")
       .map(entry => ({ key: [...key, entry.id], path, entry }));
 
-  const queueSearchLeaves = (): SearchLeaf[] => pageLeaves(queuePage(), ["write", "queue"], [GROUP_LABEL.write, "Queued messages…"]);
+  const queueSearchLeaves = (): SearchLeaf[] => pageLeaves(queuePage(), ["write", "queue"], [GROUP_LABEL.write, "Queued messages"]);
   const attachmentsSearchLeaves = (): SearchLeaf[] =>
     isChat() && feed.model.compose.attachSupported === true
-      ? pageLeaves(attachmentsPage(), ["write", "attach"], [GROUP_LABEL.write, "Attach files…"])
+      ? pageLeaves(attachmentsPage(), ["write", "attach"], [GROUP_LABEL.write, withEllipsis(COMMAND_COPY["transcript.attachFiles"].label)])
       : [];
-  const keptSearchLeaves = (): SearchLeaf[] => pageLeaves(keptPage(), ["write", "kept"], [GROUP_LABEL.write, "Unsent texts…"]);
+  const keptSearchLeaves = (): SearchLeaf[] => pageLeaves(keptPage(), ["write", "kept"], [GROUP_LABEL.write, COMMAND_COPY["panel.unsentTexts"].label]);
   const promptsSearchLeaves = (): SearchLeaf[] =>
     // Without a chat there is nothing to put a prompt into, and no list to ask for.
-    isChat() ? pageLeaves(promptsSearchPage ??= promptsPage(), ["write", "prompts"], [GROUP_LABEL.write, "Saved prompts…"]) : [];
+    isChat() ? pageLeaves(promptsSearchPage ??= promptsPage(), ["write", "prompts"], [GROUP_LABEL.write, SAVED_PROMPTS_COPY.action]) : [];
   const filesSearchLeaves = (): SearchLeaf[] =>
-    pageLeaves(filesSearchPage ??= filesPage(""), ["project", "files"], [GROUP_LABEL.project, "Project files…"]);
-  const messagesSearchLeaves = (): SearchLeaf[] => pageLeaves(messagesPage(), ["project", "messages"], [GROUP_LABEL.project, "Messages…"]);
+    pageLeaves(filesSearchPage ??= filesPage(""), ["project", "files"], [GROUP_LABEL.project, COMMAND_COPY["panel.files"].label]);
+  const messagesSearchLeaves = (): SearchLeaf[] => pageLeaves(messagesPage(), ["project", "messages"], [GROUP_LABEL.project, COMMAND_COPY["panel.messages"].label]);
   const backgroundSearchLeaves = (): SearchLeaf[] =>
-    pageLeaves(backgroundPage(), ["chat", "background"], [GROUP_LABEL.chat, "Background work…"]);
+    pageLeaves(backgroundPage(), ["chat", "background"], [GROUP_LABEL.chat, COMMAND_COPY["panel.backgroundTasks"].label]);
   const permissionSearchLeaves = (): SearchLeaf[] =>
     pageLeaves(permissionSearchPage ??= permissionRulesPage({ ask: client.permissionRules, tell: host.tell, refresh: client.refresh, close: host.close }),
-      ["server", "permissions"], [GROUP_LABEL.server, `${PERMISSION_RULE_COPY.title}…`]);
+      ["server", "permissions"], [GROUP_LABEL.server, COMMAND_COPY["panel.alwaysAllowed"].label]);
   const agentSearchLeaves = (): SearchLeaf[] =>
     pageLeaves(agentSearchPage ??= agentDefinitionsPage(client.agentDefinitions, theme, { close: host.close, newChat: host.newChat }),
-      ["server", "agents"], [GROUP_LABEL.server, `${AGENT_MANAGEMENT_COPY.title}…`]);
+      ["server", "agents"], [GROUP_LABEL.server, COMMAND_COPY["panel.agentDefinitions"].label]);
   const sentMessagesSearchLeaves = (): SearchLeaf[] =>
-    pageLeaves(sentMessagesPage(), ["server", "sent-messages"], [GROUP_LABEL.server, "Saving messages…"]);
+    pageLeaves(sentMessagesPage(), ["server", "sent-messages"], [GROUP_LABEL.server, COMMAND_COPY["panel.savingMessages"].label]);
 
   type MenuSource = {
     readonly id: string;

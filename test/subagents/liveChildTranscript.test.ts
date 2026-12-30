@@ -341,6 +341,6 @@ describe("child strip renderer (31-02, POST-01)", () => {
     );
     const timeline = byId(r, "timeline")!;
     assert.equal(timeline.getAttribute("role"), "region");
-    assert.equal(timeline.getAttribute("aria-label"), "Subagent conversation");
+    assert.equal(timeline.getAttribute("aria-label"), "Subagent chat");
   });
 });

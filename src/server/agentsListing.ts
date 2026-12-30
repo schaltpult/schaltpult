@@ -19,6 +19,7 @@ import type {
 } from "../agentsView/contract.js";
 import type { CatalogEntry } from "../discovery/catalog.js";
 import type { SessionCapabilityRecord } from "../discovery/capabilityCache.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { SCOPE_LABELS } from "../presentation/scopeLabels.js";
 import type { AuthMethodView } from "../connection/initializeTypes.js";
 import { CONSENT_LOCAL_CODE_WARNING, CONSENT_NPX_NOTE } from "../discovery/consent.js";
@@ -53,7 +54,7 @@ export const BROWSER_AGENTS_ACTIONS: readonly AgentsPermittedAction[] = [
 const CONSENT_PROMPT = "Allow this agent to list its saved sessions?";
 const CONSENT_CONFIRM_LABEL = "Grant discovery access";
 const CONSENT_CANCEL_LABEL = "Cancel grant";
-const FORGET_CONFIRM_LABEL = "Forget session";
+const FORGET_CONFIRM_LABEL = COMMAND_COPY["history.forgetSession"].label;
 const FORGET_CANCEL_LABEL = "Cancel forget";
 
 /** The inline two-step confirmation for one local history entry. The prompt is

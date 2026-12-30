@@ -2,6 +2,7 @@
 // it, the status line and the help screen render from it.
 
 import { isKeyRelease, matchesKey, parseKey, type KeyId } from "@earendil-works/pi-tui";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { cleanLine } from "./sanitize.js";
 
 export type KeyAction =
@@ -23,10 +24,10 @@ const BINDINGS: readonly Binding[] = [
   // Function keys first: zellij and tmux setups take many Ctrl keys,
   // and zellij Alt with F, H, I, J, K, L, N, O and P.
   { action: "help", keys: ["f1"], help: "Show or hide this help", hint: "help" },
-  { action: "chats", keys: ["f2", "ctrl+p"], help: "Go to the chat list", hint: "chats" },
-  { action: "find", keys: ["f9"], help: "Find a chat or subagent by its name, agent or directory" },
+  { action: "chats", keys: ["f2", "ctrl+p"], help: COMMAND_COPY["command.switchChat"].surfaces.terminal, hint: "chats" },
+  { action: "find", keys: ["f9"], help: COMMAND_COPY["command.findChat"].help },
   { action: "agents", keys: ["f8"], help: "Show or hide the agents and their saved sessions", hint: "agents" },
-  { action: "newChat", keys: ["f4", "ctrl+n"], help: "Start a new chat", hint: "new" },
+  { action: "newChat", keys: ["f4", "ctrl+n"], help: COMMAND_COPY["chat.new"].help, hint: "new" },
   { action: "menu", keys: ["f5"], help: "Menu: model, copy, files, queue, fork, display, rename, close", hint: "menu" },
   { action: "rowMenu", keys: ["alt+m"], help: "What you can do with the selected chat, agent or session; the same as a right click on it" },
   { action: "options", keys: ["alt+o"], help: "Model and other options of this chat" },
@@ -34,27 +35,27 @@ const BINDINGS: readonly Binding[] = [
   { action: "details", keys: ["f6"], help: "Show or hide the details of tools, thoughts and compactions", hint: "details" },
   { action: "toolDisplay", keys: ["alt+t"], help: "Next display of tool calls: Auto-collapse, Collapsed, Show, Hide" },
   { action: "reasoningDisplay", keys: ["alt+r"], help: "Next display of reasoning: Auto-collapse, Collapsed, Show, Hide" },
-  { action: "nextInput", keys: ["f7"], help: "Go to the next chat that needs your answer" },
+  { action: "nextInput", keys: ["f7"], help: COMMAND_COPY["chat.nextNeedingInput"].help },
   { action: "projects", keys: ["f3", "ctrl+o"], help: "Choose another project", hint: "projects" },
   { action: "focus", keys: ["tab", "shift+tab"], label: "Tab", help: "Move between message box, question, chat list and agents" },
   { action: "sendOther", keys: ["alt+s"], help: "While the agent works: send now instead of queue, or the reverse" },
   { action: "pasteImage", keys: ["ctrl+v"], help: "Attach the image in the clipboard" },
   { action: "close", keys: ["escape"], help: "Close the top window; twice in the message box: stop the turn" },
   { action: "quit", keys: ["ctrl+c"], help: "Empty the message box; twice when it is empty: quit", hint: "twice quit" },
-  { action: "previousMessage", keys: ["shift+up"], help: "Go to your message before, or to the line where new text begins" },
-  { action: "nextMessage", keys: ["shift+down"], help: "Go to your next message" },
+  { action: "previousMessage", keys: ["shift+up"], help: COMMAND_COPY["transcript.previousMessage"].help },
+  { action: "nextMessage", keys: ["shift+down"], help: COMMAND_COPY["transcript.nextMessage"].help },
   { action: "ownMessages", keys: ["alt+j"], help: "List your messages in this chat and go to one" },
   { action: "findInChat", keys: ["f12", "alt+k", "ctrl+shift+f"], help: "Find a text in this chat, also in folded tools and thoughts; Enter: next match" },
   { action: "earlierMessages", keys: ["ctrl+r"], help: "Search what you sent before, in any chat of the project" },
   { action: "writeInEditor", keys: ["alt+e"], help: "Write the message in your editor ($VISUAL or $EDITOR)" },
   { action: "follow", keys: ["end", "ctrl+end"], help: "Go to the newest text and follow it" },
-  { action: "lineUp", keys: ["up"], label: "Up / Down", help: "Move in a list; earlier messages in an empty message box" },
+  { action: "lineUp", keys: ["up"], label: "Up / Down", help: "Move in a list, or up from the first row to its heading; earlier messages in an empty message box" },
   { action: "lineDown", keys: ["down"], label: "", help: "" },
 ];
 
 /** Keys the focused view handles itself. */
 const VIEW_HELP: readonly (readonly [string, string])[] = [
-  ["Enter", "Send the message, or choose the selected entry"],
+  ["Enter", "Send the message, choose the selected entry, or fold or unfold a heading in the left panes"],
   ["Letters in a menu", "Show only the entries with these words"],
   ["Ctrl+F in the models", "Make the model a favourite, or no longer"],
   ["Alt+Enter, Ctrl+J", "New line in the message"],

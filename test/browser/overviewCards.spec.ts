@@ -1,4 +1,4 @@
-// UI round 3 item 20: the VS Code Running agents view uses the compact card
+// UI round 3 item 20: the VS Code Chats view uses the compact card
 // layout and its card list does not scroll when one card fits the view.
 import { expect, testWithOptions } from "./support/fixtures.js";
 import { makeCard, makeSnapshot } from "./support/overviewHarness.js";
@@ -16,7 +16,7 @@ const TEXT_SELECTORS = [
 ].join(", ");
 
 testWithOptions("compact card: one card fits the screenshot height, the list does not scroll and the card takes two text lines", { viewport: { width: 760, height: 145 } }, async ({ overview: r }) => {
-  // The Running agents webview pane in the 1920x1080 VS Code screenshot is ~145px tall.
+  // The Chats webview pane in the 1920x1080 VS Code screenshot is ~145px tall.
   const card = r.page.locator("[data-role='running-card'][data-chat-id='a']");
   await r.snapshot(makeSnapshot(1, [makeCard("a", {
     primary: "needs-input",
@@ -42,7 +42,7 @@ testWithOptions("compact card: one card fits the screenshot height, the list doe
   }, TEXT_SELECTORS);
 
   expect(await textLines(), "title on line 1, agent/project/state/time on line 2").toBeLessThanOrEqual(2);
-  await expect(card.locator("[data-role='card-title']")).toHaveText("Conversation a");
+  await expect(card.locator("[data-role='card-title']")).toHaveText("Chat a");
   await expect(card.locator("[data-role='card-agent']")).toContainText("demo-agent · ws");
   await expect(card.locator("[data-role='card-state']")).toHaveText("Needs input");
 

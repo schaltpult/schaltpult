@@ -3,6 +3,7 @@
 // Shared mutable collections pass by reference; the permitted let and the row
 // menu opener lets are read through port functions.
 
+import { COMMAND_COPY, withEllipsis } from "../presentation/commandCopy.js";
 import { SESSION_DELETION_COPY } from "../presentation/sessionDeletionCopy.js";
 import type {
   AgentsCommandHint,
@@ -178,7 +179,7 @@ export function createAgentRows(port: AgentsRowsPort) {
       const actions = h("span", "row-actions");
       actions.dataset.role = "row-actions";
       if (canRefresh(row)) {
-        const refresh = actionBtn("", "Refresh Sessions", REFRESH_SVG, "refresh-sessions");
+        const refresh = actionBtn("", COMMAND_COPY["history.refreshSessions"].label, REFRESH_SVG, "refresh-sessions");
         refresh.addEventListener("click", (e) => {
           e.stopPropagation();
           const name = current.get(row.id)?.agentName;
@@ -187,7 +188,7 @@ export function createAgentRows(port: AgentsRowsPort) {
         actions.appendChild(refresh);
       }
       if (permits("choose-folder")) {
-        const folder = actionBtn("", "Choose History Folder…", FOLDER_SVG, "choose-history-folder");
+        const folder = actionBtn("", withEllipsis(COMMAND_COPY["history.chooseFolder"].label), FOLDER_SVG, "choose-history-folder");
         folder.addEventListener("click", (e) => {
           e.stopPropagation();
           intents.chooseFolder();
@@ -216,7 +217,7 @@ export function createAgentRows(port: AgentsRowsPort) {
       const actions = h("span", "row-actions");
       actions.dataset.role = "row-actions";
       if (canCopy) {
-        const copy = actionBtn("", "Copy Session ID", COPY_SVG, "copy-session-id");
+        const copy = actionBtn("", COMMAND_COPY["history.copySessionId"].label, COPY_SVG, "copy-session-id");
         copy.addEventListener("click", (e) => {
           e.stopPropagation();
           const cur = current.get(row.id);
@@ -226,7 +227,7 @@ export function createAgentRows(port: AgentsRowsPort) {
         els.copyBtn = copy;
       }
       if (canForget) {
-        const forget = actionBtn("", "Forget Session", TRASH_SVG, "forget-session");
+        const forget = actionBtn("", COMMAND_COPY["history.forgetSession"].label, TRASH_SVG, "forget-session");
         forget.addEventListener("click", (e) => {
           e.stopPropagation();
           const cur = current.get(row.id);
@@ -240,7 +241,7 @@ export function createAgentRows(port: AgentsRowsPort) {
         els.forgetBtn = forget;
       }
       if (canDelete(row)) {
-        const remove = actionBtn("row-delete", SESSION_DELETION_COPY.action, DELETE_SVG, "delete-session");
+        const remove = actionBtn("row-delete", withEllipsis(SESSION_DELETION_COPY.action), DELETE_SVG, "delete-session");
         remove.addEventListener("click", (e) => {
           e.stopPropagation();
           inline.open(row.id, "delete");

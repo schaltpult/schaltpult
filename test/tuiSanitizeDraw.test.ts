@@ -50,6 +50,8 @@ describe("terminal leaf renderers clean remote text", () => {
       }),
       height: () => 20,
       scrollbars: () => false,
+      folded: () => new Set(),
+      onToggleFold: () => {},
       onAction: () => {},
     });
     const drawn = view.render(80).join("\n");

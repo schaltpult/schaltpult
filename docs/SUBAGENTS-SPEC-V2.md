@@ -201,6 +201,9 @@ does not apply to child sessions.
   reported states.
 - A child that reports idle `cancelled` settles that child's pending
   permission and elicitation cards exactly once.
+- Any other idle leaves them open, with one exception: a child that reported
+  `requires_action` and then idle, without running in between, ends the only
+  request it opened since its work began (D-93).
 - Closing the root stops and releases the whole descendant tree. The Client
   MUST NOT send `session/close` for a child.
 

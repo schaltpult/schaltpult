@@ -20,7 +20,7 @@ describe("notice frames (N-8)", () => {
       assert.equal(message.severity, "info");
       assert.equal(message.lifetime, "transient");
       assert.deepEqual(message.scope, { kind: "app" });
-      assert.equal(message.text, "The previous conversation is no longer live on this server.");
+      assert.equal(message.text, "The previous chat is no longer live on this server.");
       assert.equal(message.createdAt, T);
       assert.equal(message.dismissible, true);
       // The next notice replaces this one in place, as the host-notice card did.

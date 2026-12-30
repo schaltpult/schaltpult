@@ -1,6 +1,7 @@
 // Part of the message catalog: Attachments (src/webapp/uploadCopy.ts, src/webview/attachmentChips.ts).
 
 import type { Catalog } from "../catalogShape.js";
+import { COMMAND_COPY } from "../../presentation/commandCopy.js";
 
 const RESTART_UNAVAILABLE = "Attachment bytes are unavailable after the server restarted. Re-add the file to send it.";
 
@@ -22,7 +23,7 @@ export const ATTACHMENTS_CATALOG: Pick<Catalog,
   "attachment.uri-only": {
     severity: "warning", lifetime: "sticky", dismissible: true,
     text: () =>
-      "Image not attached: file paths copied from a file manager can't be attached here. Choose the file again with Attach files.",
+      `Image not attached: file paths copied from a file manager can't be attached here. Choose the file again with ${COMMAND_COPY["transcript.attachFiles"].label}.`,
   },
   "attachment.restart-unavailable": {
     severity: "warning", lifetime: "sticky", dismissible: true,

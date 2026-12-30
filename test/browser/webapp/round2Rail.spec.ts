@@ -65,7 +65,7 @@ test("with no conversation the rail drops its duplicate start and count, and age
     // R2-6 (F12): the heading and sentence stay; the rail's own start button
     // and the "0 open" restatement go. The chat head's New and the rail "+"
     // remain the two entry points.
-    await expect(page.locator("#running-region .overview-empty-title")).toHaveText("No open conversations");
+    await expect(page.locator("#running-region .overview-empty-title")).toHaveText("No open chats");
     await expect(page.locator("#running-region .overview-start")).toBeHidden();
     await expect(page.locator("#running-region [data-role='overview-counts-text']")).toBeHidden();
     await expect(page.locator("#new-conversation")).toBeVisible();
@@ -189,7 +189,7 @@ test("an unread card shows one plain status dot and a semibold title", async ({ 
     // slow agent's one update arrives.
     await typePrompt(page, "deferred content");
     await card(page, 0).locator("[data-role='card-main']").click();
-    await expect(page.locator("#chat-region-title")).toHaveText(/^Conversation 1$/);
+    await expect(page.locator("#chat-region-title")).toHaveText(/^Chat 1$/);
     const unread = card(page, 1);
     await expect(unread.locator("[data-role='card-status'] > [data-role='unread-dot']")).not.toHaveAttribute("hidden", /.*/, { timeout: 20_000 });
     await expect(unread.locator("[data-role='card-status'] > .sr-only")).toHaveText("New activity");
@@ -299,7 +299,7 @@ test("the four pane title bands share one baseline at 1440", async ({ page }) =>
     }
     const offsets = geometry.map(item => item.offset);
     expect(Math.max(...offsets) - Math.min(...offsets), JSON.stringify(geometry)).toBeLessThanOrEqual(1);
-    // The rail stacks Running agents below Agents, so only the three titles on
+    // The rail stacks Chats below Agents, so only the three titles on
     // the shell body's top line can share an absolute y; those must.
     const topLine = geometry.filter(item => item.id !== "running-heading").map(item => item.middle);
     expect(Math.max(...topLine) - Math.min(...topLine), JSON.stringify(geometry)).toBeLessThanOrEqual(1);
@@ -349,7 +349,7 @@ test("the chat content shares the rail's inset at the pane split", async ({ page
   } finally { await ctx.dispose(); }
 });
 
-test("the running card shares the Running agents heading's left edge", async ({ page }) => {
+test("the running card shares the Chats heading's left edge", async ({ page }) => {
   const ctx: Ctx = await railServer();
   try {
     await page.setViewportSize({ width: 1440, height: 900 });

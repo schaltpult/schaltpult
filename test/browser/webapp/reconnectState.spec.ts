@@ -320,7 +320,7 @@ test("a reconnect resets the transient local surfaces without intents", async ({
     await openChatShared(page, ctx.server.url, ctx.project);
     await expect(page.locator("#app")).toHaveAttribute("data-connection", "live", { timeout: 20_000 });
 
-    // 1. An open launcher closes; focus returns to New conversation.
+    // 1. An open launcher closes; focus returns to New chat.
     await page.locator("#new-conversation").click();
     await expect(page.locator("[data-role='launcher']")).toBeVisible();
     // Stage 6.2: the launcher's visible choice is the checked card; the select
@@ -336,7 +336,7 @@ test("a reconnect resets the transient local surfaces without intents", async ({
     //    focus returns to the control that opened it.
     await composer(page).fill("draft kept for the stop confirmation");
     await page.locator("#app [data-role='card-menu']").first().click();
-    await page.getByRole("menuitem", { name: "Stop and close conversation", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Stop and close chat", exact: true }).click();
     await expect(page.locator("#stop-decision")).toBeVisible({ timeout: 10_000 });
     const stopEpisode = await dropAndHold();
     await expect(page.locator("#stop-decision")).toBeHidden();

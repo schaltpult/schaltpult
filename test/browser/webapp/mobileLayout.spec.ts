@@ -70,7 +70,7 @@ test("at 390 the bottom tab bar replaces the rail and the chat owns the viewport
     expect(Math.round(geometry.nav!.height)).toBeGreaterThanOrEqual(44);
     expect(geometry.visibleIds).toEqual(["strip-agents", "strip-running", "strip-files", "strip-projects", "strip-more"]);
     // The short labels are visible under the icons.
-    await expect(page.locator("#shell-strip-nav")).toContainText("Running");
+    await expect(page.locator("#shell-strip-nav")).toContainText("Chats");
     await expect(page.locator("#shell-strip-nav")).toContainText("More");
     // No left strip: the rail has no box and the chat spans the viewport.
     expect(geometry.rail?.width ?? 0).toBe(0);
@@ -89,7 +89,7 @@ test("at 390 the bottom tab bar replaces the rail and the chat owns the viewport
     await page.locator("#strip-more").click();
     const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "Agent management", "Diagnostics", "Keyboard shortcuts"]);
+    await expect(menu.getByRole("menuitem")).toHaveText(["Settings", "Agent definitions", "Diagnostics", "Keyboard shortcuts"]);
     await page.keyboard.press("Escape");
     await expect(menu).toBeHidden();
     await page.locator("#strip-more").click();
@@ -132,7 +132,7 @@ test("at 390 the chat head is one row behind one chat-actions menu", async ({ pa
     await more.click();
     const menu = page.locator("#chat-head-menu");
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole("menuitem")).toHaveText(["View options", "This chat", "Files", "End", "New", "Duplicate"]);
+    await expect(menu.getByRole("menuitem")).toHaveText(["View options", "This chat", "Files", "Close", "New", "Duplicate"]);
 
     // View options opens the shared View menu; Escape returns focus to the
     // visible overflow button, not the hidden eye toggle.

@@ -24,7 +24,7 @@ function childServer() {
 const childRows = (page: Page) => page.locator("#running-region [data-role='running-card'] [data-role='child-row'][data-child-id]");
 const rowByTitle = (page: Page, title: string) =>
   childRows(page).filter({ has: page.locator("[data-role='child-title']", { hasText: title }) }).first();
-const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent conversation']");
+const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent chat']");
 const designation = (page: Page) => page.locator("[data-role='child-designation']");
 const breadcrumb = (page: Page) => page.locator("[data-role='child-breadcrumb']");
 
@@ -62,7 +62,7 @@ test("live child streaming, footers, retitle and truthful state in a real browse
     await ctx.waitForMarker("prompt-hold", 1);
     await selectChild(page, "Researcher");
     const rowsBefore = await childTimeline(page).locator(".row").count();
-    await markIdentity(page, "[data-role='timeline'][aria-label='Subagent conversation']");
+    await markIdentity(page, "[data-role='timeline'][aria-label='Subagent chat']");
     await markIdentity(page, ".child-strip");
 
     await ctx.release();
@@ -72,7 +72,7 @@ test("live child streaming, footers, retitle and truthful state in a real browse
     await expect(timeline).toContainText("child chunk 2");
     await expect(timeline).toContainText("child chunk 3");
     await expect(timeline.locator(".row")).toHaveCount(rowsBefore + 3, { timeout: 20_000 });
-    expect(await identityOf(page, "[data-role='timeline'][aria-label='Subagent conversation']")).toBe("kept");
+    expect(await identityOf(page, "[data-role='timeline'][aria-label='Subagent chat']")).toBe("kept");
     expect(await identityOf(page, ".child-strip")).toBe("kept");
 
     // (2) Per-child usage and cost never sum with the root's.
@@ -108,14 +108,14 @@ test("live child streaming, footers, retitle and truthful state in a real browse
     await typePrompt(page, "hold child:retitle");
     await ctx.waitForMarker("prompt-hold", 3);
     await selectChild(page, "Researcher");
-    await markIdentity(page, "[data-role='timeline'][aria-label='Subagent conversation']");
+    await markIdentity(page, "[data-role='timeline'][aria-label='Subagent chat']");
     await ctx.release();
     await ctx.waitForMarker("child-retitled:Analyst", 1);
     await expect(designation(page)).toHaveText(designationFor("Analyst"), { timeout: 20_000 });
     await expect(rowByTitle(page, "Analyst")).toHaveCount(1, { timeout: 20_000 });
     await ctx.waitForMarker("child-retitled:fallback", 1);
     await expect(designation(page)).toHaveText(/^Subagent · Subagent \d+$/, { timeout: 20_000 });
-    expect(await identityOf(page, "[data-role='timeline'][aria-label='Subagent conversation']")).toBe("kept");
+    expect(await identityOf(page, "[data-role='timeline'][aria-label='Subagent chat']")).toBe("kept");
 
     // (4) The root turn finished while the child was displayed: returning shows
     // its text and the child's own state word stayed Running.

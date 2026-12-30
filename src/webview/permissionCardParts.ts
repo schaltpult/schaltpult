@@ -5,6 +5,7 @@
 // Builders append into the given container so the DOM order stays identical
 // across the pending card and both settled branches.
 
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import type { AutoApprovalSource } from "../subagents/interactions.js";
 import { autoApprovalText } from "../presentation/interactionReceipts.js";
 import { icon } from "./icons.js";
@@ -119,7 +120,7 @@ function appendPermissionOptionsRow(
 function appendAutoApproval(card: HTMLElement, c: PermissionCardData): void {
   if (c.autoPicked && c.outcome !== "cancelled") {
     const badge = h("span", "badge-auto");
-    badge.textContent = "Auto-approved";
+    badge.textContent = COMMAND_COPY["turn.autoApprove"].badge;
     card.appendChild(badge);
   }
   // Provenance is an audit claim — require the auto-pick itself, not

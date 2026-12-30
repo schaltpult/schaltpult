@@ -252,7 +252,7 @@ describe("child navigation e2e (21-03, INSP-01/02, AC-05/07)", () => {
     assert.equal(r.root.querySelector("[data-role=stalled-card]"), undefined, "live health push renders nothing here");
   });
 
-  it("cancel from the child header strip rides the panel dispatch: exactly one session/cancel, then the Cancelling… overlay clears on the authoritative idle", async () => {
+  it("cancel from the child header strip rides the panel dispatch: exactly one session/cancel, then the Stopping… overlay clears on the authoritative idle", async () => {
     const h = loadHostPanel(() => ({ prompt: () => new Promise(() => {}) })); // turn never settles
     const chatId = await startChat(h);
     const tools = h.toolsFor(chatId);
@@ -272,7 +272,7 @@ describe("child navigation e2e (21-03, INSP-01/02, AC-05/07)", () => {
     await h.receive({ command: "child/cancel-work", chatId, childId });
     await waitForValue(() => (tools.mock.received.cancel.length === 1 ? tools.mock.received.cancel[0] : undefined));
     assert.deepEqual(tools.mock.received.cancel, [{ sessionId: "child-1" }], "child sessionId on the root connection");
-    // 31-02: the Cancelling… overlay follows as a diffed child-facts patch —
+    // 31-02: the Stopping… overlay follows as a diffed child-facts patch —
     // the view is never re-presented for a strip change.
     await waitForValue(() => {
       const f = postsLast(h.posts, (p) => p.t === "child-facts") as { childId?: string; cancelPending?: boolean } | undefined;

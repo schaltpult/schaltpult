@@ -595,7 +595,7 @@ describe("chatService (06.2-21, A08/R02)", () => {
       await assert.rejects(authHandle(f, chatId).reconnect(), (error: unknown) =>
         error instanceof ReconnectRefusedError
         && error.reason === "missing-agent-definition"
-        && /management surface/.test(error.message));
+        && error.message === 'Reconnect refused: agent definition "demo-agent" is not in the current effective catalog. Add or restore it in Agent definitions, then reconnect.');
       assert.strictEqual(f.spawns.length, 1, "zero additional spawns");
     });
 
@@ -617,7 +617,7 @@ describe("chatService (06.2-21, A08/R02)", () => {
       await assert.rejects(authHandle(f, chatId).reconnect());
       const errors = f.log.entries.filter((entry) => entry.level === "error");
       assert.strictEqual(errors.length, 1, JSON.stringify(errors));
-      assert.match(errors[0]!.line, /reconnect refused.*management surface/);
+      assert.ok(errors[0]!.line.includes('Reconnect refused: agent definition "demo-agent" is not in the current effective catalog. Add or restore it in Agent definitions, then reconnect.'));
     });
 
     it("consent present: the durable flush settles before the reconnect respawns", async () => {

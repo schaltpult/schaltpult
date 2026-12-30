@@ -195,6 +195,6 @@ describe("background popover", () => {
     const r = mount();
     byRole(r, "status-background")!.click();
     byClass(r, "background-item-main")[0]!.click();
-    assert.match(byClass(r, "background-list-note")[0]!.textContent, /hidden in the conversation/);
+    assert.match(byClass(r, "background-list-note")[0]!.textContent, /hidden in the chat/);
   });
 });

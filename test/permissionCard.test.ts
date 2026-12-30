@@ -204,7 +204,7 @@ describe("permission card", () => {
     pushInteractions(chatRun, { settled: [sourceCard({ autoApprovalSource: "chat" })] });
     assert.equal(
       settledCardsEl(chatRun.root)!.querySelector(".auto-approval-source")?.textContent,
-      "Auto-approval enabled for this conversation",
+      "Auto-approval enabled for this chat",
     );
 
     const projectRun = renderer();

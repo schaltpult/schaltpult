@@ -100,7 +100,7 @@ describe("leaf helpers (P02b domain)", () => {
   it("missingAgentDefinitionReconnectMessage keeps the refusal sentence and hint", () => {
     assert.equal(
       missingAgentDefinitionReconnectMessage("demo"),
-      `Reconnect refused: ${missingAgentDefinitionReason("demo")}. Add or restore it in the agent management surface, then reconnect.`,
+      `Reconnect refused: ${missingAgentDefinitionReason("demo")}. Add or restore it in Agent definitions, then reconnect.`,
     );
   });
 

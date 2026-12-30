@@ -34,12 +34,12 @@ describe("subagents/treeView — work-state label vocabulary (OVER-01)", () => {
     assert.deepEqual(workStateLabel(UNRECOGNIZED), { label: "Unrecognized", error: false, tag: "unrecognized" });
   });
 
-  it("cancelPending overlays \"Cancelling…\" first for EVERY stored state and never mutates the stored view (SUB-08)", () => {
+  it("cancelPending overlays \"Stopping…\" first for EVERY stored state and never mutates the stored view (SUB-08)", () => {
     const stored: WorkStateView[] = [RUNNING, NEEDS_INPUT, UNCONFIRMED, UNKNOWN, UNRECOGNIZED, idle("error", "error")];
     for (const view of stored) {
       const snapshot = structuredClone(view);
       const labeled = workStateLabel(withCancelPending(view, true));
-      assert.deepEqual(labeled, { label: "Cancelling…", error: false, tag: "cancelling" });
+      assert.deepEqual(labeled, { label: "Stopping…", error: false, tag: "cancelling" });
       assert.deepEqual(view, snapshot, "the stored WorkStateView object is not mutated");
     }
   });

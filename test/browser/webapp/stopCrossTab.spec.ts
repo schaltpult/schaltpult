@@ -105,7 +105,7 @@ test("another tab's stop is attributed once, quiet, private and stale-proof", as
     expect(states.some(entry => entry.count === 1 && entry.state === "Stopping")).toBe(true);
 
     // The inherited ended surface plus this tab's own recoverable draft.
-    await expect(other.locator("#stop-ended")).toHaveText("This conversation was stopped.");
+    await expect(other.locator("#stop-ended")).toHaveText("This chat was stopped.");
     const stopped = other.locator("#stopped-work");
     await expect(stopped).toBeVisible();
     await expect(stopped.locator("[data-role='stopped-summary']")).toContainText("retained privately");
@@ -113,14 +113,14 @@ test("another tab's stop is attributed once, quiet, private and stale-proof", as
     await expect(stopped.locator("textarea[data-role='stopped-text']")).toHaveValue(DRAFT_B);
 
     // Exactly one quiet notice; the status line is the only audible voice.
-    await expect(statusLine(other)).toContainText("No other conversation is open; showing the new-conversation launcher.");
+    await expect(statusLine(other)).toContainText("No other chat is open; showing the new chat launcher.");
     // The stop notice is transient and silent; the successor sentence is newer, so the notice is
     // not on the line, and a transient only reaches Recent once its 8 s are up (one entry, ever).
     const stoppedNotice = async () => (await recentEntries(other)).filter({ hasText: /Stopped in another tab: .+\./ });
     await expect(await stoppedNotice()).toHaveCount(1, { timeout: 15_000 });
     await expect(announcer(other)).not.toContainText("Stopped in another tab");
     // The notice and the sentence share the bar; the sentence is the audible one.
-    await expect(announcer(other)).toContainText("No other conversation is open; showing the new-conversation launcher.");
+    await expect(announcer(other)).toContainText("No other chat is open; showing the new chat launcher.");
 
     // No path leaks the other tab's unsent text.
     expect(await other.locator("body").textContent()).not.toContain(DRAFT_A);

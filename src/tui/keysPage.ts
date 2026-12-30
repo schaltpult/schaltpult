@@ -1,6 +1,7 @@
 // "Keys": every action with its first and second key. The user presses the new
 // key instead of writing its name; the choice goes to the settings file.
 
+import { COMMAND_COPY, withEllipsis } from "../presentation/commandCopy.js";
 import type { Dialog, MenuEntry, MenuHost, MenuPage } from "./chatMenu.js";
 import type { KeyAction, KeyChanges, KeyRow, PressedKey } from "./keymap.js";
 import { choice, createQuestions, words } from "./questions.js";
@@ -8,7 +9,7 @@ import { cleanLine } from "./sanitize.js";
 import type { Theme } from "./theme.js";
 import { errorMessage } from "../util/errorMessage.js";
 
-export const KEYS_TITLE = "Keys";
+export const KEYS_TITLE = COMMAND_COPY["panel.keyboardShortcuts"].label;
 const SLOTS = ["First key", "Second key"] as const;
 const NO_KEY = "none";
 
@@ -100,7 +101,7 @@ export function keysPage(theme: Theme, host: KeysHost): MenuPage {
         const { keys, usual, own } = rowOf(action);
         return [
           ...SLOTS.slice(0, keys.length + 1).map((name, slot): MenuEntry => ({
-            id: `slot:${slot}`, label: `${name}…`, mark: keys[slot]?.label ?? theme.dim(NO_KEY), ask: () => askKey(action, slot),
+            id: `slot:${slot}`, label: withEllipsis(name), mark: keys[slot]?.label ?? theme.dim(NO_KEY), ask: () => askKey(action, slot),
           })),
           ...(keys.length < 2 ? [] : keys.map((key): MenuEntry => ({
             id: `remove:${key.id}`, label: `Remove ${key.label}`, stays: true, thenSelect: "slot:0",
@@ -141,7 +142,7 @@ export function keysPage(theme: Theme, host: KeysHost): MenuPage {
         ...fixed.map(([names, help]): MenuEntry => ({
           id: `fixed:${names}`, label: `${names.padEnd(width)}  ${help}`, mark: theme.dim("fixed"), stays: true, run: () => host.tell("This key cannot be changed."),
         })),
-        ...(rows.some(({ own }) => own) ? [{ id: "reset-keys", label: "Use the usual keys for every action…", ask: askReset }] : []),
+        ...(rows.some(({ own }) => own) ? [{ id: "reset-keys", label: withEllipsis("Use the usual keys for every action"), ask: askReset }] : []),
       ];
     },
   };

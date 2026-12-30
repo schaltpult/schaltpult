@@ -10,6 +10,7 @@ import {
 } from "./chatVisibility.js";
 import type { AuthAccountView } from "../wire/protocol.js";
 import { MODE_CYCLE, type DisplayModeKind, type VisibilityMode } from "../wire/visibilityMode.js";
+import { COMMAND_COPY, withEllipsis } from "../presentation/commandCopy.js";
 import { MODE_LABEL, MODE_SUBJECT } from "../presentation/displayModeCopy.js";
 import { h } from "./dom.js";
 import { icon } from "./icons.js";
@@ -136,8 +137,8 @@ export function buildVisibilityGroups(
     button.setAttribute("tabindex", "-1");
     button.dataset.role = "fork-chat";
     button.dataset.menuAction = "true";
-    button.textContent = "Fork chat";
-    button.title = "Copy this conversation into a new chat";
+    button.textContent = COMMAND_COPY["chat.fork"].label;
+    button.title = COMMAND_COPY["chat.fork"].tooltip;
     button.addEventListener("click", onFork);
     forkGroup.appendChild(button);
     element.appendChild(forkGroup);
@@ -177,13 +178,13 @@ export function buildVisibilityGroups(
     group.appendChild(label);
     accountGroup = group;
     if (confirming) {
-      group.appendChild(accountText("Sign out of the agent? It may end chats that are already running."));
-      const keep = accountItem("sign-out-cancel", "Stay signed in", false, () => {
+      group.appendChild(accountText(`${COMMAND_COPY["auth.signOut"].question} ${COMMAND_COPY["auth.signOut"].warning}`));
+      const keep = accountItem("sign-out-cancel", COMMAND_COPY["auth.signOut"].cancel, false, () => {
         renderAccount(false);
         accountGroup?.querySelector<HTMLElement>("button")?.focus();
       });
       // "Stay signed in" takes the place of the clicked item, so a double click never signs out.
-      group.append(keep, accountItem("sign-out-confirm", "Sign out", true, accountActions.signOut));
+      group.append(keep, accountItem("sign-out-confirm", COMMAND_COPY["auth.signOut"].confirm, true, accountActions.signOut));
       element.appendChild(group);
       keep.focus();
       return;
@@ -192,8 +193,8 @@ export function buildVisibilityGroups(
     for (const entry of account.accounts) {
       group.appendChild(accountText(entry.detail.length > 0 ? `${entry.label} (${entry.detail})` : entry.label));
     }
-    if (account.signIn) group.appendChild(accountItem("sign-in", "Sign in…", true, accountActions.signIn));
-    if (account.signOut) group.appendChild(accountItem("sign-out", "Sign out…", false, () => renderAccount(true)));
+    if (account.signIn) group.appendChild(accountItem("sign-in", withEllipsis(COMMAND_COPY["auth.signIn"].label), true, accountActions.signIn));
+    if (account.signOut) group.appendChild(accountItem("sign-out", withEllipsis(COMMAND_COPY["auth.signOut"].label), false, () => renderAccount(true)));
     element.appendChild(group);
   }
   function setAccount(account: AuthAccountView | null): void {
@@ -246,16 +247,16 @@ export function buildVisibilityControls(
   const toggle = h("button", "view-menu-toggle") as HTMLButtonElement;
   toggle.type = "button";
   toggle.dataset.role = "view-menu-toggle";
-  toggle.setAttribute("aria-label", "View options");
+  toggle.setAttribute("aria-label", COMMAND_COPY["view.options"].label);
   toggle.setAttribute("aria-haspopup", "menu");
   toggle.setAttribute("aria-expanded", "false");
-  toggle.title = "View options";
+  toggle.title = COMMAND_COPY["view.options"].label;
   // The eye, not the sliders: the composer's session-options opener owns those.
   toggle.appendChild(icon("eye", 16));
   const menu = h("div", "view-menu");
   menu.dataset.role = "view-menu";
   menu.setAttribute("role", "menu");
-  menu.setAttribute("aria-label", "View options");
+  menu.setAttribute("aria-label", COMMAND_COPY["view.options"].label);
   // A browser makes a scrolling box a Tab stop of its own; Tab must leave the menu.
   menu.tabIndex = -1;
   menu.hidden = true;

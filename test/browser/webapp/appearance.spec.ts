@@ -197,7 +197,7 @@ for (const [label, viewport] of [["desktop", { width: 1280, height: 800 }], ["ph
       await expect(page.locator("#app .tool-run-summary").first()).toBeVisible({ timeout: 20_000 });
       await expect(page.locator(".composer [data-role='composer-btn'][data-action='send']")).toBeVisible();
       await check("chat");
-      for (const name of ["Projects", "Settings", "Agent management", "Diagnostics"] as const) {
+      for (const name of ["Projects", "Settings", "Agent definitions", "Diagnostics"] as const) {
         if (name === "Projects" && label === "desktop") await page.locator("#projects-toggle").click();
         else await clickHeaderMenu(page, name);
         await expect(page.locator("#shell-drawer")).toBeVisible();
@@ -262,5 +262,49 @@ test("Dense drops corners, shadows and motion but keeps a visible selection", as
     await expect(palette).toHaveCSS("border-top-left-radius", "0px");
     await expect(palette).toHaveCSS("animation-duration", "0s");
     await expect(palette.locator(".palette-option[aria-selected='true']")).toHaveCSS("outline-style", "solid");
+  } finally { await fixture.server.dispose(); }
+});
+
+test("changing density with the transcript at its end keeps it at the end", async ({ page }) => {
+  const fixture = await toolServer();
+  try {
+    await page.setViewportSize({ width: 1280, height: 400 });
+    await openProject(page, fixture.server.url, fixture.project);
+    await startAgent(page, "smoke");
+    await typePrompt(page, "show tool details");
+    await expect(page.locator("#app .tool-run-summary").first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(".composer [data-role='composer-btn'][data-action='send']")).toBeVisible();
+    const timeline = page.locator("#app [data-role='timeline']");
+    await expect.poll(() => timeline.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(100);
+    await timeline.evaluate(el => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event("scroll")); });
+    await expect.poll(() => timeline.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1);
+    await openSettings(page);
+    await page.getByRole("radio", { name: "Comfortable" }).click();
+    await expect.poll(() => timeline.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(1);
+  } finally { await fixture.server.dispose(); }
+});
+
+test("a grown message box does not move a reader who opened tools at the end of the chat", async ({ page }) => {
+  const fixture = await toolServer();
+  try {
+    await page.setViewportSize({ width: 1280, height: 450 });
+    await openProject(page, fixture.server.url, fixture.project);
+    await startAgent(page, "smoke");
+    await typePrompt(page, "show tool details");
+    const summary = page.locator("#app .tool-run-summary").last();
+    await expect(summary).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator(".composer [data-role='composer-btn'][data-action='send']")).toBeVisible();
+    const timeline = page.locator("#app [data-role='timeline']");
+    const gap = () => timeline.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight);
+    await timeline.evaluate(el => { el.scrollTop = el.scrollHeight; el.dispatchEvent(new Event("scroll")); });
+    await expect.poll(gap).toBeLessThanOrEqual(1);
+    await summary.click();
+    await expect.poll(gap).toBeGreaterThan(40);
+    const { top, height } = await timeline.evaluate(el => ({ top: el.scrollTop, height: el.clientHeight }));
+    await page.locator("textarea[data-role='composer-input']").fill("a\nb\nc\nd\ne\nf");
+    await expect.poll(() => timeline.evaluate(el => el.clientHeight)).toBeLessThan(height);
+    // Two frames: the resize is observed and any follow would have happened.
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    expect(await timeline.evaluate(el => el.scrollTop)).toBe(top);
   } finally { await fixture.server.dispose(); }
 });

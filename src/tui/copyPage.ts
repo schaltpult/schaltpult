@@ -1,6 +1,7 @@
 // What can be copied from the displayed transcript, newest first.
 
 import type { TimelineItem, ToolItem } from "../timeline/types.js";
+import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import { QUOTE_COPY } from "../presentation/messageParts.js";
 import type { MenuEntry, MenuPage } from "./chatMenu.js";
 import { cleanLine } from "./sanitize.js";
@@ -42,8 +43,8 @@ export function copyPage(items: () => readonly TimelineItem[], copy: (text: stri
   const entry = (id: string, what: string, text: string, about = text): MenuEntry =>
     ({ id, label: `${what}: ${cleanLine(about.trim().split("\n")[0] ?? "").slice(0, 200)}`, run: () => copy(text) });
   return {
-    title: "Copy from this chat",
-    empty: "Nothing to copy yet.",
+    title: COMMAND_COPY["transcript.copy"].title,
+    empty: SHARED_TERMS.emptyStates.panelEmpty.nothingToCopy,
     entries: () => [...items()].reverse().flatMap((item): MenuEntry[] => {
       if (item.type === "user") return item.text.trim() === "" ? [] : [entry(item.id, "Your message", item.text)];
       if (item.type === "agent") {
@@ -75,7 +76,7 @@ export function paragraphs(markdown: string): string[] {
 /** Without a mouse selection of its own, the terminal offers whole answers and their paragraphs. */
 export function quotePage(items: () => readonly TimelineItem[], quote: (text: string) => void): MenuPage {
   return {
-    title: QUOTE_COPY.action, empty: "There is no answer yet.",
+    title: QUOTE_COPY.action, empty: SHARED_TERMS.emptyStates.panelEmpty.noAnswerYet,
     entries: () => [...items()].reverse().flatMap((item): MenuEntry[] => {
       if (item.type !== "agent" || item.text.trim() === "") return [];
       const parts = paragraphs(item.text);

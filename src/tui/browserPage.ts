@@ -1,6 +1,7 @@
 // "Continue in the browser": a link to the displayed chat in the web app, with
 // a one-time token that signs the browser in.
 
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import type { Dialog } from "./chatMenu.js";
 import { cleanLine } from "./sanitize.js";
 import { linksShown, terminalLink } from "./terminalLink.js";
@@ -9,7 +10,6 @@ import { choice, words } from "./questions.js";
 import type { PromptRow } from "./views/promptPanel.js";
 import { errorMessage } from "../util/errorMessage.js";
 
-export const KEEP_SERVER = "Quit, but keep the server running";
 
 export type BrowserLink = {
   /** Only a browser on this computer reaches the address this client uses. */
@@ -29,7 +29,7 @@ export function browserDialog(theme: Theme, link: BrowserLink, host: { copy(text
   void link.urls.then(value => { urls = value; }, (error: unknown) => { problem = cleanLine(errorMessage(error)); }).then(host.refresh);
   return () => {
     const close = choice("Close", host.close);
-    const title = "Continue in the browser";
+    const title = COMMAND_COPY["panel.continueInBrowser"].title;
     if (urls === undefined) return { key: "browser-link:waiting", title, rows: [words(problem === undefined ? "Getting a link…" : theme.error(problem)), close] };
     const several = urls.length > 1;
     return {
@@ -40,7 +40,7 @@ export function browserDialog(theme: Theme, link: BrowserLink, host: { copy(text
         words(`${several ? "These links sign" : "The link signs"} one browser in without a password, once and for 5 minutes: do not share ${several ? "them" : "it"}.`),
         ...(link.onlyHere ? [words(several ? "The first works only on the computer where this terminal client runs. Use another on other devices; that connection is not encrypted."
           : "It works only on the computer where this terminal client runs.")] : []),
-        ...(link.endsWithClient ? [words(`This client started the server, so the server stops when you quit here, unless you choose "${KEEP_SERVER}" in the menu.`)] : []),
+        ...(link.endsWithClient ? [words(`This client started the server, so the server stops when you quit here, unless you choose "${COMMAND_COPY["panel.keepServer"].label}" in the menu.`)] : []),
         ...urls.map((url): PromptRow => choice(several ? `Copy the link for ${hostOf(url)}` : "Copy the link", () => { host.close(); host.copy(url); })),
         close,
       ],

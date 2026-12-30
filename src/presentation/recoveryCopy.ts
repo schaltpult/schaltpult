@@ -3,6 +3,7 @@
 // so a live kind change can never announce wording the card does not show.
 // The sentences themselves live in the message catalog.
 import { messageText } from "../messages/catalog.js";
+import { COMMAND_COPY } from "./commandCopy.js";
 import type { PromptChoice } from "./promptChoice.js";
 
 type RecoveryCardCopy = {
@@ -64,12 +65,14 @@ export function restartCopy(c: RestartCardCopy): string {
 export function recoveryChoices(c: Pick<RecoveryCardCopy, "kind" | "confirmNewSession">): PromptChoice[] {
   if (c.confirmNewSession === true) {
     return [
-      { label: "Start a new session", command: "recovery/new-session-confirm", primary: true },
-      { label: "Keep this chat", command: "recovery/new-session-cancel" },
+      { label: COMMAND_COPY["recovery.startNewSession"].label, command: "recovery/new-session-confirm", primary: true },
+      { label: COMMAND_COPY["recovery.keepChat"].label, command: "recovery/new-session-cancel" },
     ];
   }
-  const retry = c.kind === "open-failed" ? "Retry opening this session" : c.kind === "restore-failed" ? "Reconnect and restore" : undefined;
-  const startNew: PromptChoice = { label: "Start a new session", command: "recovery/new-session" };
+  const retry = c.kind === "open-failed"
+    ? COMMAND_COPY["recovery.retryOpen"].label
+    : c.kind === "restore-failed" ? COMMAND_COPY["recovery.reconnectRestore"].label : undefined;
+  const startNew: PromptChoice = { label: COMMAND_COPY["recovery.startNewSession"].label, command: "recovery/new-session" };
   return retry === undefined ? [startNew] : [{ label: retry, command: "recovery/retry" }, startNew];
 }
 
@@ -84,6 +87,6 @@ export function stalledCopy(health: { secondsSinceProgress: number; thresholdSec
     + "The agent may still be working — this is not proof of a problem.";
 }
 
-export const STALLED_DETAIL = "Time waiting for your input or sign-in is not counted. You can keep waiting, cancel the turn, or restart the conversation.";
-export const STALLED_RESTART_DETAIL = "Restart stops this turn and starts a fresh agent process for the same conversation. "
+export const STALLED_DETAIL = "Time waiting for your input or sign-in is not counted. You can keep waiting, stop the turn, or restart the agent.";
+export const STALLED_RESTART_DETAIL = "Restart stops this turn and starts a fresh agent process for the same chat. "
   + "It restores the saved session when the agent supports it and never resends your prompt.";

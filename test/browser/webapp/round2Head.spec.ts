@@ -29,7 +29,7 @@ const stateChip = (page: Page) => page.locator("#chat-state-chip");
 const viewToggle = (page: Page) => page.locator("#chat-view-toggle");
 const viewMenu = (page: Page) => page.locator("#chat-view-menu");
 const cards = (page: Page) => page.locator("#running-region [data-role='running-card']");
-const LOADING_CONVERSATION = "Loading conversation…";
+const LOADING_CONVERSATION = "Loading chat…";
 
 
 test("at 1440 the chat head is one band, the banner has no visible row, and the subtitle names only the current project's agent", async ({ page }) => {
@@ -244,7 +244,7 @@ test("switching back to a Working conversation clears the pending-switch line", 
     await expect(cards(page).nth(0).locator("[data-role='card-main']")).toBeVisible();
     await cards(page).nth(0).locator("[data-role='card-main']").click();
 
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 1");
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 1");
     await expect(page.locator("#chat-region")).toHaveAttribute("data-display", "live");
     await expect(stateChip(page)).toHaveText("Working");
     await expectStatusNot(page, LOADING_CONVERSATION);
@@ -277,7 +277,7 @@ test("the launcher and a fresh conversation never keep the pending-switch line",
       await expect(cards(page)).toHaveCount(2, { timeout: 1_000 });
     }).toPass({ timeout: 25_000 });
     await expect(page.locator("#chat-region")).toHaveAttribute("data-display", "live", { timeout: 30_000 });
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 2");
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 2");
     await expectStatusNot(page, LOADING_CONVERSATION);
     await expectNoStatus(page);
   } finally { await ctx.dispose(); }

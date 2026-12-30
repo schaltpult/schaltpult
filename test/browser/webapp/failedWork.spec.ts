@@ -203,7 +203,7 @@ test("stopped: the stop queue sentence keeps failed rows and routing lands in re
 
     // UI-SPEC §13 #7-#9, once.
     await expect(statusLine(page)).toHaveText(
-      "Conversation stopped. Cleared 1 queued message. Failed messages are still available.",
+      "Chat stopped. Cleared 1 queued message. Failed messages are still available.",
       { timeout: 20_000 },
     );
     await expect(failed(page)).toBeVisible();

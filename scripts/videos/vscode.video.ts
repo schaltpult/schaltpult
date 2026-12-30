@@ -6,17 +6,22 @@
 // are drawn by the video helper.
 // Run: npm run videos:vscode (needs `npm run build:vscode`).
 import { expect, type Page } from "@playwright/test";
+import { COMMAND_COPY, SHARED_TERMS } from "../../src/presentation/commandCopy.js";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "../../test/browser/webapp/support/serverHarness";
 import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, scrollRowToTop, scrollToLatest, writeDemoProject } from "../screenshots/shared";
-import { frameByTitle, installVsix, launchWorkbench, openVsCodeFixture, writeUserSettings, type VsCodeFixture } from "../screenshots/vscodeHarness";
+import { frameByTitle, installVsix, launchWorkbench, openVsCodeFixture, paneHeader, writeUserSettings, type VsCodeFixture } from "../screenshots/vscodeHarness";
+import { vscodeCommand } from "../lib/vscodeCommands.mjs";
 import { installScrubber } from "./scrubber";
 import { withVideo, type Video } from "./video";
 
+const START_CHAT = COMMAND_COPY["chat.new"].start;
 const DEMO_PACE_MS = "460";
 const SIDEBAR_WIDTH = 760;
+const OPEN_IN_EDITOR = vscodeCommand("schaltpult.openChatInEditor").title;
+const MOVE_TO_SIDEBAR = vscodeCommand("schaltpult.moveChatToSidebar").title;
 
 let fixture: VsCodeFixture;
 
@@ -84,16 +89,16 @@ for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`
       await video.caption("Schaltpult lives in the VS Code Activity Bar.", { side: "right" });
       await video.pause(650);
       await video.click(page.locator('.activitybar [aria-label^="Schaltpult"]').first());
-      await expect(page.locator(".part.sidebar .pane-header", { hasText: "Chat" })).toBeVisible();
+      await expect(paneHeader(page, SHARED_TERMS.panels.chat)).toBeVisible();
       await widenSidebar(page, video, SIDEBAR_WIDTH);
       await layoutPanes(page, video, [170, 330]);
       const chat = await frameByTitle(page, "Schaltpult Chat");
       await scrubFrames(page, root);
       await video.pause(300);
 
-      // 2 — Start conversation and first-run consent.
+      // 2 — Start chat and first-run consent.
       await video.caption("Before an agent runs, you see the exact command and approve it.", { side: "right" });
-      await video.click(chat.locator("button.btn-primary", { hasText: "Start conversation" }));
+      await video.click(chat.locator("button.btn-primary", { hasText: START_CHAT }));
       const accept = chat.locator("button.btn-primary", { hasText: "Accept" });
       await expect(accept).toBeVisible();
       await scrubFrames(page, root);
@@ -129,7 +134,7 @@ for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`
       await video.pause(1500);
 
       // 5 — Permission request; answer inline.
-      await video.caption("Agents ask before acting; Running agents flags chats that need input.", { side: "right" });
+      await video.caption(`Agents ask before acting; ${SHARED_TERMS.panels.chats} flags any chat that needs input.`, { side: "right" });
       await video.click(composer);
       await composer.pressSequentially(SECOND_PROMPT, { delay: 28 });
       await video.pause(180);
@@ -144,9 +149,9 @@ for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`
 
       // 6 — Switch the chat from the sidebar into an editor tab via the Chat pane title action.
       await video.caption("Switch the chat from the sidebar into an editor tab.", { side: "left" });
-      await video.click(page.locator('.part.sidebar a.action-label[aria-label="Schaltpult: Open Chat in Editor"]'));
+      await video.click(page.locator(`.part.sidebar a.action-label[aria-label=${JSON.stringify(OPEN_IN_EDITOR)}]`));
       await expect(page.locator(".part.editor .tab", { hasText: "Schaltpult Chat" })).toBeVisible();
-      await expect(page.locator(".part.sidebar .pane-header", { hasText: /^\s*Chat/ })).toHaveCount(0);
+      await expect(paneHeader(page, SHARED_TERMS.panels.chat)).toHaveCount(0);
       await widenSidebar(page, video, 420);
       const tab = await frameByTitle(page, "Schaltpult Chat");
       await scrubFrames(page, root);
@@ -168,9 +173,9 @@ for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`
 
       // 7 — Switch the chat back to the sidebar via the editor tab title action.
       await video.caption("Switch the chat back to the sidebar — the same conversation follows.", { side: "right" });
-      await video.click(page.locator('.part.editor a.action-label[aria-label="Schaltpult: Move Chat to Sidebar"]'));
+      await video.click(page.locator(`.part.editor a.action-label[aria-label=${JSON.stringify(MOVE_TO_SIDEBAR)}]`));
       await expect(page.locator(".part.editor .tab", { hasText: "Schaltpult Chat" })).toHaveCount(0);
-      await expect(page.locator(".part.sidebar .pane-header", { hasText: /^\s*Chat/ })).toBeVisible();
+      await expect(paneHeader(page, SHARED_TERMS.panels.chat)).toBeVisible();
       await widenSidebar(page, video, SIDEBAR_WIDTH);
       const back = await frameByTitle(page, "Schaltpult Chat");
       await scrubFrames(page, root);

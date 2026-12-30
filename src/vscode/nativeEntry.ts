@@ -1,4 +1,4 @@
-// Native webview entry adapter shared by the Agents and Running agents
+// Native webview entry adapter shared by the Agents and Chats
 // documents. This is the ONLY module in those bundles that acquires the VS
 // Code API and adds the window message listener; the components and mount
 // adapters stay import-pure for the browser bundle.

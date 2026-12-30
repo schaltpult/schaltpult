@@ -1,4 +1,4 @@
-// Host adapter for the shared Running agents (overview) component. Both
+// Host adapter for the shared Chats (overview) component. Both
 // the native webview entry and the browser shell mount through this factory —
 // the component itself never subscribes and never acquires host globals.
 //

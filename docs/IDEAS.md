@@ -155,44 +155,6 @@ the terminal client too. *(Suggested 2026-12-27.)*
 - Write through the same save and remove commands with the stored revision, so
   a change from another client is reported instead of overwritten.
 
-## One name for each command in every surface
-
-The same command is named differently in the web app, VS Code and the
-terminal client, and many names exist only as inline strings in one surface.
-*(Suggested 2026-12-27.)*
-
-- Some names come from shared copy (`SEND_LATER_COPY`, `REVIEW_COPY`,
-  `cardActions`), but others are written per surface (`chatMenu.ts`,
-  `chatActions.ts`, `overviewComponent.ts`) and drift: "Restart conversation…"
-  vs "Restart the agent…", "Cancel turn" vs "Stop this turn", "Stop and close
-  conversation" vs "Stop and close this chat…", "Your previous message" vs
-  "Go to your message before", "Write in an editor tab…" vs "Write in your
-  editor…".
-- The ellipsis is inconsistent too: "Save as Markdown…" carries it in the
-  shared copy, "Review changes" does not (the terminal menu appends `…`, the
-  web app does not), and the terminal menu shows "Send later…" for the web
-  app's "Send later".
-- Build it as a string database rather than a names table: one host-neutral
-  catalog of ids to text with named parameters, covering command names and
-  view copy (the `src/presentation/*Copy.ts` modules today). Surfaces look
-  strings up by id; no inline user-visible text in `chatMenu.ts`,
-  `chatActions.ts` or `overviewComponent.ts`. The message catalog
-  (`src/messages/catalog/`) keeps its message-center entries as it is.
-- Strings take parameters instead of being concatenated, and carry no
-  punctuation belonging to one surface: each surface adds the ellipsis for
-  commands that open a dialog, key hints and counts. Accessible names
-  (`aria-label`, `title`) use the same ids.
-- Stable ids and named parameters make a later translation a locale table
-  behind the catalog, without touching any surface. Avoid English word order
-  in code (today `${AUTO_CONTINUE.label}…` and similar joins would have to be
-  rebuilt as parameterized strings).
-- Share order and availability as well: the same command in the same place in
-  the web app's View menu and the terminal menu, and one `cardActions` list for
-  cards. Deliberate wording (the terminal's "this chat") stays a named override
-  as in `displayedChatActions`, never a copied string.
-- Decide the noun for the thing itself: the web app says "conversation", the
-  terminal says "chat", and some card actions say "agent" for the same live
-  root.
 
 ## Links in the terminal open on a click
 
@@ -229,50 +191,6 @@ nothing, while `Shift`+click opens it. *(Suggested 2026-12-27.)*
 - Keep mouse capture on: dragging still selects and copies text, and clicks
   elsewhere keep working.
 
-## Collapsible sections in the left and right panes
-
-The left and right panes of the web app and the terminal client stack several
-parts, and each one is either always shown or hidden as a whole. Let each part
-fold to its heading so the rest gets the room. *(Suggested 2026-12-28.)*
-
-- Right pane: "This chat" has Context, Plan usage, Plan, Running and Queued,
-  one model (`src/client/chatSidebar.ts`) drawn by `chatSidebarView.ts` in the
-  web app and `sidebarView.ts` in the terminal. Make each heading a
-  disclosure. While folded the heading keeps its fact (`42%`, `2 of 4`, the
-  count, the queue total), and warnings stay visible: "Nearly full" on
-  Context and "Needs input" on Running must not disappear with the body.
-- Left pane: in the web app the rail stacks Agents/history above Running
-  agents with a resizable split (`shellRegions.ts`); fold either region to its
-  header, keeping the header's controls (search, new) reachable. In the
-  terminal, fold the blocks of the left column the same way; `F8` still hides
-  the Agents pane as a whole.
-- Folding is view state only, kept per client like the other view choices
-  (browser storage for the web app, `tui-view.json` for the terminal), not in
-  the server or per chat. It changes nothing in the shared model, snapshots
-  or search.
-- Headings are real disclosure controls: a button or clickable row with
-  `aria-expanded` and keyboard access (`Enter`/`Space` in the web app, a click
-  or `Enter` on the heading in the terminal), never pointer-only.
-- Default is expanded as today; empty sections stay omitted, as they already
-  are. Folding all sections is allowed.
-
-## Finished tasks keep the terminal's "needs you" status
-
-After a task finishes, the terminal client can keep telling the terminal
-through OSC 7501 that the program is `blocked` ("needs your answer") instead
-of `done` or `idle`. *(Suggested 2026-12-28.)*
-
-- The status is built in `src/tui/programStatus.ts`: `programStatus` returns
-  `blocked` while any card has `asks` or `signIn`, ahead of `done` and `idle`.
-  `statusOf` takes `asks` from `chatAsks(card)` and from children with
-  `asks: true` and not `historical`.
-- A finished turn, an answered request or a finished subagent must not leave
-  `asks` true; until it is cleared, the `done` state from `createFinishedTurns`
-  and `idle` are never reached.
-- Check with a test that turns on OSC 7501 in the virtual terminal: answer a
-  request, let the turn finish, and assert the written status becomes `done`
-  (and `idle` after a key), not `blocked`; repeat for a subagent that waits and
-  then finishes and for a card of another project.
 
 ## Forget projects that still exist
 

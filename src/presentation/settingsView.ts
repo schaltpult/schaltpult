@@ -4,6 +4,7 @@
 
 import type { SettingsValue } from "../client/settingsEdits.js";
 import type { SettingsKey } from "../domain/settingsCatalog.js";
+import { COMMAND_COPY, SHARED_TERMS } from "./commandCopy.js";
 import { MAX_INACTIVITY_WARNING_SECONDS } from "../host/turnWatchdog.js";
 import { DEFAULT_LOG_LEVEL, LOG_LEVELS, type LogLevel } from "../util/log.js";
 
@@ -36,8 +37,8 @@ function isLogLevel(value: unknown): value is LogLevel {
 }
 
 const PERMISSIONS_OPTIONS = [["ask", "Ask"], ["allowAll", "Allow all"]] as const;
-const BUSY_SEND_OPTIONS = [["queue", "Queue"], ["sendNow", "Send now"]] as const;
-const SAVE_OPTIONS = [["save", "Save"], ["off", "Off"]] as const;
+const BUSY_SEND_OPTIONS = [["queue", COMMAND_COPY["composer.queue"].label], ["sendNow", COMMAND_COPY["composer.sendNow"].label]] as const;
+const SAVE_OPTIONS = [["save", "Save"], ["off", SHARED_TERMS.marks.off]] as const;
 
 const LOG_LEVEL_OPTIONS: readonly (readonly [string, string])[] =
   LOG_LEVELS.map((level) => [level, LOG_LEVEL_LABELS[level]] as const);
@@ -59,7 +60,7 @@ export const SETTINGS_META: Record<SettingsKey, SettingMeta> = {
     default: "queue",
     options: BUSY_SEND_OPTIONS,
     parseDraft: (raw) => ({ ok: true, value: raw === "sendNow" ? "sendNow" : "queue" }),
-    format: (value) => value === "sendNow" ? "Send now" : "Queue",
+    format: (value) => value === "sendNow" ? COMMAND_COPY["composer.sendNow"].label : COMMAND_COPY["composer.queue"].label,
     commit: "change",
   },
   inactivityWarningSeconds: {
@@ -86,7 +87,7 @@ export const SETTINGS_META: Record<SettingsKey, SettingMeta> = {
     default: "save",
     options: SAVE_OPTIONS,
     parseDraft: (raw) => ({ ok: true, value: raw === "off" ? "off" : "save" }),
-    format: (value) => value === "off" ? "Off" : "Save",
+    format: (value) => value === "off" ? SHARED_TERMS.marks.off : "Save",
     commit: "change",
   },
   keepUnsent: {
@@ -95,7 +96,7 @@ export const SETTINGS_META: Record<SettingsKey, SettingMeta> = {
     default: "save",
     options: SAVE_OPTIONS,
     parseDraft: (raw) => ({ ok: true, value: raw === "off" ? "off" : "save" }),
-    format: (value) => value === "off" ? "Off" : "Save",
+    format: (value) => value === "off" ? SHARED_TERMS.marks.off : "Save",
     commit: "change",
   },
   logLevel: {

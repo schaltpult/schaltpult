@@ -2,6 +2,7 @@
 // main.ts. The moved bodies are the pre-split text; only module-scope reads
 // became `ctx.*`. No module-scope mutable state.
 
+import { COMMAND_COPY } from "../../presentation/commandCopy.js";
 import { icon } from "../../webview/icons.js";
 import type { ShellNavigation } from "../../client/navigation.js";
 import {
@@ -60,7 +61,7 @@ export function createAttentionFeature(ctx: AttentionFeatureCtx): AttentionFeatu
   // 47-UI: the action copy, not a state description. UI refresh
   // The visible bell carries it as aria-label + tooltip; the count badge
   // is decorative, so the accessible name never changes with the count.
-  const ATTENTION_LABEL = "Go to the next conversation needing input";
+  const ATTENTION_LABEL = COMMAND_COPY["chat.nextNeedingInput"].label;
   attention.setAttribute("aria-label", ATTENTION_LABEL);
   attention.title = ATTENTION_LABEL;
   const attentionBadge = document.createElement("span");

@@ -25,10 +25,10 @@ export const CHILD_RECOVERY_COPY_BOUNDS = {
   timestamp: 40,
 } as const;
 
-const STAGING_COPY = "Restoring this conversation. This subagent's current work is not confirmed.";
+const STAGING_COPY = "Restoring this chat. This subagent's current work is not confirmed.";
 const REQUEST_ONLY_COPY =
   "This request is still available, but this subagent's earlier work was not restored. Answer it here or open an ancestor.";
-const RETIRED_COPY = "This subagent is no longer available. Open an ancestor to choose another conversation.";
+const RETIRED_COPY = "This subagent is no longer available. Open an ancestor to choose another chat.";
 const UNREACHABLE_COPY = "This subagent view cannot be shown. Open an ancestor to continue.";
 const UNAVAILABLE_COPY = "This subagent's transcript is unavailable.";
 const READ_ONLY_SUFFIX = "This subagent view is read-only.";

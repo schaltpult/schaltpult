@@ -53,6 +53,20 @@ async function markerPathOf(fixture: { configPath: string }): Promise<string> {
   return stored.shared.env!.SMOKE_MARKER;
 }
 
+test("the open Agent definitions drawer shows its title once", async ({ page }) => {
+  const fixture = await openManagement(page);
+  try {
+    const drawer = page.locator("#shell-drawer");
+    await expect(drawer).toHaveAttribute("aria-label", "Agent definitions");
+    await expect(drawer.getByRole("heading", { name: "Agent definitions", exact: true })).toHaveCount(1);
+    await expect(drawer.getByText("Agent definitions", { exact: true })).toHaveCount(1);
+    await expect(page.locator("#configuration-panel")).toHaveAttribute("aria-label", "Agent definitions");
+    await expect(page.locator("#configuration-heading")).toHaveCount(0);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
 test("a live chat survives a global agent definition edit and an override removal with one process", async ({ page }) => {
   const fixture = await openManagement(page, { server: liveOptions, project: false, panel: false });
   const dir = fixture.dir;
@@ -396,7 +410,7 @@ test("a stale start of a removed agent definition shows an actionable notice and
     await launchAgent(second, "shared");
     await expect(second.locator("#project-message")).toHaveAttribute("data-result", "refused");
     await expect(second.locator("#project-message")).toContainText("shared");
-    await expect(second.locator("#project-message")).toContainText("management surface");
+    await expect(second.locator("#project-message")).toContainText("Open Agent definitions to add or restore this agent definition.");
     await expect(second.locator("#app .consent")).toHaveCount(0);
     await expect(second.locator("#app [data-role='timeline']")).toHaveCount(0);
     await expect(async () => {

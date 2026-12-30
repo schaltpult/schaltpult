@@ -3,6 +3,7 @@
 // mutable state.
 
 import { framesOf, type ShellFrames } from "../../client/frameHandler.js";
+import { COMMAND_COPY } from "../../presentation/commandCopy.js";
 import {
   createFilesView,
   type FilesFrame,
@@ -298,7 +299,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
     shell.setFilesWidthOwner({
       set: (pref, persistNow) => filesView.setWidth(pref, viewportWidth(), shell.sizes().railWidth, persistNow),
     });
-    shell.registerDrawer("files", "Files", shell.regions.files, {
+    shell.registerDrawer("files", COMMAND_COPY["panel.files"].label, shell.regions.files, {
       onOpen: () => { if (shell.rightTab() === "files") openInDrawer(); },
       onClose: reason => closeFromDrawer(reason),
     });

@@ -12,6 +12,7 @@
 import type { PendingInteractionCard } from "../wire/protocol.js";
 import { initialFormValues, validateFormAnswer } from "../presentation/elicitationForm.js";
 import { activeElement, h } from "./dom.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import type { UrlOpenFailure } from "../client/chatModel.js";
 import type { InteractionCapabilities } from "./capabilities.js";
 import type { PartialFormValue, PartialFormValues } from "../application/partialForms.js";
@@ -194,7 +195,7 @@ export function createInteractionForms(opts: {
         box.setAttribute("type", "checkbox");
         box.checked = state.autoApprove;
         const text = h("span");
-        text.textContent = "Auto-approve further requests in this chat";
+        text.textContent = COMMAND_COPY["turn.autoApprove"].requestCard;
         toggleLabel.title = "Applies from the next request onward; never persists";
         toggleLabel.append(box, text);
         box.addEventListener("change", () => intents.autoApproveToggle(box.checked));

@@ -98,7 +98,7 @@ function harness(over: Partial<ResetAllDeps> & { phrase?: string | undefined; co
 describe("resetAll VS Code command", () => {
   it("contributes the command, the palette entry and a non-navigation trailing overflow group", () => {
     const cmd = pkg.contributes.commands.find((c: { command: string }) => c.command === "schaltpult.resetAll");
-    assert.equal(cmd.title, "Schaltpult: Reset Settings and State...");
+    assert.equal(cmd.title, "Reset Settings and State…");
     const menu = pkg.contributes.menus["view/title"].find((m: { command: string }) => m.command === "schaltpult.resetAll");
     assert.equal(menu.when, "view == schaltpult-sessions");
     assert.ok(menu.group.startsWith("z_reset") && !menu.group.startsWith("navigation"));

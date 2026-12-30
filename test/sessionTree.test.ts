@@ -420,7 +420,7 @@ describe("sessionTree model: live tier-2 state machine (HIST-02, D-07/D-08)", ()
 describe("sessionTree model: browser switch (HIST-06, 57-02 Task 1)", () => {
   const CANNOT_REOPEN = "Reopening this session is not supported by this agent.";
   const UNKNOWN_REOPEN =
-    "Reopening needs this agent's capabilities, which are not known yet. Start a conversation with it once.";
+    "Reopening needs this agent's capabilities, which are not known yet. Start a chat with it once.";
 
   it("browser agent row: description is the executable; the tooltip omits the folder-picker sentence", () => {
     const tree = buildSessionTree(baseState({
@@ -492,7 +492,7 @@ describe("sessionTree model: browser tier-2 states (57-02 Task 2)", () => {
     const cold = buildSessionTree(browserBase({ consented: { "demo-agent": true } }));
     const leaf = cold[0].children[0] as { label: string; description?: string };
     assert.equal(leaf.label, SESSION_TREE_COPY.noHistoryYet);
-    assert.equal(leaf.description, "Saved sessions appear here after an agent conversation.");
+    assert.equal(leaf.description, "Saved sessions appear here after an agent chat.");
 
     const withRows = buildSessionTree(browserBase({
       consented: { "demo-agent": true },

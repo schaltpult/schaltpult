@@ -39,13 +39,13 @@ test.describe("multi-tab lease isolation (52-06)", () => {
       await expect(stalledCard(second)).toBeVisible({ timeout: 20_000 });
 
       // Tab A arms: only A renders the confirmation, B announces nothing.
-      await stalledCard(page).getByRole("button", { name: "Restart…" }).click();
+      await stalledCard(page).getByRole("button", { name: "Restart the agent…" }).click();
       await expect(restartCard(page)).toBeVisible();
       await expect(restartCard(second)).toHaveCount(0);
       expect(await writesMatching(second, /^Restart Stall Agent in/)).toHaveLength(0);
 
       // B may arm its own independent lease.
-      await stalledCard(second).getByRole("button", { name: "Restart…" }).click();
+      await stalledCard(second).getByRole("button", { name: "Restart the agent…" }).click();
       await expect(restartCard(second)).toBeVisible();
       const lateConfirm = await restartCard(second).getByRole("button", { name: "Restart now" }).elementHandle();
 
@@ -100,7 +100,7 @@ test.describe("post-restore re-present (52-06)", () => {
       });
       const idsBefore = await tl.evaluate(el => Array.from(el.querySelectorAll<HTMLElement>("[data-id]")).map(row => row.dataset.id));
 
-      await stalledCard(page).getByRole("button", { name: "Restart…" }).click();
+      await stalledCard(page).getByRole("button", { name: "Restart the agent…" }).click();
       await restartCard(page).getByRole("button", { name: "Restart now" }).click();
       await expect.poll(() => ctx.restoreCount("load"), { timeout: 30_000 }).toBe(1);
       await expect(stalledCard(page)).toHaveCount(0, { timeout: 30_000 });
@@ -133,7 +133,7 @@ test.describe("post-restore re-present (52-06)", () => {
       const idsBefore = await timeline(page).evaluate(el => Array.from(el.querySelectorAll<HTMLElement>("[data-id]")).map(row => row.dataset.id));
       expect(await page.locator("#app .row.crash").count()).toBe(1);
 
-      await crashRow(page).getByRole("button", { name: "Reconnect" }).click();
+      await crashRow(page).getByRole("button", { name: "Reconnect the agent" }).click();
       await expect(recoveryCard(page).locator(".msg")).toHaveText(/^Could not restore this session with Stall Agent in /, { timeout: 30_000 });
       await nextFrames(page, 2);
       const idsAfter = await timeline(page).evaluate(el => Array.from(el.querySelectorAll<HTMLElement>("[data-id]")).map(row => row.dataset.id));
@@ -163,7 +163,7 @@ test.describe("announcement uniqueness (52-06)", () => {
       second = await context.newPage();
       await presentExistingChat(second, ctx.server.url, ctx.project);
       await observeStatus(second);
-      await stalledCard(page).getByRole("button", { name: "Restart…" }).click();
+      await stalledCard(page).getByRole("button", { name: "Restart the agent…" }).click();
       await expect(restartCard(page)).toBeVisible();
       await expect.poll(() => page.evaluate(() => document.activeElement?.textContent ?? "")).toBe("Restart now");
       await page.keyboard.press("Tab");

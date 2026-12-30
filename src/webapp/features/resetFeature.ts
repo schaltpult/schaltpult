@@ -4,6 +4,7 @@
 // No module-scope mutable state.
 
 import { APP_RESET_ALL_COMMAND, isResetPhrase, RESET_PHRASE } from "../../wire/resetPhrase.js";
+import { COMMAND_COPY } from "../../presentation/commandCopy.js";
 import { WEB_RESET_COPY } from "../../presentation/standaloneResetCopy.js";
 import { isImeComposing } from "../../webview/ime.js";
 import { element } from "../../webview/dom.js";
@@ -12,7 +13,6 @@ import type { HostMessage } from "../../wire/protocol.js";
 import { clearResetBrowserKeys, RESET_NOTICE_KEY } from "../resetKeys.js";
 import { safeGet, safeRemove } from "../safeStorage.js";
 
-export const RESET_COMMAND_TITLE = "Schaltpult: Reset Settings and State...";
 const RESET_PROBE_TIMEOUT_MS = 15_000;
 const RESET_PROBE_INTERVAL_MS = 500;
 
@@ -106,7 +106,7 @@ export function createResetFeature(ctx: ResetFeatureCtx): ResetFeature {
     const status = element("p", { className: "reset-status" });
     status.setAttribute("role", "status");
     const cancel = element("button", { type: "button", textContent: "Cancel" });
-    const confirm = element("button", { type: "button", textContent: "Reset settings and state", className: "reset-confirm" });
+    const confirm = element("button", { type: "button", textContent: COMMAND_COPY["panel.resetSettings"].label, className: "reset-confirm" });
     confirm.disabled = true;
     const { backdrop: back } = dialog(copy.title, copy.title, paragraphs, [cancel, confirm], {
       extra: [phraseLine, note, input, status],

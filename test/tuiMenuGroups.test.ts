@@ -39,14 +39,14 @@ describe("terminal client: menu groups", function () {
     // A value inside the options chooser is three levels down.
     terminal.type("model three");
     await terminal.waitForText("Filter: model three");
-    await terminal.waitForText("This chat › Session options… › Model › Model Three");
+    await terminal.waitForText("This chat › Session options › Model › Model Three");
     terminal.press(KEYS.enter);
     await terminal.waitForText("Model: Model Three ▴");
     await terminal.waitForNoText(MENU_FILTER);
     // An entry of another group opens its panel directly from the filter.
     terminal.press(KEYS.f5);
     terminal.type("saved prompts");
-    await terminal.waitForText("Write & read › Saved prompts…");
+    await terminal.waitForText("Write & read › Saved prompts");
     terminal.press(KEYS.enter);
     await terminal.waitForText("No prompt is saved yet");
     terminal.press(KEYS.escape);
@@ -59,12 +59,12 @@ describe("terminal client: menu groups", function () {
     terminal.press(KEYS.f5);
     await terminal.waitForText("Server & agent setup");
     await terminal.waitForText("Rename this chat…");
-    assert.doesNotMatch(await terminal.text(), /Saved sessions…/);
+    assert.doesNotMatch(await terminal.text(), /Saved sessions/);
     terminal.press(KEYS.down);
     await terminal.waitForText("Send later…");
     await terminal.waitForNoText("Rename this chat…");
     terminal.press(KEYS.down);
-    await terminal.waitForText("Saved sessions…");
+    await terminal.waitForText("Saved sessions");
     terminal.press(KEYS.tab);
     terminal.press(KEYS.enter);
     await terminal.waitForText("Saved sessions by agent");
@@ -94,9 +94,9 @@ describe("terminal client: menu groups", function () {
     terminal.type("terminal client");
     await terminal.waitForText("Filter: terminal client");
     terminal.press(KEYS.enter);
-    await terminal.waitForText(/Group the menu by topic +on/);
+    await terminal.waitForText(/Group the menu by topic +On/);
     await terminal.click("Group the menu by topic");
-    await terminal.waitForText(/Group the menu by topic +off/);
+    await terminal.waitForText(/Group the menu by topic +Off/);
     terminal.press(KEYS.escape);
     await terminal.waitForText("Reset settings and state");
     assert.doesNotMatch(await terminal.text(), /Server & agent setup/);
@@ -110,9 +110,9 @@ describe("terminal client: menu groups", function () {
     terminal.type("terminal client");
     await terminal.waitForText("Filter: terminal client");
     terminal.press(KEYS.enter);
-    await terminal.waitForText(/Group the menu by topic +off/);
+    await terminal.waitForText(/Group the menu by topic +Off/);
     await terminal.click("Group the menu by topic");
-    await terminal.waitForText(/Group the menu by topic +on/);
+    await terminal.waitForText(/Group the menu by topic +On/);
     terminal.press(KEYS.escape);
     await terminal.waitForText("Server & agent setup");
     assert.doesNotMatch(await terminal.text(), /Reset settings and state/);

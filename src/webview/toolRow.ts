@@ -17,6 +17,7 @@ import { fieldsOf, isObjectLike } from "../util/guards.js";
 import type { VisibilityMode } from "../wire/visibilityMode.js";
 import { mountDisclosure, type CopyOutcome, type Disclosure } from "./toolDisclosure.js";
 import { mountTerminalBlock, terminalViews, type TerminalBlockHandle } from "./toolTerminal.js";
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import { isSuccessStatus } from "../presentation/toolRuns.js";
 import { createHtmlBody } from "./htmlBody.js";
 import { diffTotals } from "../presentation/diffView.js";
@@ -215,7 +216,7 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
     const { childId } = fieldsOf(open);
     const link = h("button", "loc session-link");
     link.type = "button";
-    link.textContent = `Open conversation — ${text}`;
+    link.textContent = `Open chat — ${text}`;
     link.addEventListener("click", () => env.emit({ t: "open-session", ...(typeof childId === "string" ? { childId } : {}) }));
     return link;
   };
@@ -289,8 +290,8 @@ export function mountToolRow(item: ToolRowItem, env: ToolRowEnv): ToolRowHandle 
     if (toolCancel && toolStop === null) {
       toolStop = h("button", "tool-cancel-item");
       toolStop.type = "button";
-      toolStop.setAttribute("aria-label", "Stop this tool call");
-      toolStop.textContent = "Stop";
+      toolStop.setAttribute("aria-label", SHARED_TERMS.stopAria.toolCall);
+      toolStop.textContent = SHARED_TERMS.stop;
       toolStop.addEventListener("click", () => env.emit({ t: "cancel-item", toolRowId: id }));
       terminalZone.appendChild(toolStop);
     } else if (!toolCancel && toolStop !== null) {

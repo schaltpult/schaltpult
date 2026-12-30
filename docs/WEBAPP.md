@@ -302,9 +302,9 @@ runtime.
   Manual absolute-path entry remains the only way to add a project. Selecting a
   recent reopens metadata only: it creates no runtime, no chat and no
   `session/new`. The confirmation applies to the header, path and
-  no-conversation surface at once; the agent catalog and recents list load
+  no-chat surface at once; the agent catalog and recents list load
   afterwards, and a slow open reports `Opening project…` while it waits.
-  Beside a conversation the directory form is collapsed behind **Add a
+  Beside a chat the directory form is collapsed behind **Add a
   project**. Opening another project from there switches the tab (below).
 - **Refresh versus restart.** Refreshing against the same live server restores
   the tab's selected project, last live chat and tab work (draft, viewport, read
@@ -333,7 +333,7 @@ runtime.
   and closes the socket; then the page loads again. The new page's
   `webview/ready` may name `openChatId` and `openChildId`: that chat is shown
   instead of the recorded one, which is never shown on the way. If it ended, the
-  recorded one is shown with `That conversation is no longer open.`
+  recorded one is shown with `That chat is no longer open.`
 - **Chats of the other projects.** The server offers the feature `project-feed`
   in `session/status`. After `projects/feed-subscribe` it sends `projects/feed`:
   the whole list of projects with a live chat, each with its chats' titles,
@@ -344,7 +344,7 @@ runtime.
 - **Another project in a new tab.** `?project=<id>`
   preselects a catalog-validated saved project (fills the launcher, highlights
   the row and strips the query) without creating a runtime or spawning. The
-  no-conversation surface names the project and offers the one explicit
+  no-chat surface names the project and offers the one explicit
   **Open project** action, so a new tab lands on a visible next step rather
   than "No project selected". Each recent offers **Open in new tab**, and the
   shell **Projects** link opens `/` in a new tab. Launch still requires the
@@ -369,7 +369,7 @@ runtime.
 ## Shell, parallel roots and navigation
 
 The browser surface is one three-region shell inside `#app`: **Agents/history**
-above **Running agents** in the left rail, and **Chat** in the remaining
+above **Chats** in the left rail, and **Chat** in the remaining
 width. Each region keeps its own header, scroll container and empty/loading
 state. The header above them names the open project, its directory and its git
 branch (`detached at <commit>` without one); the branch is read again every five
@@ -379,7 +379,7 @@ Agents/Running split is resizable with 160 px minimums; both separators are
 Home/End or Enter/Space reset) that expose `aria-valuenow` and persist their size in
 `sessionStorage` only.
 
-- **Many roots in one project tab.** Starting another conversation no longer
+- **Many roots in one project tab.** Starting another chat no longer
   replaces the previous one. Each root keeps its own agent process, turn,
   pending interactions and transcript; the server owns the per-project chat
   registry and the connection only selects which root the Chat region shows.
@@ -404,33 +404,33 @@ Home/End or Enter/Space reset) that expose `aria-valuenow` and persist their siz
   project and says so; it never starts an agent. The counts line, search and the
   command palette cover all projects. While the connection is down the other
   groups stay visible as the last known state and cannot be opened.
-  Settings, **Running agents**, chooses whether their active subagents are
+  Settings, **Chats**, chooses whether their active subagents are
   counted, with a row only for those that wait (default), or all listed.
-- **Rename** is the existing inline card input (`Rename conversation`): Enter
+- **Rename** is the existing inline card input (`Rename chat`): Enter
   commits, Escape cancels, an empty value is inert, and an open input keeps its
   typed value across background snapshots. The title precedence stays
-  user → session → history → stable `Conversation N`.
-- **Search** (`Search conversations` in the Running agents header) matches a
+  user → session → history → stable `Chat N`.
+- **Search** (`Search chats` in the Chats header) matches a
   case-insensitive substring of title, agent display name and directory label,
   keeps the attention ranking with stable creation order as the tiebreak, and
   revalidates membership at click time. Activating a result switches without an
-  ACP call; a removed result is inert and announces `That conversation is no
+  ACP call; a removed result is inert and announces `That chat is no
   longer open.`
-- **Next needing input** (`Go to the next conversation needing input` on a card
+- **Next needing input** (`Go to next chat needing input` on a card
   menu, the shared overview button, or the header `Agent attention requested`
   control) reveals the round-robin owner; it never answers. With no owner the
-  overview status says `No conversation needs input.` When a chat or subagent
+  overview status says `No chat needs input.` When a chat or subagent
   waits in another project, the control goes through all projects, the open one
   first, and switches the tab where needed; it visits each once before it
   repeats. The bell counts what waits in all projects, and the strip above the
   chat lists the requests of the others with the name of their project.
-- **New conversation** opens the launcher in the Chat region and preserves the
+- **New chat** opens the launcher in the Chat region and preserves the
   shell and every existing root. It prefills the selected (else most recent)
-  root's agent and directory once, starts only on `Start conversation`, and
-  `Cancel launch` returns to the prior selection. The directory is shown as
+  root's agent and directory once, starts only on `Start chat`, and
+  `Cancel` returns to the prior selection. The directory is shown as
   plain text and cannot be edited there. A zero-agent or unavailable
   directory state is explicit and never a phantom card.
-- **Stop and close** is conversation-scoped. With no draft, running turn,
+- **Stop and close** is chat-scoped. With no draft, running turn,
   pending request (a subagent's included), queued prompt or background task the card's stop is
   immediate; otherwise the card shows the inline confirmation, which counts the
   queued prompts that would be lost.
@@ -439,7 +439,7 @@ Home/End or Enter/Space reset) that expose `aria-valuenow` and persist their siz
   selection never moves. Unsent text stays with the originating tab and is
   recoverable only through the retained-work surface.
 - **Narrow/phone widths (≤600 px)** collapse the rail to a 48 px icon strip
-  (Agents/history, Running agents, Projects, Settings, Agent management,
+  (Agents/history, Chats, Projects, Settings, Agent definitions,
   Diagnostics) while Chat keeps the width. An icon opens that region as the
   single dismissible drawer;
   the same DOM node moves, focus is trapped inside, and Escape (or the scrim)
@@ -463,7 +463,7 @@ Agents/history tree shows only rows the host can source from the agent's own
 listing or from local metadata, and never fabricates saved-session rows.
 
 
-**Pin conversation to the top** in a card's menu keeps a chat first in Running
+**Pin chat to the top** in a card's menu keeps a chat first in Running
 agents, marked `Pinned`, in every client of the project. The pin belongs to the
 session: it is there again when the session is reopened.
 
@@ -476,7 +476,7 @@ project is unread. It clears new activity, the marks of **Mark as unread** and t
 line where new text begins, without a question. Other tabs, VS Code and the
 terminal client keep their own marks. What comes later is unread again.
 
-## Project files
+## Files
 
 The shell's fourth region is a read-only browser for the selected project. It
 opens from the header **Files** control (or the strip glyph at ≤600 px), lists
@@ -663,13 +663,13 @@ and permissions are not searched. VS Code has the same bar and key.
 
 ### This chat
 
-`Alt+I`, or the panel button above the conversation, opens "This chat" in the
+`Alt+I`, or the panel button above the chat, opens "This chat" in the
 right column: context use and cost (a warning from 80 % on), the usage limits of
 the account, the messages that wait to be sent, the agent's latest plan with its
 progress, and running subagents and background work. While the queue stands here,
 it is not shown above the message box too. Sections
 without content are left out. A click on the plan or on running work goes to it
-in the conversation, or opens the subagent; **Stop** is there where the agent
+in the chat, or opens the subagent; **Stop** is there where the agent
 offers it. In a subagent's view, context and plan are the subagent's, and only
 subagents are listed as running.
 
@@ -680,11 +680,11 @@ one message in the chat says so, also in VS Code. "Nearly" is what the agent
 says, or 80 % when it does not say.
 
 The column has two tabs, "This chat" and "Files", and one width. On a wide
-window it opens by default, once a conversation is shown, when the conversation
+window it opens by default, once a chat is shown, when the chat
 keeps at least 560 px beside it; `Alt+I` or the panel button toggles it. An open column returns on reload
 (`localStorage["schaltpult.chatSidebar"]`), and a closed one opens again on a
 wide window. In a narrow window it is a drawer; "This chat" is then in the menu
-above the conversation. The content comes from `src/client/chatSidebar.ts`,
+above the chat. The content comes from `src/client/chatSidebar.ts`,
 which the terminal client uses too.
 
 ### The line after a finished turn
@@ -745,9 +745,9 @@ later turns, and the row goes when the agent removes the plan. A Markdown plan
 shows the path of its file above the text, when the agent names one. An agent's
 notice appears in the message bar and is not part of the transcript.
 
-When a tool call works on a subagent, its details have **Open conversation**
+When a tool call works on a subagent, its details have **Open chat**
 with the subagent's title. In a subagent's transcript the same button can lead
-back to the root conversation. Other sessions are shown by their id. A call the
+back to the root chat. Other sessions are shown by their id. A call the
 agent paused says "paused"; it can still be stopped where the agent offers that.
 
 ### Context compaction
@@ -878,7 +878,7 @@ and unfinished input.
 
 **Duplicate** (accessible name and title `Duplicate tab`) in the Chat actions is
 the deterministic way to copy a tab. It asks the server for a one-use clone
-ticket for this tab, its project and its selected conversation. The ticket
+ticket for this tab, its project and its selected chat. The ticket
 expires after 60 seconds and is single use; a reused, expired or foreign ticket
 creates no context and never affects the source tab.
 
@@ -901,13 +901,13 @@ creates no context and never affects the source tab.
   still-pending form values are restored within one server runtime, and a
   locally newer draft is never overwritten. Duplicate still copies only what
   the ticket copies.
-- **Native browser tab duplication.** Native browser tab duplication is best-effort and may not copy your selection, scroll position, text or form values; use Duplicate tab for the deterministic copy. Measured on Chrome for Testing 158 on Linux, a native duplicate re-presented the source tab's selected conversation; that measurement is best-effort and is not a promise.
+- **Native browser tab duplication.** Native browser tab duplication is best-effort and may not copy your selection, scroll position, text or form values; use Duplicate tab for the deterministic copy. Measured on Chrome for Testing 158 on Linux, a native duplicate re-presented the source tab's selected chat; that measurement is best-effort and is not a promise.
 
 ## Races and stop across tabs
 
-- **One committed answer.** Every answer is bound to the original conversation
+- **One committed answer.** Every answer is bound to the original chat
   and pending request. Exactly one valid answer commits; every tab showing that
-  conversation receives the same settled audit, keeps it as the record and
+  chat receives the same settled audit, keeps it as the record and
   loses the answer controls. The tab that lost the race shows the transient
   `Answered in another tab: <title>.`; this tab's own answer produces no notice.
 - **Stale ids are inert.** A late, repeated or reused answer for a settled,
@@ -917,12 +917,12 @@ creates no context and never affects the source tab.
   retirement clears the partial form values in every tab holding a copy,
   including a duplicated tab. A partial value can never be attached to a
   replacement request.
-- **Shared stop keeps drafts private.** Stop and cancel stay conversation-scoped
+- **Shared stop keeps drafts private.** Stop and cancel stay chat-scoped
   and guarded by the captured turn, so a stale or repeated stop cannot affect
   replacement work. Another tab's stop never depends on, reveals or destroys
   this tab's draft: each tab keeps its own unsent text privately recoverable
   through its own retained-work surface.
-- **Stopped elsewhere.** When another tab stops the conversation this tab is
+- **Stopped elsewhere.** When another tab stops the chat this tab is
   viewing, this tab renders the existing stopped state and one quiet
   `Stopped in another tab: <title>.` notice. It never shows the stopping tab's
   text, and no control offers to restore it.
@@ -959,7 +959,7 @@ transient disconnect for as long as one server runtime serves the project.
 - **Best-effort, measured.** On Chrome for Testing 158 on Linux, refresh
   resumes and native Duplicate starts fresh. That measurement does not promise
   another browser or platform. Native browser Duplicate is a fresh context and
-  copies nothing; it may re-present the selected conversation. Use Duplicate
+  copies nothing; it may re-present the selected chat. Use Duplicate
   tab for the deterministic copy.
 
 ### Automatic reconnect
@@ -1003,7 +1003,7 @@ transient disconnect for as long as one server runtime serves the project.
 - A detected revision gap requests one silent resync of the presented root. No
   spinner, notice or replay of a user action is involved. If the resync fails,
   the connection becomes `stale`, the last transcript stays visible and
-  read-only with `This conversation could not be refreshed. Reload the page to
+  read-only with `This chat could not be refreshed. Reload the page to
   continue.`, and only a page reload recovers it.
 - A resume never resends a prompt, answer, cancel or stop, and it never replays a
   user intent. A locally newer draft wins over the host draft: it is re-sent as
@@ -1118,7 +1118,7 @@ transient disconnect for as long as one server runtime serves the project.
   their own `Cleared M message(s) that were about to send.` sentence.
 - The queued count is waiting-only: `N queued` counts rows with no delivery
   state and excludes the handoff row and next rows. Every surface (composer
-  chip, Running agents card, search result badge) uses that same count and
+  chip, Chats card, search result badge) uses that same count and
   wording, hidden at 0; a handoff row or next rows alone leave every queued
   badge hidden and offer no Clear all. Clear all is offered only while the
   count is greater than zero and clears only queued rows.
@@ -1230,15 +1230,15 @@ directory and the session. Nothing is sent and no agent starts by itself.
 - A host refusal of a send leaves the text in the composer, and an accepted
   submission that fails becomes chat-owned `Failed to send` work. Nothing
   creates tab-private `Not sent` records; the slot below is the inert legacy
-  surface for them. One row names the originating conversation and
-  its ordinal when that conversation has more than one record; three rows are
+  surface for them. One row names the originating chat and
+  its ordinal when that chat has more than one record; three rows are
   visible and the list scrolls. The message text is never rendered, previewed
   or put in a tooltip.
 - **Restore** returns the text to the originating composer only. It presents
   the origin with one zero-ACP activation when needed, never sends, never
   retries and never overwrites a non-empty draft; it announces `This tab's
   draft is newer. Clear it to restore the unsent message.` in that case. A
-  gone origin keeps the row and announces `That conversation is no longer open.
+  gone origin keeps the row and announces `That chat is no longer open.
   The unsent message is kept in this tab.` There is no discard action; the
   record ends with the tab context or the runtime.
 
@@ -1252,16 +1252,16 @@ directory and the session. Nothing is sent and no agent starts by itself.
   stopped-work summaries. A reconnecting tab that finds its context released
   returns fresh and shows `This tab's saved context was released. The view
   starts fresh.` once. That sentence describes the tab context only; it never
-  claims a conversation, message or delivery was lost.
+  claims a chat, message or delivery was lost.
 
 ### Ended root
 
 - When the selected root ended while the tab was away, the ended surface names
-  it: `The conversation ended while this tab was away: <title>.` The dead mount
+  it: `The chat ended while this tab was away: <title>.` The dead mount
   is disposed, the title stays in the head and retained stopped work stays
   reachable through the inherited stopped-work controls.
 - There is no automatic successor: no other root is selected, no launcher
-  opens and nothing resumes. `New conversation` and `Duplicate tab` remain
+  opens and nothing resumes. `New chat` and `Duplicate tab` remain
   available.
 
 ### Non-claims
@@ -1293,7 +1293,7 @@ of this holds:
 
 1. the document is visible (`document.visibilityState === "visible"`; OS
    occlusion and window focus are never guessed);
-2. the Chat region shows this tab's selected live conversation, not the
+2. the Chat region shows this tab's selected live chat, not the
    launcher, a consent card, the welcome/empty surface, a stopped state or a
    loading/restoring one;
 3. at least 50% of `#chat-region`'s rendered area intersects the visual
@@ -1372,12 +1372,12 @@ inherits the receipt-time effective policy: `Allow all` covers permissions only,
 and child forms and URLs stay explicit user actions. A child form focuses its
 first control once per activation.
 
-**Cancel.** `Cancel current work` first reveals the inline confirmation
-`Stop this subagent's current work?` with the `Cancel work` and `Keep waiting`
-controls. `Cancel work` sends exactly one host-validated cancel per observed
-work episode under a fresh plain-object grant; `Keep waiting` or Escape
+**Stop this subagent's work.** `Stop this subagent's work` first reveals
+the inline confirmation `Stop this subagent's work?` with the `Stop work` and
+`Keep working` controls. `Stop work` sends exactly one host-validated cancel per observed
+work episode under a fresh plain-object grant; `Keep working` or Escape
 dismisses the confirmation and sends nothing. While the cancel is pending only
-`Cancelling…` shows. It persists until the agent reports the outcome; the strip
+`Stopping…` shows. It persists until the agent reports the outcome; the strip
 then shows the reported idle or error. A refusal reads
 `That action is no longer available for this subagent. Open an ancestor to continue.`;
 a failed send reads
@@ -1394,20 +1394,20 @@ references and the live tree both hold; otherwise the row stays inert.
 
 **Parent recovery.** A displayed child follows its owning root's binding.
 During a restore the banner reads
-`Restoring this conversation. This subagent's current work is not confirmed.`;
+`Restoring this chat. This subagent's current work is not confirmed.`;
 fresh observations are staged and rolled back if the restore fails. A failed or
 unavailable view composes one host sentence ending
 `This subagent view is read-only.` A rolled-back child that still has a request
 reads
 `This request is still available, but this subagent's earlier work was not restored. Answer it here or open an ancestor.`
 A retired transport reads
-`This subagent is no longer available. Open an ancestor to choose another conversation.`,
+`This subagent is no longer available. Open an ancestor to choose another chat.`,
 and an unrenderable child reads
 `This subagent view cannot be shown. Open an ancestor to continue.` Retained
 agent-reported content is marked `Agent-reported history — may be incomplete`;
 with no retained content the view states
 `This subagent's transcript is unavailable.` A stale ancestor link reads
-`That conversation is no longer available. Choose another ancestor from the breadcrumb.`
+`That chat is no longer available. Choose another ancestor from the breadcrumb.`
 Recovery is always an explicit root action from a root-presenting connection:
 a child view never starts its own restore, and a failed, request-only,
 historical or unavailable child is never silently redirected to the root. The
@@ -1472,7 +1472,7 @@ merged):
 | Agent-listed | The agent advertises `session/list` **and** discovery access is granted for its exact launch tuple | Rows the agent itself lists for this folder; the agent row reads `<executable> · Agent-listed history` while expanded. Local rows are not shown beside them. |
 | Local fallback | The agent has no listing but advertises load or resume, or its capabilities are not known yet and local entries exist | Rows from local metadata; the agent row reads `<executable> · Local history` while expanded. |
 | Consent | The agent advertises listing but access is not granted | Any local rows, then one `Grant access…` leaf (see below). |
-| Cold | Capabilities unknown and no local entries | `No history yet` with `Saved sessions appear here after an agent conversation.` |
+| Cold | Capabilities unknown and no local entries | `No history yet` with `Saved sessions appear here after an agent chat.` |
 | Unavailable | Capabilities known, no listing, no load, no resume | `History unavailable` with `This agent does not advertise session listing or reopening.` |
 
 The other leaves, quoted from `src/sessionTree/model.ts`:
@@ -1490,7 +1490,7 @@ Its description is the relative time, plus ` — Earlier messages unavailable`
 for a resume-only agent or ` — Cannot reopen` for an agent that can neither
 load nor resume. A row whose agent cannot reopen is shown inert
 (`aria-disabled`): it stays reachable by arrow keys and sends nothing. When the
-agent's capabilities are not known yet the tooltip says `Reopening needs this agent's capabilities, which are not known yet. Start a conversation with it once.` and the row stays openable.
+agent's capabilities are not known yet the tooltip says `Reopening needs this agent's capabilities, which are not known yet. Start a chat with it once.` and the row stays openable.
 
 ### Other projects
 
@@ -1576,7 +1576,7 @@ they are, further pages included.
 
 ### Delete a session at the agent
 
-- **Delete Session at the Agent…** is on a session row (button and row menu) when
+- **Delete session at the agent…** is on a session row (button and row menu) when
   the agent advertises `session/delete`, may be started, and no chat here has the
   session open. Agent-listed and local rows both have it. An agent used only by
   an older version offers it after its next start or listing.
@@ -1604,8 +1604,8 @@ they are, further pages included.
   advertises `loadSession`, otherwise **resume** when it advertises
   `sessionResume` — and never takes the method from the client.
 - The opening tab shows the `Loading session…` overlay with the session's label
-  and **Cancel Load** (Escape also cancels). Cancelling restores the previous
-  state and adds the notice `Load cancelled`. A Cancel Load pressed before the
+  and **Cancel loading** (Escape also cancels). Cancelling restores the previous
+  state and adds the notice `Load cancelled`. Pressing **Cancel loading** before the
   load request exists is a no-op. A reload during the load keeps the overlay,
   but only the connection that started the load can cancel it.
 - **One process per session.** A session already open in this project is
@@ -1624,7 +1624,7 @@ they are, further pages included.
 | Access withdrawn | `Discovery access for this agent is no longer granted.` |
 | Agent cannot reopen | `This agent cannot reopen that session.` |
 | Agent says the session does not exist | `This session no longer exists on the agent side. It was removed from local history.` |
-| Any other failure | `Could not open the session. Start a new conversation.` |
+| Any other failure | `Could not open the session. Start a new chat.` |
 | Row no longer current | `That session is no longer shown here.` |
 
 - Nothing opens automatically: not at start, not at restart, not on
@@ -1711,7 +1711,7 @@ behavior is not claimed.
 
 ## Consent and agent definitions
 
-- The management surface is the **Agent management** drawer, opened from the
+- The management surface is the **Agent definitions** drawer, opened from the
   header's agent icon or the narrow strip. It is separate from Settings and
   from the Projects drawer.
 - Agent definitions come from the standalone config (`SCHALTPULT_CONFIG`, default
@@ -1794,7 +1794,7 @@ behavior is not claimed.
 
 The **Settings** view is a dedicated surface reachable from the welcome screen
 and from a live chat. It groups the behavioral keys under **Permissions**,
-**Conversation** and **Logging**, named exactly as their VS Code counterparts
+**Chat** and **Logging**, named exactly as their VS Code counterparts
 minus the `schaltpult.` prefix: `autoApprovePermissions` (`ask` | `allowAll`,
 shipped default `ask`), `busySendMode` (`queue` | `sendNow`, shipped default
 `queue`), `promptHistory` and `keepUnsent` (`save` | `off`, shipped default `save`),
@@ -1875,7 +1875,7 @@ open. The **Projects** drawer is the project catalog and setup surface only.
   effective durable `allowAll` wins over the per-chat toggle (the both-on rule)
   and the settled-card provenance names the durable layer
   (`Auto-approval enabled by Settings (global)` / `(this project)`); the toggle
-  alone names `This conversation`.
+  alone names `Auto-approval enabled for this chat`.
 - **Always-allow rules (D-76, D-77).** Between "ask" and "allow all": a
   permission card offers **Always allow…** when the request can have a rule. It
   first shows in full what the rule covers; **Save rule and allow** then allows
@@ -1905,7 +1905,7 @@ open. The **Projects** drawer is the project catalog and setup surface only.
   the agent reports. The agent runs as you and could report something else, and
   what a command does can change while its text stays the same: `npm test` runs
   whatever `package.json` says. Rules save clicks.
-- **Temporary root-chat override.** The **Auto-approve in this chat** toggle
+- **Temporary root-chat override.** The **Auto-approve permission requests in this chat** toggle
   emits an authority-validated intent. The fact lives once on the owning root
   chat aggregate: every tab of that chat mirrors it, descendant sessions
   inherit it, and it is never written to `settings.json` or
@@ -1926,9 +1926,9 @@ open. The **Projects** drawer is the project catalog and setup surface only.
   rows, unicode and validated inline images).
 - Permission requests are mandatory and blocking: answer each card explicitly.
   The settled card is an immutable audit record.
-- **Cancel** applies to the captured turn — a delayed cancel for turn 1 can
+- **Stop turn** applies to the captured turn — a delayed cancel for turn 1 can
   never affect turn 2. Cancelling persists until the agent's actual settlement.
-- **Stop conversation** is scoped, revalidates live consequences, and asks for
+- **Stop and close chat** is scoped, revalidates live consequences, and asks for
   confirmation. Each tab keeps its own unsent draft as explicitly recoverable
   work; it is never auto-submitted and never transferred to another chat.
 - Optional root interactions (form and URL elicitations) are advertised and
@@ -1941,7 +1941,7 @@ open. The **Projects** drawer is the project catalog and setup surface only.
 - **Forking.** Fork actions appear when the agent advertises `session/fork`
   and the session can be replayed (v1 `loadSession`; v2 replay-capable
   resume), and the chat is ready, established and idle. **Fork chat** in the
-  chat-head View menu copies the whole conversation into a new chat with its
+  chat-head View menu copies the whole chat into a new chat with its
   own agent process. Message rows the agent anchors with `cursor_update` offer
   **Edit in new chat** beside a prompt (the prompt returns in the new chat's
   composer, above any text already typed there; attachments are not carried
@@ -1974,7 +1974,7 @@ open. The **Projects** drawer is the project catalog and setup surface only.
   row or terminal, or opens its subagent view; **Stop** appears where the item
   advertises cancellation (a subagent is stopped from its own view, not from
   this list). Changes update the open list live, and it closes with the last
-  item. Running agents cards show the count. Closing a chat with background
+  item. Chats cards show the count. Closing a chat with background
   work asks first, names how many tasks are still running, and asks again only
   for work that is new; a listed tool call stays live and stoppable when a
   turn is stopped or the session is reopened.
@@ -2008,7 +2008,7 @@ method may start automatically; with several methods the card waits for an
 explicit pick.
 
 - **Account.** For an agent that reports its status or accepts sign-out, the View
-  menu shows the account with `Sign in…` or `Sign out…`; sign-out asks first. An
+  menu shows the account with `Sign in to the agent…` or `Sign out of the agent…`; sign-out asks first. An
   agent that reports that the user is signed out gets the sign-in card at once,
   but no method starts until one is picked, and `Cancel sign-in` closes the card.
   A failed method keeps the card and the chat. Account names, emails and
@@ -2111,7 +2111,7 @@ profile is unchanged.
   threshold (`300 s` by default; `0` disables) when no accepted agent progress
   arrives. The browser renders the shared card sentence verbatim —
   `No agent activity for <N>s (inactivity warning after <M>s). The agent may
-  still be working — this is not proof of a problem.` — and the Running agents
+  still be working — this is not proof of a problem.` — and the Chats
   card carries the same fact as one line. Time spent waiting for your input or
   sign-in is not counted, and an auth or setup state is never a running turn, so
   neither publishes the fact; a live chat with accepted progress shows nothing.
@@ -2120,8 +2120,8 @@ profile is unchanged.
   `needs input` count or part of Next input; a healthy, stale-generation or
   foreign frame removes the card and the line with no notice and no reserved
   space.
-- **Restart and reconnect are explicit.** The stalled card's `Restart…` and the
-  Running agents menu's `Restart conversation…` open the shared confirmation
+- **Restart and reconnect are explicit.** The stalled card's `Restart the agent…` and the
+  Chats menu's `Restart the agent…` open the shared confirmation
   (`Restart <agent> in <cwd>? The running turn stops immediately.`); only
   `Restart now` retires the captured generation. A crash keeps the
   `⚠ Agent process exited unexpectedly` row with its `Reconnect` button; no
@@ -2143,7 +2143,7 @@ profile is unchanged.
   the crash row, and no prompt is replayed.
 - **Outcomes are explicit.** A failed restore keeps the transcript and shows the
   shared `restore-failed` card (`Could not restore this session with <agent> in
-  <cwd>. Your displayed conversation has been kept, but the agent context is not
+  <cwd>. Your displayed chat has been kept, but the agent context is not
   restored.`) with `Reconnect and restore` or `Retry opening this session`. A
   session the agent no longer has shows the `gone` card (`This session is no
   longer available. Start a new session to continue.`); an agent without
@@ -2170,7 +2170,7 @@ profile is unchanged.
   creates nothing.
 - **`chat/reconnect` restores the same chat in both hosts.** The shared
   renderer emits the same command in both hosts, and both map it to the
-  same-chat restore above — the conversation, transcript, session, cwd and
+  same-chat restore above — the chat, transcript, session, cwd and
   queue stay put. A consent-required refusal shows the consent card for the
   current definition; once granted the same chat reconnects.
 
@@ -2254,9 +2254,9 @@ bell and the pane are right afterwards.
   values are tokens in `src/webview/standalone/density.css`; the rules of Extra
   dense are in `extraDense.css`.
 - **Command palette.** `Ctrl+K` / `⌘K`, or the header's search icon, opens it.
-  Sources: saved projects (opens the project), open conversations (activates the
-  chat), "New conversation with <agent>" (launcher preselected), the Files,
-  Projects, Settings, Agent management and Diagnostics panels, Keyboard
+  Sources: saved projects (opens the project), open chats (activates the
+  chat), "New chat with <agent>" (launcher preselected), the Files,
+  Projects, Settings, Agent definitions and Diagnostics panels, Keyboard
   shortcuts, every theme and
   Theme: System. Typing filters by subsequence match with the matched characters
   marked; `↑`/`↓`
@@ -2298,7 +2298,7 @@ bell and the pane are right afterwards.
   context is fenced read-only by the newer connection. One tab still hosts
   exactly one project.
 - Elicitation cards are chat-owned facts shared by every tab that views the
-  conversation: the pending request stays answerable from any of them, and a
+  chat: the pending request stays answerable from any of them, and a
   duplicated tab carries the same pending request with its own partial values.
   Partial values, drafts and scroll position survive a refresh and a reconnect,
   and tab handover fences the older connection read-only (see **Reconnect,

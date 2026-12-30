@@ -22,13 +22,13 @@ From a checkout, run `npm run build:webapp` once, then start the local server wi
 
 ## 2. Open a project
 
-Open the **Projects** drawer in the header. Enter a directory to save it as a project; recent projects stay in the drawer for quick reopening. A project keeps its own conversations, consent grants, settings overrides and agent processes.
+Open the **Projects** drawer in the header. Enter a directory to save it as a project; recent projects stay in the drawer for quick reopening. A project keeps its own chats, consent grants, settings overrides and agent processes.
 
 <TutorialShot surface="webapp" id="02-projects" title={"Projects drawer"} />
 
-## 3. Start a conversation
+## 3. Start a chat
 
-Choose **New conversation** to open the launcher. Pick an agent, check the working directory and start the conversation. The directory is captured when the chat starts, so moving or changing the project afterwards leaves the live conversation where it is.
+Choose **New chat** to open the launcher. Pick an agent, check the working directory and start the chat. The directory is captured when the chat starts, so moving or changing the project afterwards leaves the live chat where it is.
 
 <TutorialShot surface="webapp" id="03-launcher" title={"Agent launcher"} />
 
@@ -40,7 +40,7 @@ The first launch of an agent shows a consent card with the full command and argu
 
 ## 5. Send a prompt
 
-Type a prompt in the composer and press <Kbd>Enter</Kbd>. Thoughts, plan steps, tool calls and the streamed Markdown answer arrive in one timeline, and you can start other conversations while the turn runs.
+Type a prompt in the composer and press <Kbd>Enter</Kbd>. Thoughts, plan steps, tool calls and the streamed Markdown answer arrive in one timeline, and you can start other chats while the turn runs.
 
 <TutorialShot surface="webapp" id="05-chat" title={"Chat turn"} />
 
@@ -52,7 +52,7 @@ File edits appear as tool calls in the timeline. Expand an edit row to read its 
 
 ## 7. Answer a permission request
 
-When an agent asks before acting, a permission card blocks the conversation until you choose an option. The settled card stays in the timeline as an audit record. You can auto-approve requests with the `autoApprovePermissions` setting.
+When an agent asks before acting, a permission card blocks the chat until you choose an option. The settled card stays in the timeline as an audit record. You can auto-approve requests with the `autoApprovePermissions` setting.
 
 <TutorialShot surface="webapp" id="07-permission" title={"Permission request"} />
 
@@ -64,7 +64,7 @@ Open **Files** in the header to browse the selected project. The browser is read
 
 ## 9. Find commands and themes
 
-Press <Kbd>Ctrl+K</Kbd> or <Kbd>Cmd+K</Kbd>, or use the search icon in the header, to open the command palette. It filters saved projects, conversations, panels, settings and themes as you type.
+Press <Kbd>Ctrl+K</Kbd> or <Kbd>Cmd+K</Kbd>, or use the search icon in the header, to open the command palette. It filters saved projects, chats, panels, settings and themes as you type.
 
 <TutorialShot surface="webapp" id="09-palette" title={"Command palette"} />
 
@@ -72,7 +72,7 @@ Press <Kbd>Ctrl+K</Kbd> or <Kbd>Cmd+K</Kbd>, or use the search icon in the heade
 
 The **Settings** drawer shows each setting with its effective value and defining scope, global or per project. **Appearance** in the same drawer holds the theme and density choices.
 
-The Conversation section includes **Send while busy** (`busySendMode`). <BusySendNote inline />
+The **Chat** section includes **Send while busy** (`busySendMode`). <BusySendNote inline />
 
 <TutorialShot surface="webapp" id="10-settings" title={"Settings panel"} />
 
@@ -88,15 +88,15 @@ While an agent works, messages you send join the chat queue; the composer shows 
 
 <TutorialShot surface="webapp" id="12-busy-controls" title={"Queued messages paused after Stop"} />
 
-## 13. Run several conversations at once
+## 13. Run several chats at once
 
-Choose **New conversation** to start another conversation without closing the current one. Each conversation keeps its own agent process, transcript and pending requests, and **Running agents** lists every open conversation and flags any that need input. Selecting a card changes what the chat shows; the other conversations keep running.
+Choose **New chat** to start another chat without closing the current one. Each chat keeps its own agent process, transcript and pending requests, and **Chats** lists every open chat and flags any that need input. Selecting a card changes what the chat shows; the other chats keep running.
 
-<TutorialShot surface="webapp" id="13-multiple-conversations" title={"Two conversations in Running agents"} />
+<TutorialShot surface="webapp" id="13-multiple-conversations" title={"Two chats in the Chats view"} />
 
 ## 14. Reopen a saved session
 
-Expand an agent in the **Agents** list to load its saved sessions. Select a session to reopen it: an agent that advertises `session/load` or `session/resume` restores the conversation in the chat and adds it to **Running agents**. If the session is gone or the agent cannot load it, the chat names the failure and keeps the recovery choices visible.
+Expand an agent in the **Agents** list to load its saved sessions. Select a session to reopen it: an agent that advertises `session/load` or `session/resume` restores it in the chat and adds it to **Chats**. If the session is gone or the agent cannot load it, the chat names the failure and keeps the recovery choices visible.
 
 <TutorialShot surface="webapp" id="14-history" title={"Session history reopened"} />
 
@@ -104,26 +104,26 @@ Expand an agent in the **Agents** list to load its saved sessions. Select a sess
 
 The View menu (the eye) works with the whole chat. **Search earlier messages…**, or <Kbd>Alt+R</Kbd>, finds what you sent in any chat of the project and puts it into the message box without sending it. **Save as Markdown…** downloads the conversation, and <Kbd>Alt+Up</Kbd> and <Kbd>Alt+Down</Kbd> go through your messages.
 
-Sent messages are saved on the server for the search and can contain secrets; set **Saved messages** to **Off** in the settings to remove them. The menu of a **Running agents** card pins a chat to the top.
+Sent messages are saved on the server for the search and can contain secrets; set **Saved messages** to **Off** in the settings to remove them. The menu of a **Chats** card pins a chat to the top.
 
 <TutorialShot surface="webapp" id="15-earlier" title={"Earlier messages"} />
 
 ## 16. See the agents of all projects
 
-**Running agents** has a group for every project with an open conversation, so you see what works and what waits, wherever you are. The bell in the header counts the requests of all projects. The **Agents** list is grouped the same way: unfold another project to see its agents and saved sessions.
+**Chats** has a group for every project with an open chat, so you see what works and what waits, wherever you are. The bell in the header counts the requests of all projects. The **Agents** list is grouped the same way: unfold another project to see its agents and saved sessions.
 
-<TutorialShot surface="webapp" id="16-all-projects" title={"Running agents of two projects"} />
+<TutorialShot surface="webapp" id="16-all-projects" title={"Chats of two projects"} />
 
 ## 17. Go to another project
 
-Select a conversation of another project to go there. The header names the project, its directory and its git branch. The agents of the project you left keep working, and your unsent text waits for you. The project name in the header opens the **Projects** drawer with all saved projects; <Kbd>Ctrl</Kbd>-click a conversation to open it in a new tab instead.
+Select a chat of another project to go there. The header names the project, its directory and its git branch. The agents of the project you left keep working, and your unsent text waits for you. The project name in the header opens the **Projects** drawer with all saved projects; <Kbd>Ctrl</Kbd>-click a chat to open it in a new tab instead.
 
 <TutorialShot surface="webapp" id="17-switch-project" title={"The other project"} />
 
 ## 18. Manage agents and overrides
 
-Open **Agent management** in the header to see every agent definition with its scope: global or this project. Edit a definition's literal command, argument list, environment, protocol and `hiddenOptions`, or save a project override without changing the global file. Changing the command, arguments or environment asks for consent again on the next launch.
+Open **Agent definitions** in the header to see every agent definition with its scope: global or this project. Edit a definition's literal command, argument list, environment, protocol and `hiddenOptions`, or save a project override without changing the global file. Changing the command, arguments or environment asks for consent again on the next launch.
 
-<TutorialShot surface="webapp" id="18-agent-management" title={"Agent management drawer"} />
+<TutorialShot surface="webapp" id="18-agent-management" title={"Agent definitions drawer"} />
 
-The [Web app guide](/guides/webapp/) covers parallel conversations, multiple tabs, attachments, history, subagents and diagnostics.
+The [Web app guide](/guides/webapp/) covers parallel chats, multiple tabs, attachments, history, subagents and diagnostics.

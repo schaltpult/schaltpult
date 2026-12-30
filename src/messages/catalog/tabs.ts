@@ -40,14 +40,14 @@ export const TABS_CATALOG: Pick<Catalog,
   },
   "tab.stale": {
     severity: "error", lifetime: "sticky", dismissible: false, needsAction: true,
-    text: () => "This conversation could not be refreshed. Reload the page to continue.",
+    text: () => "This chat could not be refreshed. Reload the page to continue.",
   },
   "tab.ended-while-away": {
     severity: "info", lifetime: "transient", dismissible: true,
-    text: () => "The selected conversation ended while this tab was away.",
+    text: () => "The selected chat ended while this tab was away.",
   },
   "tab.ended-with-title": {
     severity: "info", lifetime: "sticky", dismissible: true,
-    text: ({ title }) => `The conversation ended while this tab was away: ${title}.`,
+    text: ({ title }) => `The chat ended while this tab was away: ${title}.`,
   },
 };

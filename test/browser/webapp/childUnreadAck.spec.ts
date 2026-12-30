@@ -40,7 +40,7 @@ const childRows = (page: Page) => page.locator("#running-region [data-role='runn
 const rowByTitle = (page: Page, title: string) =>
   childRows(page).filter({ has: page.locator("[data-role='child-title']", { hasText: title }) }).first();
 const rowDot = (page: Page, title: string) => rowByTitle(page, title).locator("[data-role='unread-dot']");
-const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent conversation']");
+const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent chat']");
 const rootTimeline = (page: Page) => page.locator("[data-role='timeline']").first();
 const designation = (page: Page) => page.locator("[data-role='child-designation']");
 const breadcrumb = (page: Page) => page.locator("[data-role='child-breadcrumb']");

@@ -17,7 +17,9 @@ import {
   type ThemeChoice,
   type ThemeMapping,
 } from "../appearance.js";
+import { COMMAND_COPY } from "../../presentation/commandCopy.js";
 import { isThemeId, THEMES, type ThemeId } from "../../presentation/themes.js";
+import { AUTOSCROLL_PIN_PX } from "../../webview/timelineView.js";
 import { rovingGroup, syncRoving } from "../roving.js";
 import { settingsSection } from "../settingsSection.js";
 
@@ -206,7 +208,7 @@ export function createAppearanceFeature(ctx: AppearanceFeatureCtx): AppearanceFe
 
     themeGroup = appearanceGroup<ThemeChoice>({
       id: "appearance-theme",
-      label: "Theme",
+      label: COMMAND_COPY["panel.theme"].label,
       options: themeOptions,
       current: () => themeChoice,
       choose: value => setThemeChoice(value),
@@ -276,10 +278,19 @@ export function createAppearanceFeature(ctx: AppearanceFeatureCtx): AppearanceFe
     syncAppearanceChoices();
   }
 
+  /** A density changes the height of every row at once. Who read the end of the
+   * chat still does afterwards; who scrolled up is not moved. */
+  function keepTranscriptEnd(change: () => void): void {
+    const atEnd = [...ctx.appRoot.querySelectorAll<HTMLElement>("[data-role='timeline']")]
+      .filter(el => el.clientHeight > 0 && el.scrollHeight - el.scrollTop - el.clientHeight <= AUTOSCROLL_PIN_PX);
+    change();
+    for (const el of atEnd) el.scrollTop = el.scrollHeight;
+  }
+
   function setDensityChoice(next: DensityChoice): void {
     densityChoice = next;
     writeDensity(appearanceStorage, next);
-    ctx.applyDensity(ctx.appRoot, next);
+    keepTranscriptEnd(() => ctx.applyDensity(ctx.appRoot, next));
     syncAppearanceChoices();
   }
 

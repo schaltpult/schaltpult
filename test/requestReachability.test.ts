@@ -84,11 +84,13 @@ async function fixture(): Promise<Fixture> {
           counts.prompts.push(params);
           const text = params.prompt.filter((b): b is { type: "text"; text: string } => b.type === "text").map(b => b.text).join(" ");
           if (text.includes("permission")) {
-            permissionAnswers.push(agent.requestPermission({
+            const answer = agent.requestPermission({
               sessionId: params.sessionId,
               toolCall: { toolCallId: "reach-tool", title: "Reach tool" },
               options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-            }));
+            });
+            permissionAnswers.push(answer);
+            await answer.catch(() => {});
           }
           return { stopReason: "end_turn" as const };
         },

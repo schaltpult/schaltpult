@@ -26,8 +26,8 @@ export async function selectProject(page: Page, dir: string): Promise<string> {
 
 export async function openPanel(page: Page): Promise<void> {
   const drawer = page.locator("#shell-drawer");
-  if (await drawer.isHidden() || (await drawer.getAttribute("aria-label")) !== "Agent management") {
-    await openHeaderDrawer(page, "Agent management");
+  if (await drawer.isHidden() || (await drawer.getAttribute("aria-label")) !== "Agent definitions") {
+    await openHeaderDrawer(page, "Agent definitions");
   }
   await expect(page.locator("#configuration-panel")).toBeVisible();
 }
@@ -52,7 +52,7 @@ export type ManagementOptions = {
   server?: AgentServerOptions;
   /** Existing project dir; false keeps the welcome surface (no project selected). */
   project?: false | string;
-  /** Open the Agent management panel after selecting (default true). */
+  /** Open the Agent definitions panel after selecting (default true). */
   panel?: boolean;
   /** Navigate and require the authorized shell (default true). */
   navigate?: boolean;

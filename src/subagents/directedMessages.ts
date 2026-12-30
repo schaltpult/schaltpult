@@ -18,14 +18,14 @@ type LinkState = DirectedMessageItem["references"]["state"];
 /** Host label for the root session as a directed-message
  * participant — matches the child-view breadcrumb label precedent. Defined
  * once here; both store owners (root aggregate, child nodes) import it. */
-export const ROOT_CONVERSATION_LABEL = "Root conversation";
+export const ROOT_CONVERSATION_LABEL = "Root chat";
 
 /** Host-computed explanatory titles for the non-linkable link
  * states — consumed verbatim by the renderer as the inert label's title. */
 export const DIRECTED_LINK_TITLES = {
-  none: "This message is not linked to another conversation.",
-  unlinked: "The message references do not establish a link to another conversation.",
-  disabled: "The other conversation is not available on this connection.",
+  none: "This message is not linked to another chat.",
+  unlinked: "The message references do not establish a link to another chat.",
+  disabled: "The other chat is not available on this connection.",
 } as const;
 
 type DirectedMessagePorts = {

@@ -255,7 +255,7 @@ test("reopening a recent updates the header and empty surface, not just the row"
     await expect(tab.locator("#shell-project-path")).toHaveText(canonical);
     await expect(tab.locator("#shell-project-path")).toBeVisible();
     await expect(tab.locator("[data-role='chat-empty']")).toHaveAttribute("data-kind", "no-selection");
-    await expect(tab.locator("[data-role='chat-empty'] h3")).toHaveText("No conversation selected");
+    await expect(tab.locator("[data-role='chat-empty'] h3")).toHaveText("No chat selected");
   } finally { await server.dispose(); }
 });
 

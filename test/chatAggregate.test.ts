@@ -443,6 +443,36 @@ describe("ChatAggregate", () => {
     assert.strictEqual(mock.received.cancel.length, cancels, "no duplicate session/cancel");
   });
 
+  it("the end of a v1 turn cancels what the turn asked, and nothing else", async () => {
+    let resolvePrompt!: (r: PromptResponse) => void;
+    const f = makeFixture(createMockAgent({ prompt: () => new Promise<PromptResponse>((res) => { resolvePrompt = res; }) }));
+    const ask = (id: string) => f.mock.requestPermission({
+      sessionId: "s1",
+      toolCall: { toolCallId: id, title: id, kind: "other" },
+      options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    }) as Promise<{ outcome: { outcome: string } }>;
+    try {
+      await f.chat.start();
+      const first = f.chat.prompt("first");
+      await until(() => f.mock.received.prompt.length === 1, "first prompt");
+      resolvePrompt({ stopReason: "end_turn" });
+      await first;
+      void ask("between turns").catch(() => {});
+      await until(() => f.chat.pendingInteractions().length === 1, "a request without a turn");
+      const second = f.chat.prompt("second");
+      await until(() => f.mock.received.prompt.length === 2, "second prompt");
+      const left = [ask("one"), ask("two")];
+      await until(() => f.chat.pendingInteractions().length === 3, "the requests of the turn");
+      resolvePrompt({ stopReason: "end_turn" });
+      await second;
+      for (const answer of left) assert.equal((await answer).outcome.outcome, "cancelled");
+      assert.deepEqual(f.chat.pendingInteractions().map((card) => card.kind === "permission" && card.title), ["between turns"]);
+      assert.equal(f.chat.state().turn.phase, "idle");
+    } finally {
+      await f.chat.dispose();
+    }
+  });
+
   it("a stop before session/prompt rejects the send instead of reporting it delivered", async () => {
     let created: ((r: NewSessionResponse) => void) | undefined;
     const f = makeFixture(createMockAgent({

@@ -131,9 +131,9 @@ describe("package command contract (CROSS-01)", () => {
     }
   });
 
-  it("places Schaltpult: Debug Agents Config in the schaltpult-sessions overflow", () => {
+  it("places Debug Agent Definitions in the schaltpult-sessions overflow", () => {
     const byId = new Map(pkg.contributes.commands.map((c) => [c.command, c]));
-    assert.equal(byId.get("schaltpult.debugAgentsConfig")?.title, "Schaltpult: Debug Agents Config");
+    assert.equal(byId.get("schaltpult.debugAgentsConfig")?.title, "Debug Agent Definitions");
     const rows = pkg.contributes.menus["view/title"].filter((m) => m.command === "schaltpult.debugAgentsConfig");
     assert.equal(rows.length, 1, "exactly one schaltpult.debugAgentsConfig view/title row");
     assert.equal(rows[0]!.when, "view == schaltpult-sessions");
@@ -142,7 +142,7 @@ describe("package command contract (CROSS-01)", () => {
 
   it("opens the stock Settings editor filtered to this extension", async () => {
     const byId = new Map(pkg.contributes.commands.map((c) => [c.command, c]));
-    assert.equal(byId.get("schaltpult.openSettings")?.title, "Schaltpult: Settings");
+    assert.equal(byId.get("schaltpult.openSettings")?.title, "Settings");
 
     const rows = pkg.contributes.menus["view/title"].filter((m) => m.command === "schaltpult.openSettings");
     assert.equal(rows.length, 1, "exactly one schaltpult.openSettings view/title row");

@@ -84,11 +84,11 @@ describe("stoppedChats queue clearance (queue-steer §11.15)", () => {
     assert.equal(stopped.stopClearedNextCount("c1"), 1);
     assert.equal(
       messageText("stop.conversation-stopped", { cleared: 1, clearedNext: 1, hasFailed: false }),
-      "Conversation stopped. Cleared 1 queued message. Cleared 1 message that was about to send.",
+      "Chat stopped. Cleared 1 queued message. Cleared 1 message that was about to send.",
     );
     assert.equal(
       messageText("stop.conversation-stopped", { cleared: 0, clearedNext: 2, hasFailed: false }),
-      "Conversation stopped. Cleared 2 messages that were about to send.",
+      "Chat stopped. Cleared 2 messages that were about to send.",
     );
   });
 });

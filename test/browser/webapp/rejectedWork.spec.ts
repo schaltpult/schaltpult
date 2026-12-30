@@ -94,11 +94,11 @@ test("a root that ended while away is named once and never replaced by a success
 
     // §11/§13 #25: the one sentence names the root.
     await expect(resumeEnded(page)).toBeVisible({ timeout: 30_000 });
-    await expect(resumeEnded(page)).toHaveText(`The conversation ended while this tab was away: ${title}.`);
+    await expect(resumeEnded(page)).toHaveText(`The chat ended while this tab was away: ${title}.`);
     // §13 #26: announced once through the one shell live region.
-    await expect(statusLine(page)).toHaveText("The selected conversation ended while this tab was away.");
+    await expect(statusLine(page)).toHaveText("The selected chat ended while this tab was away.");
     await expect.poll(() => page.evaluate(() => (window as unknown as { __statusWrites: string[] }).__statusWrites
-      .filter(text => text === "The selected conversation ended while this tab was away.").length)).toBe(1);
+      .filter(text => text === "The selected chat ended while this tab was away.").length)).toBe(1);
     // No successor, no mount, no stop control: the ended root is never replaced.
     await expect(page.locator("#chat-region")).toHaveAttribute("data-display", "stopped");
     await expect(page.locator("#chat-region-title")).toHaveText(title!);
@@ -214,7 +214,7 @@ test("the resumed-ended surface appears only while the selected root is not live
     // The initiating tab owns the stopped surface; other tabs get the notice.
     await expect(other.locator("#stopped-work")).toBeVisible({ timeout: 30_000 });
     held!.connectToServer();
-    await expect(resumeEnded(page)).toHaveText(`The conversation ended while this tab was away: ${title}.`, { timeout: 30_000 });
+    await expect(resumeEnded(page)).toHaveText(`The chat ended while this tab was away: ${title}.`, { timeout: 30_000 });
 
     // Selecting a live root hides the ended surface and installs normally.
     await page.locator("#new-conversation").click();

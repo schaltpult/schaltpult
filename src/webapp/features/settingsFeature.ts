@@ -8,6 +8,7 @@ import {
   frameTable,
   type ShellFrames,
 } from "../../client/frameHandler.js";
+import { COMMAND_COPY, SHARED_TERMS, withEllipsis } from "../../presentation/commandCopy.js";
 import { SCOPE_LABELS } from "../../presentation/scopeLabels.js";
 import { AGENT_MANAGEMENT_COPY } from "../../presentation/agentManagement.js";
 import { SETTINGS_META } from "../../presentation/settingsView.js";
@@ -123,7 +124,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
 
   const settingsHeading = document.createElement("h2");
   settingsHeading.id = "settings-heading";
-  settingsHeading.textContent = "Settings";
+  settingsHeading.textContent = SHARED_TERMS.panels.settings;
   settingsPanel.setAttribute("aria-labelledby", "settings-heading");
 
   const settingsScopeSwitch = document.createElement("div");
@@ -192,7 +193,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   );
   const { section: settingsConversation, list: settingsConversationList } = settingsSection(
     "settings-conversation",
-    "Conversation",
+    SHARED_TERMS.panels.chat,
   );
   const { section: settingsLogging, list: settingsLoggingList } = settingsSection(
     "settings-logging",
@@ -213,7 +214,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   settingsResetButton.type = "button";
   settingsResetButton.className = "settings-reset-button";
   settingsResetButton.dataset.role = "settings-reset";
-  settingsResetButton.textContent = "Reset settings and state…";
+  settingsResetButton.textContent = withEllipsis(COMMAND_COPY["panel.resetSettings"].label);
   settingsResetButton.addEventListener("click", () => ctx.openReset());
   settingsReset.append(settingsResetButton);
 
@@ -578,7 +579,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
 
   function mount(): void {
     ctx.drawerHome.append(settingsShell);
-    shell.registerDrawer("settings", "Settings", settingsShell, { onOpen: open, onClose: close });
+    shell.registerDrawer("settings", SHARED_TERMS.panels.settings, settingsShell, { onOpen: open, onClose: close });
   }
 
   /** The old openShellDrawer("settings") branch. */

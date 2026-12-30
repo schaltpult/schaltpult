@@ -48,7 +48,7 @@ function openConfirmation(r: Harness): void {
 describe("child strip cancel confirmation (browser-supplied fact)", () => {
   it("first activation swaps the control for the host-copied confirmation and focuses the confirm button", () => {
     const r = browserStrip();
-    assert.equal(byRole(r.root, "child-cancel")?.textContent, "Cancel current work");
+    assert.equal(byRole(r.root, "child-cancel")?.textContent, "Stop this subagent's work");
     openConfirmation(r);
 
     assert.equal(byRole(r.root, "child-cancel"), undefined, "the button and the confirmation are never both present");
@@ -57,12 +57,12 @@ describe("child strip cancel confirmation (browser-supplied fact)", () => {
     assert.equal(byClass(r.root, "child-cancel-confirm-text")?.textContent, CONFIRM.prompt);
     const stop = byClass(r.root, "child-cancel-confirm-stop");
     const keep = byClass(r.root, "child-cancel-confirm-keep");
-    assert.equal(stop?.textContent, "Cancel work");
-    assert.equal(keep?.textContent, "Keep waiting");
+    assert.equal(stop?.textContent, "Stop work");
+    assert.equal(keep?.textContent, "Keep working");
     assert.equal(r.document.activeElement, stop, "the confirm control takes focus");
   });
 
-  it("Cancel work posts exactly one child/cancel-work and removes the confirmation; a second activation posts nothing", () => {
+  it("Stop work posts exactly one child/cancel-work and removes the confirmation; a second activation posts nothing", () => {
     const r = browserStrip();
     openConfirmation(r);
     const stop = byClass(r.root, "child-cancel-confirm-stop");
@@ -78,7 +78,7 @@ describe("child strip cancel confirmation (browser-supplied fact)", () => {
     assert.equal(cancels(r).length, 1);
   });
 
-  it("Keep waiting dismisses, posts nothing, restores the button and returns focus to it", () => {
+  it("Keep working dismisses, posts nothing, restores the button and returns focus to it", () => {
     const r = browserStrip();
     openConfirmation(r);
     const keep = byClass(r.root, "child-cancel-confirm-keep");
@@ -94,7 +94,7 @@ describe("child strip cancel confirmation (browser-supplied fact)", () => {
     assert.equal(byClass(r.root, "child-cancel-confirm"), undefined);
     const cancel = byRole(r.root, "child-cancel");
     assert.ok(cancel, "the single-activation control is restored");
-    assert.equal(cancel.textContent, "Cancel current work");
+    assert.equal(cancel.textContent, "Stop this subagent's work");
     assert.equal(r.document.activeElement, cancel);
     assert.equal(cancels(r).length, 0);
   });
@@ -117,7 +117,7 @@ describe("child strip cancel confirmation (browser-supplied fact)", () => {
     assert.equal(cancels(r).length, 0);
   });
 
-  it("cancelPending shows only Cancelling…, removes the confirmation and hands focus to the timeline", () => {
+  it("cancelPending shows only Stopping…, removes the confirmation and hands focus to the timeline", () => {
     const r = browserStrip();
     openConfirmation(r);
     const stop = byClass(r.root, "child-cancel-confirm-stop");
@@ -128,7 +128,7 @@ describe("child strip cancel confirmation (browser-supplied fact)", () => {
 
     assert.equal(byRole(r.root, "child-cancel"), undefined);
     assert.equal(byClass(r.root, "child-cancel-confirm"), undefined);
-    assert.equal(byRole(r.root, "child-cancelling")?.textContent, "Cancelling…");
+    assert.equal(byRole(r.root, "child-cancelling")?.textContent, "Stopping…");
     assert.equal(r.document.activeElement, byRole(r.root, "timeline"), "a removed focused control falls back to the timeline");
   });
 

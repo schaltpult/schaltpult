@@ -282,7 +282,7 @@ describe("turn cancellation e2e", () => {
     it(`crash during ${phase} releases UI and pending requests without false cancellation; Reconnect isolates late results`, async () => {
       const f = fixture();
       try {
-        assert.equal(f.startButton().textContent, "Start conversation", "start action copy");
+        assert.equal(f.startButton().textContent, "Start chat", "start action copy");
         f.startButton().dispatch("click");
         await f.ready.promise;
         const old = f.registry.focused()!.chat;
@@ -322,7 +322,7 @@ describe("turn cancellation e2e", () => {
         assert.equal(f.element("timeline"), timeline);
         assert.equal(f.element("composer-input").value, "draft survives crash");
         assert.ok(f.reconnectButton(), "crash row offers Reconnect");
-        assert.equal(f.reconnectButton().textContent, "Reconnect", "reconnect action copy");
+        assert.equal(f.reconnectButton().textContent, "Reconnect the agent", "reconnect action copy");
         assert.ok(f.app.find((el) => el.textContent === "final stderr €"));
         assert.equal(
           f.posts.filter((m) => m.t === "view").at(-1)!.view,

@@ -4,9 +4,9 @@ import type { CardSummary } from "../../agentOverview/contract.js";
 import { createChatFeed } from "../../client/chatFeed.js";
 import {
   chatSidebar,
-  SIDEBAR_COPY,
   type SidebarTarget,
 } from "../../client/chatSidebar.js";
+import { COMMAND_COPY, SHARED_TERMS } from "../../presentation/commandCopy.js";
 import { fieldsOf } from "../../util/guards.js";
 import { el } from "../../webview/dom.js";
 import { icon } from "../../webview/icons.js";
@@ -16,6 +16,7 @@ import type { HostMessage } from "../../wire/protocol.js";
 import type { AppearanceStorage } from "../appearance.js";
 import { readFlag, writeFlag } from "../safeStorage.js";
 import { createChatSidebarView } from "../chatSidebarView.js";
+import { createFoldStore, type FoldStore } from "../foldStorage.js";
 import { isNarrow, viewportWidth } from "../viewport.js";
 import type { RightTab } from "../shell.js";
 import { rightColumnOpensByDefault } from "../shellSplit.js";
@@ -29,6 +30,8 @@ type ChatSidebarFeatureCtx = ShellSessionPort & HostPort & {
   readonly signal: AbortSignal;
   readonly files: Pick<FilesFeature, "open" | "refresh" | "openInDrawer" | "leaveTab">;
   readonly storage: AppearanceStorage | undefined;
+  /** The one fold set shared with the left panes; absent: this feature owns it. */
+  readonly foldStore?: FoldStore;
   card(chatId: string): CardSummary | undefined;
   branch(): string | undefined;
   /** Unfold a row of the conversation and go to it; false when it is not shown. */
@@ -55,15 +58,17 @@ export function createChatSidebarFeature(ctx: ChatSidebarFeatureCtx): ChatSideba
   const { files: region } = shell.regions;
   const feed = createChatFeed();
   let scheduled = false;
+  const store = ctx.foldStore ?? createFoldStore(ctx.storage);
+  const folds = (): ReadonlySet<string> => store.current();
 
   const panel = el("div", "chat-sidebar");
   panel.setAttribute("role", "tabpanel");
-  panel.setAttribute("aria-label", SIDEBAR_COPY.title);
+  panel.setAttribute("aria-label", SHARED_TERMS.thisChat);
   panel.tabIndex = -1;
   const head = el("div", "chat-sidebar-bar", "region-head");
   const close = el("button", "chat-sidebar-close", "acp-icon-btn");
   close.type = "button";
-  close.title = `Close ${SIDEBAR_COPY.title}`;
+  close.title = SHARED_TERMS.closeLabel({ label: SHARED_TERMS.thisChat });
   close.setAttribute("aria-label", close.title);
   close.append(icon("x", 16));
   head.append(close);
@@ -85,6 +90,11 @@ export function createChatSidebarFeature(ctx: ChatSidebarFeatureCtx): ChatSideba
       const { currentChatId: chatId } = session;
       if (chatId !== undefined) ctx.postToHost({ command: "tool/cancel-item", chatId, toolRowId });
     },
+    folded: folds,
+    onToggleFold: id => {
+      store.toggle(id);
+      render();
+    },
   });
 
   /** One pair of tabs, in the title bar of whichever pane is shown. */
@@ -99,7 +109,7 @@ export function createChatSidebarFeature(ctx: ChatSidebarFeatureCtx): ChatSideba
     node.addEventListener("click", () => choose(id));
     return node;
   };
-  const buttons: Readonly<Record<RightTab, HTMLButtonElement>> = { chat: tab("chat", SIDEBAR_COPY.title), files: tab("files", "Files") };
+  const buttons: Readonly<Record<RightTab, HTMLButtonElement>> = { chat: tab("chat", SHARED_TERMS.thisChat), files: tab("files", COMMAND_COPY["panel.files"].label) };
   tabs.append(buttons.chat, buttons.files);
   tabs.addEventListener("keydown", event => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
@@ -136,7 +146,7 @@ export function createChatSidebarFeature(ctx: ChatSidebarFeatureCtx): ChatSideba
       const { currentChatId: chatId } = session;
       if (chatId !== undefined) ctx.postToHost({ command: "child/select", chatId, childId: target.childId });
     } else if (!ctx.goToRow(target.rowId, target.terminalId)) {
-      view.note(SIDEBAR_COPY.gone);
+      view.note(SHARED_TERMS.sidebar.gone);
       return;
     }
     if (!covered) return;
@@ -151,7 +161,7 @@ export function createChatSidebarFeature(ctx: ChatSidebarFeatureCtx): ChatSideba
     const shown = shell.rightShows("chat") && currentChatId !== undefined && feed.model.session.currentChatId === currentChatId;
     const content = shown ? chatSidebar(feed, ctx.card(currentChatId), ctx.branch()) : undefined;
     // Listed once: here, or above the message box otherwise.
-    document.body.toggleAttribute("data-queue-beside", content?.queue !== undefined && !shell.rightCoversChat());
+    document.body.toggleAttribute("data-queue-beside", content?.queue !== undefined && !folds().has("queue") && !shell.rightCoversChat());
     if (shell.rightShows("chat")) view.update(content);
   }
 

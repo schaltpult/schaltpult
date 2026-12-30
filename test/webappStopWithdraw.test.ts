@@ -82,6 +82,8 @@ describe("webapp stop decision withdrawal (F37)", () => {
     const h = setup();
     h.showDecision("chat-b");
     assert.equal(h.card().hidden, false);
+    assert.equal(h.card().querySelector("p")?.textContent, "Stop and close this chat?");
+    assert.equal(h.card().querySelector("li")?.textContent, "Unsent text is retained.");
     const newFocus = new Element("button");
     h.env.root.append(newFocus);
     h.env.document.activeElement = newFocus;

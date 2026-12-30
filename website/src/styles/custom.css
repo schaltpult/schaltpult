@@ -8,8 +8,9 @@
   --sl-font: 'Inter Variable', var(--sp-font-sans);
   --sl-font-mono: 'JetBrains Mono Variable', var(--sp-font-mono);
   --site-display: 'Familjen Grotesk Variable', var(--sl-font);
-  /* Header, docs and landing page share one centred frame on wide windows. */
-  --site-frame: 90rem;
+  /* Header, docs and landing page share one centred frame on wide windows:
+     sidebar, the 82rem gallery and padding, so the header ends at its edge. */
+  --site-frame: 102.5rem;
 
   /* Chrome runs at the app's density, reading text at 16px. */
   --sl-nav-height: 4rem;
@@ -464,12 +465,28 @@ site-search dialog {
   max-width: 68.75rem;
 }
 
+/* Gallery pages go without a table of contents and start where the docs
+   content starts, extending right to 82rem (two ~650px cards). */
+:root:has([data-full-page]) .content-panel .sl-container {
+  max-width: 82rem;
+}
+@media (min-width: 72rem) and (max-width: 89.99rem) {
+  :root:has([data-full-page]) .content-panel .sl-container {
+    margin-inline: max(0px, calc(50% - (var(--sl-content-width) + var(--sl-sidebar-width)) / 2 - var(--sl-content-pad-x))) 0;
+  }
+}
+@media (max-width: 71.99rem) {
+  :root:has([data-full-page]) .content-panel .sl-container {
+    max-width: var(--sl-content-width);
+  }
+}
+
 /* ---------- Wide windows: one centred frame ---------- */
 /* Header, sidebar, text and page list move in together. Overrides Starlight's fixed
    layout (PageFrame.astro): recheck after a Starlight upgrade. */
 @media (min-width: 90rem) {
   :root {
-    --site-gutter: calc((100vw - var(--site-frame)) / 2);
+    --site-gutter: max(1.5rem, calc((100vw - var(--site-frame)) / 2));
   }
   .page > .header {
     padding-inline: calc(var(--site-gutter) + var(--sl-nav-pad-x));
@@ -479,6 +496,18 @@ site-search dialog {
   }
   [data-has-sidebar] .main-frame {
     padding-inline: calc(var(--site-gutter) + var(--sl-content-inline-start)) var(--site-gutter);
+  }
+  /* Content and table of contents sit next to the sidebar instead of
+     floating in the middle of the wide frame. */
+  [data-has-sidebar][data-has-toc] .main-pane {
+    width: calc(var(--sl-content-width) + 2 * var(--sl-content-pad-x));
+  }
+  [data-has-sidebar][data-has-toc] .right-sidebar-container {
+    width: var(--sl-sidebar-width);
+    margin-inline-start: 0;
+  }
+  [data-has-sidebar] .content-panel .sl-container {
+    margin-inline: 0;
   }
 }
 /* No room for the menu beside the search box: the sidebar already lists the pages. */

@@ -26,7 +26,7 @@ describe("rootsProjection (47-04)", () => {
       ],
       selection: none,
     });
-    assert.deepEqual(snapshot.cards.map((card) => card.title), ["Mine", "Agent's", "Old", "Conversation 4"]);
+    assert.deepEqual(snapshot.cards.map((card) => card.title), ["Mine", "Agent's", "Old", "Chat 4"]);
   });
 
   it("counts: needs-input includes sign-in-required; working/errors/closing are truthful", () => {

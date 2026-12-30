@@ -3,6 +3,7 @@
 // the others show what the project feed told, and can only be opened.
 // All text goes through textContent and attributes.
 
+import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import type { AgentGroup, AgentGroupsModel, OtherRow } from "../agentOverview/agentGroups.js";
 import type { ProjectChildRow } from "../agentOverview/projectFeed.js";
 import { isWaitingState, PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
@@ -199,7 +200,7 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     return { item, main, dot, title, state };
   }
 
-  const childWord = (child: ProjectChildRow): string => child.needsInput ? "Needs input" : child.stateLabel ?? "";
+  const childWord = (child: ProjectChildRow): string => child.needsInput ? SHARED_TERMS.needsInput : child.stateLabel ?? "";
   const setCurrent = (element: HTMLElement, current: boolean): void => {
     if (current) element.removeAttribute("aria-disabled");
     else element.setAttribute("aria-disabled", "true");
@@ -292,11 +293,12 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     toggleHidden(els.state, state === undefined);
     els.toggle.setAttribute("aria-expanded", String(!collapsed));
     els.toggle.setAttribute("aria-label", [
-      `Project ${label}`, ...(group.open ? ["open"] : []), summary.chats === 1 ? "1 conversation" : `${summary.chats} conversations`,
+      `Project ${label}`, ...(group.open ? ["open"] : []), summary.chats === 1 ? "1 chat" : `${summary.chats} chats`,
       ...(state === undefined ? [] : [PRIMARY_STATE_LABELS[state]]), ...(group.open || model.current ? [] : ["not current"]),
     ].join(", "));
-    els.add.setAttribute("aria-label", `New chat in ${label}`);
-    els.add.title = `New chat in ${label}`;
+    const addLabel = COMMAND_COPY["chat.new"].withTarget({ target: label });
+    els.add.setAttribute("aria-label", addLabel);
+    els.add.title = addLabel;
     setCurrent(els.add, group.open || model.current);
     els.section.classList.toggle("agent-group-stale", !group.open && !model.current);
     toggleHidden(els.body, collapsed);
@@ -321,7 +323,7 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
       for (const { card } of group.rows) {
         if (isWaitingState(card.primary)) now.set(JSON.stringify([group.projectId, card.chatId]), `${card.title}: ${PRIMARY_STATE_LABELS[card.primary]}, project ${group.name}`);
         for (const child of card.activeChildren ?? []) {
-          if (child.needsInput) now.set(JSON.stringify([group.projectId, card.chatId, child.childId]), `${child.title}: Needs input, project ${group.name}`);
+          if (child.needsInput) now.set(JSON.stringify([group.projectId, card.chatId, child.childId]), `${child.title}: ${SHARED_TERMS.needsInput}, project ${group.name}`);
         }
       }
     }
@@ -345,7 +347,7 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
       if (els === undefined) {
         els = buildGroup(() => group.projectId);
         els.body.setAttribute("role", "list");
-        els.body.setAttribute("aria-label", "Conversations");
+        els.body.setAttribute("aria-label", SHARED_TERMS.panels.chats);
         groups.set(group.projectId, els);
       }
       patchGroup(els, group, model);

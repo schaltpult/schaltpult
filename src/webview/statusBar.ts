@@ -15,6 +15,7 @@ import type {
   SessionOptionsView,
 } from "../domain/acpProjection.js";
 import { activeElement, h } from "./dom.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 
 // --- Context statistics (text is the primary representation) ---
 
@@ -274,7 +275,7 @@ export function buildStatusBar(state: StatusBarState, cb: StatusBarCallbacks): H
       // Stage 4: the pill is the visible form; the sentence stays as content
       // for AT and for the specs that assert the text.
       const text = h("span", "sr-only");
-      text.textContent = "Session options — pending";
+      text.textContent = `${COMMAND_COPY["panel.sessionOptions"].label} — pending`;
       note.appendChild(text);
       controls.appendChild(note);
     } else if (!pending) {
@@ -293,9 +294,9 @@ export function buildStatusBar(state: StatusBarState, cb: StatusBarCallbacks): H
       // button in a row of icons reads as status, not as an action.
       opener.append(icon("sliders-horizontal", 16));
       const label = h("span", "sr-only");
-      label.textContent = "Session options";
+      label.textContent = COMMAND_COPY["panel.sessionOptions"].label;
       opener.append(label);
-      opener.setAttribute("aria-label", "Session options");
+      opener.setAttribute("aria-label", COMMAND_COPY["panel.sessionOptions"].label);
       opener.title = "Open session options";
       if (blocks.length === 0) {
         // Opener visible but disabled with an accessible explanation.

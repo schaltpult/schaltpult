@@ -3,6 +3,7 @@
 // selection-title/ended surface and the tab's own restore status sentences.
 
 import { localRestoreKey, raiseRestoreStatus, type RestoreOutcome } from "../messages/deliveryMessages.js";
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import { cardById, chatTitleOf } from "./overviewLookup.js";
 import type { ConnectionState } from "./reconnect.js";
 import type { ReceiptsFeatureCtx, ReceiptViews, RejectedRow } from "./receipts.js";
@@ -71,7 +72,7 @@ export function createReceiptSlot(ctx: ReceiptSlotCtx): ReceiptSlot {
       rejectedTitles.set(chatId, title);
       return title;
     }
-    return rejectedTitles.get(chatId) ?? "this conversation";
+    return rejectedTitles.get(chatId) ?? SHARED_TERMS.fallbackChatTitle;
   }
 
   /** The ordinal is this chat's position in acceptance order; it

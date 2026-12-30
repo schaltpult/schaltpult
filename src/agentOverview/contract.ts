@@ -115,7 +115,7 @@ export type ChildRowSummary = {
  * attention indicators only. */
 export type CardSummary = {
   chatId: string;
-  /** §5.2 precedence, incl. the `Conversation N` ordinal fallback. */
+  /** §5.2 precedence, incl. the `Chat N` ordinal fallback. */
   title: string;
   agentDisplayName: string;
   agentKey: string;

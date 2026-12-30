@@ -1,5 +1,5 @@
 // Zero configured agents is now the first-run state: the rail's Agents region
-// states it and offers Add agent, which opens the Agent management drawer.
+// states it and offers Add agent, which opens the Agent definitions drawer.
 import { expect } from "@playwright/test";
 import { agentServer } from "./support/agentServer";
 import { openProject } from "./support/openChat";
@@ -32,7 +32,7 @@ test("empty agents.json shows the rail message, Add agent opens agent management
     await add.click();
     const drawer = page.locator("#shell-drawer");
     await expect(drawer).toBeVisible();
-    await expect(drawer).toHaveAttribute("aria-label", "Agent management");
+    await expect(drawer).toHaveAttribute("aria-label", "Agent definitions");
   } finally {
     await ctx.dispose();
   }

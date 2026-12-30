@@ -57,11 +57,11 @@ export const NOTICES_CATALOG: Pick<Catalog,
   },
   "chat.previous-not-live": {
     severity: "info", lifetime: "transient", dismissible: true,
-    text: () => "The previous conversation is no longer live on this server.",
+    text: () => "The previous chat is no longer live on this server.",
   },
   "overview.none-need-input": {
     severity: "info", lifetime: "transient", dismissible: true,
-    text: () => "No conversation needs input.",
+    text: () => "No chat needs input.",
   },
   // What the overview announces for a next-input request whose answer is a notice.
   "overview.announcement": {
@@ -98,7 +98,7 @@ export const NOTICES_CATALOG: Pick<Catalog,
   // The launcher's sentence when a refused restore carries no text of its own.
   "restore.previous-unavailable": {
     severity: "info", lifetime: "transient", dismissible: true,
-    text: () => "The previous conversation could not be restored.",
+    text: () => "The previous chat could not be restored.",
   },
   "project.refused": {
     severity: "error", lifetime: "transient", dismissible: true,

@@ -22,7 +22,7 @@ export const DELIVERY_CATALOG: Pick<Catalog,
   // --- chat loading, delivery and receipts (src/client/receipts.ts) ---
   "chat.loading": {
     severity: "info", lifetime: "sticky", dismissible: false,
-    text: () => "Loading conversation…",
+    text: () => "Loading chat…",
   },
   "delivery.sending": {
     severity: "info", lifetime: "sticky", dismissible: false,
@@ -77,10 +77,10 @@ export const DELIVERY_CATALOG: Pick<Catalog,
   },
   "restore.origin-gone": {
     severity: "warning", lifetime: "transient", dismissible: true,
-    text: () => "That conversation is no longer open.",
+    text: () => "That chat is no longer open.",
   },
   "restore.origin-ended": {
     severity: "warning", lifetime: "transient", dismissible: true,
-    text: () => "That conversation is no longer open. The unsent message is kept in this tab.",
+    text: () => "That chat is no longer open. The unsent message is kept in this tab.",
   },
 };

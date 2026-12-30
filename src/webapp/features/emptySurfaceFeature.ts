@@ -3,6 +3,7 @@
 // mutable state; rendering is a projection of the live context, except for the
 // open-folder form, which keeps what the user typed.
 
+import { COMMAND_COPY, SHARED_TERMS, withEllipsis } from "../../presentation/commandCopy.js";
 import { emptyState, type EmptyStateOptions } from "../emptyState.js";
 import { compareRecents } from "../recentOrder.js";
 import { createDirectoryFields } from "./projectDirectoryForm.js";
@@ -80,7 +81,7 @@ export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySur
     manage.type = "button";
     manage.className = "acp-btn acp-empty-manage";
     manage.dataset.variant = "ghost";
-    manage.textContent = "Manage projects";
+    manage.textContent = COMMAND_COPY["projects.manage"].label;
     manage.addEventListener("click", () => ctx.openDrawer("projects"));
     return manage;
   }
@@ -94,7 +95,7 @@ export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySur
     const label = document.createElement("label");
     label.htmlFor = "chat-empty-directory";
     label.className = "acp-empty-open-label";
-    label.textContent = "Open a folder";
+    label.textContent = COMMAND_COPY["projects.openFolder"].label;
     const row = document.createElement("div");
     row.className = "acp-empty-open-row";
     const { input, button, message } = createDirectoryFields({
@@ -141,7 +142,7 @@ export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySur
         icon: "folder-open",
         title: `Open ${preselection.displayName}?`,
         body: `${preselection.canonicalDir} — this tab is not bound to a project yet.`,
-        action: { label: "Open project", role: "chat-empty-open", onClick: button => { void ctx.openRecent(target, button); } },
+        action: { label: COMMAND_COPY["projects.open"].label, role: "chat-empty-open", onClick: button => { void ctx.openRecent(target, button); } },
         extra: browse,
       };
     } else if (selection.kind !== "present") {
@@ -154,8 +155,8 @@ export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySur
       start.append(openFolder, manageProjectsButton());
       state = {
         icon: "brand",
-        title: "No project selected",
-        body: "Open a saved project or enter an absolute path.",
+        title: SHARED_TERMS.emptyStates.noProjectSelected,
+        body: SHARED_TERMS.emptyStates.noProjectSelectedBody,
         extra: start,
       };
     } else if (catalog !== undefined && catalog.length === 0) {
@@ -163,10 +164,10 @@ export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySur
       empty.dataset.kind = "zero-agents";
       state = {
         icon: "wrench",
-        title: "No agents configured",
-        body: "Add an agent definition, then start a conversation.",
+        title: SHARED_TERMS.emptyStates.noAgentsConfiguredTitle,
+        body: SHARED_TERMS.emptyStates.noAgentsConfiguredBody,
         action: {
-          label: "Open agent management",
+          label: SHARED_TERMS.panels.openAgentDefinitions,
           onClick: () => ctx.openAgentManagement(),
         },
       };
@@ -175,17 +176,17 @@ export function createEmptySurfaceFeature(ctx: EmptySurfaceFeatureCtx): EmptySur
       empty.dataset.kind = "directory-unavailable";
       state = {
         icon: "triangle-alert",
-        title: "Working directory unavailable",
-        body: "This project's directory is not available. Reopen the project from Projects or choose another project.",
-        action: { label: "Choose a project", onClick: () => ctx.openDrawer("projects") },
+        title: SHARED_TERMS.emptyStates.directoryUnavailable,
+        body: SHARED_TERMS.emptyStates.directoryUnavailableBody,
+        action: { label: COMMAND_COPY["projects.choose"].label, onClick: () => ctx.openDrawer("projects") },
       };
     } else {
       empty.dataset.kind = "no-selection";
       state = {
         icon: "list-checks",
-        title: "No conversation selected",
-        body: "Start a conversation or choose one from Running agents.",
-        action: { label: "New conversation", role: "chat-empty-start", onClick: () => ctx.openLauncher() },
+        title: SHARED_TERMS.emptyStates.noChatSelected,
+        body: SHARED_TERMS.emptyStates.noChatSelectedBody,
+        action: { label: withEllipsis(COMMAND_COPY["chat.new"].label), role: "chat-empty-start", onClick: () => ctx.openLauncher() },
       };
     }
     empty.append(emptyState(state));

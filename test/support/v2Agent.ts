@@ -8,6 +8,9 @@
 //   "permission-command" command permission subject
 //   "permission-none"    no permission subject
 //   "rule-request {..}"  a permission whose subject is the given JSON
+//   "permission-left"    a permission the agent forgets: blocked, then idle
+//   "background-question" a permission asked while idle; it stays open
+//   "subagents-left"     the same for a child
 //   "tools"              tool upsert + content chunks
 //   "toolchunks"         tool content chunks that accumulate
 //   "plans"              two item plans, one replaced, one removed, markdown
@@ -60,6 +63,7 @@ import {
   type AvailableCommand,
   type ContentBlock,
   type PermissionOption,
+  type QuotaStatusResponse,
   type RequestPermissionSubject,
   type SessionConfigOption,
   type SessionOptionsRequest,
@@ -140,6 +144,8 @@ export type V2AgentOptions = {
   fork?: boolean;
   sessionOptionsCapability?: boolean;
   sessionOptions?: (params: SessionOptionsRequest) => SessionOptionsResponse | Promise<SessionOptionsResponse>;
+  /** Advertise `quota` and answer `quota/status` with this snapshot. */
+  quota?: QuotaStatusResponse;
 };
 
 /** V9 (D6): one prompt held until the current foreground work reports idle. */
@@ -168,6 +174,9 @@ export const SCENARIO_MATCHERS: readonly { match: string | RegExp; scenario: str
   { match: "usage-limit", scenario: "usage-limit" },
   { match: "error-generic", scenario: "error-generic" },
   { match: "subagents-parent-cancel", scenario: "subagents-parent-cancel" },
+  { match: "subagents-left", scenario: "subagents-left" },
+  { match: "background-question", scenario: "background-question" },
+  { match: "permission-left", scenario: "permission-left" },
   { match: "subagents-hold", scenario: "subagents-hold" },
   { match: "subagents", scenario: "subagents" },
   { match: "permission-command", scenario: "permission-command" },
@@ -509,12 +518,14 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
             ...(options.sessionOptionsCapability === true ? { options: {} } : {}),
           },
           ...(options.auth === true || options.authFile !== undefined ? { auth: options.authStatus === true ? { status: {} } : {} } : {}),
+          ...(options.quota === undefined ? {} : { quota: {} }),
         },
         authMethods: options.auth === true
           ? [{ methodId: "agent-login", type: "agent", name: "Agent login" }]
           : [],
       };
     })
+    .onRequest(methods.agent.quota.status, () => options.quota ?? { pools: [] })
     .onRequest(methods.agent.auth.login, () => {
       received.login.push({});
       authenticated = true;
@@ -836,7 +847,11 @@ export function createV2Agent(options: V2AgentOptions = {}): V2Agent {
 /** Child mode: NDJSON over stdio, indistinguishable from a real agent. */
 export function startChild(): AgentConnection {
   installTransportLifetime();
-  const harness = createV2Agent({ auth: process.env.V2_AGENT_AUTH === "1", authStatus: process.env.V2_AGENT_AUTH_STATUS === "1", authFile: process.env.V2_AGENT_AUTH_FILE, fork: process.env.V2_AGENT_FORK === "1" });
+  let quota: QuotaStatusResponse | undefined;
+  if (process.env.V2_AGENT_QUOTA !== undefined) {
+    try { quota = JSON.parse(process.env.V2_AGENT_QUOTA) as QuotaStatusResponse; } catch { /* malformed: no quota */ }
+  }
+  const harness = createV2Agent({ auth: process.env.V2_AGENT_AUTH === "1", authStatus: process.env.V2_AGENT_AUTH_STATUS === "1", authFile: process.env.V2_AGENT_AUTH_FILE, fork: process.env.V2_AGENT_FORK === "1", ...(quota === undefined ? {} : { quota }) });
   const stream = ndJsonStream(
     Writable.toWeb(process.stdout) as unknown as WritableStream<Uint8Array>,
     Readable.toWeb(process.stdin) as unknown as ReadableStream<Uint8Array>,

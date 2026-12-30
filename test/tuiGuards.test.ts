@@ -144,7 +144,8 @@ describe("the terminal draws remote text cleaned", () => {
     const screen = createChatScreen({
       theme, keys: createKeymap(), client,
       timers: { now: () => Date.now(), schedule: () => 0, cancel: () => {} },
-      listDocked: () => false, listHeight: () => 10, columns: () => 80, sizes: () => ({}), onResize: () => {},
+      listDocked: () => false, listHeight: () => 10, columns: () => 80, sizes: () => ({}),
+      folded: () => new Set(), onToggleFold: () => {}, onResize: () => {},
       sidebarFits: () => false, sidebarWanted: () => false, sidebarHeight: () => 10, onSidebar: () => {},
       agentsShown: () => false, agentRows: () => [], onAgentRow: () => {}, onAgentMenu: () => {}, onChatMenu: () => {},
       rows: () => 20, scrollbars: () => false, dense: () => false, displayMode: () => "auto", onCopy: () => {}, onOpenSession: () => {},

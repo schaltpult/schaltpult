@@ -6,6 +6,7 @@
 // consent leaf. All strings verbatim from the UI spec.
 
 import { LOADING_MORE_LABEL } from "../agentsView/contract.js";
+import { COMMAND_COPY, withEllipsis } from "../presentation/commandCopy.js";
 import { truncateWithEllipsis } from "../util/truncate.js";
 import type { HistoryEntry } from "../chat/historyStore.js";
 import type { SessionCapabilityRecord } from "../discovery/capabilityCache.js";
@@ -32,7 +33,7 @@ export const SESSION_TREE_COPY = {
   loadHistoryFailed: "Couldn't load history",
   authenticationRequired: "Authentication required",
   noSessionsForFolder: "No sessions for this folder",
-  loadMore: "Load more…",
+  loadMore: withEllipsis(COMMAND_COPY["history.loadMore"].short),
   loadingMore: LOADING_MORE_LABEL,
   pageError: PAGE_ERROR_LABEL,
   chooseHistoryFolder: "Choose a history folder to list sessions",

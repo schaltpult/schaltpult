@@ -3,7 +3,7 @@
 // as a VSIX, installs it into a throwaway extensions dir and launches the
 // workbench through Playwright's Electron driver. Headless Ozone needs no X
 // server; the window is resized to 1920x1080 from the main process.
-import { _electron, expect, type ElectronApplication, type Frame, type Page } from "@playwright/test";
+import { _electron, expect, type ElectronApplication, type Frame, type Locator, type Page } from "@playwright/test";
 import { downloadAndUnzipVSCode, resolveCliArgsFromVSCodeExecutablePath } from "@vscode/test-electron";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -100,6 +100,11 @@ export async function openVsCodeFixture(options: { syncMarketplaceOnDispose?: bo
 export async function collapsePane(page: Page, title: RegExp): Promise<void> {
   const header = page.locator(".part.sidebar .pane-header").filter({ hasText: title }).first();
   if ((await header.getAttribute("aria-expanded")) === "true") await header.click();
+}
+
+/** The side bar pane header of the view titled `title`; VS Code names the button `${title} Section`. */
+export function paneHeader(page: Page, title: string): Locator {
+  return page.getByRole("button", { name: `${title} Section`, exact: true });
 }
 
 /** Wait out the transient "message was accepted" banner so it cannot sit over the composer footer. */

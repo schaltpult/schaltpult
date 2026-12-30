@@ -1,4 +1,4 @@
-// The Running agents pane over several projects, as both clients draw it.
+// The Chats pane over several projects, as both clients draw it.
 
 import assert from "node:assert/strict";
 import { join } from "node:path";

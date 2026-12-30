@@ -6,6 +6,7 @@ import { expect, type Browser, type BrowserContext, type Cookie, type Locator, t
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SHARED_TERMS } from "../../src/presentation/commandCopy.js";
 import { startServerWith } from "../../test/browser/webapp/support/serverHarness";
 import { launchAgent, openProject } from "../../test/browser/webapp/support/openChat";
 import {
@@ -116,7 +117,7 @@ export async function startOtherProject(browser: Browser, session: WebappGallery
   // A frozen clock moves on until the card shows the question.
   await expect(async () => {
     if (frozen) await session.page.clock.runFor(200);
-    await expect(card).toContainText("Needs input", { timeout: 100 });
+    await expect(card).toContainText(SHARED_TERMS.needsInput, { timeout: 100 });
   }).toPass({ timeout: 15_000 });
   return card;
 }

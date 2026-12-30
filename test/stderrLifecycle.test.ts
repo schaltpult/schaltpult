@@ -225,7 +225,7 @@ describe("stderr lifecycle", () => {
       assert.equal(crashRow.className, "row crash");
       const button = crashRow.children.find(c => c.tag === "button");
       assert.ok(button, "Reconnect button rendered");
-      assert.equal(button!.textContent, "Reconnect");
+      assert.equal(button!.textContent, "Reconnect the agent");
     } finally {
       await f.dispose();
     }
@@ -266,7 +266,7 @@ describe("stderr lifecycle", () => {
       const row = clean.rows().find(r => r.dataset.id.startsWith("crash-"));
       assert.ok(row, "the dead connection is recoverable");
       assert.equal(clean.phase(), "crashed");
-      assert.ok(row.children.some(c => c.tag === "button" && c.textContent === "Reconnect"));
+      assert.ok(row.children.some(c => c.tag === "button" && c.textContent === "Reconnect the agent"));
     } finally {
       await clean.dispose();
     }

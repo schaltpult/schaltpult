@@ -72,7 +72,7 @@ test("two tabs share transcript and pending permission while private draft and c
     await expect(second.locator("[data-role='launcher']")).toBeVisible();
     await expect(cards(second)).toHaveCount(1);
     await cards(second).first().locator("[data-role='card-main']").click();
-    await expect(second.locator("#chat-region-title")).toHaveText("Conversation 1");
+    await expect(second.locator("#chat-region-title")).toHaveText("Chat 1");
     // Selecting a running card from the launcher presents the chat; closing
     // the launcher hands the surface to the chat the host confirmed.
     await dismissLauncher(second);
@@ -82,7 +82,7 @@ test("two tabs share transcript and pending permission while private draft and c
     // TAB-01/UI §13: a long custom title clamps to two lines, keeps its full
     // accessible name and never widens the shell at 320 px.
     await cards(second).first().locator("[data-role='card-menu']").click();
-    await second.locator("[data-role='card-menu-popup'] [data-role='card-menu-item']", { hasText: "Rename conversation" }).click();
+    await second.locator("[data-role='card-menu-popup'] [data-role='card-menu-item']", { hasText: "Rename chat" }).click();
     const rename = cards(second).first().locator(".card-rename");
     await rename.fill(LONG_TITLE);
     await rename.press("Enter");
@@ -138,7 +138,7 @@ test("shared queue: both tabs render the same rows, a remove reaches both and th
     await second.locator("#new-conversation").click();
     await expect(cards(second)).toHaveCount(1);
     await cards(second).first().locator("[data-role='card-main']").click();
-    await expect(second.locator("#chat-region-title")).toHaveText("Conversation 1");
+    await expect(second.locator("#chat-region-title")).toHaveText("Chat 1");
     await dismissLauncher(second);
     await expect(composer(second)).toBeVisible();
 

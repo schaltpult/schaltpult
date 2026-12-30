@@ -37,13 +37,13 @@ test("a signed-out agent offers sign-in at once; the View menu shows the account
     await expect(card).toHaveCount(0);
     await viewMenu.click();
     await expect(account).toContainText("Not signed in");
-    await account.getByRole("menuitem", { name: "Sign in…" }).click();
+    await account.getByRole("menuitem", { name: "Sign in to the agent…" }).click();
     await card.getByRole("button", { name: "Agent login" }).click();
     await expect(card).toHaveCount(0);
 
     await viewMenu.click();
     await expect(account).toContainText("Demo Plan (me@example.com)");
-    await account.getByRole("menuitem", { name: "Sign out…" }).click();
+    await account.getByRole("menuitem", { name: "Sign out of the agent…" }).click();
     await expect(account.getByRole("menuitem", { name: "Stay signed in" })).toBeFocused();
     if (process.env.ACCOUNT_SHOT !== undefined) await page.screenshot({ path: process.env.ACCOUNT_SHOT });
     await account.getByRole("menuitem", { name: "Sign out", exact: true }).click();
@@ -75,13 +75,13 @@ test("an agent that lists no method says to sign in with its own tool; Reconnect
     const card = page.locator("[data-role='auth-card']");
     const viewMenu = page.getByRole("button", { name: /^View/ });
     const account = page.locator("[data-role='account-group']");
-    const reconnect = card.getByRole("button", { name: "Reconnect" });
+    const reconnect = card.getByRole("button", { name: "Reconnect the agent" });
     await expect(card).toContainText("own command-line tool");
     if (process.env.MANUAL_SHOT !== undefined) await page.screenshot({ path: process.env.MANUAL_SHOT });
     await card.getByRole("button", { name: "Dismiss sign-in" }).click();
     await expect(card).toHaveCount(0);
     await viewMenu.click();
-    await account.getByRole("menuitem", { name: "Sign in…" }).click();
+    await account.getByRole("menuitem", { name: "Sign in to the agent…" }).click();
 
     // Still signed out: the new connection asks again.
     await reconnect.click();

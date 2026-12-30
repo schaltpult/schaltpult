@@ -413,7 +413,7 @@ describe("panel intent security", () => {
       assert.equal((confirm as { chatId?: string }).chatId, chatId);
     });
 
-    it("Stop & close cancels-and-closes the confirmed chat; a duplicate close-stop is a no-op", async () => {
+    it("Stop and close cancels-and-closes the confirmed chat; a duplicate close-stop is a no-op", async () => {
       const h = loadPanel(fakeRegistry(), true);
       const chatId = await startOneChat(h);
       const chat = h.registry.current!;

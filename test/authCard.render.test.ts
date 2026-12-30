@@ -239,8 +239,8 @@ describe("auth card rendering (46-05)", () => {
     assert.equal(view.root.querySelector("[data-role='auth-card']"), undefined);
     const row = view.root.querySelector("[data-role='auth-required-row']");
     assert.ok(row, "the chat-local re-entry row replaces the card");
-    assert.equal(textOf(row!), "Sign-in required.Sign in");
-    const signIn = buttonOf(row!, "Sign in");
+    assert.equal(textOf(row!), "Sign-in required.Sign in to the agent");
+    const signIn = buttonOf(row!, "Sign in to the agent");
     assert.ok(signIn);
     signIn!.click();
     assert.deepEqual(view.sent.at(-1), { command: "chat/auth-open", chatId: "c" });

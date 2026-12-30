@@ -6,6 +6,7 @@
 // The composition root owns the Escape stack, so this module never listens for
 // Escape: it exposes close() and asks for it through onRequestClose.
 
+import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import { isImeComposing } from "../webview/ime.js";
 import { createModal } from "./modal.js";
 
@@ -175,10 +176,10 @@ export function rankEntries(entries: readonly PaletteEntry[], query: string): Ra
 
 const KIND_LABELS: Readonly<Record<PaletteKind, string>> = {
   project: "Project",
-  conversation: "Chat",
-  "new-conversation": "New",
+  conversation: SHARED_TERMS.panels.chat,
+  "new-conversation": COMMAND_COPY["chat.new"].short,
   panel: "Panel",
-  theme: "Theme",
+  theme: COMMAND_COPY["panel.theme"].label,
 };
 
 type CommandPaletteOptions = {

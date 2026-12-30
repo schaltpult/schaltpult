@@ -4,6 +4,7 @@
 
 import type { OverviewSnapshot } from "../../agentOverview/contract.js";
 import { negotiatedProtocolLabel } from "../../presentation/protocolLabel.js";
+import { SHARED_TERMS } from "../../presentation/commandCopy.js";
 import { chatTitleOf } from "../../client/overviewLookup.js";
 import { projectDisplayName, type ProjectNameRecord } from "../projectName.js";
 import type { DiagnosticEntry, DiagnosticsFrame, ReportFrame, StandaloneServerFacts, TrafficFrame } from "../../wire/standaloneFrames.js";
@@ -201,7 +202,7 @@ export function createDiagnosticsView(deps: DiagnosticsViewDeps): DiagnosticsVie
     if (operationId.length > 0) {
       return { kind: "discovery", text: `Discovery ${agentName} (operation ${operationId})` };
     }
-    if (chatId.length > 0) return { kind: "chat", text: "Chat" };
+    if (chatId.length > 0) return { kind: "chat", text: SHARED_TERMS.panels.chat };
     return { kind: "project", text: "Project-scoped" };
   }
 

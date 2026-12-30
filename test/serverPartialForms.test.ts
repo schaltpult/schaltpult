@@ -108,7 +108,7 @@ async function fixture(): Promise<Fixture> {
         .map((b) => b.text)
         .join(" ");
       if (text.includes("form")) {
-        void agent.elicitationCreate({
+        await agent.elicitationCreate({
           sessionId: params.sessionId,
           mode: "form",
           message: "Pick",
@@ -119,7 +119,7 @@ async function fixture(): Promise<Fixture> {
           },
         }).catch(() => {});
       } else if (text.includes("url-bad")) {
-        void agent.elicitationCreate({
+        await agent.elicitationCreate({
           sessionId: params.sessionId,
           mode: "url",
           message: "Open",
@@ -127,7 +127,7 @@ async function fixture(): Promise<Fixture> {
           elicitationId: "e-url-bad",
         }).catch(() => {});
       } else if (text.includes("url")) {
-        void agent.elicitationCreate({
+        await agent.elicitationCreate({
           sessionId: params.sessionId,
           mode: "url",
           message: "Open",
@@ -135,7 +135,7 @@ async function fixture(): Promise<Fixture> {
           elicitationId: "e-url",
         }).catch(() => {});
       } else if (text.includes("permission")) {
-        void agent.requestPermission({
+        await agent.requestPermission({
           sessionId: params.sessionId,
           toolCall: { toolCallId: "forms-tool", title: "Forms tool" },
           options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
@@ -177,8 +177,14 @@ describe("standalone partial forms: connection-local values and dispatch", funct
       await settleTicks(8);
 
       // An unrelated interactions change re-pushes to both connections.
-      await sendPrompt(fx, projectId, chatId, "permission please");
-      await settleTicks(10);
+      const { sessionId } = fx.projects.get(projectId)!.application()!.registry.get(chatId)!.chat.state();
+      void fx.agent().requestPermission({
+        sessionId: sessionId!,
+        toolCall: { toolCallId: "forms-tool", title: "Forms tool" },
+        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+      }).catch(() => {});
+      await settleTicks(25);
+      assert.equal(interactionsOf(a).interactions.length, 2, "the change reached A");
       assert.deepEqual(interactionsOf(a).partialForms, { [card!.interactionId]: { note: "typing" } }, "A sees its own partial value");
       assert.equal(interactionsOf(b).partialForms?.[card!.interactionId], undefined, "B never sees A's value");
 

@@ -153,7 +153,7 @@ Rules:
 - Groups are sorted by name (case-insensitive), then directory. Cards keep the
   order of the existing overview: pinned first, then creation order.
 - `title` follows the existing precedence: user, session, history,
-  `Conversation N`.
+  `Chat N`.
 - `detail` uses the same browser wording as today's snapshot.
 - `activeChildren` holds only subagents that run or wait, in announcement order.
   Idle and historical ones are left out. If an ancestor is left out, `depth`
@@ -220,7 +220,7 @@ openChildId?: string;   // only together with openChatId
 - If `openChildId` is no longer available, the root chat opens with the
   existing recovery notice.
 - If the chat ended meanwhile, the recorded surface is presented and the client
-  says `That conversation is no longer open.`
+  says `That chat is no longer open.`
 - The fields are used once. A reconnect sends `mountedChatId` as today.
 
 ## 6. Switching
@@ -336,7 +336,7 @@ Ctrl/Cmd-click and middle-click on a chat of another project open
 `chat` is a new parameter. Both parameters are removed from the address at boot,
 as `project` is today. If the chat is live, the tab opens it directly: this
 starts no agent. Otherwise the tab shows the project and says that the
-conversation is no longer open.
+chat is no longer open.
 
 ### 6.6 Projects list
 
@@ -446,7 +446,7 @@ The setting **Subagents in other projects** has two values:
 
 ### 7.7 Search
 
-"Search conversations", the command palette and the TUI's finder search all
+"Search chats", the command palette and the TUI's finder search all
 groups. Results of other projects show the project name and switch when chosen.
 Results in the open project come first when the match is equal.
 
@@ -468,7 +468,7 @@ Results in the open project come first when the match is equal.
    those of the other groups in pane order. It opens the entry after the one
    displayed now, and wraps at the end.
 3. An entry in another project is a switch. Nothing is answered automatically.
-4. With an empty list the existing `No conversation needs input.` is shown.
+4. With an empty list the existing `No chat needs input.` is shown.
 
 After a switch the open project is a different one, so "open project first"
 would jump back and forth between two projects. The round therefore remembers

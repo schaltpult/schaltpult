@@ -172,7 +172,7 @@ test("the palette's Show messages opens the list", async ({ page }) => {
     await page.goto(server.url);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     await page.keyboard.press("Control+k");
-    await page.locator("#palette-input").fill("show messages");
+    await page.locator("#palette-input").fill("messages");
     await expect(page.locator("#palette-listbox .palette-option")).toHaveCount(1);
     await page.keyboard.press("Enter");
     await expect(list(page)).toBeVisible();

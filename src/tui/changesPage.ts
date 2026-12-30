@@ -1,5 +1,6 @@
 // "Review changes" in the terminal: the files, then all edits of one file.
 
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import type { ChangedFile, ChangeReview } from "../presentation/changeReview.js";
 import { editTotals, failedEditsText, fileTotals, REVIEW_COPY, reviewChanges, reviewSummary } from "../presentation/changeReview.js";
 import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
@@ -87,7 +88,7 @@ function commentEntries(host: ChangesHost): MenuEntry[] {
     {
       id: "comments", label: "Remove a comment…",
       open: () => ({
-        title: "Remove a comment", empty: "No comments.",
+        title: "Remove a comment", empty: SHARED_TERMS.emptyStates.panelEmpty.noComments,
         entries: () => notes.list().map(note => ({ id: note.id, label: cleanLine(notePlace(note)), detail: cleanLine(note.text), stays: true, run: () => notes.remove(note.id) })),
       }),
     },

@@ -98,7 +98,7 @@ async function reachReconnectConsent(page: Page, ctx: Ctx): Promise<string> {
   }
 
   const spawns = ctx.spawnedCount();
-  await crashRow(page).getByRole("button", { name: "Reconnect" }).click();
+  await crashRow(page).getByRole("button", { name: "Reconnect the agent" }).click();
   await expect(consentCard(page)).toHaveCount(1);
   await expect(consentCard(page).locator(".btn-primary")).toHaveText("Accept");
   await expect(consentCard(page).locator(".btn-secondary")).toHaveText("Decline");

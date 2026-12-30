@@ -6,7 +6,7 @@
 import type { PendingStripRow } from "../agentOverview/pendingStrip.js";
 
 /** The one stale-open sentence, verbatim. */
-export const PENDING_STALE_COPY = "That conversation is no longer open.";
+export const PENDING_STALE_COPY = "That chat is no longer open.";
 
 export type PendingRequestsStrip = {
   render(rows: readonly PendingStripRow[], overflow: boolean, visible: boolean): void;

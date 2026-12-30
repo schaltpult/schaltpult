@@ -40,7 +40,7 @@ test("centerDelta reports the horizontal distance between two box centers", () =
 test("designationFor builds the shared subagent designation and the shared copy constants stay stable", () => {
   expect(designationFor("Researcher")).toBe("Subagent · Researcher");
   expect(designationFor("Reader")).toBe("Subagent · Reader");
-  expect([READY, RUNNING, CANCEL_CURRENT_WORK]).toEqual(["Ready", "Running", "Cancel current work"]);
+  expect([READY, RUNNING, CANCEL_CURRENT_WORK]).toEqual(["Ready", "Running", "Stop this subagent's work"]);
 });
 
 test("tempDir creates a tracked root and cleanupRegisteredTempDirs removes it", async () => {

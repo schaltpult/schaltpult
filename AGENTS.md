@@ -12,9 +12,20 @@
 - `src/client/` — client core shared by every remote client of the standalone server; hosts supply `ports.ts`. No DOM, Node, `vscode` or terminal imports. In `frameRouter.ts` the stage order is behaviour. `chatModel.ts` is the one place that applies a host frame to the displayed chat.
 - `src/tui/` — terminal client (pi-tui, Node). Every remote string goes through `sanitize.ts` before it is drawn. Must not import `src/server/`, `src/vscode/`, `src/webview/` or `src/webapp/`.
 - `src/server/` — standalone server; `src/webapp/` — its browser app, one `features/*Feature.ts` per surface.
+- `src/presentation/commandCopy.ts` — the one catalog of user-facing command names and shared UI terms. Leaf module: no DOM, Node, `vscode` or `src/messages/` imports.
 - `src/messages/` — message model, catalog, typed failures and raisers; the pure placement rules are in `src/presentation/messagePlacement.ts`.
 - `src/chat/` — chat aggregate, prompt queue, turn state, history, restoration.
 - `src/connection/` — agent spawn, transport, lifecycle, auth; `src/discovery/` — agent catalog, config, consent; `src/protocol/` — command table and intent surface; `src/util/` — leaf helpers.
+
+## User-facing names and strings
+
+- Command names and shared UI terms (labels, tooltips, accessible names, questions, confirm and cancel buttons, progress text, panel titles, empty states) are written only in `src/presentation/commandCopy.ts`; surfaces read them from there and add `…` with `withEllipsis`. The scripts under `scripts/` read names from the catalog, too.
+- Notifications, errors and recovery sentences stay in `src/messages/catalog/`; entries quote command names from the catalog. One-off hints, layout labels and explanations on a single page stay beside the code that draws them. The only static copies are `package.json` command titles, checked against the catalog.
+- To add or change a command name: change the catalog first, then the surfaces, then the `package.json` title (Title Case, under category `Schaltpult`). `test/commandCopy.test.ts` checks wording, invariants and package titles; `test/commandLiteralCopy.test.ts` rejects catalog strings written outside the catalog.
+- Nouns: **chat** is the entity (root, live or saved), **subagent** a child, **agent** the process, definition or account, **session** the agent-side persisted session. "Conversation" stays only where it means the content.
+- Ellipsis: catalog strings carry none except progress text. A surface adds `…` only when the command needs a value, choice or confirmation before acting; commands that open a page or panel get none, and neither do confirm buttons, accessible names, placeholders or titles.
+- Sentence case everywhere except VS Code command palette titles, which are Title Case. An accessible name contains the visible label, ignoring case.
+- A literal-copy exception is justified only for a generic string (nearly always one word) that genuinely has another meaning in that file; record string, file and reason. Replace real copies from the catalog; stale exceptions fail.
 
 ## References
 

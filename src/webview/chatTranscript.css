@@ -771,6 +771,7 @@
     /* R2-7 (F8): the consent card is a centred, launcher-width surface in the
        chat column. */
     .consent {
+      box-sizing: border-box;
       width: calc(100% - var(--ui-space-3xl));
       max-width: 640px;
       margin: var(--ui-space-3xl) auto;

@@ -17,12 +17,6 @@ export const PREVIEW_NO_TEXT = "No message text";
 /** §13 #21/#22. */
 export const DETAIL_SHOW = "Show full message";
 export const DETAIL_HIDE = "Hide full message";
-/** §13 #24. */
-export const RECOVER_LABEL = "Recover";
-/** V9 §13 (D6c): resend an uncertain message with its stored key. */
-export const RETRY_LABEL = "Retry";
-/** §13 #27. */
-export const DISCARD_LABEL = "Discard";
 /** §13 #30. */
 export const DISCARD_PROMPT = "Discard this message? It cannot be recovered.";
 /** §13 #33/#34. */
@@ -67,7 +61,7 @@ export function couldntRetry(reason: string): string {
 }
 
 /** The chat a message belongs to is gone; the host still lists the message. */
-export const ORIGIN_GONE = "That conversation is no longer open. The failed message is still listed.";
+export const ORIGIN_GONE = "That chat is no longer open. The failed message is still listed.";
 
 export function recoveredSentence(destination: "draft" | "retained", resolution: string | undefined): string {
   if (destination === "retained") return RECOVERED_RETAINED;

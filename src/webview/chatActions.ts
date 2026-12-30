@@ -5,8 +5,7 @@
 import type { EmitCommand } from "../wire/clientCommands.js";
 import { MESSAGE_CAP } from "../client/composerSubmission.js";
 import { hasMessages, chatMarkdown, markdownFileName, SAVE_MARKDOWN_COPY } from "../presentation/chatMarkdown.js";
-import { REVIEW_COPY } from "../presentation/changeReview.js";
-import { FIND_COPY } from "../presentation/findInChat.js";
+import { COMMAND_COPY, surfaceLabel, withEllipsis } from "../presentation/commandCopy.js";
 import { OWN_PROMPTS_COPY } from "../presentation/ownPrompts.js";
 import { PROMPT_SEARCH_COPY } from "../presentation/promptSearch.js";
 import { SAVED_PROMPTS_COPY } from "../presentation/savedPromptsView.js";
@@ -60,12 +59,12 @@ export function openFind(viewState: ChatViewState): void {
 }
 
 export const findAction = (viewState: ChatViewState): ViewMenuAction => ({
-  role: "find-in-chat", label: FIND_COPY.action, help: `${FIND_COPY.help} (${keyText("findInChat")})`,
+  role: "find-in-chat", label: withEllipsis(COMMAND_COPY["transcript.find"].label), help: COMMAND_COPY["transcript.find"].help({ key: keyText("findInChat") }),
   opens: true, run: () => openFind(viewState),
 });
 
 export const reviewAction = (viewState: ChatViewState): ViewMenuAction => ({
-  role: "review-changes", label: REVIEW_COPY.action, help: "Every file this chat's tools changed, with the diffs",
+  role: "review-changes", label: COMMAND_COPY["transcript.reviewChanges"].label, help: COMMAND_COPY["transcript.reviewChanges"].help,
   opens: true, run: () => openReview(viewState),
 });
 
@@ -80,16 +79,18 @@ export function chatMenuActions(ctx: {
   return [
     findAction(viewState),
     reviewAction(viewState),
-    { role: "previous-message", label: "Your previous message", help: keyText("previousMessage"), run: () => jumpToMessage(viewState, "previous") },
-    { role: "next-message", label: "Your next message", help: keyText("nextMessage"), run: () => jumpToMessage(viewState, "next") },
-    { role: "own-prompts", label: OWN_PROMPTS_COPY.action, help: `${OWN_PROMPTS_COPY.help} (${keyText("ownPrompts")})`, opens: true, run: () => openOwnPrompts(viewState) },
+    { role: "previous-message", label: COMMAND_COPY["transcript.previousMessage"].label, help: keyText("previousMessage"), run: () => jumpToMessage(viewState, "previous") },
+    { role: "next-message", label: COMMAND_COPY["transcript.nextMessage"].label, help: keyText("nextMessage"), run: () => jumpToMessage(viewState, "next") },
+    { role: "own-prompts", label: OWN_PROMPTS_COPY.action, help: COMMAND_COPY["transcript.ownMessages"].help({ key: keyText("ownPrompts") }), opens: true, run: () => openOwnPrompts(viewState) },
     {
-      role: "search-prompts", label: PROMPT_SEARCH_COPY.action, opens: true, run: () => openPromptSearch(viewState),
-      help: capabilities.promptSearchKey === true ? `${PROMPT_SEARCH_COPY.help} (${keyText("earlierPrompts")})` : PROMPT_SEARCH_COPY.help,
+      role: "search-prompts", label: withEllipsis(PROMPT_SEARCH_COPY.action), opens: true, run: () => openPromptSearch(viewState),
+      help: capabilities.promptSearchKey === true
+        ? COMMAND_COPY["transcript.searchEarlier"].help({ key: keyText("earlierPrompts") })
+        : COMMAND_COPY["transcript.searchEarlier"].help({}),
     },
     { role: "saved-prompts", label: SAVED_PROMPTS_COPY.action, help: SAVED_PROMPTS_COPY.help, opens: true, run: () => openSavedPrompts(viewState) },
     {
-      role: "save-markdown", label: SAVE_MARKDOWN_COPY.action, help: SAVE_MARKDOWN_COPY.help,
+      role: "save-markdown", label: withEllipsis(SAVE_MARKDOWN_COPY.action), help: SAVE_MARKDOWN_COPY.help,
       run: () => {
         // VS Code saves on the host, which has the same rows and the dialog.
         if (capabilities.saveText === undefined) ctx.emit("chat/save-markdown", { chatId });
@@ -100,7 +101,7 @@ export function chatMenuActions(ctx: {
       },
     },
     ...(capabilities.messageEditor === true ? [{
-      role: "edit-message", label: "Write in an editor tab…", help: "Saving the tab puts the text into the message box", opens: true,
+      role: "edit-message", label: surfaceLabel("transcript.writeInEditor", "vscode"), help: COMMAND_COPY["transcript.writeInEditor"].help, opens: true,
       run: () => {
         const composer = viewState.compose.handle;
         const text = composer?.input.value ?? "";

@@ -6,6 +6,7 @@ import type { BackgroundItemView } from "../wire/protocol.js";
 import type { SubagentTreeRow } from "../agentOverview/treeProjection.js";
 import type { BackgroundTerminalFacts, BackgroundToolFacts } from "../timeline/types.js";
 import { boundedKeyPart } from "../messages/keyPart.js";
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import { isPlainObject } from "../util/guards.js";
 import { truncateWithEllipsis } from "../util/truncate.js";
 
@@ -31,7 +32,7 @@ function toolStatusLabel(status: string | undefined): string {
     case "completed": return "Done";
     case "failed": return "Failed";
     case "cancelled": return "Cancelled";
-    default: return "Running";
+    default: return SHARED_TERMS.runningWork;
   }
 }
 
@@ -59,7 +60,7 @@ export function projectBackgroundWork(list: readonly unknown[], source: Backgrou
         key: `terminal:${boundedKeyPart(terminalId)}`,
         kind: "terminal",
         label: oneLine(terminal?.command, "Terminal"),
-        status: terminal?.statusLabel ?? "Running",
+        status: terminal?.statusLabel ?? SHARED_TERMS.runningWork,
         ...(terminal?.cwd !== undefined ? { detail: terminal.cwd } : {}),
         ...(terminal?.rowId !== undefined ? { rowId: terminal.rowId, terminalId } : {}),
         ...(terminal?.canStop === true ? { canStop: true } : {}),
@@ -84,10 +85,10 @@ export function projectBackgroundWork(list: readonly unknown[], source: Backgrou
         key: `subagent:${boundedKeyPart(sessionId)}`,
         kind: "subagent",
         label: oneLine(child?.title, "Subagent"),
-        status: child?.stateLabel ?? "Running",
+        status: child?.stateLabel ?? SHARED_TERMS.runningWork,
         ...(child !== undefined ? { childId: child.childId } : {}),
       };
     }
-    return { key: `other:${index}`, kind: "other", label: "Background task", status: "Running" };
+    return { key: `other:${index}`, kind: "other", label: "Background task", status: SHARED_TERMS.runningWork };
   });
 }

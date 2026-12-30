@@ -9,6 +9,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Browser, BrowserContext, Locator, Page } from "@playwright/test";
 import { Terminal, type IBufferCell } from "@xterm/headless";
+import { COMMAND_COPY, SHARED_TERMS } from "../../src/presentation/commandCopy.js";
+import { foldSign } from "../../src/tui/foldSign.js";
 import { fontFile } from "../lib/fonts.mjs";
 import { posixQuote } from "../lib/exec.mjs";
 import {
@@ -61,21 +63,23 @@ export type TuiGallerySession = {
   type(text: string, delayMs?: number): Promise<void>;
   text(): string;
   waitFor(text: string | RegExp, timeoutMs?: number): Promise<void>;
+  /** Wait until no line shows `text` any more. */
+  waitForNo(text: string | RegExp, timeoutMs?: number): Promise<void>;
   /** The page shows the emulator's current screen. */
   drawn(): Promise<void>;
   /** The centre of a cell, counted from 0. */
   cell(column: number, row: number): { x: number; y: number };
-  /** An invisible box from the last place that shows `text`; as large as the
-   * text unless `lines` and `columns` say otherwise. */
-  at(text: string, lines?: number, columns?: number): Promise<Locator>;
+  /** An invisible box from the last (or first) place that shows `text`; as
+   * large as the text unless `lines` and `columns` say otherwise. */
+  at(text: string, lines?: number, columns?: number, first?: boolean): Promise<Locator>;
   /** An invisible box over the cell, counted from 0. */
   mark(column: number, row: number, lines?: number, columns?: number): Promise<Locator>;
   /** The thumbnail around `lines` lines from the last place that shows `text`. */
   focus(text: string, lines: number): FocusArea;
-  /** Click the last place that shows `text`. */
-  click(text: string): Promise<void>;
+  /** Click the last (or first) place that shows `text`. */
+  click(text: string, first?: boolean): Promise<void>;
   /** The same with the right button. */
-  rightClick(text: string): Promise<void>;
+  rightClick(text: string, first?: boolean): Promise<void>;
   /** Turn the wheel up over the transcript until it shows `wanted`. */
   wheelUpTo(wanted: RegExp, stepMs?: number): Promise<void>;
   dispose(): Promise<void>;
@@ -137,7 +141,7 @@ export async function openOtherProject(session: TuiGallerySession): Promise<void
   await type(directory, 0);
   press(KEYS.enter);
   await waitFor(new RegExp(`^${OTHER_PROJECT_NAME} ▾`));
-  await waitFor("+ Demo Agent");
+  await waitFor(`${foldSign(false)}Demo Agent`);
   press(KEYS.f4);
   await waitFor(/Start a new chat with[\s\S]*Demo Agent/);
   await click("Demo Agent");
@@ -154,14 +158,19 @@ export async function openOtherProject(session: TuiGallerySession): Promise<void
 export async function switchDense(session: TuiGallerySession, mark: "on" | "off"): Promise<void> {
   const { press, waitFor, click } = session;
   press(KEYS.f5);
-  await waitFor("Session options…");
+  await waitFor(COMMAND_COPY["panel.sessionOptions"].label);
   await click("Display");
-  await waitFor("This terminal client…");
-  await click("This terminal client…");
+  await waitFor(COMMAND_COPY["panel.thisTerminalClient"].label);
+  await click(COMMAND_COPY["panel.thisTerminalClient"].label);
   await waitFor("Dense: fewer");
   await click("Dense: fewer");
-  await waitFor(new RegExp(`Dense: fewer.* ${mark}`));
-  for (let step = 0; step < 5 && /Dense: fewer|Session options…/.test(session.text()); step++) { press(KEYS.escape); await pause(200); }
+  await waitFor(new RegExp(`Dense: fewer.* ${SHARED_TERMS.marks[mark]}`));
+  for (let step = 0; step < 5; step++) {
+    const screen = session.text();
+    if (!/Dense: fewer/.test(screen) && !screen.includes(COMMAND_COPY["panel.sessionOptions"].label)) break;
+    press(KEYS.escape);
+    await pause(200);
+  }
 }
 
 const pause = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
@@ -365,6 +374,13 @@ export async function openTuiGallery(browser: Browser, options: TuiGalleryOption
           await pause(20);
         }
       },
+      async waitForNo(wanted, timeoutMs = 20_000) {
+        const end = Date.now() + timeoutMs;
+        while (typeof wanted === "string" ? text().includes(wanted) : wanted.test(text())) {
+          if (Date.now() > end || program.exitCode !== null) throw new Error(`Still ${String(wanted)} on the screen:\n${text()}`);
+          await pause(20);
+        }
+      },
       focus(wanted, height) {
         const all = lines();
         const row = all.findLastIndex(line => line.includes(wanted));
@@ -392,13 +408,13 @@ export async function openTuiGallery(browser: Browser, options: TuiGalleryOption
         const first = Math.max(-1, Math.min(Math.round(middle - FOCUS_ROWS / 2), (region.framed ? ROWS : region.bottom) - FOCUS_ROWS));
         return { keep, clip: px({ left: region.left - 1, top: first, right: region.left - 1 + FOCUS_COLUMNS, bottom: first + FOCUS_ROWS }) };
       },
-      async click(wanted) {
+      async click(wanted, first = false) {
         await session.drawn();
-        await (await session.at(wanted)).click();
+        await (await session.at(wanted, 1, wanted.length, first)).click();
       },
-      async rightClick(wanted) {
+      async rightClick(wanted, first = false) {
         await session.drawn();
-        await (await session.at(wanted)).click({ button: "right" });
+        await (await session.at(wanted, 1, wanted.length, first)).click({ button: "right" });
       },
       async wheelUpTo(wanted, stepMs = 40) {
         for (let step = 0; step < 60 && !wanted.test(text()); step++) {
@@ -411,9 +427,9 @@ export async function openTuiGallery(browser: Browser, options: TuiGalleryOption
         await pause(150); // the client draws at most every 50 ms
         await draw();
       },
-      async at(wanted, height = 1, width = wanted.length) {
+      async at(wanted, height = 1, width = wanted.length, first = false) {
         const all = lines();
-        const row = all.findLastIndex(line => line.includes(wanted));
+        const row = first ? all.findIndex(line => line.includes(wanted)) : all.findLastIndex(line => line.includes(wanted));
         if (row === -1) throw new Error(`No ${wanted} on the screen:\n${text()}`);
         return session.mark(all[row]!.indexOf(wanted), row, height, width);
       },
@@ -430,7 +446,7 @@ export async function openTuiGallery(browser: Browser, options: TuiGalleryOption
         return page.locator(`#${id}`);
       },
     };
-    if (options.join === undefined) await session.waitFor("Choose a project");
+    if (options.join === undefined) await session.waitFor(COMMAND_COPY["projects.choose"].label);
     await session.waitFor(PROJECT_NAME);
     await session.drawn();
     return session;

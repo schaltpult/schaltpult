@@ -8,6 +8,7 @@ import { MESSAGE_CAP, tooLongText } from "../../client/composerSubmission.js";
 import { isImeComposing } from "../../webview/ime.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
 import type { CatalogRecord, LauncherCatalogEntry } from "../../client/agentChoices.js";
+import { COMMAND_COPY, SHARED_TERMS } from "../../presentation/commandCopy.js";
 import { SCOPE_LABELS } from "../../presentation/scopeLabels.js";
 import { cardById } from "../../client/overviewLookup.js";
 import { rovingGroup, syncRoving } from "../roving.js";
@@ -79,10 +80,10 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
   // is a static #chat-body child; only its agent options and directory change.
   const launcherHeading = document.createElement("h3");
   launcherHeading.id = "launcher-heading";
-  launcherHeading.textContent = "New conversation";
+  launcherHeading.textContent = COMMAND_COPY["chat.new"].label;
   const launcherLead = document.createElement("p");
   launcherLead.dataset.role = "launcher-lead";
-  launcherLead.textContent = "Start a conversation without closing your other conversations.";
+  launcherLead.textContent = COMMAND_COPY["chat.new"].lead;
   const launcherAgentLabel = document.createElement("label");
   launcherAgentLabel.htmlFor = "launcher-agent";
   launcherAgentLabel.textContent = "Agent";
@@ -101,7 +102,7 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
   launcherCards.setAttribute("aria-label", "Agent");
   const launcherPrefillNote = document.createElement("p");
   launcherPrefillNote.dataset.role = "launcher-prefill-note";
-  launcherPrefillNote.textContent = "Agent and directory are prefilled from the current or most recent conversation.";
+  launcherPrefillNote.textContent = "Agent and directory are prefilled from the current or most recent chat.";
   const launcherDirectoryLabel = document.createElement("p");
   launcherDirectoryLabel.className = "launcher-label";
   launcherDirectoryLabel.textContent = "Working directory";
@@ -297,7 +298,7 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
     launcherStart.disabled = !canStart;
     launcherStart.title = canStart ? "" : "Choose an agent and a resolved working directory to start.";
     launcherExtra.hidden = mode === "ready";
-    launcherExtra.textContent = mode === "zero-agents" ? "Open agent management" : "Choose a project";
+    launcherExtra.textContent = mode === "zero-agents" ? SHARED_TERMS.panels.openAgentDefinitions : COMMAND_COPY["projects.choose"].label;
     launcherDirectoryNote.textContent = mode === "zero-agents"
       ? "No agents are configured."
       : mode === "directory-unavailable"
@@ -374,7 +375,7 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
     if (startId !== undefined) pendingPrompts.set(startId, firstMessage);
     launcherStartPending = true;
     launcherStart.disabled = true;
-    launcherStatus.textContent = "Starting conversation…";
+    launcherStatus.textContent = COMMAND_COPY["chat.new"].progress;
     launcherStatus.dataset.result = "";
     launcherStarting = true;
     ctx.navigation.release();
@@ -485,8 +486,8 @@ export function createLauncherFeature(ctx: LauncherFeatureCtx): LauncherFeature 
     shell.showSurface("launcher");
     ctx.setDisplay("launcher");
     launcherStatus.textContent = reason !== undefined && reason !== ""
-      ? `Could not start the conversation: ${reason}`
-      : "Could not start the conversation.";
+      ? `Could not start the chat: ${reason}`
+      : "Could not start the chat.";
     launcherStatus.dataset.result = "refused";
     focusLauncherChoice();
     return true;

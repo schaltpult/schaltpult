@@ -2,6 +2,7 @@
 
 import type { NamedPrompt, SavedPromptsAnswer } from "../wire/protocol.js";
 import type { SavedPromptsRequest } from "../chat/savedPrompts.js";
+import { SHARED_TERMS, withEllipsis } from "../presentation/commandCopy.js";
 import { SAVED_PROMPTS_COPY } from "../presentation/savedPromptsView.js";
 import type { Dialog, MenuEntry, MenuPage } from "./chatMenu.js";
 import { answerNotice, runPageRequest } from "./questions.js";
@@ -33,7 +34,7 @@ export function savedPromptsPage(host: SavedPromptsHost): MenuPage {
       return [
         ...(prompts ?? []).map(prompt => entry(prompt, { run: () => host.add(prompt.text) })),
         ...(text.trim() === "" ? [] : [{
-          id: "save", label: `${SAVED_PROMPTS_COPY.save}…`,
+          id: "save", label: withEllipsis(SAVED_PROMPTS_COPY.save),
           ask: () => host.askName(name => {
             runPageRequest(() => host.ask({ command: "chat/saved-prompt-set", name, text }), answer => show(answer, "The prompt is saved."));
           }),
@@ -41,7 +42,7 @@ export function savedPromptsPage(host: SavedPromptsHost): MenuPage {
         ...((prompts?.length ?? 0) === 0 ? [] : [{
           id: "remove", label: "Remove a saved prompt…",
           open: (): MenuPage => ({
-            title: "Remove a saved prompt", empty: "No prompt is saved.",
+            title: "Remove a saved prompt", empty: SHARED_TERMS.emptyStates.panelEmpty.noPromptSaved,
             entries: () => (prompts ?? []).map(prompt => entry(prompt, {
               stays: true,
               run: () => { runPageRequest(() => host.ask({ command: "chat/saved-prompt-remove", name: prompt.name }), answer => show(answer)); },

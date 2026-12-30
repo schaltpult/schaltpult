@@ -720,6 +720,12 @@ describe("reconnect/restore rollback fixes", () => {
       const first = f.chat.prompt("turn one").catch(() => undefined);
       await until(() => promptResolvers.length === 1 && f.chat.state().turn.phase === "running", "turn one running");
       const hooks = f.hooks[0]!;
+      // Only a website to open outlives a v1 turn (D-93).
+      hooks.openRequest("early", {
+        card: { kind: "elicitation", requestId: "early", wireRequestId: "early", mode: "url", message: "early", url: "https://example.com/" },
+        responder: { respond() {}, respondWithError() {} },
+        cancelledResult: {},
+      });
       const ask = (id: string) => {
         hooks.openRequest(id, {
           card: {
@@ -736,7 +742,6 @@ describe("reconnect/restore rollback fixes", () => {
           cancelledResult: {},
         });
       };
-      ask("early");
       await until(() => f.chat.state().turn.phase === "waiting", "turn one waiting");
       promptResolvers[0]!({ accepted: {}, completion: "response", stopReason: "end_turn" });
       await first;
@@ -747,9 +752,9 @@ describe("reconnect/restore rollback fixes", () => {
       ask("late");
       await until(() => f.chat.state().turn.phase === "waiting", "turn two waiting");
       const titleOf = (card: unknown): string | undefined => (card as { title?: string }).title;
-      const earlyCard = f.chat.pendingInteractions().find((card) => titleOf(card) === "early")!;
+      const earlyCard = f.chat.pendingInteractions().find((card) => card.kind === "elicitation")!;
       assert.equal(
-        f.chat.resolveInteraction(earlyCard.interactionId, { outcome: { outcome: "selected", optionId: "a" } }),
+        f.chat.resolveInteraction(earlyCard.interactionId, { action: "accept" }),
         true,
       );
       const state = f.chat.state().turn;

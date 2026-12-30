@@ -9,6 +9,7 @@
 
 import type { FieldRef, MessageAnchor, Severity, UserMessage } from "../messages/model.js";
 import { SEVERITY_RANK, compareForLine } from "../messages/model.js";
+import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import { TRANSIENT_MS, counts, isCurrentEntry, mayTakeLine, scopeLabel, selectLine } from "../presentation/messagePlacement.js";
 import type { BarView, ScopeNames } from "../presentation/messagePlacement.js";
 import { h } from "./dom.js";
@@ -226,7 +227,7 @@ export function createMessageBar(options: MessageBarOptions): MessageBar {
   list.id = listId;
   list.dataset.role = "message-list";
   list.setAttribute("role", "dialog");
-  list.setAttribute("aria-label", "Messages");
+  list.setAttribute("aria-label", COMMAND_COPY["panel.messages"].label);
   list.hidden = true;
   const tabs = h("div", "mbar-tabs", doc);
   tabs.setAttribute("role", "tablist");
@@ -371,8 +372,8 @@ export function createMessageBar(options: MessageBarOptions): MessageBar {
     const node = h("button", "mbar-dismiss", doc);
     node.dataset.role = "mbar-dismiss";
     node.setAttribute("type", "button");
-    node.setAttribute("aria-label", "Dismiss");
-    node.title = "Dismiss";
+    node.setAttribute("aria-label", COMMAND_COPY["turn.dismiss"].label);
+    node.title = COMMAND_COPY["turn.dismiss"].label;
     node.dataset.fid = `${where}:${message.key}:dismiss`;
     node.append(icon("x", 14, doc));
     node.addEventListener("click", (event) => {
@@ -429,7 +430,7 @@ export function createMessageBar(options: MessageBarOptions): MessageBar {
     countsButton.hidden = noMessages;
     countsButton.setAttribute(
       "aria-label",
-      `Messages: ${total.error} errors, ${total.warning} warnings, ${total.info} info`,
+      `${COMMAND_COPY["panel.messages"].label}: ${total.error} errors, ${total.warning} warnings, ${total.info} info`,
     );
 
     // The open list owns the message content; keeping the line empty avoids
@@ -443,7 +444,7 @@ export function createMessageBar(options: MessageBarOptions): MessageBar {
     if (shown === undefined) {
       const quiet = h("span", "mbar-text mbar-quiet", doc);
       quiet.dataset.role = "mbar-quiet";
-      quiet.textContent = "No current messages";
+      quiet.textContent = SHARED_TERMS.emptyStates.noCurrentMessages;
       lineBox.replaceChildren(quiet);
       return;
     }
@@ -544,18 +545,18 @@ export function createMessageBar(options: MessageBarOptions): MessageBar {
     list.hidden = !opened;
     toggle.setAttribute("aria-expanded", String(opened));
     countsButton.setAttribute("aria-expanded", String(opened));
-    const label = opened ? "Hide messages" : "Show messages";
+    const label = COMMAND_COPY["panel.messages"].label;
     toggle.setAttribute("aria-label", label);
     toggle.title = label;
 
     if (tab === "current") {
       const current = currentEntries();
       entriesList.replaceChildren(
-        ...(current.length === 0 ? [emptyItem("No current messages")] : current.map((m) => renderEntry(m, true))),
+        ...(current.length === 0 ? [emptyItem(SHARED_TERMS.emptyStates.noCurrentMessages)] : current.map((m) => renderEntry(m, true))),
       );
     } else {
       entriesList.replaceChildren(
-        ...(recent.length === 0 ? [emptyItem("No recent messages")] : recent.map((entry) => renderEntry(entry.message, false, entry))),
+        ...(recent.length === 0 ? [emptyItem(SHARED_TERMS.emptyStates.noRecentMessages)] : recent.map((entry) => renderEntry(entry.message, false, entry))),
       );
     }
   }

@@ -46,7 +46,7 @@ describe("terminal client: menu and mouse", function () {
     await start(terminal);
     say(terminal, "hello");
     await terminal.waitForText("Answer to: hello");
-    await terminal.click("Conversation 1  ");
+    await terminal.click("Chat 1  ");
     say(terminal, "again");
     await terminal.waitForText("Answer to: again");
   });
@@ -82,7 +82,7 @@ describe("terminal client: menu and mouse", function () {
     await mkdir(join(server.projectDir, "docs"));
     const file = join(server.projectDir, "docs", "notes.md");
     await writeFile(file, Array.from({ length: 80 }, (_, line) => `line ${line + 1}\x1b]0;evil\x07`).join("\n"));
-    await menu(terminal, "Project", "Project files", "docs/", "notes.md");
+    await menu(terminal, "Project", "Files", "docs/", "notes.md");
     await terminal.waitForText(/1 line 1/);
     terminal.press(KEYS.end);
     await terminal.waitForText("80 line 80");
@@ -100,15 +100,15 @@ describe("terminal client: menu and mouse", function () {
     const viewSettingsPath = join(server.runtime.root, "kept", "tui-view.json");
     const join1 = (): VirtualTerminal => { tui = joinTui(server, { rows: 30, columns: 120, viewSettingsPath }); return tui.terminal; };
     const terminal = join1();
-    await terminal.waitForText(/^project-\S+ ▾[^\n]*\nAgents[\s\S]*\+ Scripted[\s\S]*\nChats/);
+    await terminal.waitForText(/^project-\S+ ▾[^\n]*\n▾ Agents[\s\S]*▸ Scripted[\s\S]*\n▾ Chats/);
     await start(terminal);
-    await terminal.click("+ Scripted");
-    await terminal.waitForText("New chat…");
+    await terminal.click("▸ Scripted");
+    await terminal.waitForText("New chat");
     await terminal.waitForText("V2 Earlier");
     await terminal.click("V2 Earlier");
     await terminal.waitForText("Replayed answer");
-    await terminal.click("New chat…");
-    await terminal.waitForText(/> [* ]*Conversation 3/);
+    await terminal.click("New chat");
+    await terminal.waitForText(/> [* ]*Chat 3/);
     await terminal.waitForText(READY);
 
     const drag = (from: readonly [number, number], to: readonly [number, number]): void => {
@@ -117,7 +117,7 @@ describe("terminal client: menu and mouse", function () {
       terminal.press(`\x1b[<0;${to[0] + 1};${to[1] + 1}m`);
     };
     const border = async (): Promise<number> => (await terminal.screen())[1]!.indexOf("│");
-    const chatsAt = async (): Promise<number> => (await terminal.screen()).findIndex(row => row.startsWith("Chats"));
+    const chatsAt = async (): Promise<number> => (await terminal.screen()).findIndex(row => row.startsWith("▾ Chats"));
     const settles = async (read: () => Promise<number>, wanted: number): Promise<void> => {
       await waitForAsync(async () => await read() === wanted, `the layout value ${wanted}`, { timeoutMs: 1_500, intervalMs: 25 });
       assert.equal(await read(), wanted);
@@ -134,36 +134,236 @@ describe("terminal client: menu and mouse", function () {
     await settles(border, 50);
 
     terminal.press("\x1b[19~"); // F8
-    await terminal.waitForNoText("+ Echo");
+    await terminal.waitForNoText("▸ Echo");
     await settles(chatsAt, 1);
     await tui!.quit();
     const again = join1();
-    await again.waitForText(/\nChats/);
+    await again.waitForText(/\n▾ Chats/);
     assert.equal((await again.screen())[1]!.indexOf("│"), 50);
     await again.click("F8 agents");
-    await again.waitForText(/^project-\S+ ▾[^\n]*\nAgents[\s\S]*\nChats/);
-    assert.equal((await again.screen()).findIndex(row => row.startsWith("Chats")), 13);
+    await again.waitForText(/^project-\S+ ▾[^\n]*\n▾ Agents[\s\S]*\n▾ Chats/);
+    assert.equal((await again.screen()).findIndex(row => row.startsWith("▾ Chats")), 13);
+  });
+
+  const leftColumn = async (terminal: VirtualTerminal): Promise<string[]> => (await terminal.screen()).map(row => row.slice(0, 32).trimEnd());
+  const borderRow = async (terminal: VirtualTerminal): Promise<number> => (await terminal.screen()).findIndex(row => row.startsWith("─"));
+  const chatsRow = async (terminal: VirtualTerminal): Promise<number> => (await terminal.screen()).findIndex(row => /^[▾▸] Chats/.test(row));
+  const dragBorder = (terminal: VirtualTerminal, from: readonly [number, number], to: readonly [number, number]): void => {
+    terminal.press(`\x1b[<0;${from[0] + 1};${from[1] + 1}M`);
+    terminal.press(`\x1b[<32;${to[0] + 1};${to[1] + 1}M`);
+    terminal.press(`\x1b[<0;${to[0] + 1};${to[1] + 1}m`);
+  };
+  const storedView = async (path: string): Promise<{ agentsHeight?: number; folds?: string[] }> => {
+    try { return JSON.parse(await readFile(path, "utf8")) as { agentsHeight?: number; folds?: string[] }; }
+    catch { return {}; }
+  };
+
+  it("folds the left panes from the keyboard, keeps the folds stored, and restores them after a restart", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tui-left-panes-"));
+    try {
+      const path = join(dir, "tui-view.json");
+      server = await startTuiServer();
+      tui = joinTui(server, { rows: 30, columns: 120, viewSettingsPath: path });
+      const terminal = tui.terminal;
+      await terminal.waitForText(/^project-\S+ ▾[^\n]*\n▾ Agents[\s\S]*\n▾ Chats/);
+      await start(terminal);
+      await terminal.waitForText(READY);
+      await terminal.waitForText(/Chat 1/);
+      const beforeBorder = await borderRow(terminal);
+      const beforeChats = await chatsRow(terminal);
+      assert.ok(beforeBorder > 1, "the border between the panes is there");
+
+      // F2 focuses the chats list in a wide terminal; Up reaches its heading.
+      terminal.press(KEYS.f2);
+      terminal.press(KEYS.up);
+      terminal.press(KEYS.enter);
+      await terminal.waitForText("▸ Chats");
+      await waitForAsync(async () => await borderRow(terminal) === -1, "the border to go", { timeoutMs: 3_000, intervalMs: 25 });
+      assert.equal(await chatsRow(terminal), 26, "the agents pane took the freed height");
+      assert.ok((await leftColumn(terminal)).some(line => line.includes("▸ Scripted")), "the agents are still listed");
+      assert.ok(!(await leftColumn(terminal)).some(line => line.includes("Chat 1")), "the chat rows are folded away");
+
+      // The focus stayed on the heading: Enter unfolds the list again with its selection.
+      terminal.press(KEYS.enter);
+      await terminal.waitForText("▾ Chats");
+      await waitForAsync(async () => await borderRow(terminal) === beforeBorder && await chatsRow(terminal) === beforeChats, "the split to return", { timeoutMs: 3_000, intervalMs: 25 });
+      assert.ok((await leftColumn(terminal)).some(line => /^> .*Chat 1/.test(line)), "the selected chat is back");
+
+      // Tab to the agents, Up to its heading, Enter folds and unfolds it.
+      terminal.press(KEYS.tab);
+      terminal.press(KEYS.up);
+      terminal.press(KEYS.enter);
+      await terminal.waitForText("▸ Agents");
+      await waitForAsync(async () => await borderRow(terminal) === -1 && await chatsRow(terminal) === 2, "the agents fold", { timeoutMs: 3_000, intervalMs: 25 });
+      assert.ok(!(await leftColumn(terminal)).some(line => line.includes("▸ Scripted")), "the agent rows are folded away");
+      terminal.press(KEYS.enter);
+      await terminal.waitForText("▾ Agents");
+      await waitForAsync(async () => await borderRow(terminal) === beforeBorder && await chatsRow(terminal) === beforeChats, "the agents split", { timeoutMs: 3_000, intervalMs: 25 });
+
+      // Fold both: their headings remain and the chat takes the rest of the column.
+      terminal.press(KEYS.enter);
+      await terminal.waitForText("▸ Agents");
+      terminal.press(KEYS.f2);
+      terminal.press(KEYS.up);
+      terminal.press(KEYS.enter);
+      await terminal.waitForText("▸ Chats");
+      await waitForAsync(async () => {
+        const left = await leftColumn(terminal);
+        return left[1]?.startsWith("▸ Agents") === true && left[2]?.startsWith("▸ Chats") === true && (left[3] ?? "") === "" && await borderRow(terminal) === -1;
+      }, "both panes folded", { timeoutMs: 3_000, intervalMs: 25 });
+      await tui!.quit();
+      assert.deepEqual((await storedView(path)).folds, ["agents", "chats"]);
+
+      tui = joinTui(server, { rows: 30, columns: 120, viewSettingsPath: path });
+      const again = tui.terminal;
+      await again.waitForText("▸ Agents");
+      await again.waitForText("▸ Chats");
+      const left = await leftColumn(again);
+      assert.ok(left[1]?.startsWith("▸ Agents") && left[2]?.startsWith("▸ Chats"), left.join("\n"));
+      assert.equal(await borderRow(again), -1);
+      assert.equal(await chatsRow(again), 2, "no pane is forced to fill the column");
+      again.press(KEYS.f2);
+      again.press(KEYS.enter);
+      await again.waitForText("▾ Chats");
+      await waitForAsync(async () => (await leftColumn(again)).some(line => /^> .*Chat 1/.test(line)), "the chat rows after unfolding", { timeoutMs: 3_000, intervalMs: 25 });
+      assert.equal(await borderRow(again), -1, "the agents stay folded");
+      await tui!.quit();
+      assert.deepEqual((await storedView(path)).folds, ["agents"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("hides the border and gives the other pane the freed height, keeping the dragged agents height", async () => {
+    server = await startTuiServer();
+    const path = join(server.runtime.root, "kept", "tui-view.json");
+    tui = joinTui(server, { rows: 30, columns: 120, viewSettingsPath: path });
+    const terminal = tui.terminal;
+    await terminal.waitForText(/^project-\S+ ▾[^\n]*\n▾ Agents[\s\S]*\n▾ Chats/);
+    await start(terminal);
+    await terminal.waitForText(READY);
+    await terminal.waitForText(/Chat 1/);
+    dragBorder(terminal, [5, (await chatsRow(terminal)) - 1], [5, 12]);
+    await waitForAsync(async () => await chatsRow(terminal) === 13 && await borderRow(terminal) === 12, "the dragged split", { timeoutMs: 3_000, intervalMs: 25 });
+    await waitForAsync(async () => (await storedView(path)).agentsHeight !== undefined, "the stored split", { timeoutMs: 3_000, intervalMs: 25 });
+    const stored = (await storedView(path)).agentsHeight;
+
+    await terminal.click("▾ Chats");
+    await terminal.waitForText("▸ Chats");
+    await waitForAsync(async () => await chatsRow(terminal) === 26 && await borderRow(terminal) === -1, "the chats fold", { timeoutMs: 3_000, intervalMs: 25 });
+    assert.equal((await storedView(path)).agentsHeight, stored, "folding leaves the stored split alone");
+
+    await terminal.click("▸ Chats");
+    await terminal.waitForText("▾ Chats");
+    await waitForAsync(async () => await chatsRow(terminal) === 13 && await borderRow(terminal) === 12, "the chats split", { timeoutMs: 3_000, intervalMs: 25 });
+
+    await terminal.click("▾ Agents");
+    await terminal.waitForText("▸ Agents");
+    await waitForAsync(async () => await chatsRow(terminal) === 2 && await borderRow(terminal) === -1, "the agents fold", { timeoutMs: 3_000, intervalMs: 25 });
+    assert.equal((await storedView(path)).agentsHeight, stored);
+
+    await terminal.click("▸ Agents");
+    await terminal.waitForText("▾ Agents");
+    await waitForAsync(async () => await chatsRow(terminal) === 13 && await borderRow(terminal) === 12, "the agents split", { timeoutMs: 3_000, intervalMs: 25 });
+    await tui!.quit();
+    const saved = await storedView(path);
+    assert.equal(saved.agentsHeight, stored, "the split comes back as it was");
+    assert.equal(saved.folds, undefined);
+  });
+
+  it("ignores unknown stored fold ids", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tui-left-folds-"));
+    try {
+      const path = join(dir, "tui-view.json");
+      await writeFile(path, JSON.stringify({ folds: ["bogus", "other"] }));
+      server = await startTuiServer();
+      tui = joinTui(server, { rows: 30, columns: 120, viewSettingsPath: path });
+      const terminal = tui.terminal;
+      await terminal.waitForText(/^project-\S+ ▾[^\n]*\n▾ Agents[\s\S]*▸ Scripted[\s\S]*\n▾ Chats/);
+      assert.ok(await borderRow(terminal) > 1, "the border stays");
+      assert.ok((await leftColumn(terminal)).some(line => line.includes("▸ Scripted")), "the agents stay");
+      assert.ok((await leftColumn(terminal)).some(line => line.includes("Chats")), "the chats stay");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("hides a folded Agents pane with F8, keeps the fold while it is hidden, and restores it still folded", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "tui-agents-f8-"));
+    try {
+      const path = join(dir, "tui-view.json");
+      server = await startTuiServer();
+      tui = joinTui(server, { rows: 30, columns: 120, viewSettingsPath: path });
+      const terminal = tui.terminal;
+      await terminal.waitForText(/^project-\S+ ▾[^\n]*\n▾ Agents[\s\S]*\n▾ Chats/);
+      await terminal.click("▾ Agents");
+      await terminal.waitForText("▸ Agents");
+      await waitForAsync(async () => (await storedView(path)).folds?.includes("agents") === true, "the stored agents fold", { timeoutMs: 3_000, intervalMs: 25 });
+      assert.equal(await borderRow(terminal), -1);
+
+      terminal.press("\x1b[19~"); // F8
+      await terminal.waitForNoText("▸ Agents");
+      await waitForAsync(async () => await chatsRow(terminal) === 1, "the chats heading at the top", { timeoutMs: 3_000, intervalMs: 25 });
+      assert.ok(!(await terminal.text()).includes("Agents (type to filter)"), "the whole pane is hidden, heading too");
+      assert.equal(await borderRow(terminal), -1, "the hidden pane takes its border");
+      assert.deepEqual((await storedView(path)).folds, ["agents"], "the fold is kept while hidden");
+
+      terminal.press("\x1b[19~");
+      await terminal.waitForText("▸ Agents");
+      await waitForAsync(async () => await chatsRow(terminal) === 2, "the folded agents heading again", { timeoutMs: 3_000, intervalMs: 25 });
+      assert.equal(await borderRow(terminal), -1, "still folded: the border stays hidden");
+      assert.ok(!(await leftColumn(terminal)).some(line => line.includes("▸ Scripted")), "still folded: the agent rows stay away");
+      assert.deepEqual((await storedView(path)).folds, ["agents"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("unfolds a folded Agents pane when letters are typed, and keeps an existing filter through folding", async () => {
+    server = await startTuiServer();
+    tui = joinTui(server, { rows: 30, columns: 120 });
+    const terminal = tui.terminal;
+    await terminal.waitForText(/^project-\S+ ▾[^\n]*\n▾ Agents[\s\S]*\n▾ Chats/);
+    await start(terminal);
+    await terminal.waitForText(READY);
+    await terminal.waitForText(/Chat 1/);
+    // F2 focuses the chats list; Tab moves on to the Agents pane.
+    terminal.press(KEYS.f2);
+    terminal.press(KEYS.tab);
+    terminal.type("Scr");
+    await terminal.waitForText("Filter: Scr");
+    await terminal.waitForText("▸ Scripted");
+    assert.ok(!(await leftColumn(terminal)).some(line => line.includes("Echo")), "the filter hides the other agent");
+    terminal.press(KEYS.up);
+    terminal.press(KEYS.enter);
+    await terminal.waitForText("▸ Agents");
+    assert.ok(!(await leftColumn(terminal)).some(line => line.includes("▸ Scripted")), "the filtered rows fold away");
+    terminal.type("i");
+    await terminal.waitForText("▾ Agents");
+    await terminal.waitForText("Filter: Scri");
+    await terminal.waitForText("▸ Scripted");
+    assert.ok(!(await leftColumn(terminal)).some(line => line.includes("Echo")), "the filter grew with the letter");
   });
 
   it("returns to the place where the user was reading, per chat", async () => {
     const terminal = await open();
     await server.startChat(Array.from({ length: 60 }, (_, line) => `first ${line}`).join("\n\n"));
-    await terminal.waitForText(/\n[ *]+Conversation 1/);
-    await terminal.click("Conversation 1  ");
+    await terminal.waitForText(/\n[ *]+Chat 1/);
+    await terminal.click("Chat 1  ");
     await terminal.waitForText("first 59");
     terminal.press(KEYS.pageUp);
     terminal.press(KEYS.pageUp);
     const before = await terminal.waitForText("Scrolled (End: newest)");
     const top = /first \d+/.exec(before)![0];
     await start(terminal);
-    await terminal.click("Conversation 1  ");
+    await terminal.click("Chat 1  ");
     const after = await terminal.waitForText("Scrolled (End: newest)");
     assert.equal(/first \d+/.exec(after)![0], top);
     terminal.press(KEYS.end);
     await terminal.waitForText("first 59");
-    await terminal.click("Conversation 2  ");
+    await terminal.click("Chat 2  ");
     await terminal.waitForText("Scripted |");
-    await terminal.click("Conversation 1  ");
+    await terminal.click("Chat 1  ");
     await terminal.waitForText("first 59");
   });
 
@@ -171,7 +371,7 @@ describe("terminal client: menu and mouse", function () {
     const terminal = await open({ rows: 34 });
     await start(terminal);
     await server.startChat("from the browser");
-    await terminal.waitForText(/\n[ *]+Conversation 2/);
+    await terminal.waitForText(/\n[ *]+Chat 2/);
     terminal.press(KEYS.f9);
     await terminal.waitForText("Find a chat");
     terminal.type("echo");
@@ -197,7 +397,7 @@ describe("terminal client: menu and mouse", function () {
     await startChatFromMenu(terminal, "Smoke", { consent: "click" });
     say(terminal, "hello");
     await terminal.waitForText("Smoke stream 2.");
-    await menu(terminal, "This chat", "Session options…");
+    await menu(terminal, "This chat", "Session options");
     await terminal.waitForText("Model");
     await terminal.click("Model One ▾");
     await terminal.waitForText(/Model One[\s\S]*Model Two/);
@@ -215,9 +415,9 @@ describe("terminal client: menu and mouse", function () {
     await start(terminal);
     say(terminal, "diffs");
     await terminal.waitForText("3 changed files");
-    await menu(terminal, "Display", "Display of tool calls", "Hide");
+    await menu(terminal, "Display", "Display of tool calls…", "Hide");
     await terminal.waitForNoText("3 changed files");
-    await menu(terminal, "Display", "Display of tool calls", "Show");
+    await menu(terminal, "Display", "Display of tool calls…", "Show");
     await terminal.waitForText('"debug": true');
     await tui!.quit();
     assert.equal((JSON.parse(await readFile(viewSettingsPath, "utf8")) as { toolMode?: string }).toolMode, "show");

@@ -3,6 +3,7 @@
 // the directory form and the catalog projection; the launcher/palette read the
 // catalog through main's ctx forwarders.
 
+import { SHARED_TERMS } from "../../presentation/commandCopy.js";
 import type { ClientHttp, KeyValueStore } from "../../client/ports.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
 import {
@@ -280,7 +281,7 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
   function mount(): void {
     form.mount();
     ctx.drawerHome.append(view.shell);
-    shell.registerDrawer("projects", "Projects", view.shell, {
+    shell.registerDrawer("projects", SHARED_TERMS.panels.projects, view.shell, {
       onOpen: () => {
         form.syncFormState();
         void catalog.loadRecents(); // another client may have changed the catalog

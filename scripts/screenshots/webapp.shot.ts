@@ -2,6 +2,7 @@
 // (dark) and Latte (light). Real server, real Chromium, scripted demo agent.
 // Run: npm run screenshots:webapp (needs `npm run build:webapp`).
 import { expect, type Page } from "@playwright/test";
+import { COMMAND_COPY, SHARED_TERMS } from "../../src/presentation/commandCopy.js";
 import { openProject, startAgent } from "../../test/browser/webapp/support/openChat";
 import { clickHeaderMenu } from "../../test/browser/webapp/support/headerMenu";
 import { test } from "../../test/browser/webapp/support/serverHarness";
@@ -15,14 +16,14 @@ const SHOTS: readonly Shot[] = [
   { id: "04-chat", title: "Chat turn", caption: "Thoughts, plan, tool calls and the Markdown answer stream into one timeline.", focus: [".row.plan .plan-status >> nth=0", ".row.tool .tool-target >> nth=0", ".row.tool .tool-target >> nth=-1"] },
   { id: "15-extra-dense", title: "Extra dense", caption: "Settings, Appearance: the same chat without boxes and with the least space.", focus: [".row.plan .plan-status >> nth=0", ".row.tool .tool-target >> nth=0", ".row.tool .tool-target >> nth=-1"] },
   { id: "13-dense", title: "Dense", caption: "The same chat with little space and a plain look.", focus: [".row.plan .plan-status >> nth=0", ".row.tool .tool-target >> nth=0", ".row.tool .tool-target >> nth=-1"] },
-  { id: "14-comfortable", title: "Comfortable", caption: "The same chat with more space on every surface. Compact, between the two, is the default.", focus: [".row.plan .plan-status >> nth=0", ".row.tool .tool-target >> nth=0", ".row.tool .tool-target >> nth=-1"] },
+  { id: "14-comfortable", title: "Comfortable", caption: "The same chat with more space on every surface. Compact, between Dense and Comfortable, is the default.", focus: [".row.plan .plan-status >> nth=0", ".row.tool .tool-target >> nth=0", ".row.tool .tool-target >> nth=-1"] },
   { id: "05-diff", title: "Edit diff", caption: "File edits expand into a unified diff right in the transcript.", focus: [".row.tool[data-tool-call-id='demo-edit']"] },
-  { id: "06-files", title: "Files", caption: "Browse the project tree and read files beside the conversation.", focus: ["#files-region"] },
+  { id: "06-files", title: COMMAND_COPY["panel.files"].label, caption: "Browse the project tree and read files beside the conversation.", focus: ["#files-region"] },
   { id: "07-permission", title: "Permission request", caption: "Agents ask before acting; answer from the inline permission card.", focus: ["#app .permission-card .permission-head .mono", "#app .permission-card .opts button >> nth=0", "#app .permission-card .opts button >> nth=-1"] },
   { id: "08-palette", title: "Command palette", caption: "Ctrl+K reaches every command, theme and project.", focus: ["#palette-input", "#palette-listbox"] },
-  { id: "09-settings", title: "Settings", caption: "Settings with their scope and effective value, plus the theme picker.", focus: ["#settings-panel"] },
-  { id: "10-all-projects", title: "Several projects", caption: "Running agents of every project, and which of them waits for you.", focus: ["#running-region"] },
-  { id: "11-this-chat", title: "This chat", caption: "Context use, the account's usage limits and the plan stay in view beside the conversation.", focus: ["#chat-sidebar"] },
+  { id: "09-settings", title: SHARED_TERMS.panels.settings, caption: "Settings with their scope and effective value.", focus: ["#settings-panel"] },
+  { id: "10-all-projects", title: "Several projects", caption: `${SHARED_TERMS.panels.chats} of every project, and which of them waits for you.`, focus: ["#running-region"] },
+  { id: "11-this-chat", title: SHARED_TERMS.thisChat, caption: "Context use, the account's usage limits and the plan stay in view beside the conversation.", focus: ["#chat-sidebar"] },
   { id: "12-this-chat-busy", title: "This chat: queued and running", caption: "Usage limits, queued messages, the plan and running work stay in view in the sidebar.", focus: ["#chat-sidebar"] },
 ];
 
@@ -35,7 +36,7 @@ function capture(page: Page, scheme: Scheme, id: string, root: string, keepFocus
 
 /** Through Settings, as a user does it. */
 async function chooseDensity(page: Page, density: "Extra dense" | "Dense" | "Compact" | "Comfortable"): Promise<void> {
-  await clickHeaderMenu(page, "Settings");
+  await clickHeaderMenu(page, SHARED_TERMS.panels.settings);
   await page.locator("#appearance-density").getByRole("radio", { name: new RegExp(`^${density}`) }).click();
   await expect(page.locator("#app")).toHaveAttribute("data-density", density.toLowerCase().replace(" ", "-"));
   await page.locator("#shell-drawer-close").click();
@@ -71,6 +72,9 @@ for (const scheme of ["dark", "light"] as const) {
       await expect(page.getByText("One test still fails", { exact: false })).toBeVisible();
       await page.clock.runFor(100); // the sidebar render is a rAF under the frozen clock
       await scrollRowToTop(page, ".row.user");
+      const sidebar = page.locator("#chat-sidebar");
+      if (await sidebar.isVisible()) await page.locator("#chat-sidebar-toggle").click();
+      await expect(sidebar).toBeHidden();
       await capture(page, scheme, "04-chat", root);
       for (const [density, id] of [["Extra dense", "15-extra-dense"], ["Dense", "13-dense"], ["Comfortable", "14-comfortable"], ["Compact", undefined]] as const) {
         await chooseDensity(page, density);
@@ -78,8 +82,8 @@ for (const scheme of ["dark", "light"] as const) {
         if (id !== undefined) await capture(page, scheme, id, root);
       }
 
-      const sidebar = page.locator("#chat-sidebar");
       if (!(await sidebar.isVisible())) await page.locator("#chat-sidebar-toggle").click();
+      await expect(sidebar).toBeVisible();
       await expect(sidebar.locator("[data-section='plan']")).toContainText("Run unit tests");
       await capture(page, scheme, "11-this-chat", root);
       await page.locator("#chat-sidebar-toggle").click();
@@ -117,7 +121,7 @@ for (const scheme of ["dark", "light"] as const) {
       await page.keyboard.press("Escape");
       await expect(palette).toBeHidden();
 
-      await clickHeaderMenu(page, "Settings");
+      await clickHeaderMenu(page, SHARED_TERMS.panels.settings);
       await expect(page.locator("#settings-panel")).toBeVisible();
       await expect(page.locator("#appearance-panel")).toBeVisible();
       await capture(page, scheme, "09-settings", root);
@@ -142,7 +146,7 @@ for (const scheme of ["dark", "light"] as const) {
       if (!(await sidebar.isVisible())) await page.locator("#chat-sidebar-toggle").click();
       const busySidebar = sidebar;
       await expect(busySidebar).toBeVisible();
-      await expect(busySidebar.locator("[data-section='quota']")).toContainText("Plan usage");
+      await expect(busySidebar.locator("[data-section='quota']")).toContainText(SHARED_TERMS.sidebar.planUsage);
       await expect(busySidebar.locator("[data-section='queue']")).toContainText(SIDEBAR_QUEUED[0]);
       await expect(busySidebar.locator("[data-section='running']")).toContainText("Reviewer");
       await capture(page, scheme, "12-this-chat-busy", root);

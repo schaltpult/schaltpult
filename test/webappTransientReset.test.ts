@@ -342,8 +342,8 @@ describe("webapp connection-loss transient resets (compiled createApp via shared
       entries: [{ name: "x.ts", kind: "file", symlink: false }],
     });
     await settle();
-    const mark = () => h.find(el => el.title === "Changed in this conversation");
-    assert.ok(mark(), "the edit marks x.ts as changed in this conversation");
+    const mark = () => h.find(el => el.title === "Changed in this chat");
+    assert.ok(mark(), "the edit marks x.ts as changed in this chat");
 
     socket.emitMessage({ t: "stop/ended", chatId: "chat-a" });
     await settle();

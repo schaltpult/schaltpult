@@ -2,8 +2,10 @@
 // src/application/resetAll.ts (the webview graph may not import application/).
 // Pure: no DOM, no vscode, no node imports.
 
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
+
 /** The short title both hosts use for the reset dialog and prompt. */
-export const RESET_COPY_TITLE = "Reset Schaltpult settings and state";
+export const RESET_COPY_TITLE = COMMAND_COPY["panel.resetSettings"].title;
 
 /** The exact phrase. TWO spaces between "want" and "to" on purpose. */
 export const RESET_PHRASE = "Yes, I want  to reset";

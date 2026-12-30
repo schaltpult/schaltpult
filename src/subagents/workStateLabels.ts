@@ -5,6 +5,7 @@
 // label lands on the wire as a precomputed string (21-UI-SPEC Contract).
 
 import type { WorkStateWithCancel } from "./workState.js";
+import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import { getOwnValue } from "../storage/dictionary.js";
 
 /** The precomputed label view a row carries: the literal label string, a
@@ -31,12 +32,12 @@ const KNOWN_OUTCOME_TEXT: Record<string, string> = {
 
 export function workStateLabel(view: WorkStateWithCancel): WorkStateLabelView {
   // Overlay first: cancel-pending is host state, not a loading guess.
-  if (view.cancelPending === true) return { label: "Cancelling…", error: false, tag: "cancelling" };
+  if (view.cancelPending === true) return { label: COMMAND_COPY["child.stop"].progress, error: false, tag: "cancelling" };
   switch (view.kind) {
     case "running":
-      return { label: "Running", error: false, tag: "running" };
+      return { label: SHARED_TERMS.runningWork, error: false, tag: "running" };
     case "requires_action":
-      return { label: "Needs input", error: false, tag: "needs-input" };
+      return { label: SHARED_TERMS.needsInput, error: false, tag: "needs-input" };
     case "unconfirmed":
       return { label: "Unconfirmed", error: false, tag: "unconfirmed" };
     case "unknown":

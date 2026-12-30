@@ -14,7 +14,8 @@ import type {
   OverviewSnapshot,
   CardPrimaryState,
 } from "../agentOverview/contract.js";
-import { MARK_ALL_READ_LABEL, anyUnread } from "../agentOverview/cardActions.js";
+import { anyUnread } from "../agentOverview/cardActions.js";
+import { COMMAND_COPY, SHARED_TERMS, withEllipsis } from "../presentation/commandCopy.js";
 import { PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
 import { backgroundTaskText } from "../presentation/backgroundText.js";
 import { otherCounts } from "../agentOverview/agentGroups.js";
@@ -51,9 +52,9 @@ export interface OverviewComponent {
 /** Polite announcements only for meaningful transitions. */
 const ATTENTION_STATES: readonly CardPrimaryState[] = ["needs-input", "crashed"];
 const RENAME_CAP = 1000; // Matches the host validator bound
-const OVERVIEW_EMPTY_BODY = "Open conversations appear here. Earlier sessions live in Agents.";
-const NEXT_INPUT_LABEL = "Next needing input";
-const NEXT_INPUT_NAME = "Next needing input — go to the next conversation needing input";
+const OVERVIEW_EMPTY_BODY = SHARED_TERMS.emptyStates.overviewBody;
+const NEXT_INPUT_LABEL = COMMAND_COPY["chat.nextNeedingInput"].short;
+const NEXT_INPUT_NAME = COMMAND_COPY["chat.nextNeedingInput"].accessibleName;
 /** A new line of the open chat is unread until the host hears that it was shown:
  * the button waits that long, or it would blink with every message. */
 const MARK_READ_DELAY_MS = 600;
@@ -96,7 +97,7 @@ export function createOverview(opts: {
   const markReadButton = h("button", "overview-mark-read") as HTMLButtonElement;
   markReadButton.dataset.role = "overview-mark-read";
   markReadButton.setAttribute("type", "button");
-  markReadButton.textContent = MARK_ALL_READ_LABEL;
+  markReadButton.textContent = COMMAND_COPY["chat.markAllRead"].label;
   markReadButton.setAttribute("hidden", "");
   markReadButton.addEventListener("click", () => intents.markAllRead());
   countsLine.append(countsText, nextInputButton, markReadButton);
@@ -106,7 +107,7 @@ export function createOverview(opts: {
   const list = h("div", "overview-list");
   list.dataset.role = "overview-list";
   list.setAttribute("role", "list");
-  list.setAttribute("aria-label", "Conversations");
+  list.setAttribute("aria-label", SHARED_TERMS.panels.chats);
   const empty = h("div", "overview-empty");
   empty.dataset.role = "overview-empty";
   const groups = opts.groups === undefined ? undefined : createOverviewGroups(opts.groups, {
@@ -208,7 +209,7 @@ export function createOverview(opts: {
     if (card.pinned === true) parts.push("pinned");
     if (card.draft) parts.push("draft");
     if ((card.background ?? 0) > 0) parts.push(backgroundTaskText(card.background ?? 0));
-    if (selected) parts.push("current conversation");
+    if (selected) parts.push("current chat");
     return parts.join(", ");
   }
 
@@ -303,7 +304,7 @@ export function createOverview(opts: {
     const input = h("input", "card-rename") as HTMLInputElement;
     input.type = "text";
     input.value = els.title.textContent ?? "";
-    input.setAttribute("aria-label", `Rename ${els.title.textContent ?? ""}`);
+    input.setAttribute("aria-label", COMMAND_COPY["chat.rename"].inputAria({ title: els.title.textContent ?? "" }));
     const commit = (): void => {
       const raw = input.value.trim().slice(0, RENAME_CAP);
       cancelRename();
@@ -360,7 +361,7 @@ export function createOverview(opts: {
     // Open always visible; zero optional categories omitted.
     const parts = [`${counts.open} open`];
     if (counts.working) parts.push(`${counts.working} working`);
-    if (counts.needsInput) parts.push(`${counts.needsInput} needs input`);
+    if (counts.needsInput) parts.push(SHARED_TERMS.counts.needsInput({ count: counts.needsInput }));
     if (counts.errors) parts.push(`${counts.errors} errors`);
     if (counts.closing) parts.push(`${counts.closing} closing`);
     if (counts.subagents) parts.push(`${counts.subagents} subagents`);
@@ -387,19 +388,19 @@ export function createOverview(opts: {
   function renderEmpty(mode: "loading" | "empty" | "none", bodyText?: string): void {
     empty.textContent = "";
     if (mode === "loading") {
-      empty.textContent = "Loading open conversations";
+      empty.textContent = SHARED_TERMS.emptyStates.loadingOpenChats;
       return;
     }
     if (mode === "empty") {
       const title = h("div", "overview-empty-title");
-      title.textContent = "No open conversations";
+      title.textContent = SHARED_TERMS.emptyStates.noOpenChats;
       const body = h("div", "overview-empty-body");
       // 47-CR: the host-carried empty copy wins; the native literal
       // stays the renderer default when no snapshot carried one.
       body.textContent = bodyText ?? OVERVIEW_EMPTY_BODY;
       const start = h("button", "overview-start") as HTMLButtonElement;
       start.setAttribute("type", "button");
-      start.textContent = "New conversation";
+      start.textContent = withEllipsis(COMMAND_COPY["chat.new"].label);
       start.addEventListener("click", () => intents.start());
       empty.append(title, body, start);
     }

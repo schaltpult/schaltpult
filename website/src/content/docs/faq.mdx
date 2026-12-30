@@ -20,7 +20,7 @@ No. The standalone web app runs the same chat experience in a browser, on deskto
 
 ## Can I use it from my phone?
 
-Yes, through the web app: at widths of 600 px or less it collapses the rail to an icon strip and opens each region in a drawer. See the [mobile gallery](/gallery/mobile/). <NoOpenPort as="span" /> See [Security and sandboxing](/security/). From the terminal client, [**Continue in the browser…**](/guides/tui/#continue-in-the-browser) gives you a sign-in link to the open chat. The phone layout is tested with Chromium mobile emulation, not on physical phones.
+Yes, through the web app: at widths of 600 px or less it collapses the rail to an icon strip and opens each region in a drawer. See the [mobile gallery](/gallery/mobile/). <NoOpenPort as="span" /> See [Security and sandboxing](/security/). From the terminal client, [**Continue in the browser**](/guides/tui/#continue-in-the-browser) gives you a sign-in link to the open chat. The phone layout is tested with Chromium mobile emulation, not on physical phones.
 
 ## Can I use it in a terminal or over SSH?
 
@@ -43,7 +43,7 @@ Schaltpult has no telemetry, and the server, agent child processes and stored st
 Transcripts are not stored as a durable archive.
 
 - In VS Code, only session metadata is persisted (title, agent, folder, timestamps, session ID); reopening a session re-establishes it with the agent through `session/resume` or `session/load` when the agent supports them.
-- In the web app, a refresh or reconnect resumes the tab's context while the server keeps running; the server stores session metadata for history. A server restart restores metadata only and never reopens, replays or restarts a conversation.
+- In the web app, a refresh or reconnect resumes the tab's context while the server keeps running; the server stores session metadata for history. A server restart restores metadata only and never reopens, replays or restarts a chat.
 
 ## Can I access the web app from another computer or phone?
 
@@ -51,7 +51,7 @@ Keep the server on loopback. <NoOpenPort /> For a phone, an SSH port forward (fo
 
 ## What happens to running agents when I close the tab or stop the server?
 
-Closing the page drops only the connection: live chats, pending requests and agent processes keep running on the server. Use stop per conversation, or stop the server with <Kbd>Ctrl+C</Kbd> or SIGTERM, which retires its agent processes. A server that the terminal client started stops when you quit the client, unless you choose [**Quit, but keep the server running**](/guides/tui/#keep-the-server-running) in its menu. There is no automatic restart, and a restart never reopens or replays conversations. See the [Web app guide](/guides/webapp/).
+Closing the page drops only the connection: live chats, pending requests and agent processes keep running on the server. Use stop per chat, or stop the server with <Kbd>Ctrl+C</Kbd> or SIGTERM, which retires its agent processes. A server that the terminal client started stops when you quit the client, unless you choose [**Quit, but keep the server running**](/guides/tui/#keep-the-server-running) in its menu. There is no automatic restart, and a restart never reopens or replays chats. See the [Web app guide](/guides/webapp/).
 
 ## Why does it ask for consent again?
 
@@ -84,9 +84,9 @@ VS Code 1.143.0 has a regression in webview copying: before Copy runs (<Kbd>Ctrl
 
 See [Getting started](/getting-started/) for setup.
 
-## Can I use multiple projects, conversations and tabs?
+## Can I use multiple projects, chats and tabs?
 
-- **Web app:** yes. **Running agents** groups the conversations of all projects on the server and **Agents** groups all saved projects; one click goes to any of them without reloading the page. Agents keep working while you look at another project. The bell, **Next needing input**, notifications, search and the command palette cover all projects. You can also open a project in a new tab. Each project supports parallel conversations, and several tabs on the same project share live state while keeping their own input and selection. **Duplicate tab** copies the current tab context deterministically. See the [Web app guide](/guides/webapp/#several-projects-at-once).
+- **Web app:** yes. **Chats** groups the chats of all projects on the server and **Agents** groups all saved projects; one click goes to any of them without reloading the page. Agents keep working while you look at another project. The bell, **Next needing input**, notifications, search and the command palette cover all projects. You can also open a project in a new tab. Each project supports parallel chats, and several tabs on the same project share live state while keeping their own input and selection. **Duplicate tab** copies the current tab context deterministically. See the [Web app guide](/guides/webapp/#several-projects-at-once).
 - **Terminal client:** yes. You work in one project at a time, but you see them all: the chat list shows the running chats of every project, grouped by project as soon as a second one has any, and the **Agents** pane lists every saved project. <Kbd>F3</Kbd> opens the project list, where **Add project…** adds one, <Kbd>F7</Kbd> goes to the next chat needing input in any project, and <Kbd>F9</Kbd> finds chats in every project. Agents keep working in projects you leave. See the [Terminal client guide](/guides/tui/#several-projects-at-once).
 - **VS Code:** the workspace folder is the working directory; with a multi-root workspace Schaltpult prompts unless `schaltpult.defaultWorkingDirectory` is set.
 

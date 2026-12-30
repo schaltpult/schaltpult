@@ -18,7 +18,7 @@ good practice for any agents. You've been warned.
 
 1. Install the VSIX  (VSCode Marketplace: https://marketplace.visualstudio.com/items?itemName=schaltpult-dev.schaltpult, Open VSX: https://open-vsx.org/extension/schaltpult-dev/schaltpult)
 2. Open the **Schaltpult** view in the Activity Bar.
-3. Define at least one agent: run **Schaltpult: Add Agent Configuration** from the
+3. Define at least one agent: run **Schaltpult: Add Agent Definition** from the
    Command Palette, or set `schaltpult.agents` in your settings. For example:
 
    ```json
@@ -32,8 +32,8 @@ good practice for any agents. You've been warned.
    and chat.
 5. Optional: **Schaltpult: Open Chat in Editor** (or the button in the Chat view title)
    moves the chat into an editor tab; **Schaltpult: Move Chat to Sidebar** (or closing
-   the tab) moves it back. It is the same chat either way: conversations, running turns
-   and drafts carry over, and the location is remembered per workspace. Set
+   the tab) moves it back. It is the same chat either way: the messages, running
+   turns and drafts carry over, and the location is remembered per workspace. Set
    `schaltpult.defaultChatLocation` to `sidebar` (default) or `editor` to pick where
    chats open in workspaces with no remembered location.
 
@@ -145,9 +145,9 @@ it and run `node server/main.js`; no build step is needed.
   level) live in the Settings view.
 - **Display modes.** In VS Code `schaltpult.responseReasoningDisplay` and
   `schaltpult.responseToolCallDisplay` (default `auto`, user-level) set the starting
-  mode of the Reasoning / Tool calls toggle in every new conversation; malformed values fall
-  back to `auto`. A toggle you click sets that conversation's mode for the session, and your last click is
-  remembered (user-level) as the starting mode of new conversations, across restarts.
+  mode of the Reasoning / Tool calls toggle in every new chat; malformed values fall
+  back to `auto`. A toggle you click sets that chat's mode for the session, and your last click is
+  remembered (user-level) as the starting mode of new chats, across restarts.
 - **Traffic privacy.** In VS Code `schaltpult.logTraffic` (default `false`, opt-in) logs every
   JSON-RPC frame — including message content — to the **Schaltpult Traffic** output
   channel. `Schaltpult: Show Log` / `Schaltpult: Show Protocol Traffic` open the log/traffic
@@ -177,12 +177,12 @@ it and run `node server/main.js`; no build step is needed.
   and settings change. Prompts, responses, tool titles and arguments are never logged; the
   agent's own stderr is, at `debug` only, with launch secrets removed.
 
-## Conversations
+## Chats
 
 - **Fork and branch.** When the agent advertises `session/fork` and can replay
   a session, the chat's View menu offers **Fork chat** to copy the whole
-  conversation into a new chat with its own agent process. Message row actions
-  copy the conversation up to a point: **Edit in new chat** beside a prompt
+  chat into a new chat with its own agent process. Message row actions
+  copy the chat up to a point: **Edit in new chat** beside a prompt
   puts that prompt into the new chat's composer (attachments are not carried
   over), and **Fork from here** under a reply copies through that reply.
   The agent announces the positions; without announced positions the whole chat
@@ -216,10 +216,10 @@ it and run `node server/main.js`; no build step is needed.
   keeps the chat open with its draft and queued prompts.
 - **Account and sign-out.** Agents that advertise authentication status report
   the current account and state, kept up to date. The chat's View menu shows
-  the account with **Sign in…** when signed out and **Sign out…** when the
-  agent accepts logout; sign-out asks first because the agent may end running
-  chats. Closing or cancelling an offered sign-in card never closes the chat,
-  and no method starts by itself from that card.
+  the account with **Sign in to the agent…** when signed out and **Sign out of
+  the agent…** when the agent accepts logout; sign-out asks first because the
+  agent may end running chats. Closing or cancelling an offered sign-in card
+  never closes the chat, and no method starts by itself from that card.
 - **Terminal sign-in approval.** In VS Code, before a terminal sign-in that adds
   arguments or environment variables runs, the card shows what it adds and
   waits for approval; variables that can change which programs run (such as
@@ -246,7 +246,7 @@ it and run `node server/main.js`; no build step is needed.
   Rows marked *session gone* mean the agent no longer knows that session.
 - If authentication is required mid-workflow, the chat shows a sign-in state; the
   sign-in terminal is revealed and focused, and the card's **Return to chat**
-  action returns you to the owning conversation when sign-in completes, fails, or
+  action returns you to the owning chat when sign-in completes, fails, or
   is cancelled. Failed reopens/restores offer
   explicit **retry**, **reconnect-and-restore**, or **start a new session**
   choices; an unsent draft is preserved where recovery is safe.
@@ -257,7 +257,7 @@ it and run `node server/main.js`; no build step is needed.
 
 - After `schaltpult.inactivityWarningSeconds` (default **300**) without meaningful
   agent activity in a running turn, the Chat shows a **possibly stalled**
-  warning with **Cancel turn** and **Restart…** actions. This is a tuning
+  warning with **Stop turn** and **Restart the agent…** actions. This is a tuning
   heuristic, **not an ACP deadline and not evidence of failure** — long silent
   computation can be perfectly healthy.
 - **What counts as progress:** accepted agent messages, tool calls/updates,
@@ -270,9 +270,9 @@ it and run `node server/main.js`; no build step is needed.
 - **The warning is observe-only.** Expiry alone never cancels, kills,
   restarts, replays a prompt, selects a chat or settles anything — only your
   explicit Cancel (the existing idempotent cancel) or confirmed Restart
-  (which names the conversation) act.
+  (which names the chat) act.
 - **What Restart does:** it stops the running turn, starts a fresh agent
-  process for the same conversation, and restores the saved session when the
+  process for the same chat, and restores the saved session when the
   agent supports it. Your prompt is never resent. **Dismiss** hides the card
   for the current stalled turn; a later stall shows it again.
 - Set the value to `0` to disable the warning. Negative or non-numeric values

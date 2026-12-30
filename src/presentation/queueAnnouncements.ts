@@ -4,7 +4,6 @@
 import { messageText } from "../messages/catalog.js";
 import { SEND_LATER_COPY } from "./sendLater.js";
 
-export const QUEUED_STRIP_TITLE = "Queued";
 export const QUEUED_PAUSED_TITLE = "Queued · paused";
 export const QUEUED_STRIP_LABEL = "Queued messages";
 export const QUEUED_CLEAR_LABEL = "Clear all queued messages";

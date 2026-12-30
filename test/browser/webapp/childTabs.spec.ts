@@ -36,7 +36,7 @@ function childServer(env: Record<string, string> = {}) {
 }
 
 const breadcrumb = (page: Page) => page.locator("[data-role='child-breadcrumb']");
-const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent conversation']");
+const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent chat']");
 const pendingForm = (page: Page) =>
   page.locator("#app [data-role='elicitation-card']:not([data-frozen='true'])").filter({ hasText: "Child form" }).first();
 const frozenForm = (page: Page) =>
@@ -68,7 +68,7 @@ const scrollChildRowToTop = (page: Page, index: number): Promise<void> => scroll
 /** The first child row at/under the child viewport top — the reported anchor. */
 const firstVisibleChildId = (page: Page): Promise<string | null> =>
   page.evaluate(() => {
-    const timeline = document.querySelector("[data-role='timeline'][aria-label='Subagent conversation']") as HTMLElement | null;
+    const timeline = document.querySelector("[data-role='timeline'][aria-label='Subagent chat']") as HTMLElement | null;
     if (!timeline) return null;
     const top = timeline.getBoundingClientRect().top;
     for (const row of Array.from(timeline.children) as HTMLElement[]) {
@@ -115,7 +115,7 @@ test("two tabs keep independent child forms and reading positions across a refre
     await selectChildRow(second, "Silent");
     await expect(pendingForm(second)).toBeVisible({ timeout: 30_000 });
     await pendingForm(second).locator("input[data-field-name='note']").fill("b-y");
-    await expect.poll(() => second!.locator("[data-role='timeline'][aria-label='Subagent conversation']").evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+    await expect.poll(() => second!.locator("[data-role='timeline'][aria-label='Subagent chat']").evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
     const bViewportBefore = sentB.filter(frame => frame.command === "child/viewport").length;
     await scrollChildRowToTop(second, 5);
     await expect.poll(() => sentB.filter(frame => frame.command === "child/viewport").length).toBeGreaterThan(bViewportBefore);

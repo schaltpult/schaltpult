@@ -1,10 +1,14 @@
 // The list of keys, a dialog in the palette's frame. Its rows come from the
 // table the key handlers match from (`src/webview/shortcuts.ts`).
 
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { shortcutGroups } from "../webview/shortcuts.js";
 import { createModal, type Modal } from "./modal.js";
 
-export const SHORTCUTS_COPY = { title: "Keyboard shortcuts", help: "All keys of the web app" } as const;
+export const SHORTCUTS_COPY = {
+  title: COMMAND_COPY["panel.keyboardShortcuts"].label,
+  help: COMMAND_COPY["panel.keyboardShortcuts"].help,
+} as const;
 
 export type ShortcutsDialog = {
   open(): void;

@@ -117,8 +117,8 @@ test("every visible shell button uses the body font, not the platform UI font", 
     await expect(composer(page)).toBeVisible();
     await audit("live chat");
 
-    // Agent management is its own drawer, separate from the Projects drawer.
-    await clickHeaderMenu(page, "Agent management");
+    // Agent definitions is its own drawer, separate from the Projects drawer.
+    await clickHeaderMenu(page, "Agent definitions");
     await expect(page.locator("#configuration-panel")).toBeVisible();
     await audit("agent management drawer");
 

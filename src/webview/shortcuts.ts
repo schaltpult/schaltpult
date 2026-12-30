@@ -1,3 +1,5 @@
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
+
 // The keys of the chat and the web app, in one table: the handlers match from
 // it, and the list of keys and the tooltips are written from it.
 
@@ -27,7 +29,7 @@ export const SHORTCUTS = table({
   palette: { group: ANYWHERE, press: { key: "k", ctrl: true }, help: "Search chats, projects, agents and commands" },
   close: { group: ANYWHERE, press: { key: "Escape", loose: true }, help: "Close what is open on top" },
   previousMessage: { group: CHAT, press: { key: "ArrowUp", alt: true }, help: "Go to your previous message" },
-  nextMessage: { group: CHAT, press: { key: "ArrowDown", alt: true }, help: "Go to your next message" },
+  nextMessage: { group: CHAT, press: { key: "ArrowDown", alt: true }, help: COMMAND_COPY["transcript.nextMessage"].help },
   ownPrompts: { group: CHAT, press: { key: "j", alt: true }, help: "List your messages in this chat and go to one" },
   findInChat: { group: CHAT, press: { key: "k", alt: true }, help: "Find a text in this chat, also in folded tools and reasoning" },
   chatSidebar: { group: CHAT, press: { key: "i", alt: true }, help: "Show or hide the context use, plan, running work and queued messages of this chat" },

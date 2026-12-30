@@ -42,8 +42,8 @@ testWithOptions("AV-03: tier-1 Refresh / Choose-folder / ellipsis visible withou
     const vis = await btn.evaluate((el) => getComputedStyle(el).visibility);
     expect(vis).toBe("visible");
   }
-  await row.getByRole("button", { name: "Refresh Sessions" }).click();
-  await row.getByRole("button", { name: "Choose History Folder…" }).click();
+  await row.getByRole("button", { name: "Refresh sessions" }).click();
+  await row.getByRole("button", { name: "Choose history folder…" }).click();
   const sent = await intents(r);
   expect(sent).toContainEqual({ command: "agents/refresh", agentName: "demo-agent" });
   expect(sent).toContainEqual({ command: "agents/choose-folder" });
@@ -195,8 +195,8 @@ testWithOptions("AV-06: tier-2 Copy/Forget hidden until hover or focus; Forget a
   await expect(live.locator("[data-action='forget-session']")).toHaveCount(0);
 
   // Both buttons post their intents with the session identity.
-  await local.getByRole("button", { name: "Copy Session ID" }).click();
-  await local.getByRole("button", { name: "Forget Session" }).click();
+  await local.getByRole("button", { name: "Copy session ID" }).click();
+  await local.getByRole("button", { name: "Forget session" }).click();
   const sent = await intents(r);
   expect(sent).toContainEqual({ command: "agents/copy-session-id", sessionId: "s1", agentName: "demo-agent", cwd: "/ws" });
   expect(sent).toContainEqual({ command: "agents/forget-session", sessionId: "s1", agentName: "demo-agent", cwd: "/ws" });
@@ -389,7 +389,7 @@ testWithOptions("F33: Enter and Space activate Forget, Cancel and Grant inside a
     // Forget confirms the session.
     const forgetMark = (await intents(r)).length;
     await row.hover();
-    await row.locator("button[aria-label='Forget Session']").click();
+    await row.locator("button[aria-label='Forget session']").click();
     await expect(block).toBeVisible();
     await block.locator("[data-role='agents-inline-action']").focus();
     await r.page.keyboard.press(key);
@@ -401,7 +401,7 @@ testWithOptions("F33: Enter and Space activate Forget, Cancel and Grant inside a
     // Cancel closes the block and posts nothing.
     const cancelMark = (await intents(r)).length;
     await row.hover();
-    await row.locator("button[aria-label='Forget Session']").click();
+    await row.locator("button[aria-label='Forget session']").click();
     await expect(block).toBeVisible();
     await block.locator("[data-role='agents-inline-cancel']").focus();
     await r.page.keyboard.press(key);
@@ -452,7 +452,7 @@ testWithOptions("delete at the agent: a double click answers only the first ques
     { ...makeSessionRow("demo-agent", "s2", { source: "live" }), deletion },
   ]));
   const row = sessionRow(r, "demo-agent", "s2");
-  const remove = row.getByRole("button", { name: "Delete Session at the Agent…" });
+  const remove = row.getByRole("button", { name: "Delete session at the agent…" });
   const block = row.locator("[data-role='agents-inline']");
   await row.hover();
   await remove.click();

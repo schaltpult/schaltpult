@@ -127,7 +127,7 @@ test("another tab's rename notices once with the new title", async ({ page, cont
 
     // A rename by the acting tab replaces the same row in place (one per chatId).
     await cards(second).first().locator("[data-role='card-menu']").click();
-    await second.locator("[data-role='card-menu-popup'] [data-role='card-menu-item']", { hasText: "Rename conversation" }).click();
+    await second.locator("[data-role='card-menu-popup'] [data-role='card-menu-item']", { hasText: "Rename chat" }).click();
     const input = cards(second).first().locator(".card-rename");
     await input.fill("Shared task");
     await input.press("Enter");
@@ -192,11 +192,11 @@ test("each tab keeps its own reading position per root across switches", async (
     // the same agent definition, so the host presents it without a consent card).
     await startSecondRoot(page, "smoke");
     await expect(cards(page)).toHaveCount(2);
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 2");
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 2");
 
     // A switches back to R1: its own anchor is restored.
     await presentRoot(page, 0);
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 1");
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 1");
     await expect(timeline).toContainText("corpus: viewport");
     await expect.poll(() => rootRowOffsetFromTop(page, saved!)).not.toBeNull();
     const restoredOffset = await rootRowOffsetFromTop(page, saved!);

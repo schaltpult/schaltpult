@@ -78,7 +78,7 @@ it("captures the request position and preserves it on the permission audit recor
   }
 });
 
-it("reanchors a pending request when a definitely failed prompt removes its echo", async () => {
+it("reanchors a request when a definitely failed prompt removes its echo", async () => {
   let turn = 0;
   const h = loadHostPanel(getMock => ({ prompt: async () => {
     if (++turn === 1) {
@@ -100,7 +100,8 @@ it("reanchors a pending request when a definitely failed prompt removes its echo
     await h.receive({ command: "chat/send", chatId, text: "second" });
     await flushTwice();
     assert.ok(chat.snapshot().items.some(item => item.id === previous));
-    assert.equal(chat.pendingInteractions()[0]?.afterItemId, previous);
+    assert.equal(chat.pendingInteractions().length, 0, "the failed turn ended its request");
+    assert.equal(chat.answeredPermissions()[0]?.afterItemId, previous);
   } finally { await Promise.all(h.registry.all().map(e => e.chat.dispose())); }
 });
 

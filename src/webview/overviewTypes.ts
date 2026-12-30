@@ -44,7 +44,7 @@ export type OverviewClock = {
   clearInterval?(handle: unknown): void;
 };
 
-/** Card layout: `compact` (VS Code Running agents) or the default stacked card. */
+/** Card layout: `compact` (VS Code Chats view) or the default stacked card. */
 export type OverviewLayout = "default" | "compact";
 
 export type ChildRowEls = {

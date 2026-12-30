@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { openTui, pastGuard, startChatFromMenu, startTuiServer, typeAndSend, type RunningTui, type TuiServer, ALLOW_AND_START, MENU_FILTER, READY, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
+import { openTui, pastGuard, promptTitle, startChatFromMenu, startTuiServer, typeAndSend, type RunningTui, type TuiServer, ALLOW_AND_START, MENU_FILTER, READY, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
 import { KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
 
 describe("terminal client: chats", function () {
@@ -96,8 +96,8 @@ describe("terminal client: chats", function () {
     // By click: the last "Remove" is the third message's.
     await terminal.click("Remove");
     await terminal.waitForNoText("third later");
-    // By keyboard: past both lists, then "Clear all", the first message, its "Remove".
-    for (const key of [KEYS.tab, KEYS.tab, KEYS.tab, KEYS.down, KEYS.down, "\x1b[C", KEYS.enter]) terminal.press(key);
+    // By keyboard: past the heading and both button rows, to the first message's "Remove".
+    for (const key of [KEYS.tab, KEYS.tab, KEYS.tab, KEYS.down, KEYS.down, KEYS.down, "\x1b[C", KEYS.enter]) terminal.press(key);
     await terminal.waitForNoText("first later");
     await terminal.waitForText(/Queued +1 queued/);
     terminal.press("\x1bi");
@@ -232,7 +232,7 @@ describe("terminal client: chats", function () {
     const terminal = await open();
     await start(terminal, "Scripted");
     say(terminal, "diffs");
-    assert.match(await terminal.waitForText("+1 -1"), /\+ ✓ done, 3 changed files/);
+    assert.match(await terminal.waitForText("+1 -1"), /▸ ✓ done, 3 changed files/);
     terminal.press(KEYS.f6);
     const details = await terminal.waitForText('"debug": true');
     assert.match(details, /2 - +"debug": false/);
@@ -316,8 +316,8 @@ describe("terminal client: chats", function () {
   it("makes the links of an answer links of the terminal, with the address in view", async () => {
     const terminal = await open();
     await server.startChat("see [the docs](https://example.com/docs) and [this](javascript:alert)");
-    await terminal.waitForText(/\n[ *]+Conversation 1/);
-    await terminal.click("Conversation 1  ");
+    await terminal.waitForText(/\n[ *]+Chat 1/);
+    await terminal.click("Chat 1  ");
     await terminal.waitForText(/the docs \(https:\/\/example\.com\/docs\)/);
     assert.ok(terminal.written().includes("\x1b]8;;https://example.com/docs\x1b\\"));
     assert.doesNotMatch(terminal.written(), /\x1b\]8;;javascript/);
@@ -525,11 +525,12 @@ describe("terminal client: chats", function () {
     await terminal.waitForText("Stop and close this chat");
     await terminal.click("Stop and close this chat");
     await terminal.waitForText("a turn is still running");
+    assert.equal(promptTitle(await terminal.text()), "Stop and close this chat?");
     terminal.press(KEYS.tab);
     await terminal.waitForText("Esc: back");
     await pastGuard();
     terminal.press(KEYS.enter);
-    await terminal.waitForNoText("Stop this conversation?");
+    await terminal.waitForNoText("Stop and close this chat?");
     assert.match(await terminal.text(), /Working \|/);
   });
 

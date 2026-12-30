@@ -4,6 +4,7 @@
 // pure transform over host-computed facts. The existing projections own the
 // precedence/ranking rules; this module only assembles them.
 
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import type { ChatAggregate } from "../chat/chatTypes.js";
 import type { LifecycleState } from "../connection/lifecycle.js";
 import type { SessionBinding } from "../connection/sessionBinding.js";
@@ -40,7 +41,7 @@ export const BROWSER_ROOTS_ACTIONS: readonly OverviewPermittedAction[] = [
 
 /** Additive browser copy carrier (47-UI-SPEC §17.3): the native renderer's
  * literal keeps its "Earlier sessions live in Agents." sentence. */
-export const BROWSER_EMPTY_BODY = "Open conversations appear here.";
+export const BROWSER_EMPTY_BODY = SHARED_TERMS.emptyStates.overviewBodyBrowser;
 
 /** One root's host-computed facts, already filtered to live members and in
  * stable creation order. `children`/`descendantSummary` are supplied by the

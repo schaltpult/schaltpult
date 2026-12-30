@@ -47,7 +47,7 @@ export function createStopDecision(deps: {
     }
     if (frame.t === "stop/decision-expired") {
       if (decision?.chatId === frame.chatId) decision = undefined;
-      deps.tell("Nothing was pending; the conversation is still running.");
+      deps.tell("Nothing was pending; the chat is still running.");
       deps.changed();
       return;
     }

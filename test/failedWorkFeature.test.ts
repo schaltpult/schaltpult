@@ -150,7 +150,7 @@ describe("failed-work feature: two live-route recoveries (finding 24)", () => {
     const rows = h.list.querySelectorAll(".failed-work-row");
     assert.deepEqual(rows.map(item => item.getAttribute("aria-busy")), [null, "true"], "only the expired row is released");
     assert.equal(h.timers.size, 1, "the other row keeps its timeout");
-    assert.equal(h.status.textContent, "That conversation is no longer open. The failed message is still listed.");
+    assert.equal(h.status.textContent, "That chat is no longer open. The failed message is still listed.");
     h.session.currentChatId = "X";
     h.feature.onChatPresented("X");
     const recoveries = h.posts.filter(post => post.command === "failed/recover");
@@ -171,7 +171,7 @@ describe("failed-work feature: two live-route recoveries (finding 24)", () => {
     const rows = h.list.querySelectorAll(".failed-work-row");
     assert.deepEqual(rows.map(item => item.getAttribute("aria-busy")), [null, null], "both rows are released");
     assert.equal(h.timers.size, 0);
-    assert.equal(h.status.textContent, "That conversation is no longer open. The failed message is still listed.");
+    assert.equal(h.status.textContent, "That chat is no longer open. The failed message is still listed.");
   });
 
   it("a socket close releases every pending recovery", () => {

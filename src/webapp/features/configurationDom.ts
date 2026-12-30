@@ -1,12 +1,12 @@
 // The agent-management form DOM builders: element creation, ids, labels and
 // append order; no listeners.
 
-import { PROTOCOL_HINT, SCOPE_HINT } from "../../presentation/agentManagement.js";
+import { COMMAND_COPY } from "../../presentation/commandCopy.js";
+import { AGENT_MANAGEMENT_COPY, PROTOCOL_HINT, SCOPE_HINT } from "../../presentation/agentManagement.js";
 
 export type ConfigurationDom = {
   readonly configurationShell: HTMLElement;
   readonly configurationPanel: HTMLElement;
-  readonly configurationHeading: HTMLHeadingElement;
   readonly configurationHint: HTMLParagraphElement;
   readonly configurationStatus: HTMLParagraphElement;
   readonly configurationNotice: HTMLParagraphElement;
@@ -56,11 +56,7 @@ export function buildConfigurationDom(): ConfigurationDom {
 
   const configurationPanel = document.createElement("section");
   configurationPanel.id = "configuration-panel";
-  configurationPanel.setAttribute("aria-labelledby", "configuration-heading");
-
-  const configurationHeading = document.createElement("h3");
-  configurationHeading.id = "configuration-heading";
-  configurationHeading.textContent = "Agent definitions";
+  configurationPanel.setAttribute("aria-label", COMMAND_COPY["panel.agentDefinitions"].label);
 
   const configurationHint = document.createElement("p");
   configurationHint.className = "configuration-hint";
@@ -94,7 +90,7 @@ export function buildConfigurationDom(): ConfigurationDom {
   const configurationAdd = document.createElement("button");
   configurationAdd.id = "configuration-add";
   configurationAdd.type = "button";
-  configurationAdd.textContent = "Add agent";
+  configurationAdd.textContent = COMMAND_COPY["agents.addDefinition"].short;
 
   const configurationList = document.createElement("ul");
   configurationList.id = "configuration-agent-definitions";
@@ -233,7 +229,7 @@ export function buildConfigurationDom(): ConfigurationDom {
   const configurationCancel = document.createElement("button");
   configurationCancel.id = "configuration-cancel";
   configurationCancel.type = "button";
-  configurationCancel.textContent = "Cancel";
+  configurationCancel.textContent = AGENT_MANAGEMENT_COPY.cancel;
 
   configurationForm.append(
     configurationFormTitle,
@@ -250,7 +246,6 @@ export function buildConfigurationDom(): ConfigurationDom {
     configurationSave, configurationCancel,
   );
   configurationPanel.append(
-    configurationHeading,
     configurationHint,
     configurationStatus,
     configurationNotice,
@@ -267,7 +262,6 @@ export function buildConfigurationDom(): ConfigurationDom {
   return {
     configurationShell,
     configurationPanel,
-    configurationHeading,
     configurationHint,
     configurationStatus,
     configurationNotice,

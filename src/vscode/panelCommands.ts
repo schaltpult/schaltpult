@@ -17,6 +17,7 @@ import { findCategoryOption } from "../presentation/sessionOptions.js";
 import { projectChatOptions } from "../presentation/chatSemantics.js";
 import { clearOptionFailure, raiseFieldFailure } from "../messages/optionFailures.js";
 import { cancelLiveTurn, selectSessionOption } from "../application/chatCommands.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 
 type PanelCommandsCtx = Pick<PanelHost, "deps" | "post" | "focusChat" | "showWelcome"> & {
   readonly coordinator: OverviewCoordinator;
@@ -67,7 +68,7 @@ export function createPanelCommands(ctx: PanelCommandsCtx): { commands: PanelCom
     }
     const picked = await vscode.window.showQuickPick(
       picker.values.map((v) => ({ label: v.label, value: v.value })),
-      { placeHolder: `Set agent ${kind}` },
+      { placeHolder: COMMAND_COPY[kind === "mode" ? "native.setAgentMode" : "native.setAgentModel"].label },
     );
     if (picked === undefined) return;
     // The same in-pane state machine: clears the old failure, resolves the
@@ -143,7 +144,7 @@ export function createPanelCommands(ctx: PanelCommandsCtx): { commands: PanelCom
       openLauncher();
     },
     async switchChat() {
-      const picked = await pickChat("Switch to chat", { subagents: true });
+      const picked = await pickChat(COMMAND_COPY["command.switchChat"].label, { subagents: true });
       // A child pick opens the child transcript (a stale
       // pick — child retired between listing and pick — fails the host
       // announced-child membership check and is inert).
@@ -161,7 +162,7 @@ export function createPanelCommands(ctx: PanelCommandsCtx): { commands: PanelCom
     },
     async stopChat() {
       // Only a whole chat can be stopped.
-      const picked = await pickChat("Stop chat", { subagents: false });
+      const picked = await pickChat(COMMAND_COPY["chat.stopAndClose"].label, { subagents: false });
       // The palette stop routes through the SAME host-owned
       // guard as the card action (closeChat → coordinator.requestClose) —
       // never a bypass around the §10.4 confirmation.

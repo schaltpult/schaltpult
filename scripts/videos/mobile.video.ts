@@ -4,6 +4,7 @@
 // Chromium, scripted demo agent.
 // Run: npm run videos:mobile (needs `npm run build:webapp`).
 import { expect } from "@playwright/test";
+import { COMMAND_COPY } from "../../src/presentation/commandCopy.js";
 import { test } from "../../test/browser/webapp/support/serverHarness";
 import { FIRST_PROMPT, MOBILE_VIEWPORT, SECOND_PROMPT, scrollRowToTop } from "../screenshots/shared";
 import { openWebappGallery } from "../screenshots/webappSession";
@@ -47,7 +48,7 @@ for (const scheme of ["dark", "light"] as const) test(`mobile video (${scheme})`
       // 2 — Launcher, first-run consent, chat opens.
       await video.caption("Pick an agent. The first launch shows the exact command and asks.");
       await video.click(page.locator("#chat-head-more"));
-      await video.click(page.getByRole("menuitem", { name: "New", exact: true }));
+      await video.click(page.getByRole("menuitem", { name: COMMAND_COPY["chat.new"].short, exact: true }));
       await expect(page.locator("[data-role='launcher']")).toBeVisible();
       await video.pause(450);
       await video.click(page.locator(".launcher-agent[data-agent-key='demo']"));

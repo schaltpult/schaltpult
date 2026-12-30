@@ -2,6 +2,8 @@
 // Catppuccin Mocha (dark) and Latte (light). Real server, real Chromium,
 // scripted demo agent. Run: npm run tutorials:webapp (needs `npm run build:webapp`).
 import { expect, type Locator, type Page } from "@playwright/test";
+import { COMMAND_COPY, SHARED_TERMS } from "../../src/presentation/commandCopy.js";
+import { QUEUED_PAUSED_TITLE } from "../../src/presentation/queueAnnouncements.js";
 import { clickHeaderMenu } from "../../test/browser/webapp/support/headerMenu";
 import { launchAgent, openProject } from "../../test/browser/webapp/support/openChat";
 import { test } from "../../test/browser/webapp/support/serverHarness";
@@ -105,7 +107,7 @@ for (const scheme of ["dark", "light"] as const) {
       await expect(palette).toBeHidden();
 
       // 10 — Settings and appearance.
-      await clickHeaderMenu(page, "Settings");
+      await clickHeaderMenu(page, SHARED_TERMS.panels.settings);
       await expect(page.locator("#settings-panel")).toBeVisible();
       await expect(page.locator("#appearance-panel")).toBeVisible();
       await capture(page, scheme, "10-settings", root, captured, [page.locator("#settings-panel")]);
@@ -143,9 +145,9 @@ for (const scheme of ["dark", "light"] as const) {
       await stopAction.click();
       await expect(stopAction).toHaveText(/Send/, { timeout: 15_000 });
       const queueStrip = page.locator("[data-role='queue-preview']");
-      await expect(queueStrip.locator(".queue-preview-title")).toHaveText("Queued · paused");
-      await expect(queueStrip.locator(".queue-resume")).toHaveText("Send queued");
-      await expect(queueStrip.locator(".queue-discard")).toHaveText("Discard");
+      await expect(queueStrip.locator(".queue-preview-title")).toHaveText(QUEUED_PAUSED_TITLE);
+      await expect(queueStrip.locator(".queue-resume")).toHaveText(COMMAND_COPY["queue.send"].label);
+      await expect(queueStrip.locator(".queue-discard")).toHaveText(COMMAND_COPY["queue.discard"].label);
       await scrollToLatest(page);
       await capture(page, scheme, "12-busy-controls", root, captured, [queueStrip, page.locator("[data-role='composer-btn']")]);
       await queueStrip.locator(".queue-discard").click();
@@ -201,8 +203,8 @@ for (const scheme of ["dark", "light"] as const) {
       await scrollToLatest(page);
       await capture(page, scheme, "17-switch-project", root, captured, [page.locator("#shell-project-name"), page.locator("#shell-project-branch")]);
 
-      // 18 — Agent management and overrides.
-      await clickHeaderMenu(page, "Agent management");
+      // 18 — Agent definitions and overrides.
+      await clickHeaderMenu(page, COMMAND_COPY["panel.agentDefinitions"].label);
       await expect(page.locator("#configuration-panel")).toBeVisible();
       await page.locator("#configuration-add").click();
       await expect(page.locator("#configuration-form")).toBeVisible();

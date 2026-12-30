@@ -47,19 +47,31 @@
   #shell-body { display: grid; grid-template-columns: var(--shell-rail-width) var(--shell-separator-size) minmax(0, 1fr);
     min-height: 0; overflow: hidden; }
   /* R2-6 (F17): Agents leads the rail, as in the VS Code sidebar (D-05); with
-     no saved split it is content-sized (and capped) so Running agents gets the
+     no saved split it is content-sized (and capped) so Chats gets the
      rest. A user-set split sizes the Agents row. The list scrolls inside the
      region. */
-  #shell-rail { display: grid; min-height: 0; min-width: 0; overflow: hidden; background: var(--acp-bg);
+  #shell-rail { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; min-width: 0; overflow: hidden; background: var(--acp-bg);
     grid-template-rows: var(--agents-height, fit-content(45%)) var(--shell-separator-size) minmax(var(--shell-region-min), 1fr); }
+  #agents-region { grid-column: 1; grid-row: 1; }
+  #rail-split { grid-column: 1; grid-row: 2; }
+  #running-region { grid-column: 1; grid-row: 3; }
+  /* Each fold state owns its row template, so a hidden split never drops Running into its row. */
+  #shell-rail[data-pane-layout="agents-folded"] { grid-template-rows: auto 0 minmax(0, 1fr); }
+  #shell-rail[data-pane-layout="chats-folded"] { grid-template-rows: minmax(0, 1fr) 0 auto; }
+  #shell-rail[data-pane-layout="chats-wide"] { grid-template-rows: var(--agents-height, fit-content(45%)) 0 minmax(0, 1fr); }
+  #shell-rail[data-pane-layout="both-folded"] { grid-template-rows: auto 0 auto; align-content: start; }
   #shell-strip-nav { display: none; }
   #agents-region, #running-region { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
   .region-head { display: flex; align-items: center; gap: var(--acp-2); padding: 0 var(--acp-2); flex: none; min-height: var(--acp-bar);
     border-bottom: 1px solid var(--vscode-panel-border); }
   /* 5.4: region heads stop truncating; the search becomes an icon control. */
-  .region-head h2 { margin: 0; flex: 1 1 auto; min-width: 0; font-size: var(--acp-text-lg); font-weight: 600;
+  .region-head h2 { display: flex; align-items: center; height: 24px; margin: 0; flex: 1 1 auto; min-width: 0; font-size: var(--acp-text-lg); font-weight: 600;
     white-space: nowrap; overflow: visible; text-overflow: clip; }
+  .region-head h2 .fold-toggle { flex: 1 1 auto; height: 28px; padding-inline: 0; font-size: var(--acp-text-lg); font-weight: 600; }
+  .region-heading-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .region-heading-text[hidden] { display: none; }
   .region-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
+  #shell-rail .region-body[hidden] { display: none; }
   #rail-split, #rail-resize { background: transparent; touch-action: none; position: relative; outline: none; }
   #rail-split { cursor: row-resize; } #rail-resize { cursor: col-resize; }
   #rail-split::after, #rail-resize::after { content: ""; position: absolute; background: var(--vscode-panel-border); }

@@ -2,6 +2,7 @@
 // shares with the start page. The form owns the drawer's toggle, input, button,
 // status line and datalist; the one-submit flow lives here for both callers.
 
+import { COMMAND_COPY } from "../../presentation/commandCopy.js";
 import { PROJECT_DIRECTORY_PLACEHOLDER } from "../projectDirectory.js";
 import type { ClientHttp } from "../../client/ports.js";
 import type { ClientCommand } from "../../wire/clientCommands.js";
@@ -102,7 +103,7 @@ export function createProjectDirectoryForm(ctx: ProjectDirectoryFormCtx): Projec
   const fields = createDirectoryFields({
     inputId: "directory",
     buttonId: "select-project",
-    buttonLabel: "Open project",
+    buttonLabel: COMMAND_COPY["projects.open"].label,
     messageId: "project-message",
     messageResult: true,
     listId: "project-directory-list",

@@ -35,7 +35,7 @@ function childServer() {
 type Ctx = Awaited<ReturnType<typeof childServer>>;
 
 const childRows = (page: Page) => page.locator("#running-region [data-role='running-card'] [data-role='child-row'][data-child-id]");
-const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent conversation']");
+const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent chat']");
 const designation = (page: Page) => page.locator("[data-role='child-designation']");
 const filesBody = (page: Page) => page.locator("#files-content [data-role='files-body']");
 const filesAnnouncer = (page: Page) => page.locator("#files-announcer");

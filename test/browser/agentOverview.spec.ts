@@ -205,7 +205,7 @@ testWithOptions("card-menu keyboard model (6A): menu/menuitem roles, Arrow/Home/
   // Choosing an item posts only that action — never the owning card's activate.
   await r.page.keyboard.press("Enter");
   await expect(popup).toBeVisible();
-  await popup.locator('[role="menuitem"]', { hasText: "Cancel turn" }).click();
+  await popup.locator('[role="menuitem"]', { hasText: "Stop turn" }).click();
   await expect(popup).toHaveCount(0);
   const sent = await visibleIntents(r);
   expect(sent.filter((m) => m.command === "overview/cancel-turn")).toEqual([{ command: "overview/cancel-turn", chatId: "a" }]);

@@ -19,7 +19,7 @@ export const STOP_CATALOG: Pick<Catalog,
       const next = clearedNext !== undefined && clearedNext > 0
         ? `Cleared ${clearedNext} message${clearedNext === 1 ? "" : "s"} that ${clearedNext === 1 ? "was" : "were"} about to send.`
         : "";
-      const stop = ["Conversation stopped.", queued, next].filter((part) => part.length > 0).join(" ");
+      const stop = ["Chat stopped.", queued, next].filter((part) => part.length > 0).join(" ");
       return hasFailed ? `${stop} Failed messages are still available.` : stop;
     },
   },
@@ -29,7 +29,7 @@ export const STOP_CATALOG: Pick<Catalog,
   },
   "stop.successor-launcher": {
     severity: "info", lifetime: "transient", dismissible: true,
-    text: ({ title }) => `Stopped ${title}. No other conversation is open; showing the new-conversation launcher.`,
+    text: ({ title }) => `Stopped ${title}. No other chat is open; showing the new chat launcher.`,
   },
   "item.not-stoppable": {
     severity: "warning", lifetime: "record", dismissible: false,

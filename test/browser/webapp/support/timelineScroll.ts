@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 /** The root timeline. */
 export const ROOT_TIMELINE = "#app [data-role='timeline']";
 /** The displayed child's timeline. */
-export const CHILD_TIMELINE = "[data-role='timeline'][aria-label='Subagent conversation']";
+export const CHILD_TIMELINE = "[data-role='timeline'][aria-label='Subagent chat']";
 
 /** Scroll the `selector` timeline so the nth data row sits at its top, then notify. */
 export function scrollRowToTop(page: Page, selector: string, index: number): Promise<void> {

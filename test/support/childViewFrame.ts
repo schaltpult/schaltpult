@@ -9,9 +9,9 @@ export type ChildStripFactsPatch = Extract<ChildFrames, { t: "child-facts" }>;
 
 /** The inline cancel confirmation copy the browser host supplies. */
 export const childStripConfirmation: NonNullable<ChildFactsView["cancelConfirmation"]> = {
-  prompt: "Stop this subagent's current work?",
-  confirm: "Cancel work",
-  keep: "Keep waiting",
+  prompt: "Stop this subagent's work?",
+  confirm: "Stop work",
+  keep: "Keep working",
 };
 
 /** The child strip's fact set; tests override the fields they exercise. */

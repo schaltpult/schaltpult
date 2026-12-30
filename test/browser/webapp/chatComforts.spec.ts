@@ -58,11 +58,11 @@ test("the View menu searches earlier messages and saves the chat; keys jump; a c
     const card = page.locator("#running-region [data-role='running-card']").first();
     await card.hover();
     await card.locator("button[aria-haspopup='true']").first().click();
-    await page.getByRole("menuitem", { name: "Pin conversation to the top" }).click();
+    await page.getByRole("menuitem", { name: "Pin chat to the top" }).click();
     await expect(card.locator(".card-pinned")).toBeVisible();
     await card.hover();
     await card.locator("button[aria-haspopup='true']").first().click();
-    await page.getByRole("menuitem", { name: "Unpin conversation" }).click();
+    await page.getByRole("menuitem", { name: "Unpin chat" }).click();
     await expect(card.locator(".card-pinned")).toBeHidden();
   } finally { await ctx.dispose(); }
 });

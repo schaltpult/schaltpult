@@ -171,7 +171,7 @@ describe("pending-request strip controller (48-11)", () => {
     h.strip.render([row("a")], false, true);
     h.strip.staleOpen();
     assert.equal(h.status.textContent, PENDING_STALE_COPY);
-    assert.equal(PENDING_STALE_COPY, "That conversation is no longer open.");
+    assert.equal(PENDING_STALE_COPY, "That chat is no longer open.");
     assert.equal(rows(h).length, 1, "a stale click removes nothing");
     assert.equal(h.region.hidden, false);
     h.strip.render([row("a")], false, true);

@@ -184,7 +184,7 @@ test("an identity change between display and grant withdraws consent and spawns 
     // the effective catalog changes under the displayed card through the live
     // management path (the durable resolver loads a hand-edited file only at
     // startup, so a mid-run write is not an effective-catalog change)
-    await clickHeaderMenu(page, "Agent management");
+    await clickHeaderMenu(page, "Agent definitions");
     await expect(page.locator("#configuration-panel")).toBeVisible();
     await page.locator("#configuration-agent-definitions li.configuration-row[data-agent-definition='smoke'] [data-role='configuration-edit']").click();
     const editedArgs = page.locator("#configuration-args textarea.arg-input");

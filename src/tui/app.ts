@@ -17,7 +17,8 @@ import type { BrowserLink } from "./browserPage.js";
 import { createAgentsMemory, type AgentsMemory } from "../client/agentProjects.js";
 import type { ListPlace } from "./views/listView.js";
 import { launcherEntries } from "../client/agentChoices.js";
-import { SIDEBAR_COPY } from "../client/chatSidebar.js";
+import { COMMAND_COPY, SHARED_TERMS, withEllipsis } from "../presentation/commandCopy.js";
+import { parseFolds, serializeFolds, toggleFold } from "../client/folds.js";
 import { isLivePhase } from "../client/chatModel.js";
 import { MESSAGE_CAP } from "../client/composerSubmission.js";
 import { basename, dirname, join, resolve } from "node:path";
@@ -35,7 +36,6 @@ import { ATTACH_IMAGE_TOO_LARGE, ATTACH_LEFT_CHAT, attachFailed } from "../prese
 import { createFinishedTurns, programStatus, statusCards, type StatusView } from "./programStatus.js";
 import { createChatMemory, type ChatMemory } from "../presentation/chatMemory.js";
 import { notePlace, REVIEW_NOTE_COPY, type ReviewNotes } from "../presentation/reviewNotes.js";
-import { AGENT_MANAGEMENT_COPY } from "../presentation/agentManagement.js";
 import { agentForm } from "./agentDefinitions.js";
 import { chosenLines, type ShownFile } from "./changesPage.js";
 import { createQueuePages } from "./queuePages.js";
@@ -465,7 +465,7 @@ export function createApp(options: AppOptions): App {
 
   function showProjects(at: ServerLink, projects: readonly ListedProject[], problem?: string): void {
     const list = new ListView({
-      theme, scrollbars, title: "Choose a project", empty: "",
+      theme, scrollbars, title: COMMAND_COPY["projects.choose"].label, empty: "",
       height: () => terminal.rows - 5,
       onOpen: id => {
         if (id === OTHER_DIRECTORY) return askDirectory(at, projects);
@@ -727,6 +727,12 @@ export function createApp(options: AppOptions): App {
       agentRows: paneEntries,
       columns: () => terminal.columns,
       sizes: () => view?.current() ?? {},
+      folded: () => parseFolds(view?.current().folds),
+      onToggleFold(id) {
+        const next = toggleFold(parseFolds(view?.current().folds), id);
+        view?.set({ folds: next.size === 0 ? undefined : serializeFolds(next) });
+        render();
+      },
       onResize: (change, done) => { view?.set(change, done); render(); },
       onAgentRow(id) {
         const entry = paneEntries().find(candidate => candidate.id === id);
@@ -805,7 +811,7 @@ export function createApp(options: AppOptions): App {
       if (copy !== undefined) kept?.remove(copy.id);
     }
     const texts = kept?.list(canonicalDir).length ?? 0;
-    if (texts > 0) tell(`${texts} unsent text${texts === 1 ? "" : "s"} of ended chats ${texts === 1 ? "is" : "are"} kept: ${keys.name("menu")}, Unsent texts.`, LONG_HINT_MS);
+    if (texts > 0) tell(`${texts} unsent text${texts === 1 ? "" : "s"} of ended chats ${texts === 1 ? "is" : "are"} kept: ${keys.name("menu")}, ${COMMAND_COPY["panel.unsentTexts"].label}.`, LONG_HINT_MS);
   }
 
   /** `serverEnds` is false when the own server is kept running: its saved
@@ -817,7 +823,7 @@ export function createApp(options: AppOptions): App {
       for (const { chatId, text } of composer.unsentTexts()) {
         const card = client.cards().find(entry => entry.chatId === chatId);
         const saved = serverEnds && own && card !== undefined && client.keepsUnsent() && client.connection() === "live" && text.length <= MESSAGE_CAP;
-        const title = card?.title ?? "Chat";
+        const title = card?.title ?? SHARED_TERMS.panels.chat;
         if (!saved) kept?.keep({ project: client.project.canonicalDir, title, text });
         // Text typed without a connection never reached the server, and of a very
         // long one the server has only the beginning.
@@ -848,7 +854,7 @@ export function createApp(options: AppOptions): App {
         list.setRows([...agents.map(agent => ({
           id: agent.agentKey, label: cleanLine(agent.displayName),
           ...(agent.description === undefined ? {} : { detail: cleanLine(agent.description) }),
-        })), { id: ADD_AGENT, label: `${AGENT_MANAGEMENT_COPY.add}…` }, { id: OTHER_PROJECT, label: "In another project or directory…" }]);
+        })), { id: ADD_AGENT, label: withEllipsis(COMMAND_COPY["agents.addDefinition"].short) }, { id: OTHER_PROJECT, label: "In another project or directory…" }]);
         render();
       } catch (error) {
         if (overlays.overlay?.kind === "agents") closeOverlay();
@@ -911,7 +917,7 @@ export function createApp(options: AppOptions): App {
     if (wasOpen) return;
     if (screen.sidebarContent() === undefined) return tell("Open a chat first.");
     if (terminal.columns < SIDEBAR_COLUMNS) {
-      overlays.showBox("sidebar", `${SIDEBAR_COPY.title}  Enter: go to it  Left/Right: button  s: stop  Esc: close`, screen.sidebar, { width: "80%" });
+      overlays.showBox("sidebar", `${SHARED_TERMS.thisChat}  Enter: toggle or go to it  Left/Right: button  s: stop  Esc: close`, screen.sidebar, { width: "80%" });
       return;
     }
     if (screen.sidebarDocked()) {
@@ -948,7 +954,7 @@ export function createApp(options: AppOptions): App {
     closeOverlay();
     if (action.kind === "child") { openConversation(client, action.childId); return; }
     settleFocus();
-    if (chat?.screen.goTo(action.rowId) !== true) tell(SIDEBAR_COPY.gone);
+    if (chat?.screen.goTo(action.rowId) !== true) tell(SHARED_TERMS.sidebar.gone);
   }
 
   function writeInEditor(composer: ComposerView): void {
@@ -962,7 +968,7 @@ export function createApp(options: AppOptions): App {
       if (chat?.composer === composer && composer.chat === chatId && composer.writable) return composer.replace(text);
       if (text.trim() === "" || text === before) return;
       kept?.keep({ project: chat?.client.project.canonicalDir ?? options.cwd, title: "Written in the editor", text });
-      tell(`The chat is no longer open. The text is kept: ${keys.name("menu")}, Unsent texts.`, LONG_HINT_MS);
+      tell(`The chat is no longer open. The text is kept: ${keys.name("menu")}, ${COMMAND_COPY["panel.unsentTexts"].label}.`, LONG_HINT_MS);
     }));
   }
 
@@ -987,7 +993,7 @@ export function createApp(options: AppOptions): App {
     if (chat === undefined) return;
     const { screen } = chat;
     const list = new ListView({
-      theme, scrollbars, title: "Find a chat: type a part of its name, agent or directory", empty: "No chats in this project",
+      theme, scrollbars, title: COMMAND_COPY["command.findChat"].pickerTitle, empty: SHARED_TERMS.emptyStates.noChatsInProject,
       height: () => overlayHeight(terminal.rows), filter: screen.find, onOpen: screen.open,
     });
     openList("find", "Enter: open  Esc: close", list);
@@ -1005,7 +1011,7 @@ export function createApp(options: AppOptions): App {
     if (at === undefined || saved.length === 0) return showOtherProjects(false);
     const { groups } = client.projects();
     openMenu([{
-      title: "Projects", dropDown: true,
+      title: SHARED_TERMS.panels.projects, dropDown: true,
       current: () => client.project.projectId,
       entries: () => [
         ...client.agentProjects.saved().map(({ projectId, name, directory }): MenuEntry => {

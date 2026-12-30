@@ -29,11 +29,11 @@ The server spawns real agent processes under its user account and credentials. I
 
 ## The shell
 
-The app is a three-region shell: **Agents/history** above **Running agents** in the left rail, and **Chat** in the remaining width.
+The app is a three-region shell: **Agents/history** above **Chats** in the left rail, and **Chat** in the remaining width.
 
 - The rail and the Agents/Running split are resizable, by mouse or keyboard (arrow keys, <Kbd>Shift</Kbd> for larger steps, <Kbd>Home</Kbd>/<Kbd>End</Kbd> or <Kbd>Enter</Kbd>/<Kbd>Space</Kbd> to reset). Sizes are kept in `sessionStorage` only.
-- At widths of 600 px or less (phone portrait widths) the rail collapses to an icon strip (Agents/history, Running agents, Projects, Settings, Agent management, Diagnostics). An icon opens that region as a single dismissible drawer; <Kbd>Escape</Kbd> or the scrim closes it and restores focus. See the [mobile gallery](/gallery/mobile/).
-- A **command palette** opens with <Kbd>Ctrl+K</Kbd> or <Kbd>Cmd+K</Kbd>, or the search icon in the header. It reaches saved projects, open conversations, "New conversation with an agent", the Files, Projects, Settings, Agent management and Diagnostics panels, and every theme. Typing filters by subsequence match.
+- At widths of 600 px or less (phone portrait widths) the rail collapses to an icon strip (Agents/history, Chats, Projects, Settings, Agent definitions, Diagnostics). An icon opens that region as a single dismissible drawer; <Kbd>Escape</Kbd> or the scrim closes it and restores focus. See the [mobile gallery](/gallery/mobile/).
+- A **command palette** opens with <Kbd>Ctrl+K</Kbd> or <Kbd>Cmd+K</Kbd>, or the search icon in the header. It reaches saved projects, open chats, "New chat with an agent", the Files, Projects, Settings, Agent definitions and Diagnostics panels, and every theme. Typing filters by subsequence match.
 
 ## Projects
 
@@ -48,24 +48,24 @@ A project is a saved directory. The project catalog lives in the application sta
 
 One browser tab shows one project at a time, but its panes cover every project on the server. An agent keeps working when you go to another project.
 
-- **Running agents** has a group for every project with an open conversation. Click a conversation in another group to go to that project and conversation. The `+` of a group starts a new conversation there.
+- **Chats** has a group for every project with an open chat. Click a chat in another group to go to that project and chat. The `+` of a group starts a new chat there.
 - **Agents** has a group for every saved project. Unfold one to see its agents and saved sessions, and open a session from there.
-- Going to another project does not reload the page, and coming back shows the conversation, unsent text and scroll position you left. <Kbd>Ctrl</Kbd>-click a conversation to open it in a new tab instead.
-- The bell, **Next needing input**, desktop notifications, **Search conversations** and the command palette cover all projects.
-- In **Settings**, under **Running agents**, **Subagents in other projects** chooses whether the subagents of other projects are shown as a count with those that wait listed (the default) or all active.
+- Going to another project does not reload the page, and coming back shows the chat, unsent text and scroll position you left. <Kbd>Ctrl</Kbd>-click a chat to open it in a new tab instead.
+- The bell, **Next needing input**, desktop notifications, **Search chats** and the command palette cover all projects.
+- In **Settings**, under **Chats**, **Subagents in other projects** chooses whether the subagents of other projects are shown as a count with those that wait listed (the default) or all active.
 
-On a phone the same groups are in the **Agents** and **Running agents** drawers.
+On a phone the same groups are in the **Agents** and **Chats** drawers.
 
-## Roots: parallel conversations
+## Roots: parallel chats
 
-Starting another conversation does not replace the previous one. Each **root** keeps its own agent process, turn, pending interactions and transcript.
+Starting another chat does not replace the previous one. Each **root** keeps its own agent process, turn, pending interactions and transcript.
 
 - **Switching** between roots is presentation only. It sends no `session/new`, `session/load`, prompt or cancel, and it never pauses the previous turn. An unselected root keeps streaming.
 - **Rename** with the inline card input: Enter commits, Escape cancels.
-- **Search** conversations by title, agent display name or directory label.
-- **Next needing input** reveals the conversation that needs you. It never answers for you.
-- **New conversation** opens the launcher: choose an agent and a directory, then **Start conversation**. It prefills from the selected conversation.
-- **Stop and close** is per conversation. With a draft, running turn, pending request, queued prompts or background tasks, the card asks for confirmation first.
+- **Search** chats by title, agent display name or directory label.
+- **Next needing input** reveals the chat that needs you. It never answers for you.
+- **New chat** opens the launcher: choose an agent and a directory, then **Start chat**. It prefills from the selected chat.
+- **Stop and close** is per chat. With a draft, running turn, pending request, queued prompts or background tasks, the card asks for confirmation first.
 - The first send creates exactly one lazy ACP session.
 
 ## Multiple tabs on one project
@@ -88,11 +88,11 @@ A tab is a recoverable context. Refreshing the page or a transient disconnect ke
 
 ## This chat
 
-<Kbd>Alt+I</Kbd>, or the panel button above the conversation, opens **This chat** at the right. It shows what the open chat is doing, and leaves out sections without content.
+<Kbd>Alt+I</Kbd>, or the panel button above the chat, opens **This chat** at the right. It shows what the open chat is doing, and leaves out sections without content.
 
 <ThisChatList />
 
-It shares the right column with [Files](#files), as two tabs. On a wide window it opens by default, once a conversation is shown, when the conversation keeps at least 560 px beside it; <Kbd>Alt+I</Kbd> or the panel button toggles it. In a narrow window it is a drawer that opens from the menu above the conversation. An open column returns on reload.
+It shares the right column with [Files](#files), as two tabs. On a wide window it opens by default, once a chat is shown, when the chat keeps at least 560 px beside it; <Kbd>Alt+I</Kbd> or the panel button toggles it. In a narrow window it is a drawer that opens from the menu above the chat. An open column returns on reload.
 
 ## Files
 
@@ -122,17 +122,17 @@ Failed, empty and replaced tool output stays inspectable. A failed row opens onc
 - **Search earlier messages…** in the View menu, or <Kbd>Alt+R</Kbd>, finds what you sent in any chat of the project and puts it into the message box without sending it. The server saves up to 300 messages per project for this, and they can contain secrets. Set **Saved messages** to **Off** in the settings to stop that and remove them.
 - <Kbd>@</Kbd> completes the files of the chat's directory.
 - Select text in the transcript and choose **Quote in message** to answer to it.
-- **Saved prompts…** in the View menu keeps texts under a name, for every project.
+- **Saved prompts** in the View menu keeps texts under a name, for every project.
 - From 80 % use of the context window on, a notice above the message box offers a new chat, and the agent's own `/compact` or `/compress` command where it has one.
 - **Save as Markdown…** in the View menu downloads the conversation, with one line per tool call.
-- **Pin conversation to the top** in the menu of a **Running agents** card keeps it first in the list.
+- **Pin chat to the top** in the menu of a **Chats** card keeps it first in the list.
 
 ## When you come back
 
 - The line where unseen text begins says what came since: answers, changed files, failed tools and waiting questions. Click the files to open **Review changes**, or the questions to go to the first open one.
 - The title of the page begins with the number of waiting questions, as in `(2) Schaltpult`, so you see them on a tab in the background.
 - **Play a sound for the same news** in the settings adds a sound to the news that notifications tell. It also works where the browser offers no notifications, but only after you clicked or typed in the page once.
-- **Mark as unread** in the menu of a **Running agents** card keeps a chat marked until you open it again.
+- **Mark as unread** in the menu of a **Chats** card keeps a chat marked until you open it again.
 
 ## Attachments and paste
 
@@ -144,7 +144,7 @@ Attach and pasted images share one pipeline. Text files are embedded as resource
 
 ## Sending messages during a turn
 
-While a turn is running, a message you send waits in the chat's shared queue in the order you sent it. The strip above the composer shows queued messages; **Stop** keeps them and pauses the queue, offering **Send queued** and **Discard**. Stopping or closing the conversation clears them.
+While a turn is running, a message you send waits in the chat's shared queue in the order you sent it. The strip above the composer shows queued messages; **Stop** keeps them and pauses the queue, offering **Send queued** and **Discard**. Stopping or closing the chat clears them.
 
 The clock button beside **Send** sends the message later, at a time you choose. Schaltpult must keep running and the chat must stay open.
 
@@ -163,8 +163,8 @@ To let a chat go on without the click, open its session options and set **Contin
 - Permission requests are blocking cards you answer explicitly. The settled card is an immutable audit record. `allowAll` is available in Settings.
 - **Always allow…** on a permission card saves a rule: **Read and search in this project**, or **This exact command**. It shows in full what the rule covers before you save it. A rule belongs to the project and to the agent definition, answers with a one-time allow, and matches exact data; anything unclear asks again. **Settings** lists the project's rules under **Always allowed**, each with **Remove**. It saves clicks rather than sandboxing the agent, which reports the command and files itself.
 - A form with several questions has a tab for each: `*` marks a required one, `✓` an answered one and `!` one to correct. **Send** and **Decline** count for all of them.
-- Optional agent interactions (forms and URL requests) settle explicitly and are shared by every tab viewing the conversation.
-- **Cancel** applies to the captured turn only. **Stop conversation** asks for confirmation, and an unsent draft stays recoverable and is never auto-submitted.
+- Optional agent interactions (forms and URL requests) settle explicitly and are shared by every tab viewing the chat.
+- **Stop turn** applies to the captured turn only. **Stop and close chat** asks for confirmation, and an unsent draft stays recoverable and is never auto-submitted.
 - When an agent needs authentication, the chat shows a sign-in state.
 
 ## Subagents
@@ -185,7 +185,7 @@ The Agents/history tree lists every saved project, grouped by name; the open pro
 
 ## Consent and agent management
 
-The **Agent management** drawer edits agent definitions and shows each one's scope. Activating an agent needs explicit, project-scoped consent for its exact `(name, command, args, env)`. The consent card shows the literal argv and warns that the agent runs under its user account and credentials. Grants are stored durably and survive a server restart. See [Configuration](/reference/configuration/).
+The **Agent definitions** drawer edits agent definitions and shows each one's scope. Activating an agent needs explicit, project-scoped consent for its exact `(name, command, args, env)`. The consent card shows the literal argv and warns that the agent runs under its user account and credentials. Grants are stored durably and survive a server restart. See [Configuration](/reference/configuration/).
 
 ## Settings
 

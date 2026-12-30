@@ -87,7 +87,7 @@ test("nested child rows select the restricted child frame and the root draft sur
     await expect(notice).toHaveCSS("font-size", "14px");
     await expect(notice).toHaveCSS("line-height", "21px");
     await expect(notice).toHaveCSS("white-space", "normal");
-    const childTimeline = page.locator("[data-role='timeline'][aria-label='Subagent conversation']");
+    const childTimeline = page.locator("[data-role='timeline'][aria-label='Subagent chat']");
     await expect(childTimeline).toContainText("child stream one", { timeout: 15_000 });
 
     // 56-18 (UI-SPEC §5/§6.3): while the child is displayed its rail row is

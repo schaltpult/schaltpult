@@ -3,6 +3,7 @@
 // refusal bodies — is inserted with textContent/createTextNode only; the module
 // carries no markup sink, no embedded document and no link attributes.
 
+import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import { FILES_DEFAULT_WIDTH, FILES_HINT_VERSION, type FilesEntryView, type FilesRefusal } from "../files/contract.js";
 import { refusalCopy } from "../files/refusalCopy.js";
 import type { FilesRefusalCopy } from "../files/refusalCopy.js";
@@ -154,7 +155,7 @@ export function createFilesView(options: FilesViewOptions): FilesView {
   // §6.1 — ids are stable; the region owns every node below it.
   const head = make("div", "files-head", "region-head");
   const heading = make("h2", "files-heading");
-  heading.textContent = "Files";
+  heading.textContent = COMMAND_COPY["panel.files"].label;
   const rootLabel = make("span", "files-root-label");
   rootLabel.dataset.role = "files-root";
   rootLabel.classList.add("files-root-chip");
@@ -162,28 +163,28 @@ export function createFilesView(options: FilesViewOptions): FilesView {
   const hiddenToggle = make("button", "files-hidden-toggle");
   hiddenToggle.setAttribute("type", "button");
   hiddenToggle.className = "acp-icon-btn";
-  hiddenToggle.setAttribute("aria-label", "Show hidden");
-  hiddenToggle.title = "Show hidden";
+  hiddenToggle.setAttribute("aria-label", COMMAND_COPY["files.showHidden"].label);
+  hiddenToggle.title = COMMAND_COPY["files.showHidden"].label;
   hiddenToggle.setAttribute("aria-pressed", "false");
   hiddenToggle.append(icon("eye", 16));
   const wrapToggle = make("button", "files-wrap-toggle");
   wrapToggle.setAttribute("type", "button");
   wrapToggle.className = "acp-icon-btn";
-  wrapToggle.setAttribute("aria-label", "Wrap lines");
-  wrapToggle.title = "Wrap lines";
+  wrapToggle.setAttribute("aria-label", COMMAND_COPY["files.wrapLines"].label);
+  wrapToggle.title = COMMAND_COPY["files.wrapLines"].label;
   wrapToggle.setAttribute("aria-pressed", "false");
   wrapToggle.append(icon("wrap-text", 16));
   const refresh = make("button", "files-refresh");
   refresh.setAttribute("type", "button");
   refresh.className = "acp-icon-btn";
-  refresh.setAttribute("aria-label", "Refresh files");
-  refresh.title = "Refresh files";
+  refresh.setAttribute("aria-label", COMMAND_COPY["files.refresh"].label);
+  refresh.title = COMMAND_COPY["files.refresh"].label;
   refresh.append(icon("refresh-cw", 16));
   const close = make("button", "files-close");
   close.setAttribute("type", "button");
   close.className = "acp-icon-btn";
-  close.setAttribute("aria-label", "Close Files");
-  close.title = "Close Files";
+  close.setAttribute("aria-label", COMMAND_COPY["files.close"].label);
+  close.title = COMMAND_COPY["files.close"].label;
   close.append(icon("x", 16));
   controls.append(hiddenToggle, refresh, close);
   head.append(heading, rootLabel, controls);
@@ -191,7 +192,7 @@ export function createFilesView(options: FilesViewOptions): FilesView {
   const treePane = make("div", "files-tree-pane");
   const tree = make("ul", "files-tree");
   tree.setAttribute("role", "tree");
-  tree.setAttribute("aria-label", "Project files");
+  tree.setAttribute("aria-label", COMMAND_COPY["panel.files"].aria);
   tree.setAttribute("aria-multiselectable", "false");
   const treeState = make("div", "files-tree-state");
   treeState.dataset.role = "files-tree-state";
@@ -252,7 +253,7 @@ export function createFilesView(options: FilesViewOptions): FilesView {
 
   function applyRootLabel(): void {
     const label = projectLabel ?? projectId;
-    rootLabel.textContent = label ?? "No project";
+    rootLabel.textContent = label ?? SHARED_TERMS.emptyStates.filesNoProject;
     rootLabel.title = label ?? "";
   }
   applyRootLabel();
@@ -364,13 +365,13 @@ export function createFilesView(options: FilesViewOptions): FilesView {
       const button = make("button", undefined, "files-state-action");
       button.setAttribute("type", "button");
       if (copy.action === "refresh") {
-        button.textContent = "Refresh files";
+        button.textContent = COMMAND_COPY["files.refresh"].label;
         button.addEventListener("click", () => handlers.onRefresh());
       } else if (copy.action === "show-hidden") {
-        button.textContent = "Show hidden";
+        button.textContent = COMMAND_COPY["files.showHidden"].label;
         button.addEventListener("click", () => setHidden(true));
       } else {
-        button.textContent = "Choose a project";
+        button.textContent = COMMAND_COPY["projects.choose"].label;
         button.addEventListener("click", () => handlers.onOpenProjects?.());
       }
       card.append(button);
@@ -433,9 +434,9 @@ export function createFilesView(options: FilesViewOptions): FilesView {
     if (entry.kind === "file" && changedFiles.has(path)) {
       const badge = make("span", undefined, "files-row-badge");
       badge.textContent = "M";
-      badge.title = "Changed in this conversation";
+      badge.title = "Changed in this chat";
       row.append(badge);
-      label.push("changed in this conversation");
+      label.push("changed in this chat");
     }
     if (entry.kind === "dir" && changedDirs.has(path)) {
       const dot = make("span", undefined, "files-row-dot");
@@ -501,8 +502,8 @@ export function createFilesView(options: FilesViewOptions): FilesView {
     if (projectId === null) {
       treeState.hidden = false;
       showState(treeState, "no-project", {
-        heading: "No project selected",
-        body: "Choose a saved project in Projects to browse its files.",
+        heading: SHARED_TERMS.emptyStates.noProjectSelected,
+        body: SHARED_TERMS.emptyStates.filesChooseProjectBody,
         action: "projects",
       });
       return;
@@ -524,8 +525,8 @@ export function createFilesView(options: FilesViewOptions): FilesView {
       treeState.hidden = false;
       showState(treeState, entries.length === 0 ? "empty" : "no-visible",
         entries.length === 0
-          ? { heading: "Empty folder", body: "This folder has no entries.", action: "refresh" }
-          : { heading: "No visible entries", body: "This folder contains only hidden entries. Choose Show hidden to include them.", action: "show-hidden" });
+          ? { heading: SHARED_TERMS.emptyStates.emptyFolder, body: SHARED_TERMS.emptyStates.emptyFolderBody, action: "refresh" }
+          : { heading: SHARED_TERMS.emptyStates.noVisibleEntries, body: SHARED_TERMS.emptyStates.noVisibleEntriesBody, action: "show-hidden" });
       return;
     }
     treeState.hidden = true;
@@ -675,8 +676,8 @@ export function createFilesView(options: FilesViewOptions): FilesView {
       renderContentPath("");
       contentLine.textContent = "";
       showState(content, "no-project", {
-        heading: "No project selected",
-        body: "Choose a saved project in Projects to browse its files.",
+        heading: SHARED_TERMS.emptyStates.noProjectSelected,
+        body: SHARED_TERMS.emptyStates.filesChooseProjectBody,
         action: "projects",
       });
       return;
@@ -688,8 +689,8 @@ export function createFilesView(options: FilesViewOptions): FilesView {
         contentLine.textContent = "";
         showEmptyState(content, "none", {
           icon: "file",
-          title: "No file open",
-          body: "Choose a file in the tree to read it.",
+          title: SHARED_TERMS.emptyStates.noFileOpen,
+          body: SHARED_TERMS.emptyStates.noFileOpenBody,
         });
         return;
       case "loading":

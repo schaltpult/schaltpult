@@ -8,7 +8,7 @@ describe("load overlay (06-02, HIST-08)", () => {
   const overlayOf = (r: ReturnType<typeof renderer>): Element | undefined =>
     r.root.find((el) => el.dataset.role === "load-overlay");
 
-  it("renders the overlay with verbatim copy, status role and Cancel Load; composer disabled while up", () => {
+  it("renders the overlay with verbatim copy, status role and Cancel loading; composer disabled while up", () => {
     const r = renderer();
     r.receive({ t: "load/overlay", chatId: "c", up: true, label: "My session · ws" });
     const overlay = overlayOf(r);
@@ -18,7 +18,7 @@ describe("load overlay (06-02, HIST-08)", () => {
     assert.ok(textOf(overlay).includes("Loading session…"), "600-weight line verbatim");
     assert.ok(textOf(overlay).includes("My session · ws"), "11px sub-line carries the host label");
     const cancel = overlay.find((el) => el.tag === "button")!;
-    assert.strictEqual(textOf(cancel), "Cancel Load");
+    assert.strictEqual(textOf(cancel), "Cancel loading");
     assert.strictEqual(r.root.querySelector("[data-role=\"composer-input\"]")!.disabled, true, "composer disabled while up");
     assert.strictEqual(r.root.querySelector("[data-role=\"composer-btn\"]")!.disabled, true);
   });
@@ -32,14 +32,14 @@ describe("load overlay (06-02, HIST-08)", () => {
     assert.strictEqual(r.document.activeElement, r.root.querySelector("[data-role=\"composer-input\"]"), "focus returns to the composer");
   });
 
-  it("focus moves to Cancel Load when the overlay appears", () => {
+  it("focus moves to Cancel loading when the overlay appears", () => {
     const r = renderer();
     r.receive({ t: "load/overlay", chatId: "c", up: true, label: "x" });
     const cancel = overlayOf(r)!.find((el) => el.tag === "button")!;
     assert.strictEqual(r.document.activeElement, cancel);
   });
 
-  it("Cancel Load posts the allow-listed host-validated intent", () => {
+  it("Cancel loading posts the allow-listed host-validated intent", () => {
     const r = renderer();
     r.receive({ t: "load/overlay", chatId: "c", up: true, label: "x" });
     overlayOf(r)!.find((el) => el.tag === "button")!.click();

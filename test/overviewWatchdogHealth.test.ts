@@ -136,7 +136,7 @@ describe("overview watchdog health (08-04)", () => {
     return list.children.filter((c) => c.dataset.chatId);
   }
 
-  it("renderer shows health as text beside the unchanged state; Restart… menu stays keyed to its card", () => {
+  it("renderer shows health as text beside the unchanged state; Restart the agent… menu stays keyed to its card", () => {
     const r = overviewRenderer();
     r.receive({ t: "overview", snapshot: snapshotOf(1, [
       workingCard("a", {
@@ -153,11 +153,11 @@ describe("overview watchdog health (08-04)", () => {
     assert.ok(textA.includes("Working"), "primary state word retained");
     assert.ok(!textOf(items(r).find((c) => c.dataset.chatId === "b")!).includes("Possibly stalled"));
 
-    // A's menu offers Restart… and emits the named request for A only.
+    // A's menu offers Restart the agent… and emits the named request for A only.
     (itemA.find((c) => c.classList.contains("card-menu")) as FakeElement).click();
     const menu = itemA.find((e) => e.dataset.menuFor === "a")!;
     const restart = menu.children.find((c) => (c.textContent ?? "").startsWith("Restart"))!;
-    assert.ok(restart, "Restart… menu item present");
+    assert.ok(restart, "Restart the agent… menu item present");
     restart.click();
     const userIntents = r.sent.filter((m) => m.command !== "overview/ready" && m.command !== "overview/local-ui");
     assert.deepEqual(userIntents, [{ command: "overview/restart-request", chatId: "a" }]);
@@ -212,7 +212,7 @@ describe("overview watchdog health (08-04)", () => {
     await flushTwice();
     await flushTwice();
     assert.equal(shown.length, 1, "the focused chat's card is hidden when the panel is hidden");
-    assert.deepEqual(shown[0]!.items, ["Open conversation"]);
+    assert.deepEqual(shown[0]!.items, ["Open chat"]);
     assert.equal(h.registry.get(a)!.chat.pendingInteractions().length, 1, "the request is retained, never answered");
   });
 

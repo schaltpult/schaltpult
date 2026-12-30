@@ -46,7 +46,7 @@ describe("38-01: Stop control hint and keyshortcut", () => {
     const r = renderer(false);
     chat(r);
     r.receive(turn("running"));
-    assert.equal(button(r).getAttribute("title"), "Stop agent turn (Esc)");
+    assert.equal(button(r).getAttribute("title"), "Stop turn (Esc)");
     assert.equal(button(r).getAttribute("aria-keyshortcuts"), "Escape");
     r.receive(turn("idle"));
     assert.equal(button(r).getAttribute("title"), null);

@@ -96,13 +96,13 @@ describe("agents shared component", () => {
     const root = ctx.mountPoint("agents-mount");
     const h = harness();
     const mounted = mount.mountAgentsView({ root, bridge: h.bridge });
-    const full = ["Refresh Sessions", "Choose History Folder…", "More Actions"];
+    const full = ["Refresh sessions", "Choose history folder…", "More Actions"];
 
     mounted.view.update(snapshotOf(1, [{ ...agentRow, refreshable: true }]));
     assert.deepEqual(actionLabels(root, agentRow.id), full);
 
     mounted.view.update(snapshotOf(2, [{ ...agentRow, refreshable: false }]));
-    assert.deepEqual(actionLabels(root, agentRow.id), ["Choose History Folder…", "More Actions"]);
+    assert.deepEqual(actionLabels(root, agentRow.id), ["Choose history folder…", "More Actions"]);
 
     mounted.view.update(snapshotOf(3, [{ ...agentRow, refreshable: true }]));
     assert.deepEqual(actionLabels(root, agentRow.id), full);

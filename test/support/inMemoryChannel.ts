@@ -2,6 +2,7 @@
 // / clone suites: a thin layer over `startInProcessChannel` that wires one
 // catalog entry to a mock-agent host (in-process SDK pair, no child processes),
 // tracks opened views, and exposes the prompt/chat conveniences those suites use.
+import { submitUntilAsked } from "./submitted.js";
 import { client, type ClientConnection, type PromptRequest, type PromptResponse } from "@agentclientprotocol/sdk/unstable";
 import { settleUnsupportedBrowserElicitations, type BrowserElicitationSupport } from "../../src/server/standalonePorts.js";
 import { registerAgentRequestHandlers, type ClientProfile } from "../../src/connection/connection.js";
@@ -160,14 +161,13 @@ export async function startInMemoryChannel(options: InMemoryChannelOptions): Pro
     },
     async sendPrompt(projectId, chatId, text) {
       const app = inner.projects.get(projectId)!.application()!;
-      const outcome = await app.service.acceptSubmission({
+      await submitUntilAsked(app, {
         chatId,
         text,
         actionId: `a-${counts.prompts.length + 1}-${text.length}`,
         draftRevision: 1,
         identity: { runtimeId: projectId, projectId, tabId: "t-native" },
       });
-      if (outcome.status === "refused") throw new Error(`submission refused: ${outcome.reason}`);
       await settleTicks(25);
     },
     dispose,

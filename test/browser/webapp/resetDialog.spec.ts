@@ -20,7 +20,7 @@ const confirmButton = (page: Page) => dialog(page).getByRole("button", { name: "
 async function openFromPalette(page: Page): Promise<void> {
   await page.keyboard.press("Control+k");
   await page.locator("#palette-input").fill("reset");
-  await expect(page.locator("#palette-listbox .palette-option").first()).toContainText("Schaltpult: Reset Settings and State...");
+  await expect(page.locator("#palette-listbox .palette-option").first()).toContainText("Reset settings and state…");
   await page.keyboard.press("Enter");
   await expect(dialog(page)).toBeVisible();
 }
@@ -99,6 +99,7 @@ test("the exact phrase resets: named files go, the server restarts on the same U
     await openAuthorized(page, server.url);
     await page.evaluate(() => {
       localStorage.setItem("schaltpult.theme", "light");
+      localStorage.setItem("schaltpult.folds", JSON.stringify(["plan"]));
       localStorage.setItem("other.app.key", "keep");
       sessionStorage.setItem("schaltpult.shell.drawer", "settings");
     });
@@ -130,10 +131,11 @@ test("the exact phrase resets: named files go, the server restarts on the same U
     // Listed browser keys are cleared, unrelated keys on the origin survive.
     const storage = await page.evaluate(() => ({
       theme: localStorage.getItem("schaltpult.theme"),
+      folds: localStorage.getItem("schaltpult.folds"),
       other: localStorage.getItem("other.app.key"),
       drawer: sessionStorage.getItem("schaltpult.shell.drawer"),
     }));
-    expect(storage).toEqual({ theme: null, other: "keep", drawer: null });
+    expect(storage).toEqual({ theme: null, folds: null, other: "keep", drawer: null });
     await other.close();
   } finally {
     await server.dispose();

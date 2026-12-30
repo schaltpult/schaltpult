@@ -7,9 +7,11 @@ import ShotDialog from './ShotDialog.astro';
 interface Props {
   surface: GallerySurface;
   ids?: string[];
+  /** Full gallery page: the page scales with the window instead of the docs column. */
+  fullPage?: boolean;
 }
 
-const { surface, ids } = Astro.props;
+const { surface, ids, fullPage = false } = Astro.props;
 
 const manifest = manifestFor(surface);
 // Portrait manifests (phone galleries) render 9:16 frames in a narrower grid.
@@ -25,9 +27,10 @@ if (ids) {
 
 const CARD_WIDTHS = widthsFor(surface, orientation, 'card');
 const FULL_WIDTH = widthsFor(surface, orientation, 'full')[0]!;
+// Keep the image widths in step with the grid columns below.
 const SIZES = portrait
-  ? '(min-width: 72rem) 20vw, (min-width: 50rem) 28vw, 45vw'
-  : '(min-width: 72rem) 30vw, (min-width: 50rem) 45vw, 95vw';
+  ? '(min-width: 72rem) 23vw, (min-width: 48rem) 40vw, (min-width: 30rem) 47vw, 95vw'
+  : '(min-width: 72rem) 40vw, 95vw';
 
 const cards = [];
 for (const shot of shots) {
@@ -56,7 +59,7 @@ for (const shot of shots) {
       Screenshots not generated yet. From the repository root (not <code>website/</code>), run <code>npm run screenshots</code>.
     </p>
   ) : (
-    <div class="gallery not-content" data-gallery data-orientation={orientation}>
+    <div class="gallery not-content" data-gallery data-orientation={orientation} data-full-page={fullPage || undefined}>
       {cards.map((c) => (
         <figure class="gallery-card">
           <h2 id={c.anchor} class="gallery-card-heading">{c.title}</h2>
@@ -109,12 +112,25 @@ for (const shot of shots) {
 <style is:global>
   .gallery {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 16px;
     margin-block: 1.5rem;
   }
   .gallery[data-orientation='portrait'] {
-    grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  @media (max-width: 71.99rem) {
+    .gallery {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .gallery[data-orientation='portrait'] {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+  @media (max-width: 30rem) {
+    .gallery[data-orientation='portrait'] {
+      grid-template-columns: minmax(0, 1fr);
+    }
   }
   .gallery-card {
     position: relative;

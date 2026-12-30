@@ -2,7 +2,7 @@
   "name": "schaltpult",
   "displayName": "Schaltpult",
   "description": "Schaltpult — an Agent Client Protocol client for VS Code: run AI coding agents as chat sessions.",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "publisher": "schaltpult-dev",
   "icon": "media/marketplace-icon.png",
   "license": "AGPL-3.0-or-later",
@@ -129,7 +129,7 @@
         {
           "type": "webview",
           "id": "schaltpult.overview.view",
-          "name": "Running agents"
+          "name": "Chats"
         },
         {
           "type": "webview",
@@ -142,133 +142,163 @@
     "commands": [
       {
         "command": "schaltpult.showLog",
-        "title": "Schaltpult: Show Log"
+        "title": "Show Log",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.showTraffic",
-        "title": "Schaltpult: Show Protocol Traffic"
+        "title": "Show Protocol Traffic",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.resetAll",
-        "title": "Schaltpult: Reset Settings and State..."
+        "title": "Reset Settings and State…",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.about",
-        "title": "Schaltpult: About",
-        "icon": "$(info)"
+        "title": "About",
+        "icon": "$(info)",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.permissionRules",
-        "title": "Schaltpult: Always Allowed Requests..."
+        "title": "Always Allowed",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.openSettings",
-        "title": "Schaltpult: Settings",
-        "icon": "$(gear)"
+        "title": "Settings",
+        "icon": "$(gear)",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.connectToAgent",
-        "title": "Schaltpult: Connect to Agent"
+        "title": "Connect to Agent",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.addAgent",
-        "title": "Schaltpult: Add Agent Configuration",
-        "icon": "$(add)"
+        "title": "Add Agent Definition",
+        "icon": "$(add)",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.removeAgent",
-        "title": "Schaltpult: Remove Agent"
+        "title": "Remove Agent Definition",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.editAgent",
-        "title": "Schaltpult: Edit Agent"
+        "title": "Edit Agent Definition",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.debugAgentsConfig",
-        "title": "Schaltpult: Debug Agents Config"
+        "title": "Debug Agent Definitions",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.overview.newConversation",
-        "title": "Schaltpult: New Conversation from Overview",
-        "icon": "$(comment-discussion)"
+        "title": "New Chat from Overview",
+        "icon": "$(comment-discussion)",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.overview.findConversation",
-        "title": "Schaltpult: Find Conversation from Overview",
-        "icon": "$(search)"
+        "title": "Find Chat",
+        "icon": "$(search)",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.overview.nextInput",
         "when": "view == schaltpult.overview.view && schaltpult.overviewNextInput",
-        "title": "Schaltpult: Go to Next Conversation Needing Input"
+        "title": "Go to Next Chat Needing Input",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.newConversation",
-        "title": "Schaltpult: New Conversation",
-        "icon": "$(comment-discussion)"
+        "title": "New Chat",
+        "icon": "$(comment-discussion)",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.addSelectionToChat",
-        "title": "Schaltpult: Add Selection to Chat"
+        "title": "Add Selection to Chat",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.addFilesToChat",
-        "title": "Schaltpult: Add File to Chat"
+        "title": "Add File to Chat",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.switchChat",
-        "title": "Schaltpult: Switch Chat"
+        "title": "Switch Chat",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.cancelCurrentTurn",
-        "title": "Schaltpult: Cancel Current Turn"
+        "title": "Stop Turn",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.stopChat",
-        "title": "Schaltpult: Stop Chat"
+        "title": "Stop and Close Chat",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.openChatPanel",
-        "title": "Schaltpult: Open Chat Panel"
+        "title": "Open Chat Panel",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.openChatInEditor",
-        "title": "Schaltpult: Open Chat in Editor",
-        "icon": "$(link-external)"
+        "title": "Open Chat in Editor",
+        "icon": "$(link-external)",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.moveChatToSidebar",
-        "title": "Schaltpult: Move Chat to Sidebar",
-        "icon": "$(layout-sidebar-left)"
+        "title": "Move Chat to Sidebar",
+        "icon": "$(layout-sidebar-left)",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.setAgentMode",
-        "title": "Schaltpult: Set Agent Mode"
+        "title": "Set Agent Mode",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.setAgentModel",
-        "title": "Schaltpult: Set Agent Model"
+        "title": "Set Agent Model",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.chooseHistoryFolder",
-        "title": "Schaltpult: Choose History Folder"
+        "title": "Choose History Folder",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.copySessionId",
-        "title": "Schaltpult: Copy Session ID"
+        "title": "Copy Session ID",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.forgetSession",
-        "title": "Schaltpult: Forget Session"
+        "title": "Forget Session",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.loadMoreSessions",
-        "title": "Schaltpult: Load More Sessions"
+        "title": "Load More Sessions",
+        "category": "Schaltpult"
       },
       {
         "command": "schaltpult.refreshSessions",
-        "title": "Schaltpult: Refresh Sessions",
-        "icon": "$(refresh)"
+        "title": "Refresh Sessions",
+        "icon": "$(refresh)",
+        "category": "Schaltpult"
       }
     ],
     "keybindings": [
@@ -403,7 +433,7 @@
           "type": "number",
           "default": 300,
           "minimum": 0,
-          "markdownDescription": "After this many seconds without meaningful agent activity in a running turn, the Chat shows an inactivity warning with Cancel/Restart actions. This is a tuning heuristic, not an ACP deadline: long silent computation can be healthy, and time waiting for your input or sign-in is not counted. `0` disables the warning; malformed values fall back to the default (300)."
+          "markdownDescription": "After this many seconds without meaningful agent activity in a running turn, the Chat shows an inactivity warning with Stop turn and Restart the agent actions. This is a tuning heuristic, not an ACP deadline: long silent computation can be healthy, and time waiting for your input or sign-in is not counted. `0` disables the warning; malformed values fall back to the default (300)."
         },
         "schaltpult.responseReasoningDisplay": {
           "order": 6,
@@ -415,7 +445,7 @@
             "hide"
           ],
           "default": "auto",
-          "markdownDescription": "Starting display mode of the agent's reasoning in every conversation: `auto` keeps the default per block (running open, finished folded), `collapsed` folds every block, `show` opens every block, `hide` shows no reasoning. It is only the starting mode: the Reasoning toggle in the chat banner still wins for that conversation, and your last toggle is remembered as the starting mode of new conversations. Malformed values fall back to `auto`."
+          "markdownDescription": "Starting display mode of the agent's reasoning in every chat: `auto` keeps the default per block (running open, finished folded), `collapsed` folds every block, `show` opens every block, `hide` shows no reasoning. It is only the starting mode: the Reasoning toggle in the chat banner still wins for that chat, and your last toggle is remembered as the starting mode of new chats. Malformed values fall back to `auto`."
         },
         "schaltpult.responseToolCallDisplay": {
           "order": 7,
@@ -427,7 +457,7 @@
             "hide"
           ],
           "default": "auto",
-          "markdownDescription": "Starting display mode of tool calls in every conversation: `auto` keeps the default per call (folded, a failure opens once), `collapsed` folds every call, `show` opens every call, `hide` shows no tool calls (a failure keeps its notice). It is only the starting mode: the Tool calls toggle in the chat banner still wins for that conversation, and your last toggle is remembered as the starting mode of new conversations. Malformed values fall back to `auto`."
+          "markdownDescription": "Starting display mode of tool calls in every chat: `auto` keeps the default per call (folded, a failure opens once), `collapsed` folds every call, `show` opens every call, `hide` shows no tool calls (a failure keeps its notice). It is only the starting mode: the Tool calls toggle in the chat banner still wins for that chat, and your last toggle is remembered as the starting mode of new chats. Malformed values fall back to `auto`."
         },
         "schaltpult.defaultChatLocation": {
           "order": 9,

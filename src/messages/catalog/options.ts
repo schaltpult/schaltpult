@@ -34,6 +34,6 @@ export const OPTIONS_CATALOG: Pick<Catalog,
   // The coordinator's answer to an activation whose target is already closed.
   "chat.already-closed": {
     severity: "info", lifetime: "transient", dismissible: true,
-    text: () => "This conversation has closed",
+    text: () => "This chat has closed",
   },
 };

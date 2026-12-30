@@ -7,6 +7,61 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+### Changed
+
+- Web app and VS Code: the live-chat pane is called **Chats**, as in the
+  terminal client, instead of **Running agents**.
+
+## [0.16.0] - 2026-12-30
+
+### Added
+
+- Web app and terminal client: left and right panel can be folded. Each section
+  of **This chat** (Context, Plan usage, Queued, Plan and Running) folds down
+  to its heading and fact, shows its warning there, and stays folded across a
+  reload or restart; in the terminal, `Up`/`Down` reach a heading and `Enter`
+  or a click folds or unfolds it. The left panes fold too  leaving only the heading 
+  and giving the other pane the freed space, with the
+  saved split restored on unfolding. 
+
+- Web app: heading rows in **This chat** and the left panes are quiet
+  disclosures — a borderless full-width button with a muted chevron, semibold
+  label, right-aligned fact, hover tint and inset focus ring; the warning of a
+  folded section stands in its heading row.
+
+### Changed
+
+- All surfaces: one catalog of command names and shared UI terms
+  (`src/presentation/commandCopy.ts`). The entity is called **chat** in
+  command names, labels, help texts and messages; **subagent**, **agent** and
+  **session** keep their meanings. Menus and dialogs show the same names in the
+  web app, VS Code and the terminal client.
+- VS Code: commands sit under the **Schaltpult** category with unprefixed Title
+  Case titles; stop, restart, stop-and-close, agent-definition and history
+  commands use the shared names.
+- Terminal client: rows that fold show `▸` folded and `▾` unfolded instead of
+  `+` and `-`. Menu entries drop the ellipsis where the command only opens a
+  page, and keep it where the command needs a choice or confirmation first.
+- Terminal client: the **Plan** heading in **This chat** now folds and unfolds
+  the plan; a click or `Enter` on the plan's lines still opens it in the chat.
+- Web app and terminal client: while **Queued** is folded, the waiting
+  messages appear above the message box again with their buttons, never twice.
+- Web app: while **Find** is open in a folded **Running agents** pane, the
+  pane expands to show the search row and results without changing the saved
+  fold; closing search restores the fold.
+
+### Fixed
+
+- A question or permission request that an agent forgot to withdraw no longer
+  keeps a finished chat or subagent at "Needs input", and the terminal at "needs
+  your answer". It is cancelled when the work that asked it has ended.
+- Web app: the inactivity warning card no longer runs past the right edge on a
+  phone, and its settings field shows its whole text.
+- Web app: changing the density keeps a reader at the end of the chat there.
+- The number of waiting chats reads "1 needs input" and "2 need input". The
+  terminal client said "1 need input", the agent overview "2 needs input".
+- Terminal client: on/off marks in the menu have one spelling.
+
 ## [0.15.0] - 2026-12-29
 
 ### Added
@@ -684,7 +739,8 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 - VS Code: chat in the sidebar or an editor tab, display modes, traffic log, and
   inactivity warning settings.
 
-[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.15.0...main
+[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.16.0...main
+[0.16.0]: https://github.com/schaltpult/schaltpult/compare/0.15.0...0.16.0
 [0.15.0]: https://github.com/schaltpult/schaltpult/compare/0.14.0...0.15.0
 [0.14.0]: https://github.com/schaltpult/schaltpult/compare/0.13.0...0.14.0
 [0.13.0]: https://github.com/schaltpult/schaltpult/compare/0.12.0...0.13.0

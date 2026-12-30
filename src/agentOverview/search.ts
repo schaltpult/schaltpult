@@ -10,6 +10,7 @@
 import type { CardSummary, ChildRowSummary } from "./contract.js";
 import { rankByAttention } from "./projection.js";
 import type { ProjectCard, ProjectChildRow, ProjectGroup } from "./projectFeed.js";
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 
 /** The fields a search is allowed to read. */
 type SearchableCard = Pick<CardSummary, "title" | "agentDisplayName" | "directoryLabel">;
@@ -36,7 +37,7 @@ export function searchRoots(cards: readonly CardSummary[], query: string): CardS
 
 /** UI-SPEC §12 match-count copy. Zero is reported by the no-results block. */
 export function matchSummary(count: number): string {
-  return count === 1 ? "1 conversation matches" : `${count} conversations match`;
+  return SHARED_TERMS.counts.searchMatches({ count });
 }
 
 /** A Find result — a root card or one known child of a card. */

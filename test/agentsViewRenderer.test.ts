@@ -40,7 +40,7 @@ describe("agentsViewRenderer (compiled bundle via shared fakeDom)", () => {
     // AV-03: all three tier-1 actions are in the DOM unconditionally — no
     // hover/focus precondition exists anywhere in this renderer.
     const labels = agent.querySelectorAll(".icon-btn").map((b) => b.getAttribute("aria-label"));
-    assert.deepEqual(labels, ["Refresh Sessions", "Choose History Folder…", "More Actions"]);
+    assert.deepEqual(labels, ["Refresh sessions", "Choose history folder…", "More Actions"]);
 
     // Tier-2 labels/suffixes verbatim (D13-16).
     assert.equal(rowById(view.root, liveSessionRow.id).querySelector(".row-label")!.textContent, "Refactor (open in Chat)");
@@ -134,11 +134,11 @@ describe("agentsViewRenderer (compiled bundle via shared fakeDom)", () => {
       const local = rowById(view.root, localSessionRow.id);
       const live = rowById(view.root, liveSessionRow.id);
       const localLabels = local.querySelectorAll(".icon-btn").map((b) => b.getAttribute("aria-label"));
-      assert.deepEqual(localLabels, ["Copy Session ID", "Forget Session"]);
+      assert.deepEqual(localLabels, ["Copy session ID", "Forget session"]);
       // Forget absent on source:'live' rows (D-08).
       assert.deepEqual(
         live.querySelectorAll(".icon-btn").map((b) => b.getAttribute("aria-label")),
-        ["Copy Session ID"],
+        ["Copy session ID"],
       );
       // Reveal is CSS (display) keyed on :hover and the .focused class —
       // the renderer must stamp .focused on the roving-focus owner.

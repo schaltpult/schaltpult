@@ -352,7 +352,7 @@ describe("28-08: recovery closes every image ingress and continuation (FIX-16)",
 // consequence between the message and the detail line, per kind.
 describe("38-02: recovery consequence lines", () => {
   const RETRY = "Retry keeps the original session target.";
-  const START_NEW = "Start new uses a fresh agent context; it does not restore this conversation.";
+  const START_NEW = "Start new uses a fresh agent context; it does not restore this chat.";
   const push = (kind: string, extra: Record<string, unknown> = {}) => ({
     t: "recovery", chatId: "c", kind, agentName: "demo-agent", agentDisplayName: "Demo Agent", cwd: "/ws", ...extra,
   });

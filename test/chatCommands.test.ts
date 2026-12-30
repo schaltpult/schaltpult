@@ -628,7 +628,7 @@ describe("chatCommands launchRefusal", () => {
     const consent: Pick<ConsentStore, "has"> = { has: () => { throw new Error("must not consult consent"); } };
     assert.deepEqual(launchRefusal("c1", { agentName: "a" }, { catalog: [entry("b")], consent }), {
       reason: "missing-agent-definition",
-      message: 'Reconnect refused: agent definition "a" is not in the current effective catalog. Add or restore it in the agent management surface, then reconnect.',
+      message: 'Reconnect refused: agent definition "a" is not in the current effective catalog. Add or restore it in Agent definitions, then reconnect.',
     });
   });
 

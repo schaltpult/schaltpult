@@ -149,11 +149,11 @@ describe("website check gate", () => {
         contributes: {
           configuration: { properties: { "schaltpult.agents": {}, "schaltpult.logLevel": {} } },
           commands: [
-            { command: "schaltpult.showLog", title: "Schaltpult: Show Log" },
-            { command: "schaltpult.editAgent", title: "Schaltpult: Edit Agent" },
-            { command: "schaltpult.copySessionId", title: "Schaltpult: Copy Session ID" },
-            { command: "schaltpult.forgetSession", title: "Schaltpult: Forget Session" },
-            { command: "schaltpult.loadMoreSessions", title: "Schaltpult: Load More Sessions" },
+            { command: "schaltpult.showLog", title: "Show Log" },
+            { command: "schaltpult.editAgent", title: "Edit Agent Definition" },
+            { command: "schaltpult.copySessionId", title: "Copy Session ID" },
+            { command: "schaltpult.forgetSession", title: "Forget Session" },
+            { command: "schaltpult.loadMoreSessions", title: "Load More Sessions" },
           ],
         },
       };

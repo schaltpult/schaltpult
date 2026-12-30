@@ -173,7 +173,7 @@ describe("rootsPresentation (47-04, NAV-02)", () => {
     assert.deepEqual(snapshot.cards.map((card) => card.title), ["Mine", "Agent title"]);
     assert.deepEqual(snapshot.cards.map((card) => card.directoryLabel), ["one", "two"]);
     assert.deepEqual(snapshot.counts, { open: 2, working: 1 });
-    assert.equal(snapshot.emptyBody, "Open conversations appear here.");
+    assert.equal(snapshot.emptyBody, "Open chats appear here.");
   });
 
   it("never projects a discovery operation: only facts membership becomes a card", () => {
@@ -285,7 +285,7 @@ describe("rootsPresentation (47-04, NAV-02)", () => {
     const snapshot = presentation.snapshot();
     assert.ok(snapshot !== undefined);
     assert.equal(snapshot.cards[0].primary, "signing-in");
-    assert.equal(snapshot.cards[0].detail, "Open this conversation to sign in.");
+    assert.equal(snapshot.cards[0].detail, "Open this chat to sign in.");
   });
 
   it("projects the shared creatingSession fact as Creating session / Preparing the first message", () => {
@@ -398,7 +398,7 @@ describe("roots wire (47-04, NAV-02/NAV-03)", () => {
       for (const frame of [renameA, renameB]) {
         const card = frame.snapshot.cards.find(candidate => candidate.chatId === one.chatId)!;
         assert.equal(card.agentKey, "one", "identity unchanged");
-        assert.equal(frame.snapshot.cards.find(candidate => candidate.chatId === two.chatId)!.title, "Conversation 2");
+        assert.equal(frame.snapshot.cards.find(candidate => candidate.chatId === two.chatId)!.title, "Chat 2");
       }
     } finally {
       clientA.ws.terminate();

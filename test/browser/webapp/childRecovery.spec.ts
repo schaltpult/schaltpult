@@ -50,7 +50,7 @@ function childServer(env: Record<string, string>) {
 
 const banner = (page: Page) => page.locator("#child-recovery-banner");
 const breadcrumb = (page: Page) => page.locator("[data-role='child-breadcrumb']");
-const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent conversation']");
+const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent chat']");
 const status = (page: Page) => statusLine(page);
 
 /** Every banner state the browser painted, plus whether the child offered a
@@ -132,7 +132,7 @@ async function rootTab(context: BrowserContext, ctx: Ctx): Promise<Page> {
 }
 
 async function reconnect(second: Page): Promise<void> {
-  await second.locator("#app .row.crash").getByRole("button", { name: "Reconnect" }).click({ timeout: 30_000 });
+  await second.locator("#app .row.crash").getByRole("button", { name: "Reconnect the agent" }).click({ timeout: 30_000 });
 }
 
 test("a failed load keeps the child navigable under one request-only banner and one announcement", async ({ page }) => {
@@ -183,7 +183,7 @@ test("a failed load keeps the child navigable under one request-only banner and 
     // No retry/reconnect/restore control and no redirect intent inside the child frame.
     await expect(page.locator("#app [data-role='child-cancel']")).toHaveCount(0);
     await expect(page.locator("#app [data-role='recovery-card']")).toHaveCount(0);
-    await expect(page.locator("#app button", { hasText: /^(Retry|Reconnect)$/ })).toHaveCount(0);
+    await expect(page.locator("#app button", { hasText: /^(Retry|Reconnect the agent)$/ })).toHaveCount(0);
     const childIntents = sent.slice(childIntentsFrom).map(frame => frame.command).filter((command): command is string => typeof command === "string");
     expect(childIntents.filter(command => FORBIDDEN_CHILD_INTENTS.has(command))).toEqual([]);
 
@@ -316,7 +316,7 @@ test("closing the root after a failed load ends the child surface without claimi
     // The root-presenting tab owns the direct stop decision (the overview card
     // shows the local confirmation only when the root is not presented).
     await second.locator("#running-region [data-role='running-card']").first().locator("[data-role='card-menu']").click({ timeout: 15_000 });
-    await second.locator("[data-role='card-menu-popup'] [data-role='card-menu-item']", { hasText: "Stop and close conversation" }).click({ timeout: 15_000 });
+    await second.locator("[data-role='card-menu-popup'] [data-role='card-menu-item']", { hasText: "Stop and close chat" }).click({ timeout: 15_000 });
     // A crashed root with no live turn settles directly; a live one asks first.
     // `isVisible` does not wait, so look again until the card is gone.
     const stopConfirm = second.locator("[data-role='stop-confirm']");

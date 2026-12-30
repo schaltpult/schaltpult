@@ -13,7 +13,7 @@ describe("the actions of a conversation", () => {
 
   it("follows the unread mark and the pin", () => {
     const permittedActions = ["mark-unread", "pin"] as const;
-    assert.deepEqual(cardActions({ permittedActions, unread: false }).map(({ label }) => label), ["Mark as unread", "Pin conversation to the top", "Go to next conversation needing input"]);
-    assert.deepEqual(cardActions({ permittedActions, unread: true, pinned: true }).map(({ label }) => label), ["Unpin conversation", "Go to next conversation needing input"]);
+    assert.deepEqual(cardActions({ permittedActions, unread: false }).map(({ label }) => label), ["Mark as unread", "Pin chat to the top", "Go to next chat needing input"]);
+    assert.deepEqual(cardActions({ permittedActions, unread: true, pinned: true }).map(({ label }) => label), ["Unpin chat", "Go to next chat needing input"]);
   });
 });

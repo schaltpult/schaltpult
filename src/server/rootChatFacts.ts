@@ -8,7 +8,7 @@ import type { ChatRegistryEntry } from "../chat/chatRegistry.js";
 import type { ProjectRuntime } from "./projectTypes.js";
 
 /** The browser's truthful signing-in detail — never a terminal instruction. */
-const BROWSER_SIGNING_IN_DETAIL = "Open this conversation to sign in.";
+const BROWSER_SIGNING_IN_DETAIL = "Open this chat to sign in.";
 
 /** The browser signed-in conversation is in the page, not a terminal. */
 export function browserDetailFor(root: Pick<RootFacts, "lifecycle">, detail: string | undefined): string | undefined {

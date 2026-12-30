@@ -2,6 +2,7 @@
 // path completion and the per-row actions. Catalog values are untrusted
 // strings — they are always written with textContent, never markup.
 
+import { SHARED_TERMS } from "../../presentation/commandCopy.js";
 import { webAppPath } from "../../wire/sessionLink.js";
 import type { ClientHttp } from "../../client/ports.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
@@ -47,7 +48,7 @@ export function createRecentProjectsView(ctx: RecentProjectsViewCtx): RecentProj
   projectsLink.href = "/";
   projectsLink.target = "_blank";
   projectsLink.rel = "noopener";
-  projectsLink.textContent = "Projects";
+  projectsLink.textContent = SHARED_TERMS.panels.projects;
   // 6.3: the drawer title carries the name now; the link stays in the DOM for
   // the specs that assert its target, but it is not a second visible title.
   projectsLink.className = "sr-only";
@@ -109,7 +110,7 @@ export function createRecentProjectsView(ctx: RecentProjectsViewCtx): RecentProj
       // "Running" only when work actually runs (an active lifecycle/live chat).
       const liveChats = record.liveChats ?? 0;
       if (liveChats > 0) row.append(createBadge("running", liveChats === 1 ? "1 live chat" : `${liveChats} live chats`));
-      else if (record.active) row.append(createBadge("running", "Running"));
+      else if (record.active) row.append(createBadge("running", SHARED_TERMS.runningWork));
       // Per-row controls are class-based: a per-row id is not document-unique.
       const current = record.id === currentId;
       if (current) {

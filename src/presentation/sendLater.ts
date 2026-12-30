@@ -3,16 +3,17 @@
 // 08:00" into an instant; when it has come is decided by the host's clock.
 
 import type { QueuedPromptView } from "../wire/protocol.js";
+import { COMMAND_COPY, SHARED_TERMS } from "./commandCopy.js";
 
 export const SEND_LATER_COPY = {
-  action: "Send later",
-  confirm: "Send later",
+  action: COMMAND_COPY["composer.sendLater"].label,
+  confirm: COMMAND_COPY["composer.sendLater"].confirm,
   cancel: "Cancel",
   rowsTitle: "Scheduled",
   in: "In",
   today: "Today at",
   tomorrow: "Tomorrow at",
-  on: "On",
+  on: SHARED_TERMS.marks.on,
   when: "When to send",
   amount: "How many",
   unit: "Minutes or hours",
@@ -20,7 +21,7 @@ export const SEND_LATER_COPY = {
   time: "Time",
   minutes: "minutes",
   hours: "hours",
-  sendNow: "Send now",
+  sendNow: COMMAND_COPY["composer.sendNow"].label,
   edit: "Edit",
   save: "Save",
   text: "Message text",

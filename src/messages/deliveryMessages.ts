@@ -197,7 +197,7 @@ export function raiseStopSuccessor(sink: StatusSink, key: string, title: string,
   sink.raise("stop.successor", { kind: "app" }, { title, successor }, opts(key, targetTabId));
 }
 
-/** `Stopped <title>. No other conversation is open; …` */
+/** `Stopped <title>. No other chat is open; …` */
 export function raiseStopSuccessorLauncher(sink: StatusSink, key: string, title: string, targetTabId?: string): void {
   sink.raise("stop.successor-launcher", { kind: "app" }, { title }, opts(key, targetTabId));
 }

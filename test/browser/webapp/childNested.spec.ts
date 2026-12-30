@@ -201,7 +201,7 @@ test("Find reaches a child behind a collapsed branch and the host reveals the pa
     await expect(childHit).toHaveCount(1);
     await expect(childHit.locator(".search-result-title")).toHaveText("Editor");
     await expect(childHit.locator(".search-result-meta")).toHaveText("Planner › Reader › Editor");
-    await expect(page.locator("#running-search-status")).toHaveText("1 conversation matches");
+    await expect(page.locator("#running-search-status")).toHaveText("1 chat matches");
 
     await childHit.click();
     await expect(page.locator("[data-role='child-designation']")).toHaveText(designationFor("Editor"), { timeout: 15_000 });

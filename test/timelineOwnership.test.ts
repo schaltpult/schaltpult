@@ -76,7 +76,7 @@ describe("crash row reconnect ownership", () => {
     const { el, view, sent } = mount(ctx);
     view.append({ type: "crash", id: "crash-1", text: "boom" });
     const button = findAll(el, "btn-secondary")[0]!;
-    assert.equal(button.textContent, "Reconnect");
+    assert.equal(button.textContent, "Reconnect the agent");
     button.click();
     assert.equal(button.getAttribute("aria-busy"), "true");
     assert.equal(button.getAttribute("aria-disabled"), "true");

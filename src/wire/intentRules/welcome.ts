@@ -46,7 +46,7 @@ export const welcomeChangeFolder: IntentRule<"welcome/change-folder"> = (_raw, s
 
 export const welcomeLauncherCancel: IntentRule<"welcome/launcher-cancel"> = (_raw, state) => {
   // Cancel returns to the previous displayed conversation.
-  if (state.launcher?.returnChatId == null) return reject("no conversation to return to");
+  if (state.launcher?.returnChatId == null) return reject("no chat to return to");
   return accept({});
 };
 

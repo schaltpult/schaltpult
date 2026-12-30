@@ -314,8 +314,8 @@ describe("agentOverviewCoordinator (06.3-05 §16.2 group 2)", () => {
     const snap = h.coordinator.snapshot();
     assert.equal(snap.overviewRev, h.snapshots[h.snapshots.length - 1].overviewRev);
     assert.deepEqual(snap.cards.map((c) => c.chatId), [a, b]);
-    assert.equal(snap.cards[0].title, "Conversation 1");
-    assert.equal(snap.cards[1].title, "Conversation 2");
+    assert.equal(snap.cards[0].title, "Chat 1");
+    assert.equal(snap.cards[1].title, "Chat 2");
     assert.equal(snap.cards[0].agentDisplayName, "Demo Agent");
     assert.equal(snap.cards[0].draft, true);
     assert.equal(snap.cards[0].unread, false);

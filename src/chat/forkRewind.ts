@@ -200,7 +200,7 @@ export function createForkRewind(ctx: ForkRewindCtx): ForkRewind {
     if (forkInFlight !== undefined && owns(forkInFlight)) {
       return { ok: false, reason: "a fork of this chat is already being created" };
     }
-    if (ctx.restoreInFlight()) return { ok: false, reason: "the conversation is still loading" };
+    if (ctx.restoreInFlight()) return { ok: false, reason: "the chat is still loading" };
     if (owner.operation !== undefined && ctx.turn().phase === "idle") {
       return { ok: false, reason: "another operation is in progress" };
     }

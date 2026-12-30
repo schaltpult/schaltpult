@@ -284,16 +284,16 @@ describe("agentOverviewRenderer (06.3-04)", () => {
 
   it("§13 states: Loading before the first snapshot; No open conversations with a Start action", () => {
     const r = overviewRenderer();
-    assert.ok(texts(r.root).includes("Loading open conversations"), "loading state on boot");
+    assert.ok(texts(r.root).includes("Loading open chats"), "loading state on boot");
     r.receive({ t: "overview", snapshot: snap(1, [], { counts: { open: 0 } }) });
-    assert.ok(texts(r.root).includes("No open conversations"));
+    assert.ok(texts(r.root).includes("No open chats"));
     const start = r.root.find((e) => e.classList.contains("overview-start"));
     assert.ok(start, "Start action in the empty state");
     start!.click();
     assert.deepEqual(r.sent.filter((m) => m.command === "overview/start"), [{ command: "overview/start" }]);
     // Non-empty snapshot removes the empty state.
     r.receive({ t: "overview", snapshot: snap(2, [card("a")]) });
-    assert.ok(!texts(r.root).includes("No open conversations"));
+    assert.ok(!texts(r.root).includes("No open chats"));
   });
 
   it("counts next-input action is hidden at zero, visible at one, and posts the untargeted intent (§1)", () => {
@@ -303,7 +303,7 @@ describe("agentOverviewRenderer (06.3-04)", () => {
     assert.equal(button.tag, "button");
     assert.equal(button.getAttribute("type"), "button");
     assert.equal(button.textContent, "Next needing input");
-    assert.equal(button.getAttribute("aria-label"), "Next needing input — go to the next conversation needing input");
+    assert.equal(button.getAttribute("aria-label"), "Next needing input: go to the next chat needing input");
     assert.ok(
       button.getAttribute("aria-label")!.includes(button.textContent ?? ""),
       "accessible name contains the visible label (WCAG 2.5.3)",
@@ -319,7 +319,7 @@ describe("agentOverviewRenderer (06.3-04)", () => {
     // The card-menu variant keeps its named intent.
     cardItems(r)[0]!.find((e) => e.classList.contains("card-menu"))!.click();
     const popup = cardItems(r)[0]!.find((e) => e.classList.contains("card-menu-popup"))!;
-    popup.children.find((e) => e.textContent === "Go to next conversation needing input")!.click();
+    popup.children.find((e) => e.textContent === "Go to next chat needing input")!.click();
     assert.deepEqual(intents(r).at(-1), { command: "overview/next-input", chatId: "a" });
   });
 
@@ -406,7 +406,7 @@ describe("agentOverviewRenderer (06.3-04)", () => {
     r.receive({ t: "overview", snapshot: snap(1, [card("a", { primary: "needs-input" }), card("b")]) });
     cardItems(r)[0]!.find((e) => e.classList.contains("card-menu"))!.click();
     const popup = cardItems(r)[0]!.find((e) => e.classList.contains("card-menu-popup"))!;
-    popup.children.find((e) => e.textContent === "Go to next conversation needing input")!.click();
+    popup.children.find((e) => e.textContent === "Go to next chat needing input")!.click();
     r.receive({ t: "overview", snapshot: snap(2, [card("a", { primary: "needs-input" }), card("b")], {
       selection: { t: "conversation", chatId: "b" },
     }) });
@@ -422,6 +422,10 @@ describe("agentOverviewRenderer (06.3-04)", () => {
     const itemB = cardItems(r).find((c) => c.dataset.chatId === "b")!;
     const conf = itemB.find((e) => e.classList.contains("card-confirm"));
     assert.ok(conf, "confirmation inside the affected card");
+    assert.equal(
+      conf!.find((e) => e.classList.contains("card-confirm-text"))!.textContent,
+      "Stop and close Conversation b (demo-agent)? The unsent draft will be lost.",
+    );
     assert.ok(texts(conf!).includes("draft"), "draft loss mentioned only when a draft exists");
     conf!.children.find((e) => e.classList.contains("card-confirm-stop"))!.click();
     assert.deepEqual(intents(r).filter((m) => m.command === "overview/close-confirm"), [{ command: "overview/close-confirm", chatId: "b" }]);
@@ -431,6 +435,10 @@ describe("agentOverviewRenderer (06.3-04)", () => {
       confirmations: [{ chatId: "b", hasDraft: false }],
     }) });
     const conf2 = cardItems(r).find((c) => c.dataset.chatId === "b")!.find((e) => e.classList.contains("card-confirm"))!;
+    assert.equal(
+      conf2.find((e) => e.classList.contains("card-confirm-text"))!.textContent,
+      "Stop and close Conversation b (demo-agent)? The agent process will be terminated.",
+    );
     assert.ok(!texts(conf2).includes("draft"), "no draft mention without a draft");
     conf2.dispatch("keydown", { key: "Escape" });
     assert.deepEqual(intents(r).filter((m) => m.command === "overview/close-cancel"), [{ command: "overview/close-cancel", chatId: "b" }]);
@@ -462,11 +470,11 @@ describe("agentOverviewRenderer (06.3-04)", () => {
     const popup = cardItems(r)[0].find((c) => c.classList.contains("card-menu-popup"));
     assert.ok(popup, "menu opens");
     const labels = popup!.children.filter((c) => c.tag === "button").map((c) => c.textContent);
-    assert.ok(labels.includes("Rename conversation"));
-    assert.ok(labels.includes("Stop and close conversation"));
-    assert.ok(!labels.includes("Cancel turn"), "unpermitted action hidden");
+    assert.ok(labels.includes("Rename chat…"));
+    assert.ok(labels.includes("Stop and close chat"));
+    assert.ok(!labels.includes("Stop turn"), "unpermitted action hidden");
     // Stop and close requests host confirmation.
-    popup!.children.find((c) => c.textContent === "Stop and close conversation")!.click();
+    popup!.children.find((c) => c.textContent === "Stop and close chat")!.click();
     assert.deepEqual(intents(r).filter((m) => m.command === "overview/close-request"), [{ command: "overview/close-request", chatId: "a" }]);
     assert.equal(cardItems(r)[0].find((c) => c.classList.contains("card-menu-popup")), undefined, "action closes the menu");
     // Escape closes and restores focus to the opener.
@@ -511,7 +519,7 @@ describe("agentOverviewRenderer (06.3-04)", () => {
 });
 
 describe("agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4)", () => {
-  it("More menu offers New conversation with this agent, prefilled from that card (§10.1)", () => {
+  it("More menu offers New chat with this agent, prefilled from that card (§10.1)", () => {
     const r = overviewRenderer();
     r.receive({ t: "overview", snapshot: snap(1, [
       card("a", { permittedActions: ["rename", "stop-and-close", "new-with-agent"] }),
@@ -520,7 +528,7 @@ describe("agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4)", (
     const menuButton = item.find((c) => c.classList.contains("card-menu"))!;
     menuButton.click();
     const popup = item.find((c) => c.classList.contains("card-menu-popup"))!;
-    const withAgent = popup.children.find((c) => c.textContent === "New conversation with this agent");
+    const withAgent = popup.children.find((c) => c.textContent === "New chat with this agent");
     assert.ok(withAgent, "with-agent action offered");
     assert.equal(withAgent!.tag, "button", "menu items are buttons (native Enter/Space activation)");
     assert.equal(menuButton.getAttribute("tabindex"), "0", "menu follows the card in the tab sequence");
@@ -532,7 +540,7 @@ describe("agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4)", (
     );
   });
 
-  it("Cancel turn appears only when permittedActions includes it and targets that card (§10.3)", () => {
+  it("Stop turn appears only when permittedActions includes it and targets that card (§10.3)", () => {
     const r = overviewRenderer();
     r.receive({ t: "overview", snapshot: snap(1, [
       card("a", { permittedActions: ["rename", "cancel-turn", "stop-and-close"] }),
@@ -541,14 +549,14 @@ describe("agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4)", (
     const item = cardItems(r)[0];
     (item.find((c) => c.classList.contains("card-menu"))!).click();
     const popup = item.find((c) => c.classList.contains("card-menu-popup"))!;
-    popup.children.find((c) => c.textContent === "Cancel turn")!.click();
+    popup.children.find((c) => c.textContent === "Stop turn")!.click();
     assert.deepEqual(intents(r).filter((m) => m.command === "overview/cancel-turn"), [
       { command: "overview/cancel-turn", chatId: "a" },
     ]);
     const itemB = cardItems(r)[1];
     (itemB.find((c) => c.classList.contains("card-menu"))!).click();
     const popupB = itemB.find((c) => c.classList.contains("card-menu-popup"))!;
-    assert.ok(!popupB.children.some((c) => c.textContent === "Cancel turn"), "hidden when unpermitted");
+    assert.ok(!popupB.children.some((c) => c.textContent === "Stop turn"), "hidden when unpermitted");
   });
 
   it("inline confirmation disables repeat destructive clicks until the host settles it (§10.4)", () => {

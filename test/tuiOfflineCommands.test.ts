@@ -12,7 +12,10 @@ import type { HostMessage } from "../src/wire/protocol.js";
 import { reopenChatWhenUsable } from "../src/tui/app.js";
 import { createPrompts } from "../src/tui/prompts.js";
 import { createTheme } from "../src/tui/theme.js";
-import { DISCARD_LABEL, DISCARD_PROMPT } from "../src/presentation/failedWorkCopy.js";
+import { DISCARD_PROMPT } from "../src/presentation/failedWorkCopy.js";
+import { COMMAND_COPY } from "../src/presentation/commandCopy.js";
+
+const DISCARD_LABEL = COMMAND_COPY["failedWork.discard"].label;
 import type { PromptModel, PromptRow } from "../src/tui/views/promptPanel.js";
 
 type FakeSocket = ClientSocket & { readonly sent: string[]; readonly events: SocketEvents; finish(code?: number): void };
@@ -263,8 +266,8 @@ describe("terminal client: offline commands and pending picks", () => {
 
   it("keeps the composer text when its chat ended while the tab was away", () => {
     const h = setup("DRAFT");
-    h.first.events.message(JSON.stringify({ t: "tab/ended", chatId: "c", title: "Conversation 1" }));
-    assert.deepEqual(h.kept, [{ title: "Conversation 1", text: "DRAFT" }]);
+    h.first.events.message(JSON.stringify({ t: "tab/ended", chatId: "c", title: "Chat 1" }));
+    assert.deepEqual(h.kept, [{ title: "Chat 1", text: "DRAFT" }]);
   });
 
   it("an early stopped surface installs the connection so a later receipts push applies", () => {

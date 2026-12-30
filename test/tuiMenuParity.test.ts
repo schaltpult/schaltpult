@@ -53,10 +53,21 @@ describe("terminal client: menu layouts", () => {
   it("the flat filter reaches deeper chooser leaves like the grouped filter", () => {
     const flatAll = menu("flat").all?.() ?? [];
     const groupedAll = menu("hierarchical").all?.() ?? [];
-    const deeper = groupedAll.filter(entry => entry.label.startsWith("This chat › Session options… › Model › "));
+    const deeper = groupedAll.filter(entry => entry.label.startsWith("This chat › Session options › Model › "));
     assert.ok(deeper.length > 0, "the grouped filter finds the option value leaf");
     const flatIds = new Set(flatAll.map(entry => entry.id));
     for (const leaf of deeper) assert.ok(flatIds.has(leaf.id), `flat filter finds ${leaf.label}`);
+  });
+});
+
+describe("the chat menu's on/off marks", () => {
+  it("uses one spelling for the auto-approve and auto-continue marks", () => {
+    const entries = menu("flat").entries();
+    const autoApprove = entries.find(entry => entry.id === "auto-approve");
+    const autoContinue = entries.find(entry => entry.id === "auto-continue");
+    assert.ok(autoApprove !== undefined && autoContinue !== undefined, "both marks are in the flat menu");
+    assert.equal(autoApprove.mark, autoContinue.mark);
+    assert.equal(autoApprove.mark, "Off");
   });
 });
 

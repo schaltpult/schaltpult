@@ -15,6 +15,7 @@ import type {
   AgentsRowView,
   AgentsSnapshot,
 } from "../agentsView/contract.js";
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import { filterTokens } from "../presentation/textFilter.js";
 import { filterTree } from "../presentation/treeFilter.js";
 import { createActionMenu, type ActionMenu } from "./actionMenu.js";
@@ -24,6 +25,7 @@ import { stepIndex } from "./keyNav.js";
 import { reconcileKeyed } from "./reconcile.js";
 import { createAgentsInline } from "./agentsInline.js";
 import { createAgentRows, type AgentsIntents, type RowEls, type ScopeBadges } from "./agentsRows.js";
+import { COMMAND_COPY, withEllipsis } from "../presentation/commandCopy.js";
 import { SESSION_DELETION_COPY } from "../presentation/sessionDeletionCopy.js";
 
 export interface AgentsComponent {
@@ -98,12 +100,12 @@ export function createAgentsView(opts: {
   const list = h("div", "agents-list");
   list.dataset.role = "agents-list";
   list.setAttribute("role", "tree");
-  list.setAttribute("aria-label", opts.label ?? "Agents");
+  list.setAttribute("aria-label", opts.label ?? COMMAND_COPY["panel.savedSessions"].surfaces.panel);
   const empty = h("div", "agents-empty");
   empty.dataset.role = "agents-empty";
   empty.setAttribute("hidden", "");
   const emptyText = h("div", "agents-empty-text");
-  emptyText.textContent = "No agents configured.";
+  emptyText.textContent = SHARED_TERMS.emptyStates.noAgentsConfigured;
   empty.appendChild(emptyText);
   let rowsNow: readonly AgentsRowView[] = [];
   let tokens: readonly string[] = [];
@@ -144,7 +146,7 @@ export function createAgentsView(opts: {
       if (emptyAddBtn === undefined) {
         const button = h("button", "btn-secondary agents-empty-add") as HTMLButtonElement;
         button.type = "button";
-        button.textContent = "Add agent…";
+        button.textContent = withEllipsis(COMMAND_COPY["agents.addDefinition"].short);
         button.addEventListener("click", () => intents.add());
         empty.appendChild(button);
         emptyAddBtn = button;
@@ -193,21 +195,21 @@ export function createAgentsView(opts: {
     if (!els) return;
     const items: { label: string; run(): void }[] = [];
     if (row.type === "agent") {
-      if (permits("edit")) items.push({ label: "Edit agent", run: () => { if (row.agentName !== undefined) intents.edit(row.agentName); } });
-      if (permits("remove")) items.push({ label: "Remove agent", run: () => { if (row.agentName !== undefined) intents.remove(row.agentName); } });
+      if (permits("edit")) items.push({ label: COMMAND_COPY["agents.editDefinition"].short, run: () => { if (row.agentName !== undefined) intents.edit(row.agentName); } });
+      if (permits("remove")) items.push({ label: COMMAND_COPY["agents.removeDefinition"].short, run: () => { if (row.agentName !== undefined) intents.remove(row.agentName); } });
     } else {
       if (permits("copy-session-id") && row.sessionId !== undefined) {
-        items.push({ label: "Copy Session ID", run: () => {
+        items.push({ label: COMMAND_COPY["history.copySessionId"].label, run: () => {
           const cur = current.get(rowId);
           if (cur?.sessionId !== undefined) intents.copySessionId(cur.sessionId, cur.agentName, cur.cwd);
         } });
       }
       // Forget is a two-step action: the menu item only opens the local block.
       if (permits("forget-session") && row.source === "local" && row.confirm !== undefined) {
-        items.push({ label: "Forget Session", run: () => inline.open(rowId) });
+        items.push({ label: COMMAND_COPY["history.forgetSession"].label, run: () => inline.open(rowId) });
       }
       if (permits("delete-session") && row.deletion !== undefined) {
-        items.push({ label: SESSION_DELETION_COPY.action, run: () => inline.open(rowId, "delete") });
+        items.push({ label: withEllipsis(SESSION_DELETION_COPY.action), run: () => inline.open(rowId, "delete") });
       }
     }
     if (items.length === 0) return;

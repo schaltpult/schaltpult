@@ -41,7 +41,7 @@ function setUp(items: readonly TimelineItem[], modes: { tool?: VisibilityMode; r
 describe("terminal client: runs of tool calls", () => {
   it("fold in Auto-collapse and Collapsed, and not in Show and Hide", () => {
     const { rows, set } = setUp([tool("a"), tool("b"), agent("x"), tool("c")]);
-    const folded = ["+ ✓ 2 tool calls, 2 reads", "Agent  Copy", "text x", "+ ✓ done: Tool c"];
+    const folded = ["▸ ✓ 2 tool calls, 2 reads", "Agent  Copy", "text x", "▸ ✓ done: Tool c"];
     const drawn = rows();
     assert.equal(drawn.length, folded.length);
     assert.equal(drawn[0], folded[0]);
@@ -57,17 +57,17 @@ describe("terminal client: runs of tool calls", () => {
 
   it("say cancelled for a call that ended so, cancelling before that, and keep both in sight", () => {
     const { rows } = setUp([tool("a"), tool("b", { status: "cancelled" }), tool("c", { status: "cancel-requested" }), tool("d")]);
-    assert.deepEqual(rows(), ["+ ✓ done: Tool a", "+ ⊘ cancelled: Tool b", "+ … cancelling: Tool c", "+ ✓ done: Tool d"]);
+    assert.deepEqual(rows(), ["▸ ✓ done: Tool a", "▸ ⊘ cancelled: Tool b", "▸ … cancelling: Tool c", "▸ ✓ done: Tool d"]);
   });
 
   it("open and close with a click, and their rows open on their own", () => {
     const { rows, click } = setUp([tool("a"), tool("b")]);
     click("2 tool calls");
-    assert.deepEqual(rows(), ["- ✓ 2 tool calls, 2 reads", "+ ✓ done: Tool a", "+ ✓ done: Tool b"]);
+    assert.deepEqual(rows(), ["▾ ✓ 2 tool calls, 2 reads", "▸ ✓ done: Tool a", "▸ ✓ done: Tool b"]);
     click("Tool a");
     assert.ok(rows().some(line => line.includes("inside a")));
     click("2 tool calls");
-    assert.deepEqual(rows(), ["+ ✓ 2 tool calls, 2 reads"]);
+    assert.deepEqual(rows(), ["▸ ✓ 2 tool calls, 2 reads"]);
   });
 
   it("end at a failed or running call and at a thought, but not at a hidden one", () => {
@@ -76,7 +76,7 @@ describe("terminal client: runs of tool calls", () => {
     const { rows, set } = setUp([tool("a"), thought("t"), tool("b")]);
     assert.ok(!rows().some(line => line.includes("tool calls")));
     set("reasoning", "hide");
-    assert.deepEqual(rows(), ["+ ✓ 2 tool calls, 2 reads"]);
+    assert.deepEqual(rows(), ["▸ ✓ 2 tool calls, 2 reads"]);
   });
 
   it("keep the end of the turn and the line of new text in sight", () => {
@@ -84,14 +84,14 @@ describe("terminal client: runs of tool calls", () => {
     view.setReceipts([{ rowId: "d", nextIndex: undefined, text: "3 s, 4 tool calls" }]);
     view.setUnread("c");
     const drawn = rows();
-    assert.equal(drawn[0], "+ ✓ 2 tool calls, 2 reads");
+    assert.equal(drawn[0], "▸ ✓ 2 tool calls, 2 reads");
     assert.match(drawn[1]!, /New since you left/);
-    assert.deepEqual(drawn.slice(2), ["+ ✓ 2 tool calls, 2 reads", "3 s, 4 tool calls"]);
+    assert.deepEqual(drawn.slice(2), ["▸ ✓ 2 tool calls, 2 reads", "3 s, 4 tool calls"]);
   });
 
   it("open for a text that is found in them, and for a row the user goes to", () => {
     const { view, rows, find, draw } = setUp([agent("x"), tool("a"), tool("b")]);
-    assert.equal(draw()[view.lineOf({ id: "b", offset: 0 })! + 1], "+ ✓ 2 tool calls, 2 reads", "a folded row is where its run is");
+    assert.equal(draw()[view.lineOf({ id: "b", offset: 0 })! + 1], "▸ ✓ 2 tool calls, 2 reads", "a folded row is where its run is");
     find("inside b");
     assert.ok(rows().some(line => line.includes("inside b")));
     find("");
@@ -99,7 +99,7 @@ describe("terminal client: runs of tool calls", () => {
     view.modesChanged();
     assert.ok(!rows().some(line => line.includes("Tool b")));
     assert.equal(view.reveal("b"), true);
-    assert.equal(draw()[view.lineOf({ id: "b", offset: 0 })! + 1], "+ ✓ done: Tool b");
+    assert.equal(draw()[view.lineOf({ id: "b", offset: 0 })! + 1], "▸ ✓ done: Tool b");
     assert.equal(view.reveal("b"), false);
   });
 });

@@ -72,10 +72,10 @@ test("two live roots share raw sessionId 'smoke-session' and stream independentl
     await expect.poll(() => ctx.server.stderr().filter(line => /standalone ports: spawned agent/.test(line)).length).toBe(2);
 
     // Hold both roots, each on its own owned process.
-    await selectCard(page, 0, "Conversation 1");
+    await selectCard(page, 0, "Chat 1");
     await typePrompt(page, "hold from root one");
     await expect(page.locator("#app [data-role='timeline']")).toContainText("Hold stream 1.");
-    await selectCard(page, 1, "Conversation 2");
+    await selectCard(page, 1, "Chat 2");
     await typePrompt(page, "hold from root two");
     await expect(page.locator("#app [data-role='timeline']")).toContainText("Hold stream 1.");
     await expect(composerButton(page)).toHaveText("Stop");
@@ -90,7 +90,7 @@ test("two live roots share raw sessionId 'smoke-session' and stream independentl
 
     // Root one kept streaming while root two was released: its transcript grew
     // after the other turn settled and it is still running.
-    await selectCard(page, 0, "Conversation 1");
+    await selectCard(page, 0, "Chat 1");
     const before = await page.locator("#app [data-role='timeline']").textContent() ?? "";
     const chunk = (text: string): number => Math.max(0, ...[...text.matchAll(/Hold chunk (\d+)/g)].map(m => Number(m[1])));
     const beforeChunk = chunk(before);
@@ -118,9 +118,9 @@ test("switching roots sends only overview/activate and zero ACP navigation frame
     };
     const from = frames.length;
 
-    await selectCard(page, 0, "Conversation 1");
-    await selectCard(page, 1, "Conversation 2");
-    await selectCard(page, 0, "Conversation 1");
+    await selectCard(page, 0, "Chat 1");
+    await selectCard(page, 1, "Chat 2");
+    await selectCard(page, 0, "Chat 1");
 
     // Browser wire: every emitted navigation command is an activation.
     await expect.poll(() => commandsSince(frames, from).length).toBe(3);
@@ -140,12 +140,12 @@ test("rename under an active stream updates title without interrupting the turn"
   const ctx = await navServer();
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
-    await launchRoot(page, 2); // leaves Conversation 2 selected
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 2");
+    await launchRoot(page, 2); // leaves Chat 2 selected
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 2");
     await typePrompt(page, "hold while renaming");
     await expect(page.locator("#app [data-role='timeline']")).toContainText("Hold stream 1.");
 
-    await cardAction(page, 1, "Rename conversation");
+    await cardAction(page, 1, "Rename chat");
     const input = card(page, 1).locator(".card-rename");
     await expect(input).toBeVisible();
     await input.fill("Renamed under stream");
@@ -160,7 +160,7 @@ test("rename under an active stream updates title without interrupting the turn"
     await input.press("Enter");
     await expect(card(page, 1).locator("[data-role='card-title']")).toHaveText("Renamed under stream");
     await expect(page.locator("#chat-region-title")).toHaveText("Renamed under stream");
-    await expect(card(page, 0).locator("[data-role='card-title']")).toHaveText("Conversation 1");
+    await expect(card(page, 0).locator("[data-role='card-title']")).toHaveText("Chat 1");
     // No navigation session frame accompanied the rename.
     expect(await markerCount(ctx, line => line === "session-load" || line === "session-resume")).toBe(0);
   } finally { await ctx.dispose(); }
@@ -172,35 +172,35 @@ test("search activation switches with zero navigation; a gone card is inert with
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
     await launchRoot(page, 2);
-    await selectCard(page, 1, "Conversation 2");
+    await selectCard(page, 1, "Chat 2");
     const sessionsBefore = await markerCount(ctx, line => line === "session-new");
 
     // Search activation: exactly one overview/activate, zero ACP frames.
     await page.locator("#running-search").click();
     const searchInput = page.locator("#running-search-input");
-    await searchInput.fill("Conversation 1");
+    await searchInput.fill("Chat 1");
     await expect(page.locator(".search-result")).toHaveCount(1);
     const from = frames.length;
     await page.locator(".search-result").click();
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 1");
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 1");
     await expect.poll(() => commandsSince(frames, from)).toEqual(["overview/activate"]);
     expect(await markerCount(ctx, line => line === "session-new")).toBe(sessionsBefore);
 
     // Revalidation: capture a result, remove its root, then activate the stale node.
     await page.locator("#running-search").click();
-    await searchInput.fill("Conversation 2");
+    await searchInput.fill("Chat 2");
     await expect(page.locator(".search-result")).toHaveCount(1);
     await page.evaluate(() => {
       const button = document.querySelector<HTMLButtonElement>(".search-result");
       (window as unknown as { __staleSearch: HTMLButtonElement | null }).__staleSearch = button;
     });
     await page.locator("#running-search-close").click();
-    // Remove Conversation 2 through its own scoped stop (no draft/turn → immediate).
-    await cardAction(page, 1, "Stop and close conversation");
+    // Remove Chat 2 through its own scoped stop (no draft/turn → immediate).
+    await cardAction(page, 1, "Stop and close chat");
     await expect(cards(page)).toHaveCount(1);
     const fromStale = frames.length;
     await page.evaluate(() => (window as unknown as { __staleSearch: HTMLButtonElement }).__staleSearch.click());
-    await expect(page.locator("#running-search-status")).toHaveText("That conversation is no longer open.");
+    await expect(page.locator("#running-search-status")).toHaveText("That chat is no longer open.");
     expect(commandsSince(frames, fromStale)).toEqual([]);
   } finally { await ctx.dispose(); }
 });
@@ -211,14 +211,14 @@ test("next-input reveals the pending owner, never answers, and reports a truthfu
   try {
     await openChatShared(page, ctx.server.url, ctx.project);
     await launchRoot(page, 2);
-    await selectCard(page, 0, "Conversation 1");
+    await selectCard(page, 0, "Chat 1");
     await typePrompt(page, "please permission");
     await expect(card(page, 0).locator("[data-role='card-state']")).toHaveText("Needs input");
 
-    await selectCard(page, 1, "Conversation 2");
+    await selectCard(page, 1, "Chat 2");
     const from = frames.length;
     await page.locator("#attention").click();
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 1");
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 1");
     await expect(page.locator("#app [data-role='permission-card']").first()).toBeVisible();
     // Reveal-only: the request is still pending.
     await expect.poll(() => markerCount(ctx, line => line.startsWith("permission-answer:"))).toBe(0);
@@ -230,7 +230,7 @@ test("next-input reveals the pending owner, never answers, and reports a truthfu
     await expect.poll(() => markerCount(ctx, line => line.startsWith("permission-answer:"))).toBe(1);
     await expect(card(page, 0).locator("[data-role='card-state']")).not.toHaveText("Needs input");
     await page.locator("#attention").click();
-    await expect(page.locator("[data-role='overview-status']")).toHaveText("No conversation needs input.");
+    await expect(page.locator("[data-role='overview-status']")).toHaveText("No chat needs input.");
   } finally { await ctx.dispose(); }
 });
 
@@ -246,15 +246,15 @@ test("scoped stop succeeds to the next root, keeps retained work, and leaves ano
     await other.goto(new URL(ctx.server.url).origin);
     await expect(other.locator("#app")).toHaveAttribute("data-state", "authorized");
     await openProject(other, other.url(), ctx.project);
-    await expect(other.locator("#chat-region-title")).toHaveText("Conversation 3");
+    await expect(other.locator("#chat-region-title")).toHaveText("Chat 3");
 
     // Stop the middle root from the initiating tab, with a private draft.
-    await selectCard(page, 1, "Conversation 2");
+    await selectCard(page, 1, "Chat 2");
     await composer(page).fill("middle draft kept");
-    await cardAction(page, 1, "Stop and close conversation");
+    await cardAction(page, 1, "Stop and close chat");
     await card(page, 1).locator("[data-role='card-confirm-stop']").click();
     // Successor: next in stable order.
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 3");
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 3");
     await expect(cards(page)).toHaveCount(2);
     // Retained work belongs to the initiating tab and is recoverable.
     const stopped = page.locator("#stopped-work");
@@ -262,7 +262,7 @@ test("scoped stop succeeds to the next root, keeps retained work, and leaves ano
     await stopped.locator("[data-role='stopped-recover']").click();
     await expect(stopped.locator("textarea[data-role='stopped-text']")).toHaveValue("middle draft kept");
     // The second connection never moved.
-    await expect(other.locator("#chat-region-title")).toHaveText("Conversation 3");
+    await expect(other.locator("#chat-region-title")).toHaveText("Chat 3");
   } finally { await ctx.dispose(); }
 });
 
@@ -272,7 +272,7 @@ test("stopping the only root returns to the launcher surface", async ({ page }) 
     await openChatShared(page, ctx.server.url, ctx.project);
     await expect(cards(page)).toHaveCount(1);
     // No draft and no running turn: the scoped stop is immediate (no decision).
-    await cardAction(page, 0, "Stop and close conversation");
+    await cardAction(page, 0, "Stop and close chat");
     await expect(cards(page)).toHaveCount(0);
     await expect(page.locator("#stop-chat")).toBeHidden();
     await expect(page.locator("#app .welcome-content")).toBeVisible();
@@ -322,6 +322,6 @@ test("launcher projects the real catalog and cancels back to the prior selection
     await page.locator("#launcher-cancel").click();
     await expect(page.locator("[data-role='launcher']")).toBeHidden();
     await expect(page.locator("#stop-chat")).toBeVisible();
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 1");
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 1");
   } finally { await cancel.dispose(); }
 });

@@ -26,14 +26,14 @@ Watch the [VS Code demo video](https://schaltpult.github.io/marketplace/vscode-d
 
 ![Schaltpult chat in an editor tab](https://schaltpult.github.io/marketplace/vscode-editor-tab.png)
 
-*Open Chat in Editor moves the conversation into a full-width editor tab that splits and moves like any other editor.*
+*Open Chat in Editor moves the chat into a full-width editor tab that splits and moves like any other editor.*
 
 ## Get started
 
 Requires VS Code `^1.125.0`.
 
 1. Open the **Schaltpult** view in the Activity Bar.
-2. Define at least one agent: run **Schaltpult: Add Agent Configuration** from
+2. Define at least one agent: run **Schaltpult: Add Agent Definition** from
    the Command Palette, or set `schaltpult.agents` in your settings. For
    example:
 
@@ -49,7 +49,7 @@ Requires VS Code `^1.125.0`.
 4. Optional: **Schaltpult: Open Chat in Editor** (or the button in the Chat
    view title) moves the chat into an editor tab; **Schaltpult: Move Chat to
    Sidebar** (or closing the tab) moves it back. It is the same chat either
-   way: conversations, running turns and drafts carry over, and the location
+   way: the messages, running turns and drafts carry over, and the location
    is remembered per workspace. Set `schaltpult.defaultChatLocation` to
    `sidebar` (default) or `editor` to pick where chats open in workspaces with
    no remembered location.
@@ -69,10 +69,10 @@ Requires VS Code `^1.125.0`.
   card, including terminal sign-in launched in a VS Code terminal; added
   arguments and environment variables are shown for approval first, with a
   warning for variables such as `PATH` or `NODE_OPTIONS`. The chat's View menu
-  shows the agent's account and offers **Sign in…** or **Sign out…** (sign-out
-  asks first). Account details and sign-in environment values stay out of logs
-  and captured traffic.
-- **Fork and rewind.** Fork the whole conversation into a new chat with its own
+  shows the agent's account and offers **Sign in to the agent…** or **Sign out
+  of the agent…** (sign-out asks first). Account details and sign-in environment
+  values stay out of logs and captured traffic.
+- **Fork and rewind.** Fork the whole chat into a new chat with its own
   agent process, edit a prompt in a new chat, or branch from a reply when the
   agent offers fork positions. With an ACP v2 agent that supports rewind, **Edit
   here** on a prompt asks first, removes it and everything after it in the chat,
@@ -89,7 +89,7 @@ Requires VS Code `^1.125.0`.
   mean the agent no longer knows that session.
 - **Inactivity warning.** After `schaltpult.inactivityWarningSeconds`
   (default 300) without meaningful agent activity, the chat shows a possibly
-  stalled warning with **Cancel turn** and **Restart…**. It is observe-only:
+  stalled warning with **Stop turn** and **Restart the agent…**. It is observe-only:
   only your explicit action cancels or restarts.
 - **Display, logging and privacy.** `schaltpult.responseReasoningDisplay` and
   `schaltpult.responseToolCallDisplay` set the starting Reasoning / Tool

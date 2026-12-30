@@ -191,7 +191,7 @@ export function createFailedWorkRecovery(deps: FailedWorkRecoveryDeps): FailedWo
           kind: "refused",
           recoveryId: request.recoveryId,
           itemId: item.itemId,
-          reason: "this conversation is not connected over ACP v2",
+          reason: "this chat is not connected over ACP v2",
         };
       }
       if (item.idempotencyKey === undefined) {

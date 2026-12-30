@@ -19,6 +19,7 @@ import {
   updateToolRunSummary,
   type ToolRunGroup,
 } from "./toolRun.js";
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import { icon } from "./icons.js";
 import { createTranscript, type Transcript } from "../client/transcript.js";
 import { awaySummary } from "../presentation/awaySummary.js";
@@ -74,7 +75,7 @@ const RECEIPT_MS = 300;
 const MESSAGE_JUMP_GAP_PX = 8;
 
 
-const AUTOSCROLL_PIN_PX = 40;
+export const AUTOSCROLL_PIN_PX = 40;
 /** Hard cap on cached image rows — insertion-order LRU, the
  * bound that keeps the heap budget row true with the cache live. */
 const IMAGE_ROW_CACHE_CAP = 256;
@@ -701,16 +702,15 @@ export function createTimelineView(el: HTMLElement, env: TimelineEnv): TimelineV
     empty.dataset.role = "timeline-empty";
     const facts = env.sessionState?.();
     if (facts === undefined) {
-      empty.textContent = "No messages yet — send a prompt to begin.";
+      empty.textContent = SHARED_TERMS.emptyStates.noMessagesYet;
       return empty;
     }
     if (facts.ready) {
-      empty.textContent = "Ready. Send a message to begin.";
+      empty.textContent = SHARED_TERMS.emptyStates.readyToBegin;
       return empty;
     }
     const label = h("span");
-    const name = facts.agentName.trim();
-    label.textContent = name.length > 0 ? `Starting ${name}…` : "Starting the agent…";
+    label.textContent = SHARED_TERMS.emptyStates.startingAgent.progress({ name: facts.agentName });
     empty.append(icon("loader", 16), label);
     return empty;
   }

@@ -4,6 +4,7 @@ import type { EmitCommand } from "../wire/clientCommands.js";
 import { h } from "./dom.js";
 import { select } from "./formControls.js";
 import { LAUNCHER_HINT } from "../presentation/setupCopy.js";
+import { COMMAND_COPY, SHARED_TERMS, withEllipsis } from "../presentation/commandCopy.js";
 
 export type WelcomeViewCtx = {
   byId(id: string): HTMLElement | null;
@@ -25,15 +26,15 @@ export function createWelcomeView(ctx: WelcomeViewCtx): WelcomeView {
     // heading directly above it, everything else is flexible breathing room.
     const content = h("div", "welcome-content");
     const heading = h("div", "welcome-heading");
-    heading.textContent = "Start a conversation";
+    heading.textContent = COMMAND_COPY["chat.new"].heading;
     content.appendChild(heading);
     if (catalog.length === 0) {
       const empty = h("div", "empty");
-      empty.textContent = "No agents configured. Add agent definitions under `schaltpult.agents` in Settings.";
+      empty.textContent = SHARED_TERMS.emptyStates.noAgentsConfiguredHelp;
       // Explicit empty state + a direct configuration action — never a
       // blank panel or an empty selector.
       const add = h("button", "btn-secondary");
-      add.textContent = "Add agent…";
+      add.textContent = withEllipsis(COMMAND_COPY["agents.addDefinition"].short);
       add.addEventListener("click", () => ctx.emit("welcome/add-agent"));
       content.append(empty, add);
       app.appendChild(content);
@@ -62,13 +63,13 @@ export function createWelcomeView(ctx: WelcomeViewCtx): WelcomeView {
       dirValue.textContent = prefill.cwdDir ?? "Chosen when starting";
       dirLabel.append(dirCap, dirValue);
       const changeFolder = h("button", "btn-secondary");
-      changeFolder.textContent = "Change folder…";
+      changeFolder.textContent = withEllipsis(COMMAND_COPY["chat.new"].changeFolder);
       changeFolder.addEventListener("click", () => ctx.emit("welcome/change-folder"));
       content.append(dirLabel, changeFolder);
     }
     label.append(cap, agentSelect);
     const start = h("button", "btn-primary");
-    start.textContent = "Start conversation";
+    start.textContent = COMMAND_COPY["chat.new"].start;
     start.addEventListener("click", () => {
       const cwdDir = prefill?.cwdDir;
       ctx.emit("welcome/click", { name: agentSelect.value, ...(cwdDir != null ? { cwdDir } : {}) });
@@ -76,7 +77,7 @@ export function createWelcomeView(ctx: WelcomeViewCtx): WelcomeView {
     let back: HTMLElement | undefined;
     if (prefill?.returnChatId != null) {
       back = h("button", "btn-secondary");
-      back.textContent = "Return to conversation";
+      back.textContent = COMMAND_COPY["auth.returnToChat"].label;
       back.addEventListener("click", () => ctx.emit("welcome/launcher-cancel"));
     }
     launcher.append(label, start);

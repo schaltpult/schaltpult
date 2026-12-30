@@ -181,7 +181,7 @@ describe("in the terminal client", () => {
       ],
     }, opened);
     assert.ok(lines.some(line => line.includes("paused:")));
-    for (const text of ["Open conversation: Reader", "Open conversation: Root conversation", "Session x"]) {
+    for (const text of ["Open chat: Reader", "Open chat: Root conversation", "Session x"]) {
       const y = lines.findIndex(line => line.includes(text));
       assert.notEqual(y, -1, text);
       row.handleMouse({ type: "click", button: "left", x: 4, y } as TuiMouseEvent);

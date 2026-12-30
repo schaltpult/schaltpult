@@ -115,6 +115,19 @@ export const subagentScenarioHandlers: Record<string, V2ScenarioHandler> = {
   "subagents": runSubagentsHandler,
   "subagents-hold": runSubagentsHandler,
   "subagents-parent-cancel": runSubagentsHandler,
+  "subagents-left": async (ctx, { client, sessionId, entry }) => {
+    const child = ctx.childFor(sessionId);
+    await ctx.stateUpdate(client, sessionId, "running");
+    await ctx.announceChild(client, sessionId, child, { capabilities: { cancel: {} }, state: { state: "running" } });
+    void ctx.requestPermission(client, child.childSessionId, {
+      sessionId: child.childSessionId, title: "Forgotten permission", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+    }).catch(() => {});
+    await ctx.childState(client, child.childSessionId, "requires_action");
+    await new Promise(resolve => setTimeout(resolve, 400));
+    await ctx.childState(client, child.childSessionId, "idle", "end_turn");
+    await ctx.stateUpdate(client, sessionId, "idle", "end_turn");
+    ctx.endWork(sessionId, entry);
+  },
   "subagents-error": async (ctx, { client, sessionId, entry }) => {
     const child = ctx.childFor(sessionId);
     await ctx.stateUpdate(client, sessionId, "running");

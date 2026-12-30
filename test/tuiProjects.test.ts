@@ -48,7 +48,7 @@ describe("terminal client: several projects", function () {
     tui = joinTui(server, { rows: 30 });
     const { terminal } = tui;
     await terminal.waitForText(CONNECTED);
-    await terminal.click("Conversation 1");
+    await terminal.click("Chat 1");
     await terminal.waitForText("Ready | Echo |"); // not the chat that was shown before
     terminal.type("a draft for later");
     await terminal.waitForText("a draft for later");
@@ -59,7 +59,7 @@ describe("terminal client: several projects", function () {
       assert.doesNotMatch(await terminal.text(), /a draft for later/);
       await go(terminal, server.projectDir);
       await terminal.waitForText("a draft for later");
-      assert.match(await terminal.text(), /> .*Conversation 1/);
+      assert.match(await terminal.text(), /> .*Chat 1/);
       assert.doesNotMatch(await terminal.text(), /unsent text/);
     }
   });
@@ -69,7 +69,7 @@ describe("terminal client: several projects", function () {
     tui = joinTui(server, { rows: 30 });
     const { terminal } = tui;
     await terminal.waitForText(CONNECTED);
-    await terminal.click("Conversation 1");
+    await terminal.click("Chat 1");
     await terminal.waitForText(READY);
     terminal.type("stays here");
     await terminal.waitForText("stays here");
@@ -93,8 +93,8 @@ describe("terminal client: several projects", function () {
     tui = joinTui(server, { rows: 30 });
     const { terminal } = tui;
     await terminal.waitForText(CONNECTED);
-    await terminal.waitForText("Conversation 1");
-    assert.doesNotMatch((await terminal.text()).split("\nChats")[1]!, /[▾▸]/, "one project needs no header");
+    await terminal.waitForText("Chat 1");
+    assert.doesNotMatch((await terminal.text()).split("\n▾ Chats")[1]!, /[▾▸]/, "one project needs no header");
     const { tab, chatId, projectId } = await chatElsewhere();
     try {
       await terminal.waitForText("▾ other-place");
@@ -103,10 +103,10 @@ describe("terminal client: several projects", function () {
       const list = await terminal.text();
       assert.match(list, /Open project, 1 chat/);
       const agentLine = (title: string): string | undefined => {
-        const rows = list.split("\nChats")[1]!.split("\n").map(row => row.split("│")[0]!.trim());
+        const rows = list.split("\n▾ Chats")[1]!.split("\n").map(row => row.split("│")[0]!.trim());
         return rows[rows.findIndex(row => row.includes(title)) + 1];
       };
-      assert.equal(agentLine("Conversation 1"), "Echo", "the header names the folder");
+      assert.equal(agentLine("Chat 1"), "Echo", "the header names the folder");
       assert.equal(agentLine("Far away"), "Smoke");
 
       await terminal.click("▾ other-place");
@@ -177,18 +177,18 @@ describe("terminal client: several projects", function () {
     tui = joinTui(server, { rows: 40, columns: 120 });
     const { terminal } = tui;
     await terminal.waitForText("▸ other-place");
-    await terminal.waitForText("+ History");
-    assert.match((await terminal.text()).split("\nChats")[0]!, /\n {2}▸ other-place[^\n]*\n {2}▾ project-\S+ +open[\s\S]*\n {4}\+ History/, `agents stand below their project, not beside the next one:\n${await terminal.text()}`);
+    await terminal.waitForText("▸ History");
+    assert.match((await terminal.text()).split("\n▾ Chats")[0]!, /\n {2}▸ other-place[^\n]*\n {2}▾ project-\S+ +open[\s\S]*\n {4}▸ History/, `agents stand below their project, not beside the next one:\n${await terminal.text()}`);
     await terminal.click("▾ project-");
     await terminal.waitForText("▸ project-");
-    await terminal.waitForNoText("+ History");
+    await terminal.waitForNoText("▸ History");
     await terminal.click("▸ other-place");
     await terminal.waitForText("▾ other-place");
     // The open project has the same agents above the header.
-    await terminal.waitForText(/other-place[\s\S]*\+ History/);
+    await terminal.waitForText(/other-place[\s\S]*▸ History/);
     const runtime = server.runtime.server.projects.get(projectId)!;
     assert.equal(runtime.application(), undefined);
-    await terminal.click("+ History");
+    await terminal.click("▸ History");
     await terminal.waitForText("Grant access");
     await terminal.click("Grant access");
     await terminal.waitForText("Grant discovery access");
@@ -203,18 +203,18 @@ describe("terminal client: several projects", function () {
     } finally {
       clearInterval(watch);
     }
-    assert.ok(seen.length > 5 && seen.every(text => /^Agents[^\n]*\n {2}▾ other-place[\s\S]* {6}History 02/m.test(text)), "no moment without the pane");
+    assert.ok(seen.length > 5 && seen.every(text => /^▾ Agents[^\n]*\n {2}▾ other-place[\s\S]* {6}History 02/m.test(text)), "no moment without the pane");
     assert.equal(runtime.application()!.registry.all().length, 1);
     // The pane is as it was: the same order, folds and sessions, also on the way back.
-    const pane = async (): Promise<string> => (await terminal.text()).split("\nChats")[0]!;
-    const kept = /\n {2}▾ other-place[\s\S]*\n {4}- History[\s\S]*\n {6}History 02[\s\S]*\n {6}History 01[\s\S]*\n {2}▸ project-/;
+    const pane = async (): Promise<string> => (await terminal.text()).split("\n▾ Chats")[0]!;
+    const kept = /\n {2}▾ other-place[\s\S]*\n {4}▾ History[\s\S]*\n {6}History 02[\s\S]*\n {6}History 01[\s\S]*\n {2}▸ project-/;
     assert.match(await pane(), kept);
     await terminal.waitForText(/^other-place ▾[\s\S]*Connected/);
     await waitForAsync(async () => kept.test(await pane()), "the kept pane to settle", { timeoutMs: 5_000, intervalMs: 25 });
     assert.match(await pane(), kept);
     await go(terminal, server.projectDir);
-    await terminal.waitForText("+ History"); // the project itself was unfolded, its agent not
-    assert.match(await pane(), /\n {4}- History[\s\S]*\n {6}History 02[\s\S]*\n {2}▾ project-/);
+    await terminal.waitForText("▸ History"); // the project itself was unfolded, its agent not
+    assert.match(await pane(), /\n {4}▾ History[\s\S]*\n {6}History 02[\s\S]*\n {2}▾ project-/);
     // From the message box: Tab, a few letters and Enter open a session of the other project.
     await terminal.waitForText(/^project-[\s\S]*Connected/);
     await waitForAsync(async () => {
@@ -225,8 +225,8 @@ describe("terminal client: several projects", function () {
     }, "the filter to open", { timeoutMs: 1_500, intervalMs: 100 });
     terminal.press("1 other");
     await terminal.waitForText("Filter: 01 other");
-    await terminal.waitForNoText("+ Echo");
-    assert.match(await pane(), /\n {2}▾ other-place[^\n]*\n {4}- History[^\n]*\n {6}History 01[^\n]*\n(?! *History| *▾)/);
+    await terminal.waitForNoText("▸ Echo");
+    assert.match(await pane(), /\n {2}▾ other-place[^\n]*\n {4}▾ History[^\n]*\n {6}History 01[^\n]*\n(?! *History| *▾)/);
     terminal.press(KEYS.enter);
     await terminal.waitForText(/^other-place ▾[\s\S]*Filter: 01 other[\s\S]*Connected/);
     await terminal.waitForText("History 01 (open in Chat)");
@@ -307,8 +307,8 @@ describe("terminal client: several projects", function () {
       terminal.press(KEYS.focusIn);
       terminal.press(KEYS.f5);
       await terminal.click("Project");
-      await terminal.waitForText("Go to the next chat that needs input");
-      await terminal.click("Go to the next chat that needs input");
+      await terminal.waitForText("Go to next chat needing input");
+      await terminal.click("Go to next chat needing input");
       await terminal.waitForText("Smoke | other-place");
       await terminal.waitForText("Smoke permission");
       await terminal.waitForNoText("waiting in other projects");
@@ -354,9 +354,9 @@ describe("terminal client: several projects", function () {
     await terminal.click("▾ project-");
     await terminal.waitForText("▸ project-");
     await terminal.click("▸ other-place");
-    await terminal.waitForText("+ Echo");
-    await terminal.click("+ Echo");
-    await terminal.waitForText("New chat…");
+    await terminal.waitForText("▸ Echo");
+    await terminal.click("▸ Echo");
+    await terminal.waitForText("New chat");
     // New connections wait at the server's door.
     const http = server.runtime.server;
     const doors = http.listeners("upgrade") as ((...args: unknown[]) => void)[];
@@ -364,7 +364,7 @@ describe("terminal client: several projects", function () {
     http.removeAllListeners("upgrade");
     http.on("upgrade", (...args: unknown[]) => { waiting.push(args); });
     try {
-      await terminal.click("New chat…");
+      await terminal.click("New chat");
       await terminal.waitForText(/^other-place ▾/);
       terminal.press(KEYS.f3);
       await terminal.waitForText("Another directory…");
@@ -391,7 +391,7 @@ describe("terminal client: several projects", function () {
     tui = joinTui(server, { rows: 30, editFile: async path => { seen.push(await readFile(path, "utf8")); await writeFile(path, long); } });
     const { terminal } = tui;
     await terminal.waitForText(CONNECTED);
-    await terminal.click("Conversation 1");
+    await terminal.click("Chat 1");
     await terminal.waitForText(READY);
     terminal.press("\x1be");
     await terminal.waitForText("the very end");
@@ -410,7 +410,7 @@ describe("terminal client: several projects", function () {
       tui = joinTui(server, { rows: 24, columns: 50 });
       const { terminal } = tui;
       await terminal.waitForText("▾ other-place");
-      await terminal.click("Conversation 1");
+      await terminal.click("Chat 1");
       await terminal.waitForText(READY);
     } finally {
       tab.ws.terminate();

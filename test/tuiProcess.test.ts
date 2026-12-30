@@ -189,8 +189,8 @@ async function processesOf(stateDir: string): Promise<Map<number, string>> {
       const serverPid = await pidOf("server/main.js");
       pty.write("\x1b[15~");
       await waitText(text => text.includes("Letters: filter"), () => "the menu");
-      pty.write("Project files");
-      await waitText(text => text.includes("Filter: Project files"), () => `the entry; got ${JSON.stringify(output().slice(-600))}`);
+      pty.write("Files");
+      await waitText(text => text.includes("Filter: Files"), () => `the entry; got ${JSON.stringify(output().slice(-600))}`);
       // The filter lists the file too: only the page's own row takes the Enter.
       pty.clearOutput();
       pty.write("\r");

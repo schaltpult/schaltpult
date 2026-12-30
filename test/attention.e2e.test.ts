@@ -82,11 +82,11 @@ describe("attention end-to-end", () => {
     // Exactly one non-modal toast: conversation identity + snapshot request
     // count only, with Open conversation as the only action.
     assert.equal(notif.shown.length, 1, "one notification for the hidden permission");
-    assert.deepEqual(notif.shown[0]!.items, ["Open conversation"]);
+    assert.deepEqual(notif.shown[0]!.items, ["Open chat"]);
     assert.match(notif.shown[0]!.message, /1 request/);
 
     // Click → the existing conversation is displayed with its existing card.
-    notif.resolve("Open conversation");
+    notif.resolve("Open chat");
     await flushTwice();
     assert.equal(lastView(h)!.view, "show-chat");
     assert.equal(lastView(h)!.chatId, a);

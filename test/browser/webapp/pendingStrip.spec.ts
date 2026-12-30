@@ -16,7 +16,7 @@ import { SHORT, LONG } from "./support/timeouts";
 import { nextFrames } from "../support/waits.js";
 
 const ELICIT_AGENT = join(process.cwd(), "test/support/elicitationSmokeAgent.ts");
-const STALE_COPY = "That conversation is no longer open.";
+const STALE_COPY = "That chat is no longer open.";
 const TRANSIENT_STATE = /^(Connecting|Opening session|Restoring session|Creating session|Signing in)$/;
 
 type WireFrame = { command?: string; [key: string]: unknown };
@@ -76,7 +76,7 @@ async function cardAction(page: Page, index: number, label: string): Promise<voi
 
 /** Stop one root; a blocked turn asks for confirmation, inline or shell-owned. */
 async function stopRoot(page: Page, index: number, remaining: number): Promise<void> {
-  await cardAction(page, index, "Stop and close conversation");
+  await cardAction(page, index, "Stop and close chat");
   const inline = cards(page).nth(index).locator("[data-role='card-confirm-stop']");
   const decision = page.locator("#stop-decision [data-role='stop-confirm']");
   await expect.poll(async () => (await inline.isVisible()) || (await decision.isVisible()), { timeout: 5_000 }).toBe(true);
@@ -90,7 +90,7 @@ async function twoRootsOnePending(page: Page, ctx: { url: string; project: strin
   await openChat(page, ctx.url, ctx.project);
   await launchRoot(page, 2);
   await requestPermission(page);
-  await selectCard(page, 0, "Conversation 1");
+  await selectCard(page, 0, "Chat 1");
   await expect(strip(page)).toHaveAttribute("data-count", "1");
 }
 
@@ -106,12 +106,12 @@ test("the strip lists another root's request and Open selects with zero ACP call
     await expect(stripRows(page)).toHaveCount(1);
     const row = stripRows(page).first();
     await expect(row).toHaveAttribute("data-chat-id", (await cards(page).nth(1).getAttribute("data-chat-id")) ?? "");
-    await expect(row.locator("[data-role='pending-request-title']")).toHaveText("Conversation 2");
-    await expect(row.locator("[data-role='pending-request-title']")).toHaveAttribute("title", "Conversation 2");
+    await expect(row.locator("[data-role='pending-request-title']")).toHaveText("Chat 2");
+    await expect(row.locator("[data-role='pending-request-title']")).toHaveAttribute("title", "Chat 2");
     await expect(row.locator("[data-role='pending-request-meta']")).toHaveText("Smoke Agent · Permission request");
     await expect(row.locator("[data-role='pending-request-meta']")).toHaveAttribute("title", "Smoke Agent · Permission request");
     await expect(row.locator("[data-role='pending-request-open']")).toHaveText("Open");
-    await expect(row.locator("[data-role='pending-request-open']")).toHaveAttribute("aria-label", "Open Conversation 2, Smoke Agent");
+    await expect(row.locator("[data-role='pending-request-open']")).toHaveAttribute("aria-label", "Open Chat 2, Smoke Agent");
 
     // Non-answer: Open is the only control; no answer/decline/submit/cancel.
     await expect(strip(page).locator("button")).toHaveCount(1);
@@ -130,7 +130,7 @@ test("the strip lists another root's request and Open selects with zero ACP call
     // Zero-ACP: exactly one overview/activate, nothing else.
     const fromOpen = frames.length;
     await openButtons(page).first().click();
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 2");
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 2");
     await expect(permissionCard(page)).toBeVisible();
     await expect(strip(page)).toBeHidden();
     await expect(strip(page)).toHaveAttribute("data-count", "0");
@@ -142,7 +142,7 @@ test("the strip lists another root's request and Open selects with zero ACP call
       .toBe("composer-input");
 
     // Selecting back removes the row (the presented root's own requests are not rows).
-    await selectCard(page, 0, "Conversation 1");
+    await selectCard(page, 0, "Chat 1");
     await expect(strip(page)).toHaveAttribute("data-count", "1");
 
     // Launcher-open activation closes locally first and still sends only the activation.
@@ -150,7 +150,7 @@ test("the strip lists another root's request and Open selects with zero ACP call
     await expect(page.locator("[data-role='launcher']")).toBeVisible();
     const fromLauncher = frames.length;
     await openButtons(page).first().click();
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 2");
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 2");
     await expect(page.locator("[data-role='launcher']")).toBeHidden();
     expect(commandsSince(frames, fromLauncher)).toEqual(["overview/activate"]);
 
@@ -172,7 +172,7 @@ test("a row removed between snapshot and click changes only the status line", as
     const fromStale = frames.length;
     await page.evaluate(() => (window as unknown as { __staleStrip: HTMLButtonElement }).__staleStrip.click());
     await expect(stripStatus(page)).toHaveText(STALE_COPY);
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 1");
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 1");
     // The stale click must send no command of its own. Receipt and roots acks
     // are background housekeeping the page sends whenever an earlier receipt
     // lands, so a late one inside this window is not the click's doing.
@@ -211,12 +211,12 @@ test("three rows keep card order, scroll at the 84px cap and never overflow any 
       await launchRoot(page, expected);
       await requestPermission(page);
     }
-    await selectCard(page, 0, "Conversation 1");
+    await selectCard(page, 0, "Chat 1");
 
     await expect(strip(page)).toHaveAttribute("data-count", "3");
     await expect(strip(page)).toHaveAttribute("data-overflow", "true");
     await expect(stripRows(page).locator("[data-role='pending-request-title']")).toHaveText([
-      "Conversation 2", "Conversation 3", "Conversation 4",
+      "Chat 2", "Chat 3", "Chat 4",
     ]);
     const overflow = page.locator("#pending-requests-overflow");
     await expect(overflow).toBeVisible();
@@ -236,7 +236,7 @@ test("three rows keep card order, scroll at the 84px cap and never overflow any 
       expect(rowBox?.height ?? 0).toBeGreaterThanOrEqual(40);
       expect(openBox?.width ?? 0).toBeGreaterThanOrEqual(32);
       expect(openBox?.height ?? 0).toBeGreaterThanOrEqual(32);
-      await expect(stripRows(page).first().locator("[data-role='pending-request-title']")).toHaveAttribute("title", "Conversation 2");
+      await expect(stripRows(page).first().locator("[data-role='pending-request-title']")).toHaveAttribute("title", "Chat 2");
     }
     await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -292,13 +292,13 @@ test("three rows keep card order, scroll at the 84px cap and never overflow any 
     expect(forced.row).toBe(forced.expectedText);
     expect(forced.open).toBe(forced.expectedButton);
     expect(forced.text).toContain("Pending requests");
-    expect(forced.text).toContain("Conversation 2");
+    expect(forced.text).toContain("Chat 2");
     await page.emulateMedia({ forcedColors: "none" });
 
   } finally { await ctx.dispose(); }
 });
 
-test("a snapshot removal of the focused row moves focus to the next Open, then New conversation", async ({ page, context }) => {
+test("a snapshot removal of the focused row moves focus to the next Open, then New chat", async ({ page, context }) => {
   test.setTimeout(LONG);
   const ctx = await stripServer();
   try {
@@ -307,7 +307,7 @@ test("a snapshot removal of the focused row moves focus to the next Open, then N
       await launchRoot(page, expected);
       await requestPermission(page);
     }
-    await selectCard(page, 0, "Conversation 1");
+    await selectCard(page, 0, "Chat 1");
     await expect(strip(page)).toHaveAttribute("data-count", "2");
 
     await openButtons(page).first().focus();
@@ -325,12 +325,12 @@ test("a snapshot removal of the focused row moves focus to the next Open, then N
     await stopRoot(other, 1, 2);
 
     await expect(stripRows(page)).toHaveCount(1);
-    await expect(stripRows(page).locator("[data-role='pending-request-title']")).toHaveText("Conversation 3");
+    await expect(stripRows(page).locator("[data-role='pending-request-title']")).toHaveText("Chat 3");
     await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? ""))
-      .toBe("Open Conversation 3, Smoke Agent");
+      .toBe("Open Chat 3, Smoke Agent");
     expect(await stripStatus(page).textContent()).toBe("");
 
-    // Emptying the list falls back to the New conversation control.
+    // Emptying the list falls back to the New chat control.
     await stopRoot(other, 1, 1);
     await expect(strip(page)).toBeHidden();
     await expect.poll(() => page.evaluate(() => document.activeElement?.id ?? ""))

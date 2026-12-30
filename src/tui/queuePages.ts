@@ -1,6 +1,6 @@
 // The menu pages of the messages that wait, and the question for a time.
 
-import { QUEUE_COPY } from "../presentation/queueActions.js";
+import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import { QUEUED_STRIP_LABEL } from "../presentation/queueAnnouncements.js";
 import { canSendQueued } from "../presentation/queueText.js";
 import { missingAttachmentsText, parseWhen, scheduledText, SEND_LATER_COPY } from "../presentation/sendLater.js";
@@ -20,7 +20,7 @@ export function createQueuePages(client: TuiClient, theme: Theme, host: Pick<Men
   function queuePage(): MenuPage {
     return {
       title: QUEUED_STRIP_LABEL,
-      empty: "Nothing is queued.",
+      empty: SHARED_TERMS.emptyStates.panelEmpty.nothingQueued,
       entries: () => {
         const queue = feed.model.compose.queuedPrompts;
         const waiting = queue.items.filter(item => item.state === undefined || item.state === "next" || item.cancelable === true);
@@ -31,9 +31,9 @@ export function createQueuePages(client: TuiClient, theme: Theme, host: Pick<Men
         }));
         if (waiting.length === 0) return scheduled;
         return [
-          ...(queue.paused === true ? [{ id: "resume", label: "Send the queue", run: command("chat/queue-resume") }] : []),
+          ...(queue.paused === true ? [{ id: "resume", label: COMMAND_COPY["queue.send"].label, run: command("chat/queue-resume") }] : []),
           {
-            id: "clear", label: queue.paused === true ? "Discard all" : QUEUE_COPY.clearAll,
+            id: "clear", label: queue.paused === true ? COMMAND_COPY["queue.discard"].label : COMMAND_COPY["queue.clearAll"].label,
             run: command("chat/queue-clear", queue.paused === true ? { includeNext: true } : {}),
           },
           ...waiting.map(item => ({
@@ -57,13 +57,13 @@ export function createQueuePages(client: TuiClient, theme: Theme, host: Pick<Men
     const row = (): QueuedPromptView | undefined => feed.model.compose.queuedPrompts.items.find(item => item.id === id && item.state === "scheduled");
     return {
       title: "Scheduled message",
-      empty: "This message is not scheduled any more.",
+      empty: SHARED_TERMS.emptyStates.panelEmpty.messageNotScheduled,
       note: () => { const item = row(); return item === undefined ? "" : scheduledText(item, Date.now()); },
       entries: () => row() === undefined ? [] : [
         { id: "now", label: SEND_LATER_COPY.sendNow, run: command("chat/queue-send", { id }) },
         { id: "time", label: "Change the time…", ask: () => askWhen("Change the time", SEND_LATER_COPY.save, at => command("chat/queue-update", { id, sendAt: at })()) },
         { id: "text", label: "Change the text…", ask: () => changeText(id) },
-        { id: "remove", label: "Cancel it", run: command("chat/queue-remove", { id }) },
+        { id: "remove", label: COMMAND_COPY["queue.remove"].label, run: command("chat/queue-remove", { id }) },
       ],
     };
   }
@@ -84,7 +84,7 @@ export function createQueuePages(client: TuiClient, theme: Theme, host: Pick<Men
       else command("chat/queue-update", { id, text })();
     };
     runPageRequest(() => client.queuedText(id), text => {
-      const problem = text === undefined ? "This message is not scheduled any more."
+      const problem = text === undefined ? SHARED_TERMS.emptyStates.panelEmpty.messageNotScheduled
         : text.includes("\n") && host.editText === undefined ? "This message has several lines, and no editor can be started here. Cancel it and write it again." : undefined;
       form = problem !== undefined || text === undefined
         ? () => ({ key: `text-problem:${id}`, title: "Change the text", rows: [words(problem ?? ""), answer("Close")] })

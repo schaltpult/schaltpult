@@ -1,5 +1,6 @@
 // v2 display terminals inside a tool row. Split from toolRow.ts unchanged.
 
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import { icon, type IconName } from "./icons.js";
 import { h } from "./dom.js";
 import { isPlainObject } from "../util/guards.js";
@@ -101,8 +102,8 @@ export function mountTerminalBlock(view: TerminalView, emit: () => void): Termin
     if (next.canCancel && stop === null) {
       stop = h("button", "tool-cancel-item");
       stop.type = "button";
-      stop.setAttribute("aria-label", "Stop this terminal");
-      stop.textContent = "Stop";
+      stop.setAttribute("aria-label", SHARED_TERMS.stopAria.terminal);
+      stop.textContent = SHARED_TERMS.stop;
       stop.addEventListener("click", emit);
       head.appendChild(stop);
     } else if (!next.canCancel && stop !== null) {

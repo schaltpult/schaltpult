@@ -3,9 +3,10 @@
 
 import type { AgentsRowConfirm, AgentsRowDeletion } from "../agentsView/contract.js";
 import type { SessionDeletionOutcome } from "../discovery/sessionDeletion.js";
+import { COMMAND_COPY } from "./commandCopy.js";
 
 export const SESSION_DELETION_COPY = {
-  action: "Delete Session at the Agent…",
+  action: COMMAND_COPY["agents.deleteSession"].label,
   running: "Deleting…",
   done: "The agent deleted the session.",
   open: "Close this chat before you delete its session.",
@@ -20,7 +21,7 @@ export function deletionQuestions(row: { label: string; agent: string; sessionId
       prompt: `Delete '${row.label}' at ${row.agent}?`,
       facts: [],
       notes: [
-        "The agent deletes its own saved conversation, not only the entry in this list.",
+        "The agent deletes its own saved session, not only the entry in this list.",
         "Files the agent changed in your project stay as they are.",
       ],
       confirmLabel: "Continue…",

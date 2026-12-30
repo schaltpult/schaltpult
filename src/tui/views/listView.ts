@@ -6,6 +6,7 @@ import { stripVTControlCharacters } from "node:util";
 import { decodePrintableKey, matchesKey, truncateToWidth, visibleWidth, type Component, type Focusable, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { filterTokens, matchesTokens } from "../../presentation/textFilter.js";
 import { filterTree } from "../../presentation/treeFilter.js";
+import { foldSign } from "../foldSign.js";
 import { cleanLine } from "../sanitize.js";
 import type { Theme } from "../theme.js";
 import { Scrollbar } from "./scrollbar.js";
@@ -14,6 +15,8 @@ export type ListRow = {
   readonly id: string;
   /** Cleaned text. */
   readonly label: string;
+  /** Extra words the filter finds without showing them. */
+  readonly keywords?: string;
   /** Right-aligned state, already styled; `markWidth` cells wide. */
   readonly mark?: string;
   /** A dim second line. */
@@ -36,9 +39,22 @@ type RowLine = { readonly row: ListRow; readonly part: "gap" | "label" | "detail
 
 export type ListPlace = { readonly selected: string | undefined; readonly top: number; readonly detached: boolean; readonly query: string };
 
+/** A heading above the rows that folds them away. Its own focus position is
+ * not a row: filtering, paging and setRows leave it alone. */
+export type ListHeading = {
+  /** Cleaned text, without the fold sign. */
+  label(): string;
+  folded(): boolean;
+  onToggle(): void;
+  /** False: no heading line and no focus position. */
+  shown?(): boolean;
+};
+
 type ListViewOptions = {
   theme: Theme;
   title: string | (() => string);
+  /** A foldable heading above the rows, below title, notes and filter. */
+  heading?: ListHeading;
   empty: string | (() => string);
   height(): number;
   /** Whether a list that is longer than its place has a scrollbar. */
@@ -65,7 +81,7 @@ function typed(data: string): string {
 }
 
 function foundInTree(all: readonly ListRow[], query: string): { readonly rows: readonly ListRow[]; readonly first: string | undefined } {
-  const { shown, first } = filterTree(all.map(row => ({ level: row.level ?? 0, words: stripVTControlCharacters(row.label), unlisted: row.unlisted })), filterTokens(query));
+  const { shown, first } = filterTree(all.map(row => ({ level: row.level ?? 0, words: `${stripVTControlCharacters(row.label)}${row.keywords === undefined ? "" : ` ${row.keywords}`}`, unlisted: row.unlisted })), filterTokens(query));
   const rows = all.filter((_, at) => shown[at]);
   return { rows, first: (first === undefined ? rows[0] : all[first])?.id };
 }
@@ -81,6 +97,8 @@ export class ListView implements Component, Focusable {
   private width = 0;
   private selected: string | undefined;
   private current: string | undefined;
+  /** The focus position is the heading, not a row. */
+  private onHeading = false;
   /** The first line in view, counted over the lines of all rows. */
   private top = 0;
   /** The wheel moved the view away from the selection, until a key or another
@@ -90,6 +108,8 @@ export class ListView implements Component, Focusable {
   private lineIds: (string | undefined)[] = [];
   /** The rendered lines that have the label and the mark of a row. */
   private labelLines = new Set<number>();
+  /** The rendered line of the heading, for the mouse. */
+  private headingLine: number | undefined;
 
   private readonly bar: Scrollbar;
 
@@ -117,7 +137,7 @@ export class ListView implements Component, Focusable {
     if (typeof filter === "object") return foundInTree(filter.all(), this.query).rows;
     if (filter !== true) return filter(this.query);
     const tokens = filterTokens(this.query);
-    return this.all.filter(row => matchesTokens([row.label, row.detail ?? ""], tokens));
+    return this.all.filter(row => matchesTokens([row.label, row.detail ?? "", row.keywords ?? ""], tokens));
   }
 
   /** Is this key part of the filter? Then the first match is selected. */
@@ -170,20 +190,46 @@ export class ListView implements Component, Focusable {
   private index(): number { return this.rows.findIndex(row => row.id === this.selected); }
 
   private move(to: number): void {
+    this.onHeading = false;
     this.detached = false;
     this.selected = this.rows[Math.min(Math.max(to, 0), this.rows.length - 1)]?.id;
   }
 
+  private headingShown(): boolean { return this.options.heading !== undefined && (this.options.heading.shown?.() ?? true); }
+  private headingFolded(): boolean { return this.headingShown() && this.options.heading!.folded(); }
+  private atHeading(): boolean { return this.headingShown() && (this.onHeading || this.headingFolded()); }
+
+  /** Would `data` change the filter? Then a folded heading unfolds first. */
+  private edits(data: string): boolean {
+    if (this.options.filter === undefined) return false;
+    return matchesKey(data, "backspace") || matchesKey(data, "ctrl+u") || typed(data) !== "";
+  }
+
   handleInput(data: string): void {
     const at = this.index();
-    if (matchesKey(data, "up")) this.move(at - 1);
-    else if (matchesKey(data, "down")) this.move(at + 1);
-    else if (matchesKey(data, "pageUp")) this.move(this.pageFrom(at, -1));
-    else if (matchesKey(data, "pageDown")) this.move(this.pageFrom(at, 1));
-    else if (matchesKey(data, "home")) this.move(0);
-    else if (matchesKey(data, "end")) this.move(this.rows.length - 1);
-    else if (matchesKey(data, "enter")) { if (this.selected !== undefined) this.options.onOpen(this.selected); }
-    else if (!matchesKey(data, "ctrl+f") || !this.toggle(this.selected)) this.edit(data);
+    const onHeading = this.atHeading();
+    const heading = this.options.heading;
+    if (matchesKey(data, "up")) {
+      if (onHeading) return;
+      if (at <= 0 && this.headingShown()) { this.onHeading = true; this.detached = false; return; }
+      this.move(at - 1);
+    } else if (matchesKey(data, "down")) {
+      if (onHeading) {
+        if (!this.headingFolded() && this.rows.length > 0) { this.onHeading = false; this.move(0); }
+        return;
+      }
+      this.move(at + 1);
+    } else if (matchesKey(data, "pageUp")) { if (!onHeading) this.move(this.pageFrom(at, -1)); }
+    else if (matchesKey(data, "pageDown")) { if (!onHeading) this.move(this.pageFrom(at, 1)); }
+    else if (matchesKey(data, "home")) { if (!onHeading) this.move(0); }
+    else if (matchesKey(data, "end")) { if (!onHeading) this.move(this.rows.length - 1); }
+    else if (matchesKey(data, "enter")) {
+      if (onHeading && heading !== undefined) heading.onToggle();
+      else if (this.selected !== undefined) this.options.onOpen(this.selected);
+    } else if (!matchesKey(data, "ctrl+f") || onHeading || !this.toggle(this.selected)) {
+      if (heading !== undefined && this.headingFolded() && this.edits(data)) heading.onToggle();
+      this.edit(data);
+    }
   }
 
   handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
@@ -198,6 +244,15 @@ export class ListView implements Component, Focusable {
     if (event.type === "wheel") {
       this.detached = true;
       this.top += Math.sign(event.wheelDelta ?? 0) * 2;
+      return { handled: true };
+    }
+    if (this.headingLine !== undefined && event.y === this.headingLine) {
+      const click = clickOf(event);
+      if (click === undefined) return undefined;
+      if (click === "claim") return { handled: true };
+      this.onHeading = true;
+      this.detached = false;
+      this.options.heading?.onToggle();
       return { handled: true };
     }
     const id = this.lineIds[event.y];
@@ -257,20 +312,32 @@ export class ListView implements Component, Focusable {
     const title = typeof this.options.title === "string" ? this.options.title : this.options.title();
     const empty = typeof this.options.empty === "string" ? this.options.empty : this.options.empty();
     const height = Math.max(1, this.options.height());
+    const folded = this.headingFolded();
     const heading = truncateToWidth(title, width);
     const lines = title === "" ? [] : [this.focused ? theme.bold(theme.accent(heading)) : theme.bold(heading)];
     this.lineIds = title === "" ? [] : [undefined];
-    for (const line of this.options.note?.(width) ?? []) {
-      lines.push(line);
+    // A folded pane is only its heading; notes and filter wait below it.
+    if (!folded) {
+      for (const line of this.options.note?.(width) ?? []) {
+        lines.push(line);
+        this.lineIds.push(undefined);
+      }
+      if (this.query !== "") {
+        lines.push(truncateToWidth(`Filter: ${this.query}${theme.reverse(" ")}`, width));
+        this.lineIds.push(undefined);
+      }
+    }
+    this.headingLine = undefined;
+    const foldable = this.options.heading;
+    if (foldable !== undefined && this.headingShown()) {
+      const text = truncateToWidth(`${foldSign(!foldable.folded())}${cleanLine(foldable.label())}`, width);
+      this.headingLine = lines.length;
+      lines.push(this.focused ? theme.bold(theme.accent(text)) : theme.bold(text));
       this.lineIds.push(undefined);
     }
-    if (this.query !== "") {
-      lines.push(truncateToWidth(`Filter: ${this.query}${theme.reverse(" ")}`, width));
-      this.lineIds.push(undefined);
-    }
-    if (this.rows.length === 0) lines.push(theme.dim(truncateToWidth(this.query === "" ? empty : "No entry has these words.", width)));
+    if (!folded && this.rows.length === 0) lines.push(theme.dim(truncateToWidth(this.query === "" ? empty : "No entry has these words.", width)));
     // With room for the scrollbar: whether there is one depends on these lines.
-    const all = this.layout(this.bar.room(width, true));
+    const all = folded ? [] : this.layout(this.bar.room(width, true));
     const fit = Math.max(1, height - lines.length);
     const isSelected = ({ row, part }: RowLine): boolean => part !== "gap" && row.id === this.selected;
     const at = Math.max(0, all.findIndex(isSelected));
@@ -279,9 +346,9 @@ export class ListView implements Component, Focusable {
     const inner = this.bar.room(width, all.length > fit);
     this.width = inner;
     // Without rows there is no place to keep the view at yet.
-    const last = this.rows.length === 0 ? this.top : Math.max(0, all.length - fit);
+    const last = folded || this.rows.length === 0 ? this.top : Math.max(0, all.length - fit);
     if (this.detached) this.top = Math.min(Math.max(this.top, 0), last);
-    else if (this.rows.length > 0) this.top = Math.min(Math.max(this.top, end - fit + 1, 0), at, last);
+    else if (!folded && this.rows.length > 0) this.top = Math.min(Math.max(this.top, end - fit + 1, 0), at, last);
     this.labelLines = new Set();
     for (const { row, part } of all.slice(this.top, this.top + fit)) {
       this.lineIds.push(part === "gap" ? undefined : row.id);

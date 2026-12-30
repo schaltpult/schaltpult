@@ -352,7 +352,7 @@ describe("launcher feature (compiled module via shared fakeDom)", () => {
     assert.equal(launcher.isOpen(), true, "the pre-start launcher reopens");
     assert.equal(textarea.value, "not for the old chat", "the typed message stays");
     const status = region.find(el => el.id === "launcher-status")!;
-    assert.equal(status.textContent, `Could not start the conversation: Connection lost — start again.`);
+    assert.equal(status.textContent, `Could not start the chat: Connection lost — start again.`);
     assert.equal(status.dataset.result, "refused");
     posts.length = 0;
     launcher.conversationPresented("old-chat", startId);

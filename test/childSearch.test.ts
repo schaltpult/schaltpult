@@ -98,6 +98,6 @@ describe("search: searchOverview child hits", () => {
 
   it("counts child hits in the same match total", () => {
     const mixed = [card({ chatId: "root-2", title: "Reader rotation", children: [nested] })];
-    assert.equal(matchSummary(searchOverview(mixed, "reader").length), "2 conversations match");
+    assert.equal(matchSummary(searchOverview(mixed, "reader").length), "2 chats match");
   });
 });

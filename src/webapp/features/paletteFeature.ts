@@ -5,12 +5,12 @@
 
 import type { ProjectGroup } from "../../agentOverview/projectFeed.js";
 import type { OtherTarget } from "../../webview/overviewGroups.js";
+import { COMMAND_COPY, SHARED_TERMS, withEllipsis } from "../../presentation/commandCopy.js";
 import { SAVED_PROMPTS_COPY } from "../../presentation/savedPromptsView.js";
 import { pressed } from "../../webview/shortcuts.js";
 import { SHORTCUTS_COPY } from "../shortcutsDialog.js";
 import { isThemeId, THEMES } from "../../presentation/themes.js";
 import type { ThemeChoice } from "../appearance.js";
-import { RESET_COMMAND_TITLE } from "./resetFeature.js";
 import { createCommandPalette, type PaletteEntry } from "../commandPalette.js";
 import { compareRecents } from "../recentOrder.js";
 import type {
@@ -96,7 +96,7 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
         kind: "project",
         title: record.displayName,
         detail: record.canonicalDir,
-        keywords: "open project",
+        keywords: COMMAND_COPY["projects.open"].label.toLowerCase(),
       });
     }
     for (const card of lastOverviewSnapshot?.cards ?? []) {
@@ -124,9 +124,9 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
         entries.push({
           id: `new-conversation:${agent.agentKey}`,
           kind: "new-conversation",
-          title: `New conversation with ${agent.displayName}`,
+          title: COMMAND_COPY["chat.newWithAgent"].withAgent({ agent: agent.displayName }),
           detail: agent.description ?? agent.title,
-          keywords: "new launcher start agent",
+          keywords: "new conversation launcher start agent",
         });
       }
     }
@@ -134,14 +134,14 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
       entries.push({ id: "panel:saved-prompts", kind: "panel", title: SAVED_PROMPTS_COPY.title, detail: SAVED_PROMPTS_COPY.help, keywords: "prompt template snippet insert message" });
     }
     entries.push(
-      { id: "panel:files", kind: "panel", title: "Files", detail: "Toggle the Files panel", keywords: "panel toggle" },
-      { id: "panel:projects", kind: "panel", title: "Projects", detail: "Toggle the Projects panel", keywords: "panel toggle project" },
-      { id: "panel:agent-management", kind: "panel", title: "Agent management", detail: "Manage agent definitions", keywords: "panel toggle agents definitions" },
-      { id: "panel:settings", kind: "panel", title: "Settings", detail: "Toggle the Settings panel", keywords: "panel toggle preferences appearance" },
-      { id: "panel:diagnostics", kind: "panel", title: "Diagnostics", detail: "Toggle the Diagnostics panel", keywords: "panel toggle logs" },
-      { id: "panel:shortcuts", kind: "panel", title: SHORTCUTS_COPY.title, detail: SHORTCUTS_COPY.help, keywords: "keys keyboard hotkeys help" },
-      { id: "panel:reset-all", kind: "panel", title: RESET_COMMAND_TITLE, detail: "Remove all Schaltpult settings and state", keywords: "reset clear remove settings state destructive" },
-      { id: "panel:messages", kind: "panel", title: "Show messages", detail: "Current and recent messages", keywords: "messages notices errors status recent current" },
+      { id: "panel:files", kind: "panel", title: COMMAND_COPY["panel.files"].label, detail: "Toggle the Files panel", keywords: "panel toggle" },
+      { id: "panel:projects", kind: "panel", title: SHARED_TERMS.panels.projects, detail: `Toggle the ${SHARED_TERMS.panels.projects} panel`, keywords: "panel toggle project" },
+      { id: "panel:agent-management", kind: "panel", title: COMMAND_COPY["panel.agentDefinitions"].label, detail: "Manage agent definitions", keywords: "panel toggle agents definitions" },
+      { id: "panel:settings", kind: "panel", title: SHARED_TERMS.panels.settings, detail: `Toggle the ${SHARED_TERMS.panels.settings} panel`, keywords: "panel toggle preferences appearance" },
+      { id: "panel:diagnostics", kind: "panel", title: SHARED_TERMS.panels.diagnostics, detail: `Toggle the ${SHARED_TERMS.panels.diagnostics} panel`, keywords: "panel toggle logs" },
+      { id: "panel:shortcuts", kind: "panel", title: COMMAND_COPY["panel.keyboardShortcuts"].label, detail: SHORTCUTS_COPY.help, keywords: "keys keyboard hotkeys help" },
+      { id: "panel:reset-all", kind: "panel", title: withEllipsis(COMMAND_COPY["panel.resetSettings"].label), detail: "Remove all Schaltpult settings and state", keywords: "reset clear remove settings state destructive" },
+      { id: "panel:messages", kind: "panel", title: COMMAND_COPY["panel.messages"].label, detail: "Current and recent messages", keywords: "messages notices errors status recent current" },
     );
     for (const theme of THEMES) {
       entries.push({

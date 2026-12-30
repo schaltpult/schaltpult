@@ -4,15 +4,18 @@
 // says so. Rows come from the wire unchecked, so each field is checked here.
 
 import { isObjectLike } from "../util/guards.js";
+import { COMMAND_COPY } from "./commandCopy.js";
 import { diffTotals, structuredChanges, structuredFiles, type StructuredChange, type StructuredFile } from "./diffView.js";
 
+const review = COMMAND_COPY["transcript.reviewChanges"];
+
 export const REVIEW_COPY = {
-  action: "Review changes",
-  title: "Changes in this chat",
+  action: review.label,
+  title: review.title,
   empty: "No tool has reported a changed file.",
   scope: "Edits this chat's tools reported. Changes made by commands or subagents are not listed.",
-  back: "Back to chat",
-  waiting: "The agent is waiting for your answer in the chat.",
+  back: review.back,
+  waiting: review.waiting,
 } as const;
 
 export type FileEdit = {
@@ -146,10 +149,10 @@ export function reviewChanges(items: Iterable<object>, directory?: string): Chan
 }
 
 export function failedEditsText(failed: number): string {
-  return failed === 0 ? "" : `${failed} edit${failed === 1 ? "" : "s"} of failed tools ${failed === 1 ? "is" : "are"} left out.`;
+  return failed === 0 ? "" : review.failedEdits({ count: failed });
 }
 
-export function reviewSummary(review: ChangeReview): string {
-  const sum = review.files.map(fileTotals).reduce((all, file) => ({ added: all.added + file.added, removed: all.removed + file.removed }), { added: 0, removed: 0 });
-  return `${review.files.length} file${review.files.length === 1 ? "" : "s"} +${sum.added} -${sum.removed}`;
+export function reviewSummary(change: ChangeReview): string {
+  const sum = change.files.map(fileTotals).reduce((all, file) => ({ added: all.added + file.added, removed: all.removed + file.removed }), { added: 0, removed: 0 });
+  return review.summary({ files: change.files.length, added: sum.added, removed: sum.removed });
 }

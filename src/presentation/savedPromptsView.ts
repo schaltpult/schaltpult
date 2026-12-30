@@ -1,12 +1,15 @@
 // The saved prompts as every client shows them.
 
 import type { NamedPrompt } from "../wire/protocol.js";
+import { COMMAND_COPY } from "./commandCopy.js";
 import { filterTokens, matchesTokens } from "./textFilter.js";
 
+const saved = COMMAND_COPY["prompts.saved"];
+
 export const SAVED_PROMPTS_COPY = {
-  action: "Saved prompts…",
-  title: "Saved prompts",
-  help: "Texts you keep under a name, in every project",
+  action: saved.label,
+  title: saved.label,
+  help: saved.help,
   empty: "No prompt is saved yet. Write a message, then save it here under a name.",
   noMatch: "No saved prompt matches.",
   loading: "Loading…",

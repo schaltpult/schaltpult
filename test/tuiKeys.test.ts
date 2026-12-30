@@ -83,7 +83,7 @@ describe("terminal client: changing keys", () => {
       const { terminal } = tui;
       await terminal.click("F5 menu");
       await terminal.click("Display");
-      await terminal.click("Keys: show and change");
+      await terminal.click("Keyboard shortcuts");
       await terminal.waitForText(/F2 +Ctrl\+P +Go to the chat list/);
       await terminal.click("Go to the chat list");
       await terminal.waitForText(/Second key….*Ctrl\+P/);

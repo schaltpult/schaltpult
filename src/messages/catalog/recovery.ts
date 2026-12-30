@@ -3,7 +3,7 @@
 import type { Catalog } from "../catalogShape.js";
 
 
-const START_NEW_CONSEQUENCE = "Start new uses a fresh agent context; it does not restore this conversation.";
+const START_NEW_CONSEQUENCE = "Start new uses a fresh agent context; it does not restore this chat.";
 const RETRY_CONSEQUENCE = "Retry keeps the original session target.";
 export const RECOVERY_CATALOG: Pick<Catalog,
   | "recovery.consequence-retry"
@@ -36,7 +36,7 @@ export const RECOVERY_CATALOG: Pick<Catalog,
   "recovery.restore-failed": {
     severity: "error", lifetime: "sticky", dismissible: false, needsAction: true,
     text: ({ agent, cwd }) =>
-      `Could not restore this session with ${agent} in ${cwd}. Your displayed conversation has been kept, but the agent context is not restored.`,
+      `Could not restore this session with ${agent} in ${cwd}. Your displayed chat has been kept, but the agent context is not restored.`,
   },
   "recovery.unsupported": {
     severity: "warning", lifetime: "sticky", dismissible: false, needsAction: true,

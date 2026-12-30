@@ -87,7 +87,7 @@ export function toolDetails(item: ToolItem, theme: Theme, width: number): ToolDe
     if (block.kind !== "session") continue;
     if (block.open === undefined) { plain(cleanLine(block.label)); continue; }
     sessions.push({ line: lines.length, ...block.open });
-    add(theme.accent(truncateToWidth(`Open conversation: ${cleanLine(block.label)}`, inner)));
+    add(theme.accent(truncateToWidth(`Open chat: ${cleanLine(block.label)}`, inner)));
   }
   section("Input", item.rawInput ?? "", item.rawInputTruncated === true);
   if (item.content.trim() !== "") plain(item.content);

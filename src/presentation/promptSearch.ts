@@ -1,12 +1,12 @@
 // "Search earlier messages": the words and the filter every client shares.
 
 import type { EarlierPrompt } from "../wire/protocol.js";
+import { COMMAND_COPY } from "./commandCopy.js";
 import { filterTokens, matchesTokens } from "./textFilter.js";
 
 export const PROMPT_SEARCH_COPY = {
-  action: "Search earlier messages…",
+  action: COMMAND_COPY["transcript.searchEarlier"].label,
   title: "Earlier messages",
-  help: "What you sent in this project, in any chat; choosing one puts it in the message box",
   placeholder: "Type to search",
   loading: "Loading…",
   empty: "No messages are saved yet.",

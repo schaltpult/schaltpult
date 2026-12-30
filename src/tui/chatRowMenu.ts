@@ -1,7 +1,8 @@
 // The context menu of a row of the chat list.
 
 import type { ClientCommand } from "../wire/clientCommands.js";
-import { MARK_ALL_READ_LABEL, anyUnread, cardActions, type CardActionId } from "../agentOverview/cardActions.js";
+import { anyUnread, cardActions, type CardActionId } from "../agentOverview/cardActions.js";
+import { COMMAND_COPY, SHARED_TERMS, withEllipsis } from "../presentation/commandCopy.js";
 import type { MenuEntry, MenuHost, MenuPage } from "./chatMenu.js";
 import type { TuiClient } from "./client.js";
 import { createQuestions } from "./questions.js";
@@ -21,7 +22,7 @@ type RowMenuHost = Pick<MenuHost, "close" | "waiting" | "nextInput" | "startChat
 export function chatRowMenu(client: TuiClient, theme: Theme, host: RowMenuHost, target: ChatRowTarget): MenuPage {
   const open = (label: string): MenuEntry => ({ id: "open", label, run: host.open });
   if (target.kind === "group") {
-    return { title: "Project", entries: () => [{ id: "new", label: "New chat in this project", run: () => host.newChatIn(target.projectId) }, open("Fold or unfold")] };
+    return { title: "Project", entries: () => [{ id: "new", label: withEllipsis(COMMAND_COPY["chat.new"].surfaces.terminal), keywords: "conversation", run: () => host.newChatIn(target.projectId) }, open("Fold or unfold")] };
   }
   if (target.kind === "other") {
     return { title: "Chat of another project", note: () => "Go to its project to manage it.", entries: () => [open("Go to this chat")] };
@@ -31,7 +32,7 @@ export function chatRowMenu(client: TuiClient, theme: Theme, host: RowMenuHost, 
   if (childId !== undefined) {
     const child = () => card()?.children?.find(entry => entry.childId === childId);
     return {
-      title: cleanLine(child()?.title ?? "Subagent"), empty: "This subagent is gone.",
+      title: cleanLine(child()?.title ?? "Subagent"), empty: SHARED_TERMS.emptyStates.panelEmpty.subagentGone,
       entries: () => { const row = child(); return row === undefined ? [] : [open(row.idleGroup === undefined ? "Open this subagent" : "Fold or unfold")]; },
     };
   }
@@ -49,15 +50,15 @@ export function chatRowMenu(client: TuiClient, theme: Theme, host: RowMenuHost, 
     "next-input": () => ({ run: host.nextInput }),
   };
   return {
-    title: cleanLine(card()?.title ?? "Chat"), empty: "This chat is closed.",
+    title: cleanLine(card()?.title ?? SHARED_TERMS.panels.chat), empty: SHARED_TERMS.emptyStates.panelEmpty.chatClosed,
     entries: () => {
       const shown = card();
       if (shown === undefined) return [];
       return [
         ...cardActions(shown)
           .filter(({ id }) => id !== "next-input" || host.waiting() > 0)
-          .map(({ id, label }) => ({ id, label, ...does[id]() })),
-        ...(anyUnread(client.cards()) ? [{ id: "mark-all-read", label: MARK_ALL_READ_LABEL, run: client.markAllRead }] : []),
+          .map(({ id, label }) => ({ id, label, ...(id === "cancel-turn" ? {} : { keywords: "conversation" }), ...does[id]() })),
+        ...(anyUnread(client.cards()) ? [{ id: "mark-all-read", label: COMMAND_COPY["chat.markAllRead"].label, run: client.markAllRead }] : []),
       ];
     },
   };

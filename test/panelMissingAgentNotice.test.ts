@@ -16,7 +16,7 @@ describe("panel missing-agent-definition notice (T-19.1)", () => {
       assert.deepEqual(notices.map(message => message.code), ["configuration.missing-agent-definition"]);
       assert.equal(
         notices[0]!.text,
-        "stale is not in the current configuration. Open the agent management surface to add or restore this agent definition.",
+        "stale is not in the current configuration. Open Agent definitions to add or restore this agent definition.",
       );
       assert.ok([...h.posts].reverse().some(post => post.t === "view" && post.view === "welcome"));
     } finally {

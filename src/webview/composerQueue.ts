@@ -4,10 +4,10 @@
 // the port getters.
 
 import { h } from "./dom.js";
+import { COMMAND_COPY, SHARED_TERMS, withEllipsis } from "../presentation/commandCopy.js";
 import { canSendQueued, ON_ITS_WAY_TEXT, queuedBadgeLabel, queuedChipAriaLabel } from "../presentation/queueText.js";
 import { missingAttachmentsText, SEND_LATER_COPY, scheduledText } from "../presentation/sendLater.js";
 import { createSendLaterForm, type SendLaterForm } from "./sendLaterForm.js";
-import { QUEUE_COPY } from "../presentation/queueActions.js";
 import { DETAIL_HIDE, DETAIL_SHOW } from "../presentation/failedWorkCopy.js";
 import { continueLabel, USAGE_LIMIT_COPY, usageLimitText } from "../presentation/usageLimit.js";
 import {
@@ -16,7 +16,6 @@ import {
   QUEUED_CLEAR_LABEL,
   QUEUED_PAUSED_TITLE,
   QUEUED_STRIP_LABEL,
-  QUEUED_STRIP_TITLE,
   queueAnnouncement,
   queuedCancelLabel,
   queuedFilesSuffix,
@@ -343,8 +342,9 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
       queueState.queueFocusPending = { kind: "header" };
       run();
     };
+    const continueText = continueLabel(limit, now());
     row.append(
-      action("limit-continue", continueLabel(limit, now()), () => {
+      action("limit-continue", limit.continueAt === undefined ? withEllipsis(continueText) : continueText, () => {
         if (limit.continueAt === undefined) openLimitForm();
         else leave(() => intents.limitContinue());
       }),
@@ -453,7 +453,7 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
       const head = h("div", "queue-preview-head");
       const title = h("span", "queue-preview-title");
       const paused = queued.paused === true;
-      title.textContent = paused ? QUEUED_PAUSED_TITLE : QUEUED_STRIP_TITLE;
+      title.textContent = paused ? QUEUED_PAUSED_TITLE : SHARED_TERMS.sidebar.queued;
       const headerAction = (
         className: string,
         text: string,
@@ -474,11 +474,11 @@ export function createComposerQueue(port: ComposerQueuePort): ComposerQueue {
       if (paused && (n > 0 || hasNext)) {
         head.append(
           title,
-          headerAction("queue-resume", QUEUE_COPY.send, () => intents.queueResume()),
-          headerAction("queue-discard", QUEUE_COPY.discard, () => intents.queueClear(true)),
+          headerAction("queue-resume", COMMAND_COPY["queue.send"].label, () => intents.queueResume()),
+          headerAction("queue-discard", COMMAND_COPY["queue.discard"].label, () => intents.queueClear(true)),
         );
       } else if (!paused && n > 0) {
-        head.append(title, headerAction("queue-clear", QUEUE_COPY.clearAll, () => intents.queueClear(false), QUEUED_CLEAR_LABEL));
+        head.append(title, headerAction("queue-clear", COMMAND_COPY["queue.clearAll"].label, () => intents.queueClear(false), QUEUED_CLEAR_LABEL));
       } else {
         head.append(title);
       }

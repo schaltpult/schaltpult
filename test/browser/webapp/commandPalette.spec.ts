@@ -24,7 +24,7 @@ test("the header button opens the palette, filtering marks the match and Enter a
     await expect(dialog(page)).toBeVisible();
 
     await page.locator("#palette-input").fill("settings");
-    // "Settings" and "Schaltpult: Reset Settings and State..." both match; the panel ranks first.
+    // "Settings" and "Reset settings and state…" both match; the panel ranks first.
     await expect(options(page)).toHaveCount(2);
     await expect(options(page).first().locator("mark")).toHaveText("Settings");
     await expect(options(page).first()).toHaveAttribute("aria-selected", "true");
@@ -121,7 +121,7 @@ test("a live chat offers its conversation, the launcher agents and the panels", 
     await page.keyboard.press("Control+k");
     await expect(dialog(page)).toBeVisible();
     await expect(page.locator('#palette-listbox [data-kind="conversation"]')).toHaveCount(1);
-    await expect(page.locator('#palette-listbox [data-kind="new-conversation"]').first()).toContainText("New conversation with");
+    await expect(page.locator('#palette-listbox [data-kind="new-conversation"]').first()).toContainText("New chat with");
     await expect(page.locator('#palette-listbox [data-kind="panel"]')).toHaveCount(9);
     await expect(page.locator('#palette-listbox [data-kind="theme"]')).toHaveCount(7);
     // A live chat pins this tab's project, so no project row is offered.

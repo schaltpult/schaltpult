@@ -304,8 +304,8 @@ describe("browser overview action hints (52-04, HEALTH-02)", function () {
       await client.waitFor(frame => overviewCardOf(frame, chatId) !== undefined, "initial overview card");
 
       const idle = lastOverviewCard(client, chatId);
-      assert.ok(!idle.permittedActions.includes("cancel-turn"), "no Cancel turn without an active turn");
-      assert.ok(!idle.permittedActions.includes("restart-request"), "no Restart… without a live offer");
+      assert.ok(!idle.permittedActions.includes("cancel-turn"), "no Stop turn without an active turn");
+      assert.ok(!idle.permittedActions.includes("restart-request"), "no Restart the agent… without a live offer");
 
       await startRunningTurn(client, server, chatId);
       await client.waitFor(
@@ -313,7 +313,7 @@ describe("browser overview action hints (52-04, HEALTH-02)", function () {
         "live action hints",
       );
       const live = lastOverviewCard(client, chatId);
-      assert.ok(live.permittedActions.includes("cancel-turn"), "active turn gains Cancel turn");
+      assert.ok(live.permittedActions.includes("cancel-turn"), "active turn gains Stop turn");
       assert.ok(live.permittedActions.includes("restart-request"), "a running turn is restart-eligible");
 
       // Cancel through the advertised control; the settled turn withdraws both.

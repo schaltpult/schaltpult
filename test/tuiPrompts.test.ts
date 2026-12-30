@@ -7,7 +7,7 @@ import { stripVTControlCharacters } from "node:util";
 import { visibleWidth, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { createChatFeed } from "../src/client/chatFeed.js";
 import { validateFormAnswer, type FormValidation } from "../src/presentation/elicitationForm.js";
-import { createPrompts } from "../src/tui/prompts.js";
+import { createPrompts, stopQuestion } from "../src/tui/prompts.js";
 import { createTheme } from "../src/tui/theme.js";
 import { PromptPanel, type PromptModel, type PromptRow } from "../src/tui/views/promptPanel.js";
 import type { ElicitationFieldView } from "../src/wire/protocol.js";
@@ -34,7 +34,7 @@ function setup() {
     },
   });
   const prompts = createPrompts(client, createTheme({}));
-  return { feed, commands, prompts };
+  return { feed, client, commands, prompts };
 }
 
 const FIELDS: ElicitationFieldView[] = [
@@ -241,5 +241,24 @@ describe("terminal prompts: form validation", () => {
     const field = { name: "tags", label: "Tags", control: "multi" as const, required: false, minItems: 1, options: [{ value: "a", label: "a" }] };
     assert.deepEqual(validateFormAnswer([field], [], { tags: [] }), { ok: true, values: {} });
     assert.deepEqual(validateFormAnswer([field], ["tags"], { tags: [] }), { ok: false, errors: { tags: "Tags is required." } });
+  });
+});
+
+describe("terminal prompts: stop and close questions", () => {
+  it("names the chat once, uses this chat for the displayed one, and falls back to the close reason", () => {
+    const s = setup();
+    s.feed.apply(viewFrame("c"));
+    const shown = stopQuestion(s.client, { chatId: "c", consequences: ["Unsent text is retained."] });
+    assert.equal(shown.title, "Stop and close this chat?");
+    assert.deepEqual(shown.rows.flatMap(row => row.kind === "choice" ? [row.label] : []), ["Keep open", "Stop and close"]);
+    const otherClient = tuiClientStub({ feed: s.feed, cards: () => [{ chatId: "other", title: "Other chat" } as never] });
+    const other = stopQuestion(otherClient, { chatId: "other", consequences: [] });
+    assert.equal(other.title, "Stop and close Other chat?");
+
+    s.feed.apply({ t: "close/confirm", chatId: "c" });
+    const closing = s.prompts.current();
+    assert.equal(closing?.title, "Stop and close this chat?");
+    assert.equal(closing?.rows[0]?.kind === "text" ? closing.rows[0].text : undefined, "This chat has a running turn or an unsent draft.");
+    assert.deepEqual(closing?.rows.flatMap(row => row.kind === "choice" ? [row.label] : []), ["Keep open", "Stop and close"]);
   });
 });

@@ -5,6 +5,7 @@
 import type { EmitCommand } from "../wire/clientCommands.js";
 import type { ChatViewState } from "./chatViewState.js";
 import { h } from "./dom.js";
+import { COMMAND_COPY, withEllipsis } from "../presentation/commandCopy.js";
 import { activeRecoveryCard } from "../client/chatModel.js";
 import { recoveryChoices, recoveryConsequences, recoveryCopy, RESTART_DETAIL, restartCopy, STALLED_DETAIL, STALLED_RESTART_DETAIL, stalledCopy } from "../presentation/recoveryCopy.js";
 
@@ -120,10 +121,10 @@ function renderRestartCard(): void {
   card.appendChild(detail);
   const actions = h("div", "btn-row");
   const now = h("button", "btn-primary");
-  now.textContent = "Restart now";
+  now.textContent = COMMAND_COPY["chat.restart"].confirm;
   now.addEventListener("click", () => ctx.emit("recovery/restart-confirm", { chatId: ctx.viewState.session.currentChatId }));
   const keep = h("button", "btn-secondary");
-  keep.textContent = "Keep waiting";
+  keep.textContent = COMMAND_COPY["chat.restart"].cancel;
   keep.addEventListener("click", () => {
     ctx.emit("recovery/restart-cancel", { chatId: ctx.viewState.session.currentChatId });
     ctx.focusRestartOpener(); // §7.2: opener when actionable, else composer
@@ -181,17 +182,17 @@ function renderStalledCard(): void {
   card.appendChild(restartDetail);
   const actions = h("div", "btn-row");
   const cancel = h("button", "btn-secondary");
-  cancel.textContent = "Cancel turn";
+  cancel.textContent = COMMAND_COPY["turn.stop"].label;
   cancel.addEventListener("click", () => ctx.emit("chat/cancel-turn", { chatId: ctx.viewState.session.currentChatId, ...(ctx.viewState.session.turnIdentity !== null ? { generation: ctx.viewState.session.turnIdentity.generation, turnToken: ctx.viewState.session.turnIdentity.turnToken } : {}) }));
   const restart = h("button", "btn-secondary");
   restart.classList.add("stalled-restart");
-  restart.textContent = "Restart…";
+  restart.textContent = withEllipsis(COMMAND_COPY["chat.restart"].label);
   restart.addEventListener("click", () => ctx.emit("recovery/restart-request", { chatId: ctx.viewState.session.currentChatId }));
   const settings = h("button", "btn-secondary");
   settings.type = "button";
-  settings.textContent = "Warning settings";
-  settings.setAttribute("aria-label", "Inactivity warning settings");
-  settings.title = "Open the inactivity warning setting";
+  settings.textContent = COMMAND_COPY["recovery.inactivityWarningSettings"].label;
+  settings.setAttribute("aria-label", COMMAND_COPY["recovery.inactivityWarningSettings"].accessibleName);
+  settings.title = COMMAND_COPY["recovery.inactivityWarningSettings"].tooltip;
   settings.addEventListener("click", () => ctx.emit("chat/open-inactivity-settings", { chatId: ctx.viewState.session.currentChatId }));
   actions.append(cancel, restart, settings);
   card.appendChild(actions);
@@ -200,8 +201,8 @@ function renderStalledCard(): void {
   const dismiss = h("button", "stalled-dismiss") as HTMLButtonElement;
   dismiss.type = "button";
   dismiss.textContent = "×";
-  dismiss.title = "Dismiss inactivity warning";
-  dismiss.setAttribute("aria-label", "Dismiss inactivity warning");
+  dismiss.title = COMMAND_COPY["recovery.dismissInactivityWarning"].label;
+  dismiss.setAttribute("aria-label", COMMAND_COPY["recovery.dismissInactivityWarning"].label);
   dismiss.addEventListener("click", () => ctx.dismissStalled(true));
   card.appendChild(dismiss);
   ctx.byId("timeline")?.appendChild(card);

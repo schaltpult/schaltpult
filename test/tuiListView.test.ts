@@ -7,6 +7,10 @@ import { createTheme } from "../src/tui/theme.js";
 import { chatLabel, spaced } from "../src/tui/views/groupRows.js";
 import { ListView, type ListRow } from "../src/tui/views/listView.js";
 
+const UP = "\x1b[A";
+const DOWN = "\x1b[B";
+const ENTER = "\r";
+
 describe("the list of the terminal client", () => {
   const rows = Array.from({ length: 40 }, (_, at) => ({ id: `r${at}`, label: `row ${at}` }));
   let bars = false;
@@ -132,6 +136,81 @@ describe("the list of the terminal client", () => {
     const row = (id: string): ListRow => ({ id, label: id });
     const rows = spaced(["group:p", "chat1", "child", "chat2", "group:q", "group:r"].map(row), id => id !== "child");
     assert.deepEqual(rows.filter(({ gap }) => gap === true).map(({ id }) => id), ["chat2", "group:q"]);
+  });
+
+
+  it("reaches a foldable heading with Up, toggles it with Enter or a click, and returns Down to the first row", () => {
+    let folded = false;
+    let toggles = 0;
+    const opened: string[] = [];
+    const view = new ListView({
+      theme: createTheme({ NO_COLOR: "1" }), title: "Rows", empty: "", height: () => 10, scrollbars: () => false,
+      onOpen: id => opened.push(id),
+      heading: { label: () => "Heading", folded: () => folded, onToggle: () => { toggles++; folded = !folded; } },
+    });
+    view.setRows(rows, "r0");
+    const shown = (): string[] => view.render(20).map(line => stripVTControlCharacters(line).trim());
+    assert.deepEqual(shown().slice(0, 3), ["Rows", "▾ Heading", "> row 0"]);
+    view.handleInput(UP);
+    assert.equal(toggles, 0, "Up only reaches the heading");
+    view.handleInput(ENTER);
+    assert.equal(toggles, 1);
+    assert.deepEqual(shown(), ["Rows", "▸ Heading"], "folded: the rows are hidden");
+    assert.equal(opened.length, 0, "Enter on the heading opens nothing");
+    view.handleInput(ENTER);
+    assert.equal(toggles, 2, "the focus stayed on the heading");
+    assert.equal(view.selectedId(), "r0", "the selection stayed on its row");
+    assert.ok(shown().some(line => line.includes("row 0")), "the rows are back");
+    view.handleInput(UP);
+    view.handleInput(DOWN);
+    view.handleInput(ENTER);
+    assert.deepEqual(opened, ["r0"], "Down from the heading returns to the first row");
+    view.render(20);
+    mouse(view, { type: "click", button: "left", y: 1 });
+    assert.equal(toggles, 3, "a click on the heading toggles it");
+  });
+
+  it("keeps a foldable heading apart from rows while filtering, paging and setRows, and typing while folded unfolds first", () => {
+    let folded = false;
+    let toggles = 0;
+    const view = new ListView({
+      theme: createTheme({ NO_COLOR: "1" }), title: "", empty: "none", height: () => 10, scrollbars: () => false,
+      filter: true, onOpen() {},
+      heading: { label: () => "Agents", folded: () => folded, onToggle: () => { toggles++; folded = !folded; } },
+    });
+    view.setRows(rows, "r0");
+    const shown = (): string[] => view.render(30).map(line => stripVTControlCharacters(line).trim());
+    view.handleInput(UP);
+    view.handleInput("r");
+    assert.ok(shown().some(line => line === "Filter: r"), "letters filter while the heading is focused");
+    view.setRows(rows, "r3");
+    view.handleInput("[5~");
+    view.handleInput(ENTER);
+    assert.equal(toggles, 1, "setRows and paging left the focus on the heading");
+    assert.ok(!shown().some(line => line.startsWith("row ")), "no row is shown while folded");
+    view.handleInput(ENTER);
+    assert.equal(toggles, 2, "unfolding keeps the focus on the heading");
+    assert.ok(shown().some(line => line === "Filter: r"), "the filter survives folding");
+    view.handleInput(ENTER);
+    assert.equal(toggles, 3);
+    view.handleInput("o");
+    assert.equal(toggles, 4, "typing in a folded heading unfolds it");
+    assert.equal(folded, false);
+    assert.ok(shown().some(line => line === "Filter: ro"), "the same letter reaches the filter");
+    assert.ok(shown().some(line => line.startsWith("row ")));
+    view.handleInput(DOWN);
+    view.handleInput(ENTER);
+    assert.equal(toggles, 4, "Down from the heading acts on the first row");
+  });
+
+  it("behaves exactly as before without a heading", () => {
+    const view = list();
+    view.setRows(rows, "r0");
+    view.render(20);
+    const at = (key: string): string | undefined => { view.handleInput(key); return view.selectedId(); };
+    assert.equal(at(UP), "r0", "Up at the first row stays there");
+    assert.equal(at(DOWN), "r1");
+    assert.equal(at(UP), "r0");
   });
 
   it("filters a tree by the words of a row and of the rows above it", () => {

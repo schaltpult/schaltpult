@@ -213,10 +213,10 @@ describe("agentOverviewProjection", () => {
       assert.equal(card.detail, "Preparing the first message");
       assert.equal(primary({ creatingSession: true, turn: { phase: "running" } }), "creating-session");
     });
-    it("stopping → Stopping with 'Closing conversation'", () => {
+    it("stopping → Stopping with 'Closing chat'", () => {
       const card = projectCard(input({ stopping: true }));
       assert.equal(card.primary, "stopping");
-      assert.equal(card.detail, "Closing conversation");
+      assert.equal(card.detail, "Closing chat");
     });
   });
 
@@ -251,8 +251,8 @@ describe("agentOverviewProjection", () => {
     it("empty session title falls through to the next rung", () => {
       assert.equal(resolveTitle({ sessionTitle: "", historicalTitle: "Old", fallbackOrdinal: 1 }), "Old");
     });
-    it("fallback ordinal produces 'Conversation N'", () => {
-      assert.equal(resolveTitle({ fallbackOrdinal: 3 }), "Conversation 3");
+    it("fallback ordinal produces 'Chat N'", () => {
+      assert.equal(resolveTitle({ fallbackOrdinal: 3 }), "Chat 3");
     });
   });
 

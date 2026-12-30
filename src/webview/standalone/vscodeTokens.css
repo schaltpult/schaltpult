@@ -109,7 +109,7 @@
   /* 47-08 (41 B-01..B-06, W-01..W-15): the Projects drawer is a real section,
      recents rows are cards, badges are chips and actions wrap at 320/375. */
   #projects-shell { overflow-y: auto; overflow-x: hidden; }
-  #projects-heading, #configuration-heading { margin: 0; font-size: var(--acp-text-lg); font-weight: 600;
+  #projects-heading { margin: 0; font-size: var(--acp-text-lg); font-weight: 600;
     line-height: var(--ui-leading-tight); }
   #projects-link:hover, #projects-link:focus-visible { text-decoration: underline; }
   #recents-loading, #project-message, #canonical-dir { margin: 0; overflow-wrap: anywhere; }

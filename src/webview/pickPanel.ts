@@ -2,6 +2,7 @@
 // message box. "Search earlier messages" and "Saved prompts" are both this.
 // It uses the frame of the review panel (styles and the covered transcript).
 
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { allocateDomId } from "./domId.js";
 import { h } from "./dom.js";
 import { stepIndex } from "./keyNav.js";
@@ -132,7 +133,7 @@ export function createPickPanel<T>(container: HTMLElement, env: PickPanelEnv<T>)
     const back = h("button", "btn-secondary review-back");
     back.type = "button";
     back.dataset.role = `${role}-back`;
-    back.textContent = "Back to chat";
+    back.textContent = COMMAND_COPY["transcript.reviewChanges"].back;
     back.addEventListener("click", close);
     head.append(title, back);
     const banner = createWaitingBanner(waiting);

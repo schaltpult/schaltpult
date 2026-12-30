@@ -5,6 +5,7 @@
 import type { EmitCommand } from "../wire/clientCommands.js";
 import { findAction, reviewAction } from "./chatActions.js";
 import type { HostMessage } from "../wire/protocol.js";
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import { h } from "./dom.js";
 import type { InteractionCapabilities } from "./capabilities.js";
 import { createInteractionForms } from "./interactionForms.js";
@@ -106,7 +107,7 @@ function childShell(m: Extract<HostMessage, { t: "view"; view: "show-child" }>):
   } else {
     timeline.dataset.role = "timeline";
     timeline.setAttribute("role", "region");
-    timeline.setAttribute("aria-label", "Subagent conversation");
+    timeline.setAttribute("aria-label", SHARED_TERMS.panels.subagentChat);
     // Programmatic focus target for the cancel→cancelling fallback; -1 keeps
     // the region out of the sequential tab order (UI-SPEC focus contract).
     timeline.setAttribute("tabindex", "-1");

@@ -551,8 +551,8 @@ test("edit-kind tool calls mark the changed file and its parent directories in t
     const file = row(page, "src/http/client.ts");
     await expect(file).toBeVisible();
     await expect(file.locator(".files-row-badge")).toHaveText("M");
-    await expect(file.locator(".files-row-badge")).toHaveAttribute("title", "Changed in this conversation");
-    await expect(file).toHaveAttribute("aria-label", /changed in this conversation/);
+    await expect(file.locator(".files-row-badge")).toHaveAttribute("title", "Changed in this chat");
+    await expect(file).toHaveAttribute("aria-label", /changed in this chat/);
     await expect(row(page, "hello.txt").locator(".files-row-badge")).toHaveCount(0);
   } finally { await ctx.dispose(); }
 });

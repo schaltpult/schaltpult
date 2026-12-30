@@ -68,7 +68,7 @@ describe("overview activate and next-input (47, NAV-04/NAV-07)", () => {
       const from = client.frames.length;
       client.send({ command: "overview/next-input", projectId: "p1" });
       const notice = await client.waitFor(frame => frame.t === "notice", "no-target notice", from);
-      assert.equal(notice.text, "No conversation needs input.");
+      assert.equal(notice.text, "No chat needs input.");
       await client.settle();
       assert.equal(
         client.frames.slice(from).some(frame => frame.t === "view"),

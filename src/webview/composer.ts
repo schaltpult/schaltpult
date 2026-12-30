@@ -17,20 +17,17 @@ import { withPart } from "../presentation/messageParts.js";
 import { createFilePopup, type FilePopup } from "./filePopup.js";
 import { icon } from "./icons.js";
 import { h } from "./dom.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { isImeComposing } from "./ime.js";
 import { createPasteHandler, fileSizeCap, isImageFile, toBase64 } from "./composerPaste.js";
 import type { SubmissionMode } from "../wire/protocol.js";
 import type { QueuedPromptsView } from "../client/chatModel.js";
 import { SEND_LATER_COPY } from "../presentation/sendLater.js";
 import {
-  ADD_TO_QUEUE_LABEL,
   COMPOSER_HELP_TEXT,
   ATTACH_UNSUPPORTED_NOTE,
   IMAGE_UNSUPPORTED_NOTE,
   NOT_READY_NOTE,
-  QUEUE_LABEL,
-  SEND_NOW_LABEL,
-  STOP_HINT,
   TOO_LONG_HINT,
 } from "../presentation/composerCopy.js";
 import { createSendLaterForm, type SendLaterForm } from "./sendLaterForm.js";
@@ -336,11 +333,12 @@ export function createComposer(opts: {
     renderedAction = label;
     btn.textContent = "";
     const [name, size] = ACTION_ICONS[label];
+    const textLabel = label === "Stop" ? COMMAND_COPY["turn.stop"].short : label;
     btn.dataset.action = label === "Send" ? "send" : label === "Stop" ? "stop" : "cancelling";
-    btn.setAttribute("aria-label", label);
+    btn.setAttribute("aria-label", textLabel);
     // The label stays in the DOM as sr-only text so text locators keep working.
     const text = h("span", "sr-only");
-    text.textContent = label;
+    text.textContent = textLabel;
     btn.append(icon(name, size), text);
   }
   setActionLabel("Send");
@@ -350,10 +348,10 @@ export function createComposer(opts: {
   attachBtn.type = "button";
   attachBtn.append(icon("paperclip", 16));
   const attachLabel = h("span", "sr-only");
-  attachLabel.textContent = "Attach";
+  attachLabel.textContent = COMMAND_COPY["transcript.attachFiles"].short;
   attachBtn.append(attachLabel);
-  attachBtn.setAttribute("aria-label", "Attach");
-  attachBtn.title = "Attach files to your next message";
+  attachBtn.setAttribute("aria-label", COMMAND_COPY["transcript.attachFiles"].label);
+  attachBtn.title = COMMAND_COPY["transcript.attachFiles"].label;
   attachBtn.setAttribute("hidden", ""); // capability unknown until the host pushes support
   const attachNote = h("div", "sr-only");
   attachNote.dataset.role = "composer-attach-note";
@@ -402,7 +400,7 @@ export function createComposer(opts: {
   sendNowBtn.dataset.variant = "primary";
   sendNowBtn.type = "button";
   sendNowBtn.dataset.role = "composer-send-now";
-  sendNowBtn.textContent = SEND_NOW_LABEL;
+  sendNowBtn.textContent = COMMAND_COPY["composer.sendNow"].label;
   sendNowBtn.addEventListener("click", () => {
     if (disposed) return;
     send(alternateMode(state));
@@ -706,9 +704,9 @@ export function createComposer(opts: {
   }
 
   function updateSendAction(): void {
-    const label = state.sendNowDefault ? QUEUE_LABEL : SEND_NOW_LABEL;
+    const label = state.sendNowDefault ? COMMAND_COPY["composer.queue"].label : COMMAND_COPY["composer.sendNow"].label;
     if (sendNowBtn.textContent !== label) sendNowBtn.textContent = label;
-    sendNowBtn.setAttribute("aria-label", state.sendNowDefault ? ADD_TO_QUEUE_LABEL : SEND_NOW_LABEL);
+    sendNowBtn.setAttribute("aria-label", state.sendNowDefault ? COMMAND_COPY["composer.queue"].accessibleName : COMMAND_COPY["composer.sendNow"].label);
     if (altKeyHintText !== null) {
       const hint = state.sendNowDefault ? "to queue" : "to send now";
       if (altKeyHintText.textContent !== hint) altKeyHintText.textContent = hint;
@@ -967,7 +965,7 @@ export function createComposer(opts: {
       btn.setAttribute("title", "Context unavailable");
       btn.removeAttribute("aria-keyshortcuts");
     } else if (actionLabel === "Stop") {
-      btn.setAttribute("title", STOP_HINT);
+      btn.setAttribute("title", COMMAND_COPY["turn.stop"].tooltip({ key: "Esc" }));
       btn.setAttribute("aria-keyshortcuts", "Escape");
     } else {
       btn.removeAttribute("title");

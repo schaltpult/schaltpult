@@ -3,6 +3,7 @@
 // `ctx.*`. No module-scope mutable state.
 
 import type { ChatDisplay } from "../../client/ackGate.js";
+import { COMMAND_COPY } from "../../presentation/commandCopy.js";
 import { framesOf, type ShellFrames } from "../../client/frameHandler.js";
 import { STOP_BYTES_UNAVAILABLE_SENTENCE } from "../uploadCopy.js";
 import type { ServerFrameOf, StopFrame } from "../../wire/standaloneFrames.js";
@@ -84,7 +85,7 @@ export function createStopFeature(ctx: StopFeatureCtx): StopFeature {
   const stopEnded = document.createElement("p");
   stopEnded.id = "stop-ended";
   stopEnded.hidden = true;
-  stopEnded.textContent = "This conversation was stopped.";
+  stopEnded.textContent = "This chat was stopped.";
 
   const stopExpired = document.createElement("p");
   stopExpired.id = "stop-expired";
@@ -166,10 +167,10 @@ export function createStopFeature(ctx: StopFeatureCtx): StopFeature {
       ctx.postToHost({ command, chatId });
     };
     stopDecision.replaceChildren(
-      paragraph("Stop this conversation?"),
+      paragraph(COMMAND_COPY["chat.stopAndClose"].questionThis),
       list,
-      button("Stop & close", "stop-confirm", answer("chat/close-stop")),
-      button("Keep", "stop-keep", answer("chat/close-keep")),
+      button(COMMAND_COPY["chat.stopAndClose"].confirm, "stop-confirm", answer("chat/close-stop")),
+      button(COMMAND_COPY["chat.stopAndClose"].cancel, "stop-keep", answer("chat/close-keep")),
     );
     stopDecision.hidden = false;
   }
@@ -181,7 +182,7 @@ export function createStopFeature(ctx: StopFeatureCtx): StopFeature {
     const discard = (recordId: string): HTMLElement =>
       button("Discard retained text", "stopped-discard", () => ctx.postToHost({ command: "stop/discard", recordId }));
     stoppedWork.replaceChildren();
-    if (summary !== undefined) stoppedWork.append(paragraph("Conversation stopped."), paragraph(summary, "stopped-summary"));
+    if (summary !== undefined) stoppedWork.append(paragraph("Chat stopped."), paragraph(summary, "stopped-summary"));
     if (rest.kind === "none") stoppedWork.append(paragraph("No retained text.", "stopped-empty"));
     if (rest.kind === "retained") {
       const { recordId, newerDraft } = rest;
@@ -273,7 +274,7 @@ export function createStopFeature(ctx: StopFeatureCtx): StopFeature {
       case "stop/decision-expired": {
         hideStopDecision();
         stopExpired.hidden = false;
-        stopExpired.textContent = "Nothing was pending; the conversation is still running.";
+        stopExpired.textContent = "Nothing was pending; the chat is still running.";
         return;
       }
       case "stop/recovered":

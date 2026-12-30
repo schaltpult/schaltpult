@@ -183,7 +183,7 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
         code: "recovery.restart-refused",
         chatId,
         tone: "error",
-        text: 'Reconnect refused: agent definition "demo-agent" is not in the current effective catalog. Add or restore it in the agent management surface, then reconnect.',
+        text: 'Reconnect refused: agent definition "demo-agent" is not in the current effective catalog. Add or restore it in Agent definitions, then reconnect.',
       }]);
       assert.ok(h.log.includes(panelLogLine.restartRequestRefused("recovery/restart-request", "missing-agent-definition")));
       // The refusal armed no lease: a confirm has nothing to consume.
@@ -234,7 +234,7 @@ describe("panel chat commands unified on server behaviour, group B (N-1, user de
         code: "recovery.restart-refused",
         chatId,
         tone: "error",
-        text: 'Reconnect refused: agent definition "demo-agent" is not in the current effective catalog. Add or restore it in the agent management surface, then reconnect.',
+        text: 'Reconnect refused: agent definition "demo-agent" is not in the current effective catalog. Add or restore it in Agent definitions, then reconnect.',
       }]);
       assert.ok(h.log.includes(panelLogLine.restartRequestRefused("overview/restart-request", "missing-agent-definition")));
     });

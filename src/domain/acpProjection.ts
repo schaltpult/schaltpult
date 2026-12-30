@@ -4,6 +4,7 @@
 // webview consume one canonical semantics without dragging connection
 // infrastructure into the browser bundle.
 
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import { isPlainObject as isObject } from "../util/guards.js";
 import { mapValid } from "../util/mapValid.js";
 
@@ -30,7 +31,7 @@ export type ConfigOptionView = {
   currentValue: string;
   values: ConfigOptionValueView[];
 };
-const ON_OFF_VALUES: readonly ConfigOptionValueView[] = [{ value: "true", label: "On" }, { value: "false", label: "Off" }];
+const ON_OFF_VALUES: readonly ConfigOptionValueView[] = [{ value: "true", label: SHARED_TERMS.marks.on }, { value: "false", label: SHARED_TERMS.marks.off }];
 
 /** What an on/off option adds to the fields every option has. */
 function onOffFields(currentValue: boolean): Pick<ConfigOptionView, "type" | "currentValue" | "values"> {

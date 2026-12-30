@@ -109,7 +109,7 @@ describe("layout shell — renderer [data-role='bottom'] structure", () => {
 
     const addForm = renderer(false);
     addForm.receive({ t: "view", view: "add-form" });
-    assert.ok(addForm.root.find((e) => e.textContent === "Add an agent"), "add-agent form rendered");
+    assert.ok(addForm.root.find((e) => e.textContent === "Add agent"), "add-agent form rendered");
   });
 });
 
@@ -140,13 +140,13 @@ describe("welcome launcher (06.1 step 4 — D-05/D-06/D-08 + A2)", () => {
     assert.equal(none.root.querySelector("[data-role=welcome-agent]")!.value, "solo", "single agent preselected");
   });
 
-  it("Start conversation emits the existing welcome/click intent; no manage QuickPick entry remains", () => {
+  it("Start chat emits the existing welcome/click intent; no manage QuickPick entry remains", () => {
     const r = renderer(false);
     r.receive({ t: "view", view: "welcome", recentAgent: "b", catalog: [
       { name: "a", displayName: "Agent A" },
       { name: "b", displayName: "Agent B" },
     ] });
-    const start = launcherOf(r).children.find((e) => e.tag === "button" && e.textContent === "Start conversation")!;
+    const start = launcherOf(r).children.find((e) => e.tag === "button" && e.textContent === "Start chat")!;
     start.click();
     const click = r.sent.at(-1) as { command?: string; name?: string };
     assert.equal(click.command, "welcome/click");

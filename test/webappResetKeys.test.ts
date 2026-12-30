@@ -21,7 +21,7 @@ describe("web app reset keys", () => {
   it("lists exactly the keys of spec 10.2", () => {
     assert.deepEqual([...RESET_LOCAL_STORAGE_KEYS].sort(), [
       "schaltpult.chatSidebar", "schaltpult.composerHeight", "schaltpult.density", "schaltpult.displayModes",
-      "schaltpult.notificationSound",
+      "schaltpult.folds", "schaltpult.notificationSound",
       "schaltpult.notifications",
       "schaltpult.otherSubagents",
       "schaltpult.theme", "schaltpult.theme.dark", "schaltpult.theme.light",

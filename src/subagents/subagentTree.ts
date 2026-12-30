@@ -78,6 +78,8 @@ export type SubagentTreeCtx = {
   diagnostic(owner: GenerationOwner, kind: ChatDiagnosticKind, text: string): void;
   /** Ends the request as cancelled; the card leaves its record. */
   cancelCard(owner: GenerationOwner, card: PendingInteraction): void;
+  /** Takes note of a child's reported state; answers the requests its work left behind. */
+  abandonedBy(owner: GenerationOwner, childId: string, state: string): readonly PendingInteraction[];
   readonly reducer: { applyDirectedMessage(item: DirectedMessageItem): Envelope | null };
   emitOp(op: TimelineOp | SessionMetaOp): void;
 };
@@ -230,6 +232,12 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     bumpDiagnostic(state, treeKind, text);
   }
 
+  /** A child that said it is blocked and then went idle waits for that request no more. */
+  function settleAbandoned(owner: GenerationOwner, record: ChildRecord): void {
+    for (const card of ctx.abandonedBy(owner, record.childId, record.workState.kind)) {
+      cancellation.settleChildCard(owner, { interactionId: card.interactionId, kind: card.kind, childId: record.childId }, "abandoned-idle-settle");
+    }
+  }
   /** V7: a v2 child's own `state_update` maps onto the existing child
    * work-state model (no new labels). Historical while the child's replay is
    * in flight: the SDK header requires discarding replayed child state until
@@ -251,6 +259,7 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     if (record === undefined) return false;
     tree = applied.state;
     node.setWorkState(record.workState);
+    settleAbandoned(owner, record);
     // The authoritative idle points behave exactly as the v1
     // association snapshot does — any stop reason clears pending, a cancelled
     // idle settles this child's own requests.
@@ -314,12 +323,14 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     // reason) clears the node-local pending-cancel flag. Every other
     // interpretation (running/unknown/unconfirmed/metadata-only) never does —
     // wire noise can never manufacture a resend loop.
+    if (effective.state.kind === "set" && !ctx.restoreInFlight() && ctx.isOwned(owner)) settleAbandoned(owner, result.child);
     if (result.child.workState.kind === "idle" && ctx.isOwned(owner)) {
       cancellation.clearChildPendingFlags([result.child.childSessionId]);
       // A descendant reporting CANCELLED idle settles
       // its own applicable pending requests through the shared settle-once
       // routine — scoped to this child only; a repeated announcement is inert
-      // (tracker exactly-once). Ordinary idleness alone never settles anything.
+      // (tracker exactly-once). Ordinary idleness alone never settles anything:
+      // see settleAbandoned for the one case that proves more.
       if (isConfirmedCancelled(result.child.workState)) {
         cancellation.settleCancelledChild(owner, result.child.childId, "cancelled-idle-settle");
       }

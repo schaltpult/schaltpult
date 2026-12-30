@@ -38,7 +38,7 @@ describe("unified New-conversation launcher (06.3-08 §10.1)", () => {
     assert.equal(h.registry.all().length, 1, "no phantom card from the cancelled launcher");
   });
 
-  it("Start conversation registers exactly one new conversation with the shown directory", async () => {
+  it("Start chat registers exactly one new chat with the shown directory", async () => {
     const h = loadHostPanel();
     await startChatted(h);
     h.panel.commands.newConversation();
@@ -69,7 +69,7 @@ describe("overview view-title actions (06.3-08 §8.2/§10.2/§10.3)", () => {
     const notice = [...h.posts].reverse().find((p) => p.t === "message/set") as
       { message?: { code?: string; text?: string } } | undefined;
     assert.equal(notice?.message?.code, "overview.none-need-input");
-    assert.equal(notice?.message?.text, "No conversation needs input.");
+    assert.equal(notice?.message?.text, "No chat needs input.");
   });
 
   it("overview rename shares the one title write (overview card + Chat header + snapshot)", async () => {

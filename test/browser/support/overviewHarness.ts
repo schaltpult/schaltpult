@@ -35,7 +35,7 @@ export async function openOverviewRenderer(context: BrowserContext): Promise<Ove
 export function makeCard(chatId: string, extra: Partial<CardSummary> = {}): CardSummary {
   return {
     chatId,
-    title: `Conversation ${chatId}`,
+    title: `Chat ${chatId}`,
     agentDisplayName: "demo-agent",
     agentKey: "demo-agent",
     directoryLabel: "ws",

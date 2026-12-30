@@ -157,10 +157,10 @@ describe("context compaction in the terminal client", () => {
     transcript.replace({ items: [item()] as unknown as TimelineItem[] });
     const view = new TranscriptView(transcript, { theme: createTheme({}), mode: () => "auto", copy: () => {} });
     const draw = () => view.render(60).join("\n");
-    assert.match(draw(), /\+ Context compacted/);
+    assert.match(draw(), /▸ Context compacted/);
     assert.doesNotMatch(draw(), /the goal/);
     view.toggleDetails();
-    assert.match(draw(), /- Context compacted[\s\S]*the goal/);
+    assert.match(draw(), /▾ Context compacted[\s\S]*the goal/);
     view.toggleDetails();
     assert.doesNotMatch(draw(), /the goal/);
   });

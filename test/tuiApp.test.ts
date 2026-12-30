@@ -101,8 +101,8 @@ describe("terminal client", function () {
       terminal.resize(width, 24);
       // Wrapped, not cut: the end of a long line is there at every width.
       await terminal.waitForText(width >= 90
-        ? /^project-\S+ ▾[^\n]*\nAgents[\s\S]*\nChats[\s\S]*last-word[\s\S]*\nConnected[^\n]*$/
-        : /^project-\S+ ▾[^\n]*\nConversation 1[\s\S]*last-word[\s\S]*\nConnected[^\n]*$/);
+        ? /^project-\S+ ▾[^\n]*\n▾ Agents[\s\S]*\n▾ Chats[\s\S]*last-word[\s\S]*\nConnected[^\n]*$/
+        : /^project-\S+ ▾[^\n]*\nChat 1[\s\S]*last-word[\s\S]*\nConnected[^\n]*$/);
       if (width < 90) {
         terminal.press(KEYS.f2);
         await terminal.waitForText("Enter: open");
@@ -125,7 +125,7 @@ describe("terminal client", function () {
     const unread = async (): Promise<boolean> => (await terminal.screen()).some(row => /^[> ] \* /.test(row));
     terminal.press(KEYS.focusOut);
     server.send(chatId, "arrives unseen");
-    await terminal.waitForText("* Conversation 1");
+    await terminal.waitForText("* Chat 1");
     await terminal.waitForText(READY);
     terminal.press(KEYS.down);
     // Negative window: a key in an unfocused terminal would mark the chat read
@@ -145,7 +145,7 @@ describe("terminal client", function () {
     await terminal.waitForText("\nReconnecting |");
     await terminal.waitForText("\nConnected |");
     const chatId = await server.startChat("before the loss");
-    await terminal.waitForText("Conversation 1");
+    await terminal.waitForText("Chat 1");
     terminal.press(KEYS.enter);
     await terminal.waitForText("before the loss");
     await terminal.waitForText(READY);

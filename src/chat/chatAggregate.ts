@@ -169,7 +169,18 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     if (!owns(owner)) return false;
     const wasIdle = lc.turn().phase === "idle";
     const { state, effects } = turnEvent(lc.turn(), event);
+    // Noted also when the turn already waits: the report says the agent does too.
+    const left = event.type === "foregroundState"
+      ? interactions.abandoned(owner, (requests) => requests.state(undefined, event.state))
+      : [];
     if (!effects.accepted) return false;
+    if (wasIdle && state.phase !== "idle") interactions.abandoned(owner, (requests) => requests.turn(true));
+    // v1 has no background work of its own: what the turn asked ends with it.
+    // On v2 this is a prompt that was refused, which says nothing about requests.
+    if (event.type === "promptResponse") {
+      const asked = interactions.abandoned(owner, (requests) => requests.turn(false));
+      if (protocolVersionOf(owner) !== 2) left.push(...asked);
+    }
     // Debug: one turn-ended line per turn, on the accepted transition to idle.
     if (wasIdle && state.phase !== "idle") {
       turnLog.start();
@@ -212,6 +223,11 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
       { generation: owner.identity.generation, turnToken },
       { phase: state.phase, pending: state.phase === "waiting" || state.phase === "cancelRequested" ? state.pending : 0 },
     );
+    for (const card of left) {
+      if (!owns(owner)) return false;
+      chatDebug(deps, owner.identity, `the agent ended its turn without withdrawing a request (interactionId=${card.interactionId})`);
+      interactions.cancelCard(owner, card);
+    }
     if (!owns(owner)) return false;
     if (event.type === "stopRequested") promptDelivery.pauseQueueOnStop(owner);
     if (!owns(owner)) return false;
@@ -353,6 +369,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     announcementValue,
     diagnostic: (owner, kind, text) => diagnostic(owner, kind, text),
     cancelCard: (owner, card) => { interactions.cancelCard(owner, card); },
+    abandonedBy: (owner, childId, state) => interactions.abandoned(owner, (requests) => requests.state(childId, state)),
     reducer,
     emitOp: (op) => emitOp(op),
   });

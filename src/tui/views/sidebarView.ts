@@ -3,7 +3,9 @@
 // `client/chatSidebar.ts`.
 
 import { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type Focusable, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
-import { SIDEBAR_COPY, type ChatSidebar, type SidebarTarget } from "../../client/chatSidebar.js";
+import { sidebarSections, type ChatSidebar, type SidebarSection, type SidebarSectionId, type SidebarTarget } from "../../client/chatSidebar.js";
+import { SHARED_TERMS } from "../../presentation/commandCopy.js";
+import { foldSign } from "../foldSign.js";
 import { cleanLine } from "../sanitize.js";
 import type { Theme } from "../theme.js";
 import { buttonAt, buttonRow, buttonsWidth, MANAGE_QUEUE, type ButtonSpot, type QueueButton } from "./buttonRow.js";
@@ -19,11 +21,14 @@ type SidebarViewOptions = {
   content(): ChatSidebar | undefined;
   height(): number;
   scrollbars(): boolean;
+  /** Which sections are folded. */
+  folded(): ReadonlySet<string>;
+  onToggleFold(id: string): void;
   onAction(action: SidebarAction): void;
 };
 
 /** `id` is the same after an update, so the selection stays where it was. */
-type Entry = { readonly id: string; readonly open?: SidebarAction; readonly stop?: SidebarAction; readonly buttons?: readonly QueueButton[] };
+type Entry = { readonly id: string; readonly open?: SidebarAction; readonly stop?: SidebarAction; readonly buttons?: readonly QueueButton[]; readonly toggle?: string };
 type Line = { readonly text: string; readonly entry?: Entry; /** Where "Stop" begins. */ readonly stopFrom?: number; readonly buttons?: readonly ButtonSpot[] };
 
 export class SidebarView implements Component, Focusable {
@@ -78,6 +83,10 @@ export class SidebarView implements Component, Focusable {
       const chosen = current.buttons[Math.min(this.button, current.buttons.length - 1)];
       this.selectedAt = at;
       if (chosen !== undefined) this.options.onAction({ kind: "queue", run: chosen.run });
+    } else if (matchesKey(data, "enter") && current?.toggle !== undefined) {
+      // Explicitly: the fallback for removed entries goes by index.
+      if (at !== -1) select(at);
+      this.options.onToggleFold(current.toggle);
     } else if (matchesKey(data, "enter")) { if (current?.open !== undefined) this.options.onAction(current.open); }
     else if (data === "s" && current?.stop !== undefined) this.options.onAction(current.stop);
   }
@@ -97,6 +106,16 @@ export class SidebarView implements Component, Focusable {
     if (click === undefined) return undefined;
     if (click === "claim") return { handled: true };
     const { entry, stopFrom, buttons } = line!;
+    if (entry!.toggle !== undefined) {
+      const entries = this.entries();
+      const at = entries.findIndex(candidate => candidate.id === entry!.id);
+      this.selected = entry!.id;
+      this.selectedAt = at === -1 ? Math.min(this.selectedAt, Math.max(0, entries.length - 1)) : at;
+      this.button = 0;
+      this.follow = true;
+      this.options.onToggleFold(entry!.toggle);
+      return { handled: true };
+    }
     if (buttons !== undefined) {
       const at = buttonAt(buttons, event.x);
       const pressed = at === undefined ? undefined : entry!.buttons?.[at];
@@ -140,29 +159,55 @@ export class SidebarView implements Component, Focusable {
   }
 
   private body(content: ChatSidebar, width: number): Line[] {
-    const sections = [this.context(content, width), this.quota(content, width), this.queue(content, width), this.plan(content, width), this.running(content, width)].filter(lines => lines.length > 0);
-    if (sections.length === 0) return ["", ...wrapTextWithAnsi(SIDEBAR_COPY.empty, width)].map(text => ({ text: this.options.theme.dim(text) }));
+    const headings = sidebarSections(content);
+    const folded = this.options.folded();
+    const sections = headings.map((heading): Line[] => {
+      const isFolded = folded.has(heading.id);
+      const body = isFolded ? [] : this.sectionBody(heading.id, content, width);
+      return [...this.headingLines(heading, isFolded, width), ...body];
+    });
+    if (sections.length === 0) return ["", ...wrapTextWithAnsi(SHARED_TERMS.sidebar.empty, width)].map(text => ({ text: this.options.theme.dim(text) }));
     return sections.flatMap(lines => [{ text: "" }, ...lines]);
   }
 
-  /** The heading on the left, a fact at the right edge. */
-  private heading(text: string, fact: string, width: number): string {
-    const { theme } = this.options;
-    const label = cleanLine(text);
-    const detail = cleanLine(fact);
-    return `${theme.bold(label)}${" ".repeat(Math.max(1, width - visibleWidth(label) - visibleWidth(detail)))}${theme.dim(detail)}`;
+  private sectionBody(id: SidebarSectionId, content: ChatSidebar, width: number): Line[] {
+    switch (id) {
+      case "context": return this.context(content.context!, width);
+      case "quota": return this.quota(content.quota!, width);
+      case "queue": return this.queue(content.queue!, width);
+      case "plan": return this.plan(content.plan!, width);
+      case "running": return this.running(content.running, width);
+    }
   }
 
-  private context({ context }: ChatSidebar, width: number): Line[] {
-    if (context === undefined) return [];
+  /** A heading is an entry: Enter or a click folds or unfolds it. The warning
+   * belongs to the heading only while folded, on its own line when it does not fit. */
+  private headingLines(section: SidebarSection, folded: boolean, width: number): Line[] {
+    const { theme } = this.options;
+    const label = `${foldSign(!folded)}${cleanLine(section.label)}`;
+    const fact = cleanLine(section.fact);
+    const warning = folded && section.warning !== undefined ? cleanLine(section.warning) : "";
+    const entry: Entry = { id: `fold:${section.id}`, toggle: section.id };
+    const line = (words: string): string => {
+      const styled = `${theme.bold(label)}${words === "" ? "" : ` ${theme.warning(words)}`}`;
+      if (fact === "") return styled;
+      const used = visibleWidth(label) + (words === "" ? 0 : 1 + visibleWidth(words));
+      return `${styled}${" ".repeat(Math.max(1, width - used - visibleWidth(fact)))}${theme.dim(fact)}`;
+    };
+    const used = visibleWidth(label) + (warning === "" ? 0 : 1 + visibleWidth(warning));
+    const fits = warning === "" || used + (fact === "" ? 0 : 1 + visibleWidth(fact)) <= width;
+    if (fits) return [{ text: line(warning), entry }];
+    return [{ text: line(""), entry }, { text: theme.warning(warning), entry }];
+  }
+
+  private context(context: NonNullable<ChatSidebar["context"]>, width: number): Line[] {
     const { theme } = this.options;
     const { share, tokens, cost, full } = context;
     const style = full ? theme.warning : theme.accent;
     return [
-      { text: this.heading(SIDEBAR_COPY.context, "", width) },
       ...(share === undefined ? [] : [{ text: this.meter(share, `${Math.round(share * 100)}%`, style, width) }]),
       ...[tokens, cost].filter(text => text !== "").map(text => ({ text: cleanLine(text) })),
-      ...(full ? [{ text: theme.warning(SIDEBAR_COPY.full) }] : []),
+      ...(full ? [{ text: theme.warning(SHARED_TERMS.sidebar.nearlyFull) }] : []),
     ];
   }
 
@@ -172,11 +217,9 @@ export class SidebarView implements Component, Focusable {
     return `${style("█".repeat(filled))}${this.options.theme.dim("░".repeat(size - filled))} ${percent}`;
   }
 
-  private quota({ quota }: ChatSidebar, width: number): Line[] {
-    if (quota === undefined) return [];
+  private quota(quota: NonNullable<ChatSidebar["quota"]>, width: number): Line[] {
     const { theme } = this.options;
     return [
-      { text: this.heading(SIDEBAR_COPY.quota, "", width) },
       ...quota.flatMap(({ label, percent, share, about, warn }): Line[] => [
         { text: truncateToWidth(cleanLine(label), width, "…") },
         ...(share === undefined ? [] : [{ text: this.meter(share, percent, warn ? theme.warning : theme.accent, width) }]),
@@ -185,12 +228,10 @@ export class SidebarView implements Component, Focusable {
     ];
   }
 
-  private plan({ plan }: ChatSidebar, width: number): Line[] {
-    if (plan === undefined) return [];
+  private plan(plan: NonNullable<ChatSidebar["plan"]>, width: number): Line[] {
     const { theme } = this.options;
     const entry: Entry = { id: "plan", open: { kind: "row", rowId: plan.rowId } };
     return [
-      { text: this.heading(SIDEBAR_COPY.plan, plan.progress, width), entry },
       ...(plan.text === undefined ? [] : wrapTextWithAnsi(cleanLine(plan.text), width).map(text => ({ text, entry }))),
       ...plan.entries.flatMap(({ content, status, glyph }) => {
         const sign = cleanLine(glyph);
@@ -201,17 +242,15 @@ export class SidebarView implements Component, Focusable {
     ];
   }
 
-  private running({ running }: ChatSidebar, width: number): Line[] {
-    if (running.length === 0) return [];
+  private running(running: ChatSidebar["running"], width: number): Line[] {
     const { theme } = this.options;
     return [
-      { text: this.heading(SIDEBAR_COPY.running, String(running.length), width) },
       ...running.flatMap(({ key, label, about, depth, needsInput, target, stopRowId }): Line[] => {
         const indent = "  ".repeat(Math.min(depth, 3));
         const entry: Entry | undefined = target === undefined && stopRowId === undefined ? undefined : {
           id: key, ...(target === undefined ? {} : { open: target }), ...(stopRowId === undefined ? {} : { stop: { kind: "stop", rowId: stopRowId } }),
         };
-        const stop = stopRowId === undefined ? "" : ` ${SIDEBAR_COPY.stop}`;
+        const stop = stopRowId === undefined ? "" : ` ${SHARED_TERMS.stop}`;
         const stopFrom = width - stop.length;
         const first = `${truncateToWidth(`${indent}${cleanLine(label)}`, Math.max(1, stopFrom), "…", true)}${theme.accent(stop)}`;
         const second = `${indent}${cleanLine(about)}`;
@@ -231,14 +270,12 @@ export class SidebarView implements Component, Focusable {
     return [{ text: `${" ".repeat(indent)}${text}`, buttons: spots, entry: { id, buttons: actions } }];
   }
 
-  private queue({ queue }: ChatSidebar, width: number): Line[] {
-    if (queue === undefined) return [];
+  private queue(queue: NonNullable<ChatSidebar["queue"]>, width: number): Line[] {
     const { theme } = this.options;
-    const { total, rows, actions } = queue;
+    const { rows, actions } = queue;
     // Cut buttons could not be pressed: one for the whole list replaces them.
     const tight = [actions, ...rows.map(row => row.actions)].some(own => buttonsWidth(own) > width);
     return [
-      { text: this.heading(SIDEBAR_COPY.queued, total, width) },
       ...this.buttons("queue", tight ? [MANAGE_QUEUE] : actions, 0),
       ...rows.flatMap(({ id, text, state, held, actions: own }): Line[] => [
         { text: truncateToWidth(cleanLine(text), width, "…") },

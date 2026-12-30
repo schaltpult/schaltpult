@@ -2,11 +2,12 @@
 // and of the menu's "Saved sessions" page.
 
 import { basename } from "node:path";
-import { SESSION_DELETION_COPY } from "../presentation/sessionDeletionCopy.js";
+import { COMMAND_COPY, SHARED_TERMS, withEllipsis } from "../presentation/commandCopy.js";
 import type { AgentsIntent, AgentsRowConfirm, AgentsRowDeletion, AgentsRowView } from "../agentsView/contract.js";
 import type { AgentProject } from "../client/agentProjects.js";
 import type { Dialog, MenuEntry, MenuHost, MenuPage } from "./chatMenu.js";
 import type { TuiClient } from "./client.js";
+import { foldSign } from "./foldSign.js";
 import { cleanLine, cleanText, literalText } from "./sanitize.js";
 import type { Theme } from "./theme.js";
 import { agentDefinitionPage } from "./agentDefinitions.js";
@@ -27,7 +28,7 @@ function historyRows(client: TuiClient, source: Source, theme: Theme, host: RowH
     return {
       title: cleanLine(row.label),
       ...(definition === undefined ? { note: () => "Go to its project to edit or remove this agent." } : {}),
-      entries: () => [{ id: "new", label: "New chat with this agent", run: () => host.startChat(agentName, source.projectId) }, ...(definition?.entries() ?? [])],
+      entries: () => [{ id: "new", label: COMMAND_COPY["chat.newWithAgent"].label, keywords: "conversation", run: () => host.startChat(agentName, source.projectId) }, ...(definition?.entries() ?? [])],
     };
   }
 
@@ -59,7 +60,7 @@ function historyRows(client: TuiClient, source: Source, theme: Theme, host: RowH
     const post = (message: AgentsIntent) => () => source.send(message);
     const base = {
       id: row.id,
-      label: `${row.level === 2 ? "  " : row.expanded === true ? "- " : "+ "}${cleanLine(row.label)}`,
+      label: `${row.level === 2 ? "  " : foldSign(row.expanded === true)}${cleanLine(row.label)}`,
       detail: `${row.level === 2 ? "    " : "  "}${cleanLine(row.status?.text ?? row.description ?? "")}`,
       level: row.level === 2 ? 2 : 1,
       ...(row.commandHint === "schaltpult.loadMoreSessions" ? { unlisted: true } : {}),
@@ -74,9 +75,9 @@ function historyRows(client: TuiClient, source: Source, theme: Theme, host: RowH
         title: cleanLine(row.label), empty: "",
         entries: () => [
           ...(row.openable === false ? [] : [{ id: "open", label: "Open this session", run: post({ command: "agents/open-session", agentName, cwd, sessionId }) }]),
-          { id: "copy", label: "Copy the session id", run: () => host.copy(sessionId) },
-          ...(row.confirm === undefined ? [] : [{ id: "forget", label: `${cleanLine(row.confirm.confirmLabel)}…`, ask: () => confirmRow(row, row.confirm!, post({ command: "agents/forget-session", agentName, cwd, sessionId })) }]),
-          ...(row.deletion === undefined ? [] : [{ id: "delete", label: SESSION_DELETION_COPY.action, ask: () => deletionQuestions(row, row.deletion!, post({ command: "agents/delete-session", agentName, cwd, sessionId })) }]),
+          { id: "copy", label: COMMAND_COPY["history.copySessionId"].label, run: () => host.copy(sessionId) },
+          ...(row.confirm === undefined ? [] : [{ id: "forget", label: withEllipsis(cleanLine(row.confirm.confirmLabel)), ask: () => confirmRow(row, row.confirm!, post({ command: "agents/forget-session", agentName, cwd, sessionId })) }]),
+          ...(row.deletion === undefined ? [] : [{ id: "delete", label: withEllipsis(COMMAND_COPY["agents.deleteSession"].label), ask: () => deletionQuestions(row, row.deletion!, post({ command: "agents/delete-session", agentName, cwd, sessionId })) }]),
         ],
       });
       return { ...base, stays: false, open, menu: open };
@@ -121,7 +122,7 @@ function byProject(client: TuiClient, theme: Theme, rowsOf: RowsOf): MenuEntry[]
   });
   const name = projects.saved().find(project => project.projectId === projectId)?.name ?? basename(canonicalDir);
   groups.splice(index, 0, [
-    { ...header(theme, { projectId, name, hint: "Open project", unfolded, toggle: projects.foldOwn }), mark: theme.accent("open") },
+    { ...header(theme, { projectId, name, hint: COMMAND_COPY["projects.open"].label, unfolded, toggle: projects.foldOwn }), mark: theme.accent("open") },
     ...(unfolded ? indented(own) : []),
   ]);
   return groups.flat();
@@ -135,7 +136,7 @@ function header(theme: Theme, { projectId, name, hint, unfolded, toggle }: { pro
   return {
     id: `project:${projectId}`,
     level: 0,
-    label: theme.bold(`${unfolded ? "▾" : "▸"} ${cleanLine(name)}`),
+    label: theme.bold(`${foldSign(unfolded)}${cleanLine(name)}`),
     detail: `  ${cleanLine(hint)}`,
     stays: true,
     run: toggle,
@@ -146,15 +147,15 @@ function otherRows(client: TuiClient, theme: Theme, { projectId, snapshot, probl
   const note = (text: string): MenuEntry[] => [{ id: `project-note:${projectId}`, level: 1, label: theme.dim(cleanLine(text)), stays: true }];
   if (problem !== undefined) return note(problem);
   if (snapshot === undefined) return note("Loading…");
-  if (snapshot.rows.length === 0) return note("No agents");
+  if (snapshot.rows.length === 0) return note(SHARED_TERMS.emptyStates.noAgents);
   return withProject(projectId, rowsOf(snapshot.rows, { projectId, send: message => { client.agentProjects.send(projectId, message); } }));
 }
 
 /** Every agent with everything that can be done with its sessions. */
 export function historyPage(client: TuiClient, theme: Theme, host: RowHost): MenuPage {
   return {
-    title: "Saved sessions by agent",
-    empty: () => client.history() === undefined ? "Loading…" : "This project has no agents.",
+    title: COMMAND_COPY["panel.savedSessions"].title,
+    empty: () => client.history() === undefined ? "Loading…" : SHARED_TERMS.emptyStates.noAgentsInProject,
     entries: () => byProject(client, theme, (rows, source) => rows.map(historyRows(client, source, theme, host))),
   };
 }
@@ -175,7 +176,7 @@ export function agentPaneEntries(client: TuiClient, theme: Theme, host: RowHost)
       }
       const { agentName } = row;
       if (row.type !== "agent" || row.expanded !== true || agentName === undefined) return [line];
-      return [line, { id: `new:${agentName}`, label: "  New chat…", level: 2, run: () => host.startChat(agentName, source.projectId) }];
+      return [line, { id: `new:${agentName}`, label: `  ${COMMAND_COPY["chat.new"].label}`, level: 2, run: () => host.startChat(agentName, source.projectId) }];
     });
   }).map(({ detail: _detail, ...entry }) => entry);
 }

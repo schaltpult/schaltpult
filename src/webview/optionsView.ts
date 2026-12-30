@@ -14,9 +14,9 @@ import type { SessionOptionsView } from "../domain/acpProjection.js";
 import { createOptionControl, disposeOptionControl, findPicker, OPTION_CONTROL_SELECTOR, OPTION_FOCUS_SELECTOR, optionPickerOptions, updateOptionControl, returnFocusTo } from "./optionControl.js";
 import type { InteractionCapabilities } from "./capabilities.js";
 import { activeElement, h } from "./dom.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { isImeComposing } from "./ime.js";
 import type { FieldRef } from "../messages/model.js";
-import { AUTO_CONTINUE } from "../presentation/usageLimit.js";
 import type { AutoContinue } from "../wire/protocol.js";
 
 interface OptionsViewState {
@@ -74,7 +74,7 @@ export function createOptionsView(opts: {
   panel.dataset.role = "options-panel";
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-modal", "false"); // dismissible; chat continues
-  panel.setAttribute("aria-label", "Session options");
+  panel.setAttribute("aria-label", COMMAND_COPY["panel.sessionOptions"].label);
   // The container is the open-focus target, so it must be
   // programmatically focusable without joining the tab order.
   panel.setAttribute("tabindex", "-1");
@@ -87,7 +87,7 @@ export function createOptionsView(opts: {
   });
   const head = h("div", "panel-head");
   const heading = h("div", "card-title");
-  heading.textContent = "Session options";
+  heading.textContent = COMMAND_COPY["panel.sessionOptions"].label;
   const closeButton = h("button", "btn-secondary");
   closeButton.textContent = "Close";
   closeButton.setAttribute("aria-label", "Close session options");
@@ -110,7 +110,7 @@ export function createOptionsView(opts: {
     toggleBox = box;
     box.setAttribute("type", "checkbox");
     const text = h("span");
-    text.textContent = "Auto-approve in this chat";
+    text.textContent = COMMAND_COPY["turn.autoApprove"].label;
     toggleLabel.title = "Applies from the next request onward; never persists";
     toggleLabel.append(box, text);
     box.addEventListener("change", () => intents.autoApproveToggle(box.checked));
@@ -119,9 +119,9 @@ export function createOptionsView(opts: {
 
   const continueGroup = h("fieldset", "auto-continue");
   const legend = h("legend");
-  legend.textContent = AUTO_CONTINUE.label;
+  legend.textContent = COMMAND_COPY["turn.autoContinue"].label;
   continueGroup.append(legend);
-  const continueBoxes = AUTO_CONTINUE.choices.map(({ mode, label, detail }) => {
+  const continueBoxes = COMMAND_COPY["turn.autoContinue"].choices.map(({ mode, label, detail }) => {
     const row = h("label", "auto-continue-choice");
     const box = h("input") as HTMLInputElement;
     box.setAttribute("type", "radio");
@@ -135,7 +135,7 @@ export function createOptionsView(opts: {
     return box;
   });
   const about = h("div", "options-hint");
-  about.textContent = AUTO_CONTINUE.about;
+  about.textContent = COMMAND_COPY["turn.autoContinue"].about;
   continueGroup.append(about);
   panel.appendChild(continueGroup);
 
@@ -238,7 +238,7 @@ export function createOptionsView(opts: {
     if (pending) {
       const note = h("div", "pending-note");
       note.dataset.role = "pending-note";
-      note.textContent = "Session options — pending";
+      note.textContent = `${COMMAND_COPY["panel.sessionOptions"].label} — pending`;
       body.appendChild(note);
       focusNextPicker(removedIds);
       return;

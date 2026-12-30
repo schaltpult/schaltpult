@@ -5,7 +5,7 @@
 // intents and the Escape stack.
 
 import type { OverviewSelection } from "../agentOverview/contract.js";
-import { SIDEBAR_COPY } from "../client/chatSidebar.js";
+import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import type { ChatDisplay } from "../client/ackGate.js";
 import type { ConnectionState } from "../client/reconnect.js";
 import { FILES_MAX_WIDTH, FILES_MIN_WIDTH } from "../files/contract.js";
@@ -84,6 +84,8 @@ export type ShellHandlers = {
    * A widen crossing asks the same, but the region stays open in the
    * shell column, so the reason distinguishes it from a user close. */
   onCloseDrawer?(reason?: "close" | "widen"): void;
+  /** A left-pane heading asked to fold or unfold its pane. */
+  onToggleFold?(id: "agents" | "chats"): void;
 };
 
 type ShellRegions = {
@@ -156,6 +158,12 @@ type ShellRegions = {
   readonly stripAgentManagement: HTMLButtonElement;
   readonly railResize: HTMLElement;
   readonly railSplit: HTMLElement;
+  readonly agentsHeading: HTMLElement;
+  readonly agentsToggle: HTMLButtonElement;
+  readonly agentsPlain: HTMLElement;
+  readonly runningHeading: HTMLElement;
+  readonly runningToggle: HTMLButtonElement;
+  readonly runningPlain: HTMLElement;
   readonly chatHeadMore: HTMLButtonElement;
 };
 
@@ -219,6 +227,10 @@ export type ShellController = {
   rightShows(tab: RightTab): boolean;
   /** The right column stands where the conversation was, or in the drawer over it. */
   rightCoversChat(): boolean;
+  /** The saved folds; the left panes honor only `agents` and `chats`. */
+  setFolds(folds: ReadonlySet<string>): void;
+  /** Search owns its row and results; open search gives Running its full height. */
+  setSearchOpen(open: boolean): void;
   dispose(): void;
 };
 
@@ -282,6 +294,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     rail, stripNav, stripAgents, stripRunning, stripFiles, stripProjects, stripSettings,
     stripAgentManagement, stripDiagnostics, stripMore, agents, agentsMount, split, running, runningSearch, searchRow,
     searchInput, searchClose, searchStatus, searchResults, runningMount, railResize,
+    agentsHeading, agentsToggle, agentsPlain, runningHeading, runningToggle, runningPlain,
   } = buildRail(args.on);
 
   const {
@@ -319,6 +332,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     chatActions, chatStateChip, chatSubtitle, viewMenuToggle, viewMenu, viewMenuBody,
     paletteToggle, duplicateTab, drawer, drawerTitle, drawerClose, projectsToggle,
     stripNav, stripMore, stripAgentManagement, railResize, railSplit: split, chatHeadMore,
+    agentsHeading, agentsToggle, agentsPlain, runningHeading, runningToggle, runningPlain,
   };
 
   let sizes = decodeSizes(readHint(RAIL_WIDTH_KEY), readHint(AGENTS_HEIGHT_KEY));
@@ -335,6 +349,8 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   let invoker: HTMLElement | undefined;
   let currentSurface: "launcher" | "empty" | "chat" | "login" = "chat";
   let stopScopeAllows = true;
+  let paneFolds: ReadonlySet<string> = new Set();
+  let searchOpen = false;
 
   /** Duplicate and End belong to a shown conversation, never to the launcher
    * or a project without a selected chat. */
@@ -347,7 +363,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   // The one message bar of the window (built by `buildMessageBar`).
   const messages = buildMessageBar(root, args.on.messages, shellView);
   const drawerSections = new Map<DrawerKey, { label: string; element: HTMLElement; hooks?: DrawerHooks }>([
-    ["files", { label: "Files", element: filesRegion }],
+    ["files", { label: COMMAND_COPY["panel.files"].label, element: filesRegion }],
   ]);
   const triggers = new Map<DrawerKey, HTMLElement[]>([
     ["agents", [stripAgents]],
@@ -369,6 +385,35 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     for (const node of [...(triggers.get(key) ?? []), ...(stripTriggers.get(key) ?? [])]) {
       node.setAttribute("aria-expanded", String(expanded));
     }
+  }
+
+  /** The left panes: folds apply only beside the chat (not the narrow drawer),
+   * and an open search gives Running its height without changing the saved fold. */
+  function applyPaneLayout(): void {
+    const inDrawer = isNarrow() || openKey === "agents" || openKey === "running";
+    const foldAgents = !inDrawer && paneFolds.has("agents");
+    const foldChatsSaved = !inDrawer && paneFolds.has("chats");
+    const foldChats = foldChatsSaved && !searchOpen;
+    agents.dataset.folded = String(foldAgents);
+    running.dataset.folded = String(foldChatsSaved);
+    agentsMount.hidden = foldAgents;
+    runningMount.hidden = foldChatsSaved;
+    split.hidden = foldAgents || foldChatsSaved;
+    agentsToggle.hidden = inDrawer;
+    agentsPlain.hidden = !inDrawer;
+    runningToggle.hidden = inDrawer;
+    runningPlain.hidden = !inDrawer;
+    agentsToggle.setAttribute("aria-expanded", String(!paneFolds.has("agents")));
+    runningToggle.setAttribute("aria-expanded", String(!paneFolds.has("chats")));
+    let paneLayout: "split" | "agents-folded" | "chats-folded" | "both-folded" | "chats-wide";
+    if (foldAgents && foldChats) paneLayout = "both-folded";
+    else if (foldAgents) paneLayout = "agents-folded";
+    else if (foldChats) paneLayout = "chats-folded";
+    else if (foldChatsSaved) paneLayout = "chats-wide";
+    else paneLayout = "split";
+    rail.dataset.paneLayout = paneLayout;
+    rail.dataset.agentsFolded = String(foldAgents);
+    rail.dataset.chatsFolded = String(foldChatsSaved);
   }
 
   function applySizes(): void {
@@ -396,6 +441,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     filesToggle.setAttribute("aria-expanded", String(sizes.filesOpen && rightTab === "files"));
     sidebarToggle.setAttribute("aria-expanded", String(sizes.filesOpen && rightTab === "chat"));
     stripFiles.setAttribute("aria-expanded", String(sizes.filesOpen && rightTab === "files"));
+    applyPaneLayout();
   }
 
   function persistSizes(): void {
@@ -409,9 +455,9 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   }
 
   function drawerSection(key: DrawerKey): { label: string; element: HTMLElement; hooks?: DrawerHooks } | undefined {
-    if (key === "agents") return { label: "Agents", element: agents };
-    if (key === "running") return { label: "Running agents", element: running };
-    if (key === "files" && rightTab === "chat") return { label: SIDEBAR_COPY.title, element: filesRegion };
+    if (key === "agents") return { label: COMMAND_COPY["panel.savedSessions"].surfaces.panel, element: agents };
+    if (key === "running") return { label: SHARED_TERMS.panels.chats, element: running };
+    if (key === "files" && rightTab === "chat") return { label: SHARED_TERMS.thisChat, element: filesRegion };
     return drawerSections.get(key);
   }
 
@@ -419,8 +465,9 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     drawerTitle.textContent = label;
     // 6.3: the close control is a ghost icon; its old visible text stays as the
     // accessible name.
-    drawerClose.setAttribute("aria-label", `Close ${label}`);
-    drawerClose.title = `Close ${label}`;
+    const closeLabel = SHARED_TERMS.closeLabel({ label });
+    drawerClose.setAttribute("aria-label", closeLabel);
+    drawerClose.title = closeLabel;
     drawer.setAttribute("aria-label", label);
   }
 
@@ -667,30 +714,30 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   const shortcutsMenuItem: ActionMenuItem = { label: SHORTCUTS_COPY.title, icon: () => icon("info", 14), run: () => args.on.onOpenShortcuts?.() };
 
   const headerMenuItems: readonly ActionMenuItem[] = [
-    drawerMenuItem("Projects", "folder-open", "projects"),
-    drawerMenuItem("Settings", "settings", "settings"),
-    drawerMenuItem("Agent management", "bot", "agent-management"),
-    drawerMenuItem("Diagnostics", "activity", "diagnostics"),
+    drawerMenuItem(SHARED_TERMS.panels.projects, "folder-open", "projects"),
+    drawerMenuItem(SHARED_TERMS.panels.settings, "settings", "settings"),
+    drawerMenuItem(COMMAND_COPY["panel.agentDefinitions"].label, "bot", "agent-management"),
+    drawerMenuItem(SHARED_TERMS.panels.diagnostics, "activity", "diagnostics"),
     shortcutsMenuItem,
   ];
 
   // The mobile tab bar has five visible tabs; Settings, agent management and
   // diagnostics stay reachable through the same shared menu.
   const stripMenuItems: readonly ActionMenuItem[] = [
-    drawerMenuItem("Settings", "settings", "settings"),
-    drawerMenuItem("Agent management", "bot", "agent-management"),
-    drawerMenuItem("Diagnostics", "activity", "diagnostics"),
+    drawerMenuItem(SHARED_TERMS.panels.settings, "settings", "settings"),
+    drawerMenuItem(COMMAND_COPY["panel.agentDefinitions"].label, "bot", "agent-management"),
+    drawerMenuItem(SHARED_TERMS.panels.diagnostics, "activity", "diagnostics"),
     shortcutsMenuItem,
   ];
 
   // The mobile chat head's one overflow control reuses the real button handlers.
   const chatHeadMenuItems: readonly ActionMenuItem[] = [
-    { label: "View options", icon: () => icon("eye", 14), run: () => { if (!viewMenuToggle.hidden) openViewMenu(); } },
-    { label: SIDEBAR_COPY.title, icon: () => icon("panel-right", 14), run: () => sidebarToggle.click() },
-    { label: "Files", icon: () => icon("folder-tree", 14), run: () => filesToggle.click() },
-    { label: "End", icon: () => icon("x", 14), run: () => { if (!stop.hidden) stop.click(); } },
-    { label: "New", icon: () => icon("plus", 14), run: () => newConversation.click() },
-    { label: "Duplicate", icon: () => icon("copy", 14), run: () => { if (!duplicateTab.hidden) duplicateTab.click(); } },
+    { label: COMMAND_COPY["view.options"].label, icon: () => icon("eye", 14), run: () => { if (!viewMenuToggle.hidden) openViewMenu(); } },
+    { label: SHARED_TERMS.thisChat, icon: () => icon("panel-right", 14), run: () => sidebarToggle.click() },
+    { label: COMMAND_COPY["panel.files"].label, icon: () => icon("folder-tree", 14), run: () => filesToggle.click() },
+    { label: COMMAND_COPY["chat.stopAndClose"].short, icon: () => icon("x", 14), run: () => { if (!stop.hidden) stop.click(); } },
+    { label: COMMAND_COPY["chat.new"].short, icon: () => icon("plus", 14), run: () => newConversation.click() },
+    { label: COMMAND_COPY["command.duplicate"].short, icon: () => icon("copy", 14), run: () => { if (!duplicateTab.hidden) duplicateTab.click(); } },
   ];
 
   createShellMenus([
@@ -780,13 +827,13 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
       projectBranch.hidden = branch === undefined;
     },
     setProject(label) {
-      const name = label?.name ?? "No project selected";
+      const name = label?.name ?? SHARED_TERMS.emptyStates.noProjectSelected;
       projectLabel = label?.name;
       currentProjectPath = label?.path;
       syncConversationActions();
       projectName.textContent = name;
       switcherName.textContent = name;
-      const switcherLabel = label === undefined ? "Projects" : `Projects: ${label.name}`;
+      const switcherLabel = label === undefined ? SHARED_TERMS.panels.projects : `${SHARED_TERMS.panels.projects}: ${label.name}`;
       projectsToggle.setAttribute("aria-label", switcherLabel);
       projectsToggle.title = switcherLabel;
       if (label === undefined) {
@@ -818,7 +865,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     setSelection(selection, title, scope) {
       shellView.selectedChatId = selection === undefined || selection.t === "none" ? undefined : selection.chatId;
       shellView.selectedChildId = shellView.selectedChatId === undefined ? undefined : scope?.childId;
-      chatTitle.textContent = title ?? (shellView.selectedChatId === undefined ? "Chat" : "Conversation");
+      chatTitle.textContent = title ?? SHARED_TERMS.panels.chat;
       stopScopeAllows = scope?.childId === undefined;
       syncConversationActions();
       if (shellView.selectedChatId === undefined) {
@@ -886,6 +933,15 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     toggleRight,
     rightShows: tab => tab === rightTab && !filesRegion.hidden,
     rightCoversChat: () => openKey === "files" || body.dataset.files === "takeover",
+    setFolds(folds) {
+      paneFolds = folds;
+      applyPaneLayout();
+    },
+    setSearchOpen(open) {
+      if (searchOpen === open) return;
+      searchOpen = open;
+      applyPaneLayout();
+    },
     dispose() {
       try {
         if (typeof window.removeEventListener === "function") window.removeEventListener("resize", onViewportResize);

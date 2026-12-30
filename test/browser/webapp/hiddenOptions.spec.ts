@@ -39,7 +39,7 @@ test("the editor shows advertised options, saves hidden ids with free text, and 
     await expect(page.locator("#app [data-role='status-controls'] .model-picker[data-config-id='model']")).toHaveCount(1, { timeout: 20_000 });
     await expect(page.locator("#app [data-role='status-controls'] .model-picker[data-config-id='thought']")).toHaveCount(1);
 
-    await clickHeaderMenu(page, "Agent management");
+    await clickHeaderMenu(page, "Agent definitions");
     await expect(page.locator("#configuration-panel")).toBeVisible();
     await row(page, "smoke").locator("[data-role='configuration-edit']").click();
     await expect(page.locator("#configuration-form")).toBeVisible();

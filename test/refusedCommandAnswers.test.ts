@@ -95,7 +95,7 @@ describe("refused command answers characterisation", () => {
     {
       label: "overview/activate matching refusal",
       envelope: { command: "overview/activate", projectId: "p1", chatId: "missing" },
-      expected: [{ t: "notice", code: "chat.previous-not-live", text: "The previous conversation is no longer live on this server." }],
+      expected: [{ t: "notice", code: "chat.previous-not-live", text: "The previous chat is no longer live on this server." }],
     },
     {
       label: "overview/activate other refusal",

@@ -20,6 +20,7 @@ import {
 } from "../protocol/normalized.js";
 import { patchChanged } from "../protocol/normalized.js";
 import { compactionLabel } from "../presentation/compactionText.js";
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import type { PresentationScheduler } from "./presentationScheduler.js";
 import { noopLog, type Log } from "../util/log.js";
 import { createTerminalTranscript, type TerminalTranscript } from "./terminalTranscript.js";
@@ -743,7 +744,7 @@ export function createTimelineReducer(
 
   function terminalStatusLabel(entry: TerminalEntry): string {
     const exit = entry.transcript.exitStatus();
-    if (exit === undefined) return "Running";
+    if (exit === undefined) return SHARED_TERMS.runningWork;
     const signal = exit.signal ?? null;
     if (signal !== null) return `Exited with signal ${signal}`;
     const code = exit.exitCode ?? null;

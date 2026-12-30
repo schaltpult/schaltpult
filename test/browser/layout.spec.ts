@@ -215,7 +215,7 @@ testWithOptions("320px: launcher and load hints wrap without clipping; Start and
   expect(welcomeGeometry.wraps, "welcome hint wraps").toBe(true);
   expect(welcomeGeometry.inside, "welcome hint stays inside the app content box").toBe(true);
   expect(welcomeGeometry.appOverflow, "no ancestor horizontal overflow").toBeLessThanOrEqual(1);
-  await expect(r.page.getByRole("button", { name: "Start conversation" })).toBeInViewport();
+  await expect(r.page.getByRole("button", { name: "Start chat" })).toBeInViewport();
 
   await r.showChat({ chatId: "c1" });
   await r.receive({ t: "load/overlay", chatId: "c1", up: true, label: "loading history" });
@@ -235,7 +235,7 @@ testWithOptions("320px: launcher and load hints wrap without clipping; Start and
   expect(loadGeometry.wraps, "load hint wraps").toBe(true);
   expect(loadGeometry.inside, "load hint stays inside the overlay content box").toBe(true);
   expect(loadGeometry.overlayOverflow, "no overlay horizontal overflow").toBeLessThanOrEqual(1);
-  await expect(r.page.getByRole("button", { name: "Cancel Load" })).toBeInViewport();
+  await expect(r.page.getByRole("button", { name: "Cancel loading" })).toBeInViewport();
   expect(r.pageErrors()).toEqual([]);
 });
 
@@ -280,7 +280,7 @@ for (const width of [240, 900]) {
     )).toBe(0);
     // Strip space recovered: the labeled conversation region and the
     // composer stay reachable, and nothing overflows horizontally.
-    await expect(r.page.locator("[data-role='timeline']")).toHaveAttribute("aria-label", "Conversation");
+    await expect(r.page.locator("[data-role='timeline']")).toHaveAttribute("aria-label", "Chat");
     await reachable(r.page, r.page.locator("[data-role='composer-input']"));
     await expectNoHorizontalOverflow(r.page);
     expect(r.pageErrors()).toEqual([]);

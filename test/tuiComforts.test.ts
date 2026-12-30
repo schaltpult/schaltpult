@@ -76,7 +76,7 @@ describe("terminal client: comforts", function () {
 
   it("jumps between the user's messages, also from the menu", async () => {
     const terminal = await open({ rows: 16 });
-    const chatId = await chat(terminal, "first question", "Conversation 1");
+    const chatId = await chat(terminal, "first question", "Chat 1");
     server.send(chatId, `second question ${"long ".repeat(400)}`);
     await terminal.waitForText(/Working[\s\S]*Working|Ready \|/);
     server.send(chatId, "third question");
@@ -94,13 +94,13 @@ describe("terminal client: comforts", function () {
     terminal.press(SHIFT_DOWN);
     await terminal.waitForText("second question");
     await terminal.waitForNoText("first question");
-    await menu(terminal, "message before");
+    await menu(terminal, "previous message");
     await terminal.waitForText("first question");
   });
 
   it("lists the user's messages of the chat and goes to the chosen one", async () => {
     const terminal = await open({ rows: 16 });
-    const chatId = await chat(terminal, "first question", "Conversation 1");
+    const chatId = await chat(terminal, "first question", "Chat 1");
     server.send(chatId, `second question ${"long ".repeat(400)}`);
     await terminal.waitForText(/Working[\s\S]*Working|Ready \|/);
     server.send(chatId, "third question");
@@ -129,7 +129,7 @@ describe("terminal client: comforts", function () {
     });
     terminal.press(ALT_E);
     await terminal.waitForText("Open a chat first.");
-    await chat(terminal, "hello", "Conversation 1");
+    await chat(terminal, "hello", "Chat 1");
     terminal.type("a draft");
     terminal.press(ALT_E);
     await terminal.waitForText("second line");
@@ -145,8 +145,8 @@ describe("terminal client: comforts", function () {
     const terminal = await open();
     terminal.press(CTRL_R);
     await terminal.waitForText("Open a chat first");
-    await chat(terminal, "deploy the website", "Conversation 1");
-    await another(terminal, "something else", "Conversation 2");
+    await chat(terminal, "deploy the website", "Chat 1");
+    await another(terminal, "something else", "Chat 2");
     terminal.type("please ");
     terminal.press(CTRL_R);
     await terminal.waitForText("deploy the website");
@@ -159,7 +159,7 @@ describe("terminal client: comforts", function () {
 
   it("stops saving messages and removes the saved ones", async () => {
     const terminal = await open();
-    await chat(terminal, "a secret", "Conversation 1");
+    await chat(terminal, "a secret", "Chat 1");
     await menu(terminal, "Saving messages");
     await terminal.waitForText("They can contain");
     await terminal.click("Do not save sent");
@@ -170,7 +170,7 @@ describe("terminal client: comforts", function () {
 
   it("a dialog's button takes a second click right after one that came too early", async () => {
     const terminal = await open();
-    await chat(terminal, "one", "Conversation 1");
+    await chat(terminal, "one", "Chat 1");
     await menu(terminal, "Send later");
     await terminal.waitForText("For example: 20m");
     await terminal.click("ancel  "); // ignored: the question has just appeared. Not on the first letter
@@ -181,14 +181,14 @@ describe("terminal client: comforts", function () {
 
   it("a menu entry takes every quick click", async () => {
     const terminal = await open();
-    await chat(terminal, "one", "Conversation 1");
+    await chat(terminal, "one", "Chat 1");
     terminal.press(KEYS.f5);
     await terminal.waitForText(MENU_FILTER);
     terminal.type("terminal client");
     await terminal.waitForText("Filter: terminal client");
     terminal.press(KEYS.enter);
-    await terminal.waitForText(/Show scrollbars.* on/);
-    for (const mark of ["off", "on", "off"]) {
+    await terminal.waitForText(/Show scrollbars.* On/);
+    for (const mark of ["Off", "On", "Off"]) {
       await terminal.click("crollbars where");
       await terminal.waitForText(new RegExp(`Show scrollbars.* ${mark}`));
     }
@@ -196,7 +196,7 @@ describe("terminal client: comforts", function () {
 
   it("switches to the dense layout and back, and keeps the choice", async () => {
     const terminal = await open();
-    await chat(terminal, "one", "Conversation 1");
+    await chat(terminal, "one", "Chat 1");
     await terminal.waitForText("Agent  copy");
     const choose = async (mark: string): Promise<void> => {
       await menu(terminal, "terminal client");
@@ -206,16 +206,16 @@ describe("terminal client: comforts", function () {
       terminal.press(KEYS.escape);
       terminal.press(KEYS.escape);
     };
-    await choose("on");
+    await choose("On");
     await terminal.waitForText(/ one  copy/);
     assert.ok(!(await terminal.text()).includes("Agent  copy"));
-    await choose("off");
+    await choose("Off");
     await terminal.waitForText("Agent  copy");
   });
 
   it("sends a message later, changes it, and sends it now", async () => {
     const terminal = await open();
-    await chat(terminal, "one", "Conversation 1");
+    await chat(terminal, "one", "Chat 1");
     await menu(terminal, "Send later");
     await terminal.waitForText("For example: 20m");
     terminal.type("soon");
@@ -248,8 +248,8 @@ describe("terminal client: comforts", function () {
     const { chatId } = await launchViaConsent(server.browser, server.projectId, "scripted", { fromPresentedChat: true });
     await server.runtime.waitForChatReady(chatId);
     server.send(chatId, "usage-limit please");
-    await terminal.waitForText("Conversation 1");
-    await terminal.click("Conversation 1  ");
+    await terminal.waitForText("Chat 1");
+    await terminal.click("Chat 1  ");
     await terminal.waitForText(/Usage limit reached\. It resets (today|tomorrow) at \d\d:\d\d\. \(F5: continue later\)/);
     await menu(terminal, "Continue to");
     await terminal.waitForText(/1 scheduled[\s\S]*\] Continue where you left off/);
@@ -260,8 +260,8 @@ describe("terminal client: comforts", function () {
     const terminal = await open();
     const { chatId } = await launchViaConsent(server.browser, server.projectId, "scripted", { fromPresentedChat: true });
     await server.runtime.waitForChatReady(chatId);
-    await terminal.waitForText("Conversation 1");
-    await terminal.click("Conversation 1  ");
+    await terminal.waitForText("Chat 1");
+    await terminal.click("Chat 1  ");
     await menu(terminal, "Continue by itself");
     await terminal.waitForNoText("Filter: Continue");
     await pick(terminal, "Any limit");
@@ -273,7 +273,7 @@ describe("terminal client: comforts", function () {
     const keptTextsPath = join(tmpdir(), `tui-unsent-${process.pid}-${Date.now()}.json`);
     try {
       let terminal = await open({ keptTextsPath });
-      const chatId = await chat(terminal, "one", "Conversation 1");
+      const chatId = await chat(terminal, "one", "Chat 1");
       terminal.type("half a thought");
       await terminal.waitForText("half a thought");
       await tui!.quit();
@@ -299,22 +299,22 @@ describe("terminal client: comforts", function () {
 
   it("pins a chat to the top and unpins it", async () => {
     const terminal = await open();
-    await chat(terminal, "one", "Conversation 1");
+    await chat(terminal, "one", "Chat 1");
     // Another agent: every process of the echo agent has the same session id.
     await startChatFromMenu(terminal, "Scripted", { consent: "click" });
     terminal.type("two");
     terminal.press(KEYS.enter);
     await terminal.waitForText("Answer to: two");
-    await terminal.waitForText(/Conversation 1[\s\S]*> [* ]*Conversation 2/);
+    await terminal.waitForText(/Chat 1[\s\S]*> [* ]*Chat 2/);
     await menu(terminal, "Pin this chat");
-    await terminal.waitForText(/> [* ]*Conversation 2[^\n]*\n *Pinned, Scripted[\s\S]*Conversation 1/);
+    await terminal.waitForText(/> [* ]*Chat 2[^\n]*\n *Pinned, Scripted[\s\S]*Chat 1/);
     await menu(terminal, "Unpin this chat");
     await terminal.waitForNoText("Pinned, Scripted");
   });
 
   it("keeps the keys in the search box while the chat goes on", async () => {
     const terminal = await open();
-    const chatId = await chat(terminal, "first words", "Conversation 1");
+    const chatId = await chat(terminal, "first words", "Chat 1");
     terminal.press("\x1bk"); // Alt+K
     await terminal.waitForText("Find in transcript");
     terminal.type("wor");
@@ -337,7 +337,7 @@ describe("terminal client: comforts", function () {
     await mkdir(cwd);
     tui = await openTui(server, { rows: 30, cwd });
     const { terminal } = tui;
-    await chat(terminal, "write this down", "Conversation 1");
+    await chat(terminal, "write this down", "Chat 1");
     for (const outcome of ["Saved: ", "There is something with this name already"]) {
       await menu(terminal, "Save as Markdown");
       await terminal.waitForText("New file on this computer");
@@ -345,13 +345,13 @@ describe("terminal client: comforts", function () {
       await terminal.click("Save  ");
       await terminal.waitForText(outcome);
     }
-    const text = await readFile(join(cwd, "Conversation-1.md"), "utf8");
-    assert.match(text, /^# Conversation 1\n\n## You\n\nwrite this down\n\n## Echo\n/);
+    const text = await readFile(join(cwd, "Chat-1.md"), "utf8");
+    assert.match(text, /^# Chat 1\n\n## You\n\nwrite this down\n\n## Echo\n/);
   });
 
   it("marks new text and rings while the terminal is in the background", async () => {
     const terminal = await open();
-    const chatId = await chat(terminal, "hello", "Conversation 1");
+    const chatId = await chat(terminal, "hello", "Chat 1");
     terminal.press(SHIFT_DOWN);
     // Let the key reach the view before the server's message lands.
     await delay(300);
@@ -382,11 +382,11 @@ describe("terminal client: comforts", function () {
 
   it("stays quiet when notifications are off", async () => {
     const terminal = await open();
-    const chatId = await chat(terminal, "hello", "Conversation 1");
+    const chatId = await chat(terminal, "hello", "Chat 1");
     await menu(terminal, "This terminal client");
-    await terminal.waitForText(/Bell and notification.* on/);
+    await terminal.waitForText(/Bell and notification.* On/);
     await terminal.click("Bell and notification");
-    await terminal.waitForText(/Bell and notification.* off/);
+    await terminal.waitForText(/Bell and notification.* Off/);
     terminal.press(KEYS.escape);
     terminal.press(KEYS.escape);
     terminal.press(KEYS.focusOut);
@@ -411,14 +411,14 @@ describe("terminal client: comforts", function () {
 
     terminal = start({ project: server.projectDir });
     await terminal.waitForText(CONNECTED);
-    await chat(terminal, "the first chat", "Conversation 1");
-    await another(terminal, "the second chat", "Conversation 2");
-    await terminal.click("Conversation 1  ");
+    await chat(terminal, "the first chat", "Chat 1");
+    await another(terminal, "the second chat", "Chat 2");
+    await terminal.click("Chat 1  ");
     await terminal.waitForText(/You[\s\S]*the first chat/);
     await tui!.quit();
 
     terminal = start();
-    await terminal.waitForText(/> Conversation 1[\s\S]*/);
+    await terminal.waitForText(/> Chat 1[\s\S]*/);
     await terminal.waitForText("the first chat");
     await tui!.quit();
 
@@ -432,7 +432,7 @@ describe("terminal client: comforts", function () {
     await terminal.waitForText("This project has no chats");
     await tui!.quit();
     terminal = start({ cwd: server.projectDir });
-    await terminal.waitForText("Conversation 1");
+    await terminal.waitForText("Chat 1");
   });
 
   it("names and uses the user's own keys, and says what is wrong with them", async () => {

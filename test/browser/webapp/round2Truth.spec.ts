@@ -123,7 +123,7 @@ test("the bell badge counts pending requests across conversations", async ({ pag
     // The first conversation's request is still pending.
     await expect(attentionBadge(page)).toHaveText("1");
     // The accessible name is independent of the count.
-    await expect(page.locator("#attention")).toHaveAttribute("aria-label", "Go to the next conversation needing input");
+    await expect(page.locator("#attention")).toHaveAttribute("aria-label", "Go to next chat needing input");
   } finally { await ctx.dispose(); }
 });
 
@@ -182,9 +182,9 @@ test("diagnostics name the project and the conversation, not ids or scope words"
     const sources = await page.locator("#diagnostics [data-role='diagnostic-source']")
       .evaluateAll(chips => chips.map(chip => ({ text: (chip.textContent ?? "").trim(), full: chip.getAttribute("title") ?? "" })));
     expect(sources.length).toBeGreaterThan(0);
-    expect(sources.some(source => source.text.startsWith("Conversation"))).toBe(true);
+    expect(sources.some(source => source.text.startsWith("Chat"))).toBe(true);
     for (const source of sources) {
-      if (source.text.startsWith("Conversation")) expect(source.full).toContain(source.text);
+      if (source.text.startsWith("Chat")) expect(source.full).toContain(source.text);
     }
     const attributions = await page.locator("#diagnostics [data-role='diagnostic-attribution']")
       .evaluateAll(rows => rows.map(row => (row.textContent ?? "").trim()));

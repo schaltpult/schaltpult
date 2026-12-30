@@ -104,7 +104,7 @@ describe("terminal client: themes", function () {
   async function themes(terminal: VirtualTerminal): Promise<void> {
     await terminal.click("F5 menu");
     await terminal.click("Display");
-    await terminal.click("This terminal client…");
+    await terminal.click("This terminal client");
     await terminal.click("Theme…");
     await terminal.waitForText("Catppuccin Latte");
   }

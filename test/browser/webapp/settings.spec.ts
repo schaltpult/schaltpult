@@ -679,3 +679,31 @@ test("the settings view renders one panel with the six rows, its sections and no
     await expect(page.locator("#settings-agents")).toHaveCount(0);
   });
 });
+
+test("the inactivity warning placeholder is readable in full at 1280 and 390 px in every density", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await withSettingsPage(page, {}, async () => {
+    const input = row(page, "inactivityWarningSeconds").locator("[data-role='settings-value']");
+    await expect(input).toHaveAttribute("placeholder", "Not set, inherits 300 seconds");
+    for (const [width, height] of [[1280, 800], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      for (const density of ["extra-dense", "dense", "compact", "comfortable"] as const) {
+        await page.evaluate(value => { document.getElementById("app")!.dataset.density = value; }, density);
+        const fit = await input.evaluate(el => {
+          const field = el as HTMLInputElement;
+          const style = getComputedStyle(field);
+          const probe = document.createElement("span");
+          probe.style.cssText = `position:absolute;visibility:hidden;white-space:pre;font:${style.font};letter-spacing:${style.letterSpacing}`;
+          probe.textContent = field.placeholder;
+          document.body.append(probe);
+          const textWidth = probe.getBoundingClientRect().width;
+          probe.remove();
+          const available = field.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+          return { textWidth, available, placeholder: field.placeholder };
+        });
+        expect(fit.placeholder).toBe("Not set, inherits 300 seconds");
+        expect(fit.textWidth, `${width}px ${density}: placeholder width`).toBeLessThanOrEqual(fit.available + 0.01);
+      }
+    }
+  });
+});

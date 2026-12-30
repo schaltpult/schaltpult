@@ -1,6 +1,7 @@
 // The crash row. Moved out of createTimelineView; it reads only what its
 // parameters carry.
 
+import { COMMAND_COPY } from "../../presentation/commandCopy.js";
 import { h } from "../dom.js";
 import { stderrTail } from "./stderr.js";
 import type { CrashRowEnv, Item, RowHandle, RowCacheState } from "../timelineTypes.js";
@@ -18,7 +19,7 @@ export function buildCrashRow(item: Item, env: CrashRowEnv, rowCache: RowCacheSt
   const tail = stderrTail(String(item.text ?? ""));
   text.textContent = tail.text;
   const reconnect = h("button", "btn-secondary");
-  reconnect.textContent = "Reconnect";
+  reconnect.textContent = COMMAND_COPY["recovery.reconnect"].label;
   // One intent per activation. The row is never removed
   // optimistically; busy clears only when the host fact changes.
   if (rowCache.reconnectInFlight) {

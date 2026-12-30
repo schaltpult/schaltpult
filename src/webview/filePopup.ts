@@ -4,6 +4,7 @@
 import type { FilesEntryView } from "../files/contract.js";
 import { applyFileMatch, createFileMatcher, typedFilePath, type FileMatch, type FileMatcher } from "../presentation/fileReferences.js";
 import { createListboxPopup, stepListboxKey } from "./composerListbox.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { h } from "./dom.js";
 import { isImeComposing } from "./ime.js";
 
@@ -114,7 +115,7 @@ export function createFilePopup(env: {
 
   const listbox = createListboxPopup<FileMatch>({
     role: "file-popup",
-    ariaLabel: "Files",
+    ariaLabel: COMMAND_COPY["panel.files"].label,
     idPrefix,
     input: () => input,
     anchor: () => env.anchor(),

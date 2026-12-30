@@ -14,6 +14,7 @@ import type { ChatMemory } from "../presentation/chatMemory.js";
 import type { ChatHeaderView, UsageView } from "../wire/protocol.js";
 import type { SessionOptionsView } from "../domain/acpProjection.js";
 import type { InteractionCapabilities } from "./capabilities.js";
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import { createInteractionForms } from "./interactionForms.js";
 import { resetForChatShell, type ChatViewState } from "./chatViewState.js";
 import type { ChatVisibility, VisibilityKey } from "./chatVisibility.js";
@@ -190,7 +191,7 @@ function chatShell(
   // A labeled conversation region — no tablist/tab/tabpanel
   // semantics remain anywhere in the Chat view.
   timeline.setAttribute("role", "region");
-  timeline.setAttribute("aria-label", "Conversation");
+  timeline.setAttribute("aria-label", SHARED_TERMS.panels.chat);
   middle.appendChild(timeline);
   app.appendChild(middle);
   // The timeline view owns keyed rows, the scroll burst and

@@ -15,6 +15,7 @@
 import { describeUiCommand, logRefusedCommand } from "../wire/intentTrace.js";
 import * as vscode from "vscode";
 import { createHtmlShell } from "../host/webviewHtml.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { validateAgentsIntent, type AgentsValidatorState } from "./intentValidator.js";
 import { assertUnhandled } from "../protocol/intentSurface.js";
 import type { AgentsSnapshot } from "./contract.js";
@@ -111,7 +112,7 @@ export function createAgentsProvider(deps: AgentsProviderDeps): AgentsProviderHa
         webview: webviewView.webview,
         extensionUri: deps.extensionUri,
         scriptSegments: ["dist", "src", "webview", "agentsView.js"],
-        title: "Agents",
+        title: COMMAND_COPY["panel.savedSessions"].surfaces.panel,
         styles: AGENTS_STYLES,
       });
       if (isNew) {

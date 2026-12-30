@@ -28,7 +28,7 @@ test("a named session opens its conversation, and a plan names its file", async 
     await expect(page.locator(".plan-markdown")).toContainText("Ship it");
     const row = page.locator("[data-role='row-tool']", { hasText: "Ask the researcher" });
 
-    const link = page.getByRole("button", { name: "Open conversation — Researcher" });
+    const link = page.getByRole("button", { name: "Open chat — Researcher" });
     if (!await link.isVisible()) await row.getByRole("button", { name: "Toggle tool output" }).click();
     await expect(page.getByText("Session elsewhere")).toBeVisible();
     await expect(page.locator(".session-link")).toHaveCount(1);

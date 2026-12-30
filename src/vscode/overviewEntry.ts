@@ -1,4 +1,4 @@
-// Native Running agents webview entry adapter. The shared native entry
+// Native Chats webview entry adapter. The shared native entry
 // factory is the ONLY place the VS Code API and the window message listener
 // live for this view; the component and mount adapter stay import-pure for the
 // browser bundle.

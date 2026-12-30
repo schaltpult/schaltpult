@@ -74,7 +74,7 @@ export function planWebviewReadyBind(
   if (wantedProject === null) return { kind: "none" };
   const rebind = snapshot.boundProjectId !== undefined && snapshot.boundProjectId !== wantedProject;
   if (rebind && !snapshot.holdsNoProjectState) {
-    return { kind: "refuse", warn: "channel: webview/ready refused — this connection already holds another project's conversation" };
+    return { kind: "refuse", warn: "channel: webview/ready refused — this connection already holds another project's chat" };
   }
   return {
     kind: "bind",

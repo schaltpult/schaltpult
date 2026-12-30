@@ -152,6 +152,7 @@ export const CHILD_INTERACTION_MUTATION_PATHS = [
   "own-lifecycle", // the child's own request/complete lifecycle
   "direct-cancel-settle", // Host-sent session/cancel for this child
   "cancelled-idle-settle", // This child reported idle stopReason cancelled
+  "abandoned-idle-settle", // This child was blocked on the request and went idle
   "tree-retirement", // Generation retire/loss tears the tree down wholesale
 ] as const;
 

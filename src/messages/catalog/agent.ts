@@ -162,7 +162,7 @@ export const AGENT_CATALOG: Pick<Catalog,
   },
   "session.rewound-unplaced": {
     severity: "warning", lifetime: "record", dismissible: false,
-    text: () => "The agent removed the end of this conversation, but which messages is not known here. Reopen the chat to see what is left.",
+    text: () => "The agent removed the end of this chat, but which messages is not known here. Reopen the chat to see what is left.",
   },
   "session.title-not-stored": {
     severity: "warning", lifetime: "record", dismissible: false,

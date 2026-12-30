@@ -1,6 +1,7 @@
 // The one notice that a chat's context window is filling up, for every client.
 
 import type { UsageView } from "../wire/protocol.js";
+import { COMMAND_COPY } from "./commandCopy.js";
 import type { SlashCommandLite } from "./slashCommands.js";
 import { windowOf } from "./usageText.js";
 
@@ -28,8 +29,8 @@ function compactCommand(commands: readonly SlashCommandLite[] | null): string | 
 }
 
 export const CONTEXT_NOTICE_COPY = {
-  newChat: "New chat",
-  dismiss: "Dismiss",
+  newChat: COMMAND_COPY["chat.new"].label,
+  dismiss: COMMAND_COPY["turn.dismiss"].label,
   boxInUse: "Send or clear your message first, then run the command.",
 } as const;
 

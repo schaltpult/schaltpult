@@ -248,6 +248,18 @@ export async function openTuiMenu(terminal: VirtualTerminal, ...path: string[]):
   }
 }
 
+/** The title of the framed prompt inside the open overlay, if any. */
+export function promptTitle(screen: string): string | undefined {
+  for (const line of screen.split("\n")) {
+    const flat = line.trim();
+    const framed = /┌ (.*?) ─+┐/.exec(flat);
+    if (framed !== null) return framed[1]!;
+    const plain = /── (.*?) \((?:Up\/Down, Enter|[0-9]+(?:-[0-9]+)? or |Enter:|Tab: answer|d:|c:)/.exec(flat);
+    if (plain !== null) return plain[1]!;
+  }
+  return undefined;
+}
+
 /** Open the F5 menu, type a filter, and choose the first match. */
 export async function filterMenu(terminal: VirtualTerminal, filter: string): Promise<void> {
   terminal.press(KEYS.f5);

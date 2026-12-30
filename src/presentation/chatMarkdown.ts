@@ -4,11 +4,15 @@
 // file that is passed on. Rows come from the wire unchecked.
 
 import { fieldsOf } from "../util/guards.js";
+import { COMMAND_COPY, SHARED_TERMS } from "./commandCopy.js";
 import { quoteBlock as quoted } from "./messageParts.js";
 
+const saveMarkdown = COMMAND_COPY["transcript.saveMarkdown"];
+
 export const SAVE_MARKDOWN_COPY = {
-  action: "Save as Markdown…",
-  help: "The messages of this chat, with one line for each tool",
+  action: saveMarkdown.label,
+  title: saveMarkdown.title,
+  help: saveMarkdown.help,
   empty: "This chat has no messages yet.",
 } as const;
 
@@ -51,7 +55,7 @@ function planLines(entries: unknown): string {
 
 /** Reasoning, stderr, tool output and the summary of a compaction are left out. */
 export function chatMarkdown(items: readonly object[], about: { title: string; agent: string }): string {
-  const parts: string[] = [`# ${lineOf(about.title) || "Chat"}`];
+  const parts: string[] = [`# ${lineOf(about.title) || SHARED_TERMS.panels.chat}`];
   let speaker = "";
   let lastWasTool = false;
   const say = (who: string, text: string, tool = false): void => {

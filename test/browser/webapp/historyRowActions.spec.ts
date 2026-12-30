@@ -37,9 +37,9 @@ const rowByLabel = (page: Page, label: string) =>
   sessionRows(page).filter({ has: page.locator("[data-role='row-label']", { hasText: label }) });
 
 const ACTION_BY_LABEL = {
-  "Copy Session ID": "copy-session-id",
-  "Forget Session": "forget-session",
-  "Refresh Sessions": "refresh-sessions",
+  "Copy session ID": "copy-session-id",
+  "Forget session": "forget-session",
+  "Refresh sessions": "refresh-sessions",
 } as const;
 
 /** The row's hover/focus-revealed action button, keyed by its stable action. */
@@ -75,7 +75,7 @@ test("Copy Session ID shows Copied after a real clipboard write and clears on th
 
     const row = rowByLabel(page, "History 03");
     const mark = frames.length;
-    await clickAction(row, "Copy Session ID");
+    await clickAction(row, "Copy session ID");
     // One role=status element on that row, host-confirmed after the write.
     // Deliberate copy assertion: HIST-07 names these exact status words.
     await expect(rowStatus(row)).toHaveText("Copied");
@@ -89,12 +89,12 @@ test("Copy Session ID shows Copied after a real clipboard write and clears on th
     // A following refresh shows no stale Copied (backstop: status then refresh).
     await agentRow(page).hover();
     await agentRow(page).hover();
-    await rowAction(agentRow(page), "Refresh Sessions").click();
+    await rowAction(agentRow(page), "Refresh sessions").click();
     await expect(page.locator("#agents-region [data-role='row-status']")).toHaveCount(0);
     await expect(sessionRows(page)).toHaveCount(3);
 
     // Same for a collapse and re-expand.
-    await clickAction(rowByLabel(page, "History 02"), "Copy Session ID");
+    await clickAction(rowByLabel(page, "History 02"), "Copy session ID");
     await expect(page.locator("#agents-region [data-role='row-status']")).toHaveText("Copied");
     await agentRow(page).click();
     await expect(sessionRows(page)).toHaveCount(0);
@@ -146,7 +146,7 @@ test("a rejected clipboard write ends in Copy failed. on the affected row only (
     });
 
     const row = rowByLabel(page, "History 02");
-    await clickAction(row, "Copy Session ID");
+    await clickAction(row, "Copy session ID");
     await expect(row.locator("[data-role='row-status']")).toHaveText("Copy failed.");
     await expect(row.locator("[data-role='row-status']")).toHaveAttribute("data-tone", "error");
     await expect(row.locator("[role='status']")).toHaveCount(1);
@@ -184,12 +184,12 @@ test("Forget removes only the local entry after an inline confirmation and never
     await expect(rowByLabel(page, "Earlier 02")).toHaveCount(1);
 
     const row = rowByLabel(page, "Earlier 01");
-    const forget = rowAction(row, "Forget Session");
+    const forget = rowAction(row, "Forget session");
     const block = inlineBlock(page);
     const mark = frames.length;
 
     // Step 1 opens the inline block with the exact sentence and sends nothing.
-    await clickAction(row, "Forget Session");
+    await clickAction(row, "Forget session");
     await expect(block).toBeVisible();
     await expect(block).toHaveAttribute("data-kind", "forget");
     await expect(block).toBeFocused();
@@ -202,7 +202,7 @@ test("Forget removes only the local entry after an inline confirmation and never
     await page.keyboard.press("Escape");
     await expect(block).toBeHidden();
     await expect(forget).toBeFocused();
-    await clickAction(row, "Forget Session");
+    await clickAction(row, "Forget session");
     await inlineCancel(block).click();
     await expect(block).toBeHidden();
     await expect(forget).toBeFocused();
@@ -210,7 +210,7 @@ test("Forget removes only the local entry after an inline confirmation and never
     expect(await persistedSessionIds(ctx.stateDir, scene.projectId)).toContain("earlier-01");
 
     // Confirm: exactly one agents/forget-session, the row goes, the other stays.
-    await clickAction(row, "Forget Session");
+    await clickAction(row, "Forget session");
     await inlineAction(block).click();
     await expect.poll(() => commandsSince(frames, mark).filter(command => command === "agents/forget-session")).toHaveLength(1);
     await expect(rowByLabel(page, "Earlier 01")).toHaveCount(0);
@@ -247,13 +247,13 @@ test("a live-listed row offers Copy Session ID and no Forget action (HIST-07)", 
     await expect(sessionRows(page)).toHaveCount(2);
     for (const row of await sessionRows(page).all()) {
       await row.hover();
-      await expect(rowAction(row, "Copy Session ID")).toHaveCount(1);
-      await expect(rowAction(row, "Forget Session")).toHaveCount(0);
+      await expect(rowAction(row, "Copy session ID")).toHaveCount(1);
+      await expect(rowAction(row, "Forget session")).toHaveCount(0);
     }
     // The keyboard route offers the same: no Forget item for a live row.
     await sessionRows(page).first().focus();
     await page.keyboard.press("ContextMenu");
-    await expect(page.locator("[data-role='row-menu-popup'] [data-role='row-menu-item']")).toHaveText(["Copy Session ID"]);
+    await expect(page.locator("[data-role='row-menu-popup'] [data-role='row-menu-item']")).toHaveText(["Copy session ID"]);
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-role='row-menu-popup']")).toHaveCount(0);
   } finally {
@@ -281,12 +281,12 @@ test("a supported session reopens through its row by click with one process and 
 
     const mark = frames.length;
     await row.click();
-    // The overlay names the host label and offers Cancel Load.
+    // The overlay names the host label and offers Cancel loading.
     const overlay = page.locator("[data-role='load-overlay']");
     await expect(overlay).toBeVisible();
     await expect(overlay.locator("[data-role='load-title']")).toHaveText("Loading session…");
     await expect(overlay.locator("[data-role='load-sub']")).toContainText("Earlier 02");
-    await expect(overlay.locator("[data-role='cancel-load']")).toHaveText("Cancel Load");
+    await expect(overlay.locator("[data-role='cancel-load']")).toHaveText("Cancel loading");
     await expect(overlay.locator("[data-role='cancel-load']")).toBeFocused();
 
     // A second activation while loading joins the in-flight open.

@@ -2,6 +2,7 @@
 // moved bodies are the pre-split text; only module-scope reads became `ctx.*`.
 // No module-scope mutable state.
 
+import { SHARED_TERMS } from "../../presentation/commandCopy.js";
 import type { DiagnosticsFrame } from "../../wire/standaloneFrames.js";
 import type { BrowserActions } from "../browserActions.js";
 import { frameTable, type ShellFrames } from "../../client/frameHandler.js";
@@ -231,7 +232,7 @@ export function createDiagnosticsFeature(ctx: DiagnosticsFeatureCtx): Diagnostic
 
   function mount(): void {
     drawerHome.append(diagnosticsPanel);
-    shell.registerDrawer("diagnostics", "Diagnostics", diagnosticsPanel, {
+    shell.registerDrawer("diagnostics", SHARED_TERMS.panels.diagnostics, diagnosticsPanel, {
       onOpen: openDiagnostics,
       onClose: closeDiagnostics,
     });

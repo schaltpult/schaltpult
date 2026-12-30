@@ -3,7 +3,7 @@
 // opens a drawer by pointer goes through here.
 import { expect, type Page } from "@playwright/test";
 
-export type HeaderMenuLabel = "Projects" | "Settings" | "Agent management" | "Diagnostics";
+export type HeaderMenuLabel = "Projects" | "Settings" | "Agent definitions" | "Diagnostics";
 
 const menu = (page: Page) => page.locator("#header-more-menu, #strip-more-menu").filter({ visible: true });
 

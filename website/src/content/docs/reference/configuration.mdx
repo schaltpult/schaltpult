@@ -51,7 +51,7 @@ In the web app editor, **Hidden options** shows the options the agent has advert
 
 <HostBadge host="vscode" />
 
-Definitions live in the `schaltpult.agents` setting. The commands **Schaltpult: Add Agent Configuration**, **Edit Agent**, **Remove Agent** and **Debug Agents Config** help manage it.
+Definitions live in the `schaltpult.agents` setting. The commands **Schaltpult: Add Agent Definition**, **Edit Agent Definition**, **Remove Agent Definition** and **Debug Agent Definitions** help manage it.
 
 The `command` is resolved from VS Code's environment, not an interactive login shell. If a version-managed tool is not found, start VS Code from a terminal (`code .`) or use an absolute path. See [Troubleshooting](/guides/troubleshooting/).
 
@@ -62,7 +62,7 @@ The `command` is resolved from VS Code's environment, not an interactive login s
 Definitions come from the global file named by `SCHALTPULT_CONFIG` (default `~/.config/schaltpult/agents.json`) and per-project overrides.
 
 - **Global layer.** `agents.json` is a flat `name -> definition` map you can hand-edit. The editor writes the same shape. The merged catalog is never written into your file.
-- **Project overrides.** Whole-definition replacements are stored per project in `configuration.json` under the state directory. Overrides never merge fields: the highest defining layer wins as a whole. The **Agent management** drawer shows the effective value and its scope (`Global`, `This project`).
+- **Project overrides.** Whole-definition replacements are stored per project in `configuration.json` under the state directory. Overrides never merge fields: the highest defining layer wins as a whole. The **Agent definitions** drawer shows the effective value and its scope (`Global`, `This project`).
 - **Stale writes.** Saves and removals carry the revision they were edited from. On a mismatch nothing is written, and the editor offers **Apply mine with current revision** or **Use current**.
 - **Removal.** **Remove override** deletes only the project entry and keeps live processes running. **Remove agent** states the scope and affected chats, then retires only those.
 - **Environment values** are shown and edited only in the authorized agent management surface, never in the agent list, consent card, diagnostics or logs.

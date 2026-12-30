@@ -1,6 +1,7 @@
-// The other projects in the Running agents pane: what is collapsed, how their
+// The other projects in the Chats pane: what is collapsed, how their
 // subagents are shown, and where a click leads.
 
+import { SHARED_TERMS } from "../../presentation/commandCopy.js";
 import { webAppPath } from "../../wire/sessionLink.js";
 import {
   buildAgentGroups, DEFAULT_OTHER_SUBAGENTS, OTHER_SUBAGENTS_CHOICES, OTHER_SUBAGENTS_LABEL, parseOtherSubagents,
@@ -8,6 +9,7 @@ import {
 } from "../../agentOverview/agentGroups.js";
 import type { CardSummary } from "../../agentOverview/contract.js";
 import type { KeyValueStore } from "../../client/ports.js";
+import { parseFolds, serializeFolds } from "../../client/folds.js";
 import type { ProjectFeed } from "../../client/projectFeed.js";
 import type { SwitchTarget } from "../../client/switchTarget.js";
 import { createEmitter } from "../../util/emitter.js";
@@ -56,14 +58,7 @@ export function createRunningGroupsFeature(ctx: RunningGroupsFeatureCtx): Runnin
   let model: AgentGroupsModel = build();
 
   function readCollapsed(): Set<string> {
-    return readJson(
-      ctx.sessionStorage,
-      COLLAPSED_GROUPS_KEY,
-      new Set<string>(),
-      (value) => Array.isArray(value)
-        ? new Set(value.filter((id): id is string => typeof id === "string"))
-        : undefined,
-    );
+    return readJson(ctx.sessionStorage, COLLAPSED_GROUPS_KEY, new Set<string>(), value => parseFolds(value));
   }
 
   function readSubagents(): OtherSubagents {
@@ -101,8 +96,8 @@ export function createRunningGroupsFeature(ctx: RunningGroupsFeatureCtx): Runnin
     writeJson(
       ctx.sessionStorage,
       COLLAPSED_GROUPS_KEY,
-      [...collapsed],
-      (value) => Array.isArray(value) && value.every((id) => typeof id === "string"),
+      serializeFolds(collapsed),
+      Array.isArray,
     );
     refresh();
   }
@@ -133,7 +128,7 @@ export function createRunningGroupsFeature(ctx: RunningGroupsFeatureCtx): Runnin
       setCollapsed,
     },
     mountPanel(settingsShell) {
-      const { section: panel } = settingsSection("running-groups-panel", "Running agents", { headingClass: "", list: false });
+      const { section: panel } = settingsSection("running-groups-panel", SHARED_TERMS.panels.chats, { headingClass: "", list: false });
       const label = document.createElement("label");
       label.className = "running-groups-choice";
       const text = document.createElement("span");

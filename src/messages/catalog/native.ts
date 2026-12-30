@@ -1,6 +1,7 @@
 // Part of the message catalog: VS Code native messages (src/extension.ts, src/vscode/panel.ts).
 
 import type { Catalog } from "../catalogShape.js";
+import { COMMAND_COPY } from "../../presentation/commandCopy.js";
 
 export const NATIVE_CATALOG: Pick<Catalog,
   | "agents.remove-hint"
@@ -23,7 +24,7 @@ export const NATIVE_CATALOG: Pick<Catalog,
   },
   "chat.stop-close-failed": {
     severity: "warning", lifetime: "sticky", dismissible: true, needsAction: true,
-    text: ({ title }) => `Stop and close failed for ${title} — the agent process may still be running.`,
+    text: ({ title }) => `${COMMAND_COPY["chat.stopAndClose"].confirm} failed for ${title} — the agent process may still be running.`,
   },
   "options.none-session": {
     severity: "info", lifetime: "transient", dismissible: true,

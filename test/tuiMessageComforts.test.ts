@@ -27,8 +27,8 @@ describe("terminal client: message comforts", function () {
 
   async function chat(terminal: VirtualTerminal, prompt: string): Promise<string> {
     const chatId = await server.startChat(prompt);
-    await terminal.waitForText("Conversation 1");
-    await terminal.click("Conversation 1  ");
+    await terminal.waitForText("Chat 1");
+    await terminal.click("Chat 1  ");
     await terminal.waitForText(READY);
     return chatId;
   }
@@ -107,15 +107,15 @@ describe("terminal client: message comforts", function () {
     const terminal = await open();
     await chat(terminal, "hello");
     terminal.type("x");
-    await terminal.waitForText(/> +Conversation 1/);
+    await terminal.waitForText(/> +Chat 1/);
     await menu(terminal, "Mark this chat as unread");
-    await terminal.waitForText(/\* Conversation 1/);
+    await terminal.waitForText(/\* Chat 1/);
     terminal.type("y");
     // Negative window: typing would mark the chat read within this window if it opened it.
     await delay(300);
-    assert.match(await terminal.text(), /\* Conversation 1/, "typing is no opening");
-    await terminal.click("Conversation 1  ");
-    await terminal.waitForNoText("* Conversation 1");
+    assert.match(await terminal.text(), /\* Chat 1/, "typing is no opening");
+    await terminal.click("Chat 1  ");
+    await terminal.waitForNoText("* Chat 1");
   });
 
   it("says what came while the terminal was in the background", async () => {

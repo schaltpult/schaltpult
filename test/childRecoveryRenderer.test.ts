@@ -74,10 +74,10 @@ describe("child recovery renderer (56-10, SUB-12) — scoped inert banner", () =
     const first = bannerOf(r)!;
     assert.equal(first.textContent, "Restoring this subagent…");
 
-    r.receive(recovery("failed", "The conversation could not be restored"));
+    r.receive(recovery("failed", "The chat could not be restored"));
     assert.equal(r.root.querySelectorAll("#child-recovery-banner").length, 1, "still one element total");
     assert.equal(bannerOf(r), first, "the same element is patched in place");
-    assert.equal(first.textContent, "The conversation could not be restored");
+    assert.equal(first.textContent, "The chat could not be restored");
 
     r.receive(recovery("none", ""));
     assert.equal(bannerOf(r), first, "the clear keeps the element");

@@ -66,7 +66,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Capability (agent) | `sessionCapabilities.additionalDirectories` / v2 `session.additionalDirectories` | ✓ | ✓ | ✓ | ✓ | ❌ | Flag parsed; never sent on setup/list; only agent-reported child directories are displayed. |
 | Capability (agent) | `sessionCapabilities.systemPrompt` including `mode.override` | ✓ | ✓ | ✓ | ✓ | ❌ | Not mapped in capability records and no `systemPrompt` is ever sent. |
 | Capability (agent) | `sessionCapabilities.options` / v2 `session.options` | ✓ | ✓ | ✓ | ✓ | ✅ | Pre-session `session/options` query and initial `configOptions` on setup. |
-| Capability (agent) | `auth.logout` (v1) / non-empty `authMethods` implying `auth/login` + `auth/logout` (v2) | ✓ | ✓ | ✓ | ✓ | ✅ | `capabilities.authLogout`; gates "Sign out…" in the View menu. |
+| Capability (agent) | `auth.logout` (v1) / non-empty `authMethods` implying `auth/login` + `auth/logout` (v2) | ✓ | ✓ | ✓ | ✓ | ✅ | `capabilities.authLogout`; gates "Sign out of the agent…" in the View menu. |
 | Capability (agent) | `auth.status` | ✓ | ✓ | ✓ | ✓ | ✅ | `capabilities.authStatus`; gates every `auth/status` call and update. |
 | Capability (agent) | `providers` (configurable LLM providers) | — | draft | — | draft | ❌ | Capability flag parsed only; RFD draft. |
 | Capability (agent) | `quota` | — | draft | — | draft | ✅ | RFD draft. |
@@ -146,7 +146,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Tool | `tool_call_content_chunk` | — | — | ✓ | ✓ | ✅ | Appends one content item; later upsert content replaces all. |
 | Tool | Tool content `terminal` (v1 client-owned terminal id) | ✓ | — | removed | ✓ | ❌ | v1 label only; no client terminal stream or methods. |
 | Tool | Tool content `terminal` (v2 agent-owned display terminal) | — | — | ✓ | ✓ | ✅ | Live terminal view attached to the tool row. |
-| Tool | Tool content `session` reference | ✓ | ✓ | ✓ | ✓ | ✅ | A subagent or the root conversation becomes a link under its name, also when it is announced later. Any other session shows its id as text. |
+| Tool | Tool content `session` reference | ✓ | ✓ | ✓ | ✓ | ✅ | A subagent or the root chat becomes a link under its name, also when it is announced later. Any other session shows its id as text. |
 | Tool | Tool locations (`path`, optional `line`) | ✓ | — | ✓ | — | ✅ | Capped at 100; location open resolved host-side. |
 | Tool | Tool `rawInput` / `rawOutput` | ✓ | — | ✓ | — | ✅ | Escaped text, 100 KB cap; permission rawInput wire-capped at 2000 chars. |
 | Tool | `capabilities.cancel` + `tool_call/cancel` | — | — | ✓ | ✓ | ✅ | Cancel only while marker present and running, re-read at send; child per-item cancel absent. |
@@ -180,7 +180,7 @@ This document is therefore built from the protocol/RFD reference plus a code aud
 | Subagents | Child session updates and per-child IDs | ✓ | ✓ | ✓ | ✓ | ✅ | Child timelines with reducer parity; per-child restore windows/replay. |
 | Subagents | Child work state incl. `unknown` and error stop reasons | ✓ | ✓ | ✓ | ✓ | ✅ | Idle only confirmed by report; unknown keeps last context; error labels. |
 | Subagents | Session-directed messages (`session_message`, `session_message_chunk`) | ✓ | ✓ | ✓ | ✓ | ✅ | Keyed per transcript; participant labels; link states; no forwarding/prompting path. |
-| Subagents | `session` tool-call content reference | ✓ | ✓ | ✓ | ✓ | ✅ | A link to that conversation; see the tool content row. |
+| Subagents | `session` tool-call content reference | ✓ | ✓ | ✓ | ✓ | ✅ | A link to that chat; see the tool content row. |
 | Subagents | Restricted methods allowlist for children | ✓ | ✓ | ✓ | ✓ | ✅ | Child intents allowlist; fresh capabilities required; prompt not sent to child. |
 | Subagents | Child cancellation (`capabilities.cancel`) | ✓ | ✓ | ✓ | ✓ | ✅ | `session/cancel` on child; requires current capability grant. |
 | Subagents | Child config/options/commands capture (read-only) | ✓ | ✓ | ✓ | ✓ | ✅ | Captured and displayed read-only in child view. |

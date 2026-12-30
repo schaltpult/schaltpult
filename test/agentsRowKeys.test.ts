@@ -51,7 +51,7 @@ describe("agents row keydown target guard (F33)", () => {
 
     const session = rowById(view.root, sessionRow.id);
     session.querySelectorAll(".icon-btn")
-      .find((b) => b.getAttribute("aria-label") === "Forget Session")!.dispatch("click");
+      .find((b) => b.getAttribute("aria-label") === "Forget session")!.dispatch("click");
     const block = session.querySelector(".agents-inline")!;
     for (const buttonClass of [".agents-inline-action", ".agents-inline-cancel"]) {
       const button = block.querySelector(buttonClass)!;

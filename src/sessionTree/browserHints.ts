@@ -2,6 +2,8 @@
 // Keeps every browser-conditional description, hint extra and tooltip sentence
 // out of the pure tree model: the model selects one view once.
 
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
+
 /** Extra fields attached to a hint row by the selected view. */
 export type HintExtras = {
   readonly hintKind?: string;
@@ -28,15 +30,14 @@ const BROWSER_HINT_EXTRAS: Record<HintKind, HintExtras> = {
   "load-more": { hintKind: "load-more" },
   consent: { hintKind: "consent" },
   unavailable: { hintKind: "unavailable", description: "This agent does not advertise session listing or reopening." },
-  cold: { hintKind: "cold", description: "Saved sessions appear here after an agent conversation." },
+  cold: { hintKind: "cold", description: "Saved sessions appear here after an agent chat." },
 };
 
 export const PAGE_ERROR_LABEL = "Couldn't load more";
 const METHOD_DESCRIPTION_FALLBACK = "Sign in with this method.";
 const TERMINAL_METHOD_DESCRIPTION = "Terminal sign-in — run this method outside the browser.";
 const CONSENT_NO_ROWS_DESCRIPTION = "No local sessions for this folder yet.";
-const UNKNOWN_REOPEN_LIMITATION =
-  "\nReopening needs this agent's capabilities, which are not known yet. Start a conversation with it once.";
+const UNKNOWN_REOPEN_LIMITATION = `\n${COMMAND_COPY["chat.new"].unknownAgentHint}`;
 const NATIVE_AGENT_TOOLTIP_EXTRA = "\nRight-click to change the history folder";
 
 function methodDescription(description: string | undefined): string {

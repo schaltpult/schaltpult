@@ -65,6 +65,20 @@ async function runRuleRequest(ctx: V2ScenarioContext, request: Parameters<V2Scen
 }
 
 export const permissionScenarioHandlers: Record<string, V2ScenarioHandler> = {
+  "permission-left": async (ctx, { client, sessionId, entry }) => {
+    await ctx.stateUpdate(client, sessionId, "running");
+    void ctx.requestPermission(client, sessionId, { sessionId, title: "Forgotten permission", options: PERMISSION_OPTIONS }).catch(() => {});
+    await ctx.stateUpdate(client, sessionId, "requires_action");
+    await new Promise(resolve => setTimeout(resolve, 400));
+    await ctx.stateUpdate(client, sessionId, "idle", "end_turn");
+    ctx.endWork(sessionId, entry);
+  },
+  "background-question": async (ctx, { client, sessionId, entry }) => {
+    await ctx.stateUpdate(client, sessionId, "running");
+    await ctx.stateUpdate(client, sessionId, "idle", "end_turn");
+    ctx.endWork(sessionId, entry);
+    void ctx.requestPermission(client, sessionId, { sessionId, title: "Background permission", options: PERMISSION_OPTIONS }).catch(() => {});
+  },
   "permission": async (ctx, request) => {
     await ctx.stateUpdate(request.client, request.sessionId, "running");
     await runPermission(ctx, request.client, request.sessionId, request.scenario, request.entry);

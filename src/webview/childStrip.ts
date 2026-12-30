@@ -10,6 +10,7 @@ import type { ChatVisibility } from "./chatVisibility.js";
 import type { DisplayModeKind, VisibilityMode } from "../wire/visibilityMode.js";
 import { buildVisibilityControls } from "./bannerControls.js";
 import { h, setText, setTitle } from "./dom.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 
 type DirsView = { cwd?: string; additionalDirectories?: string[] };
 
@@ -283,11 +284,11 @@ function buildChildStrip(
   const cancel = h("button", "child-cancel btn-secondary");
   cancel.dataset.role = "child-cancel";
   cancel.type = "button";
-  cancel.textContent = "Cancel current work"; // constant label
+  cancel.textContent = COMMAND_COPY["child.stop"].label; // constant label
 
   const cancelling = h("div", "child-cancelling");
   cancelling.dataset.role = "child-cancelling";
-  cancelling.textContent = "Cancelling…";
+  cancelling.textContent = COMMAND_COPY["child.stop"].progress;
 
   // The inline confirmation, rendered only when the host
   // supplies the additive browser copy. Every string is assigned from that

@@ -85,7 +85,7 @@ function overviewPosts(fake: FakeView): OverviewSnapshot[] {
 // --- Manifest (AO-01, §3.3) ----------------------------------------------------
 
 describe("agentOverviewProvider manifest (06.3-06 Task 2)", () => {
-  it("contributes exactly three schaltpult views in order Agents → Running agents → Chat, Chat renamed with the id unchanged (AO-01)", () => {
+  it("contributes exactly three schaltpult views in order Agents → Chats → Chat, Chat renamed with the id unchanged (AO-01)", () => {
     const manifest = JSON.parse(
       readFileSync(join(__dirname, "..", "..", "package.json"), "utf8"),
     ) as { contributes: { views: { schaltpult: { id: string; name: string; type: string }[] } } };
@@ -95,7 +95,7 @@ describe("agentOverviewProvider manifest (06.3-06 Task 2)", () => {
       views.map((v) => [v.id, v.name, v.type]),
       [
         ["schaltpult-sessions", "Agents", "webview"],
-        ["schaltpult.overview.view", "Running agents", "webview"],
+        ["schaltpult.overview.view", "Chats", "webview"],
         ["schaltpult.chat.view", "Chat", "webview"],
       ],
     );
@@ -213,8 +213,8 @@ describe("agentOverviewProvider tracer (06.3-06 §15.3 step 3)", () => {
     assert.ok(renderer.sent.some((m) => m.command === "overview/ready"));
     for (const p of fake.posts) renderer.receive(p);
     const tree = serializeTree(renderer.root);
-    assert.ok(tree.includes("Conversation 1"), `card 1 rendered: ${tree}`);
-    assert.ok(tree.includes("Conversation 2"), `card 2 rendered: ${tree}`);
+    assert.ok(tree.includes("Chat 1"), `card 1 rendered: ${tree}`);
+    assert.ok(tree.includes("Chat 2"), `card 2 rendered: ${tree}`);
     assert.ok(tree.includes("demo-agent"), `agent display name rendered: ${tree}`);
   });
 
@@ -339,7 +339,7 @@ describe("overview provider action wiring (06.3-08)", () => {
       () => [{ interactionId: "i1", kind: "permission" }];
     seam.onInteractionsChange();
     await new Promise((r) => setImmediate(r));
-    assert.equal(fake.view.description, "1 need input", "same count as the body");
+    assert.equal(fake.view.description, "1 needs input", "same count as the body");
   });
 });
 

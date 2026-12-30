@@ -7,15 +7,22 @@ import { expect, type Locator, type Page } from "@playwright/test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { COMMAND_COPY, SHARED_TERMS, surfaceLabel } from "../../src/presentation/commandCopy.js";
+import { QUEUED_PAUSED_TITLE } from "../../src/presentation/queueAnnouncements.js";
 import { test } from "../../test/browser/webapp/support/serverHarness";
+import { vscodeCommand } from "../lib/vscodeCommands.mjs";
 import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, capturePage, scrollRowToTop, scrollToLatest, writeDemoProject, type Scheme } from "../screenshots/shared";
 import {
-  collapsePane, frameByTitle, installVsix, layoutPanes, launchWorkbench, openVsCodeFixture, runCommand, waitForQuietMessages, widenSidebar, writeUserSettings, type VsCodeFixture,
+  collapsePane, frameByTitle, installVsix, layoutPanes, launchWorkbench, openVsCodeFixture, paneHeader, runCommand, waitForQuietMessages, widenSidebar, writeUserSettings, type VsCodeFixture,
 } from "../screenshots/vscodeHarness";
 import { TUTORIALS } from "./content.mjs";
 
 const STEP_IDS = TUTORIALS.vscode.steps.map((step: { id: string }) => step.id);
+const START_CHAT = COMMAND_COPY["chat.new"].start;
 const SIDEBAR_WIDTH = 760;
+const AGENTS = surfaceLabel("panel.savedSessions", "panel");
+const SETTINGS_COMMAND = vscodeCommand("schaltpult.openSettings");
+const exactText = (text: string): RegExp => new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
 
 let fixture: VsCodeFixture;
 
@@ -56,17 +63,17 @@ for (const scheme of ["dark", "light"] as const) {
       await page.keyboard.press("Enter");
       await expect(page.locator(".editor-instance .monaco-editor")).toBeVisible();
       await page.locator('.activitybar [aria-label^="Schaltpult"]').first().click();
-      await expect(page.locator(".part.sidebar .pane-header", { hasText: "Chat" })).toBeVisible();
+      await expect(paneHeader(page, SHARED_TERMS.panels.chat)).toBeVisible();
       await widenSidebar(page, SIDEBAR_WIDTH);
       await layoutPanes(page, [170, 330]);
 
       // 1 — The Activity Bar views and the empty Chat view.
       const chat = await frameByTitle(page, "Schaltpult Chat");
-      const start = chat.locator("button.btn-primary", { hasText: "Start conversation" });
+      const start = chat.locator("button.btn-primary", { hasText: START_CHAT });
       await expect(start).toBeVisible();
       await capture(page, scheme, "01-activity-bar", root, captured);
 
-      // 2 — Start conversation and first-run consent.
+      // 2 — Start chat and first-run consent.
       await start.click();
       const accept = chat.locator("button.btn-primary", { hasText: "Accept" });
       await expect(accept).toBeVisible();
@@ -79,7 +86,7 @@ for (const scheme of ["dark", "light"] as const) {
       await composer.fill(FIRST_PROMPT);
       await composer.press("Enter");
       await expect(chat.getByText("One test still fails", { exact: false })).toBeVisible({ timeout: 30_000 });
-      await collapsePane(page, /^\s*Agents/);
+      await collapsePane(page, new RegExp(`^\\s*${AGENTS}`));
       await page.waitForTimeout(500);
       await layoutPanes(page, [97, 275]);
       await waitForQuietMessages(chat);
@@ -110,16 +117,16 @@ for (const scheme of ["dark", "light"] as const) {
 
       // 6 — Every action in the Command Palette.
       await page.keyboard.press("F1");
-      await page.locator(".quick-input-widget input").fill(">Schaltpult: ");
+      await page.locator(".quick-input-widget input").fill(`>${SETTINGS_COMMAND.category}: `);
       await expect(page.locator(".quick-input-list .monaco-list-row").first()).toContainText("Schaltpult");
       await capture(page, scheme, "06-commands", root, captured, [page.locator(".quick-input-widget")]);
 
       // 7 — Schaltpult: Settings, filtered to the busy-send setting.
-      await page.locator(".quick-input-widget input").fill(">Schaltpult: Settings");
-      const settingsCommand = page.locator(".quick-input-list .monaco-list-row").filter({ hasText: /^Schaltpult: Settings$/ }).first();
+      await page.locator(".quick-input-widget input").fill(`>${SETTINGS_COMMAND.palette}`);
+      const settingsCommand = page.locator(".quick-input-list .monaco-list-row").filter({ hasText: exactText(SETTINGS_COMMAND.palette) }).first();
       await expect(settingsCommand).toBeVisible();
       await settingsCommand.click();
-      const settingsDialog = page.getByRole("dialog", { name: "Settings" });
+      const settingsDialog = page.getByRole("dialog", { name: SHARED_TERMS.panels.settings });
       await expect(settingsDialog).toBeVisible({ timeout: 20_000 });
       await page.keyboard.press("Control+A");
       await page.keyboard.type("@id:schaltpult.busySendMode");
@@ -131,9 +138,9 @@ for (const scheme of ["dark", "light"] as const) {
       await page.waitForTimeout(400);
 
       // 8 — Open Chat in Editor moves the same conversation into an editor tab.
-      await runCommand(page, "Schaltpult: Open Chat in Editor");
+      await runCommand(page, vscodeCommand("schaltpult.openChatInEditor").palette);
       await expect(page.locator(".part.editor .tab", { hasText: "Schaltpult Chat" })).toBeVisible();
-      await expect(page.locator(".part.sidebar .pane-header", { hasText: /^\s*Chat/ })).toHaveCount(0);
+      await expect(paneHeader(page, SHARED_TERMS.panels.chat)).toHaveCount(0);
       await widenSidebar(page, 420);
       const tab = await frameByTitle(page, "Schaltpult Chat");
       await expect(tab.getByText("One test still fails", { exact: false })).toBeVisible({ timeout: 20_000 });
@@ -152,9 +159,9 @@ for (const scheme of ["dark", "light"] as const) {
       await capture(page, scheme, "09-editor-split", root, captured);
 
       // Back to the side bar for the remaining surfaces.
-      await runCommand(page, "Schaltpult: Move Chat to Sidebar");
+      await runCommand(page, vscodeCommand("schaltpult.moveChatToSidebar").palette);
       await expect(page.locator(".part.editor .tab", { hasText: "Schaltpult Chat" })).toHaveCount(0);
-      await expect(page.locator(".part.sidebar .pane-header", { hasText: /^\s*Chat/ })).toBeVisible();
+      await expect(paneHeader(page, SHARED_TERMS.panels.chat)).toBeVisible();
       await widenSidebar(page, SIDEBAR_WIDTH);
       await layoutPanes(page, [150, 310]);
       const sidebarChat = await frameByTitle(page, "Schaltpult Chat");
@@ -192,19 +199,19 @@ for (const scheme of ["dark", "light"] as const) {
       await stopAction.click();
       await expect(stopAction).toHaveText(/Send/, { timeout: 15_000 });
       const queueStrip = sidebarChat.locator("[data-role='queue-preview']");
-      await expect(queueStrip.locator(".queue-preview-title")).toHaveText("Queued · paused");
-      await expect(queueStrip.locator(".queue-resume")).toHaveText("Send queued");
-      await expect(queueStrip.locator(".queue-discard")).toHaveText("Discard");
+      await expect(queueStrip.locator(".queue-preview-title")).toHaveText(QUEUED_PAUSED_TITLE);
+      await expect(queueStrip.locator(".queue-resume")).toHaveText(COMMAND_COPY["queue.send"].label);
+      await expect(queueStrip.locator(".queue-discard")).toHaveText(COMMAND_COPY["queue.discard"].label);
       await scrollToLatest(sidebarChat);
       await capture(page, scheme, "11-busy-controls", root, captured, [queueStrip, stopAction]);
       await queueStrip.locator(".queue-discard").click();
       await expect(sidebarChat.locator("[data-role='queue-preview'] .queue-item")).toHaveCount(0);
 
       // 12 — A second conversation beside the first.
-      await runCommand(page, "Schaltpult: New Conversation");
+      await runCommand(page, vscodeCommand("schaltpult.newConversation").palette);
       await expect(sidebarChat.locator("[data-role='welcome-agent']")).toBeVisible({ timeout: 15_000 });
       await sidebarChat.locator("[data-role='welcome-agent']").selectOption("demo");
-      await sidebarChat.getByRole("button", { name: "Start conversation" }).click();
+      await sidebarChat.getByRole("button", { name: START_CHAT }).click();
       const chat2Composer = sidebarChat.locator("textarea").first();
       await expect(chat2Composer).toBeEditable({ timeout: 15_000 });
       await layoutPanes(page, [120, 360]);
@@ -218,9 +225,9 @@ for (const scheme of ["dark", "light"] as const) {
       await capture(page, scheme, "12-multiple-conversations", root, captured, [sidebarChat.locator(".permission-card")]);
 
       // 13 — Expand the Agents view and reopen a saved session.
-      await expandPane(page, /^\s*Agents/);
+      await expandPane(page, new RegExp(`^\\s*${AGENTS}`));
       await layoutPanes(page, [180, 420]);
-      const agentsFrame = await frameByTitle(page, "Agents");
+      const agentsFrame = await frameByTitle(page, AGENTS);
       const demoRow = agentsFrame.locator(".agents-row.agents-agent", { hasText: "Demo Agent" }).first();
       await expect(demoRow).toBeVisible({ timeout: 15_000 });
       if ((await demoRow.getAttribute("aria-expanded")) !== "true") await demoRow.click();
@@ -245,7 +252,7 @@ for (const scheme of ["dark", "light"] as const) {
       await expect(search).toBeHidden();
 
       // 15 — Add or edit an agent from the form.
-      await runCommand(page, "Schaltpult: Add Agent Configuration");
+      await runCommand(page, vscodeCommand("schaltpult.addAgent").palette);
       const formChat = await frameByTitle(page, "Schaltpult Chat");
       await expect(formChat.locator("[data-role='agent-form-protocol']")).toBeVisible({ timeout: 15_000 });
       await formChat.getByPlaceholder("my-agent").fill("local-agent");

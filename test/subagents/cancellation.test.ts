@@ -241,7 +241,7 @@ describe("subagents/cancellation — production path (chatAggregate seam)", () =
         "twin flipped to non-grant",
       );
       assert.equal(f.chat.cancelChildWork("c1").kind, "refused");
-      assert.equal(childOf(f.chat, "child-1").cancelPending(), false, "no Cancelling… state for a refused action");
+      assert.equal(childOf(f.chat, "child-1").cancelPending(), false, "no Stopping… state for a refused action");
       // A later plain-object re-grant restores the twin — and authorizes,
       // without any send during the (never-pending) gap.
       f.mock.announceSubagent("s1", "child-1", { capabilities: { cancel: {} } });

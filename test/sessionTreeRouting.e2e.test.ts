@@ -396,7 +396,7 @@ describe("directed messages e2e (19-06)", () => {
       await waitFor(
         () => {
           const item = f.chat.childNodes()[0]!.snapshot().items.find((i) => i.type === "sessionMessage");
-          return item !== undefined && item.label === "To Root conversation" && item.content === "are you done?";
+          return item !== undefined && item.label === "To Root chat" && item.content === "are you done?";
         },
         "child-side directed entry (To, chunk content retained)",
       );

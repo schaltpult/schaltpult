@@ -2,6 +2,7 @@
 // the pre-split text; only module-scope reads became `ctx.*`. No module-scope
 // mutable state.
 
+import { COMMAND_COPY } from "../../presentation/commandCopy.js";
 import type { ServerFrame } from "../../wire/standaloneFrames.js";
 import type { AgentProtocol } from "../../domain/agentProtocol.js";
 import type { AdvertisedSessionOption } from "../../domain/acpProjection.js";
@@ -312,7 +313,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
     clearRawView();
     hideRawView();
     dom.configurationRawRefusal.hidden = true;
-    dom.configurationFormTitle.textContent = entry === undefined ? "Add agent" : `Edit ${entry.name}`;
+    dom.configurationFormTitle.textContent = entry === undefined ? COMMAND_COPY["agents.addDefinition"].short : `Edit ${entry.name}`;
     dom.configurationName.readOnly = entry !== undefined;
     if (entry === undefined) {
       dom.configurationName.value = "";
@@ -521,7 +522,7 @@ export function createConfigurationFeature(ctx: ConfigurationFeatureCtx): Config
 
   function mount(): void {
     ctx.drawerHome.append(dom.configurationShell);
-    shell.registerDrawer("agent-management", "Agent management", dom.configurationShell, {
+    shell.registerDrawer("agent-management", COMMAND_COPY["panel.agentDefinitions"].label, dom.configurationShell, {
       onOpen: openInDrawer,
     });
     argsEditor.mount(dom.configurationArgsHost as unknown as { appendChild(child: unknown): unknown });

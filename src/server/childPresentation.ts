@@ -118,7 +118,7 @@ export function createChildPresentation(ctx: ChildPresentationCtx, state: ChildP
       && state.lastChildRecovery.childId === childId
       && state.lastChildRecovery.kind === kind) return;
     state.lastChildRecovery = { chatId, childId, kind };
-    const reason = failure?.reason ?? "The conversation could not be restored";
+    const reason = failure?.reason ?? "The chat could not be restored";
     const text = kind === "failed"
       ? composeChildRecovery({
           kind,
@@ -351,7 +351,7 @@ export function createChildPresentation(ctx: ChildPresentationCtx, state: ChildP
       if (bindingState === "failed-open") {
         const pinned = node?.requestOnly() !== undefined;
         postChildRecovery(chatId, childId, pinned ? "request-only" : "failed", {
-          reason: "The conversation could not be restored",
+          reason: "The chat could not be restored",
         });
       } else if (built.unavailable) {
         postChildRecovery(chatId, childId, "unavailable");

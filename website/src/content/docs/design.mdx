@@ -6,7 +6,7 @@ description: One shared client core behind a VS Code extension and a local brows
 ## One core, two hosts
 
 Schaltpult is one ACP client with two delivery hosts. The VS Code extension and
-standalone server compose the same host-neutral core for conversations, protocol
+standalone server compose the same host-neutral core for chats, protocol
 handling, projections, validation and plain-DOM rendering. Each host supplies its
 own platform glue (VS Code APIs or loopback HTTP/WebSocket), state and process
 lifecycle. Host differences are explicit and named rather than second
@@ -18,20 +18,20 @@ them in a terminal. A browser and terminal clients share the same live chats.
 
 ## Host-owned state
 
-The host owns all authoritative state: conversations, agent processes, timelines,
+The host owns all authoritative state: chats, agent processes, timelines,
 queues, consent, history metadata and policy. Views are stateless renderers: they
 receive revisioned snapshots and operations, and send validated intents. They do
 not parse wire data, make policy decisions or compute user-facing facts; they
 render host-computed strings and inert text.
 
-## Conversations and agents
+## Chats and agents
 
-Each root conversation runs one local ACP agent child process, spawned with a
+Each root chat runs one local ACP agent child process, spawned with a
 literal `command` + `args` array and no shell. Agents speak ACP over stdio through
 a pinned SDK behind one typed protocol adapter. `protocol: v1 | v2 | auto` selects
 the wire target, and optional capabilities are advertised only when their full
 support contract is implemented. Subagents are restricted child sessions owned by
-a root conversation's connection: they have no separate process, transcript store
+a root chat's connection: they have no separate process, transcript store
 or direct prompting, and the host gates every action.
 
 ## Standalone web app

@@ -99,7 +99,7 @@ test("directed reports render as host-labeled rows and only the host-revalidated
     // A root→child report on the child's own transcript links back to the root.
     await expect(timeline(page)).toContainText("Root note to the researcher", { timeout: 20_000 });
     const childNote = page.locator("[data-role='timeline'] .row.directed").filter({ hasText: "Root note to the researcher" });
-    await expect(childNote.locator(".directed-link")).toHaveText("From Root conversation");
+    await expect(childNote.locator(".directed-link")).toHaveText("From Root chat");
     const childSentFrom = sent.length;
     await childNote.locator(".directed-link").click();
     await expect(designation(page)).toHaveCount(0, { timeout: 20_000 });

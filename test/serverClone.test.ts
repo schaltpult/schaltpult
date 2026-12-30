@@ -33,7 +33,7 @@ async function fixture(options: { cloneTicketTtlMs?: number } = {}): Promise<Fix
         .map((b) => b.text)
         .join(" ");
       if (text.includes("form")) {
-        void agent.elicitationCreate({
+        await agent.elicitationCreate({
           sessionId: params.sessionId,
           mode: "form",
           message: "Pick",

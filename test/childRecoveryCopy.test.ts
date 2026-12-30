@@ -14,23 +14,23 @@ describe("child recovery copy", () => {
 
   it("composes the failed sentence with reason, source and timestamp", () => {
     assert.equal(
-      composeChildRecovery({ kind: "failed", reason: "The conversation could not be restored", source: "agent", timestamp: "12:00" }),
-      "The conversation could not be restored (agent, 12:00). This subagent view is read-only.",
+      composeChildRecovery({ kind: "failed", reason: "The chat could not be restored", source: "agent", timestamp: "12:00" }),
+      "The chat could not be restored (agent, 12:00). This subagent view is read-only.",
     );
   });
 
   it("shows only the supplied parts of the failed parenthesis", () => {
     assert.equal(
-      composeChildRecovery({ kind: "failed", reason: "The conversation could not be restored", source: "agent" }),
-      "The conversation could not be restored (agent). This subagent view is read-only.",
+      composeChildRecovery({ kind: "failed", reason: "The chat could not be restored", source: "agent" }),
+      "The chat could not be restored (agent). This subagent view is read-only.",
     );
     assert.equal(
-      composeChildRecovery({ kind: "failed", reason: "The conversation could not be restored", timestamp: "12:00" }),
-      "The conversation could not be restored (12:00). This subagent view is read-only.",
+      composeChildRecovery({ kind: "failed", reason: "The chat could not be restored", timestamp: "12:00" }),
+      "The chat could not be restored (12:00). This subagent view is read-only.",
     );
     assert.equal(
-      composeChildRecovery({ kind: "failed", reason: "The conversation could not be restored" }),
-      "The conversation could not be restored. This subagent view is read-only.",
+      composeChildRecovery({ kind: "failed", reason: "The chat could not be restored" }),
+      "The chat could not be restored. This subagent view is read-only.",
     );
   });
 
@@ -42,11 +42,11 @@ describe("child recovery copy", () => {
   it("strips control characters and collapses whitespace in host text", () => {
     const text = composeChildRecovery({
       kind: "failed",
-      reason: "The conversation\n\tcould not\u0000be restored",
+      reason: "The chat\n\tcould not\u0000be restored",
       source: "agent\n",
       timestamp: "12:00\u0007",
     });
-    assert.equal(text, "The conversation could not be restored (agent, 12:00). This subagent view is read-only.");
+    assert.equal(text, "The chat could not be restored (agent, 12:00). This subagent view is read-only.");
     assert.ok(!/[\u0000-\u001f]/.test(text), "no control character reaches the banner");
   });
 

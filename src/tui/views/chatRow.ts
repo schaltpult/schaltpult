@@ -1,10 +1,12 @@
 // One transcript row. It keeps its lines until its item changes, so a streamed
 // token renders one row and not the whole transcript.
 
+import { SHARED_TERMS } from "../../presentation/commandCopy.js";
 import { Markdown, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { TurnReceipt } from "../../presentation/turnReceipt.js";
 import { JOINED_TEXT } from "../../presentation/queueText.js";
 import type { CompactionItem, PlanItem, TimelineItem, ToolItem, UserItem } from "../../timeline/types.js";
+import { foldSign } from "../foldSign.js";
 import { cleanLine, cleanText } from "../sanitize.js";
 import type { Theme } from "../theme.js";
 import { diffTotals } from "../../presentation/diffView.js";
@@ -289,11 +291,11 @@ export class ChatRow implements Component {
   }
 
   private runLine({ open, text }: Exclude<RunPart, "folded" | undefined>, width: number): string {
-    return truncateToWidth(`${open ? "- " : "+ "}${this.theme.success(TOOL_STATUS.done[0])} ${text}`, width);
+    return truncateToWidth(`${foldSign(open)}${this.theme.success(TOOL_STATUS.done[0])} ${text}`, width);
   }
 
-  /** `+` can be opened, `-` can be closed. */
-  private sign(): string { return this.opens() ? this.open ? "- " : "+ " : ""; }
+  /** `▸` can be opened, `▾` can be closed. */
+  private sign(): string { return this.opens() ? foldSign(this.open) : ""; }
 
   /** `lead`: styled text of this client before it. */
   private plain(text: string, width: number, lead = ""): string[] {
@@ -351,7 +353,7 @@ export class ChatRow implements Component {
   }
 
   private plan(item: PlanItem, width: number): string[] {
-    const head = this.theme.bold("Plan");
+    const head = this.theme.bold(SHARED_TERMS.sidebar.plan);
     if (item.markdownHtml !== undefined) {
       const path = item.path === undefined ? [] : this.plain(cleanLine(item.path), width).map(line => this.theme.dim(line));
       return [head, ...path, ...this.plain(textOfHtml(item.markdownHtml), width)];

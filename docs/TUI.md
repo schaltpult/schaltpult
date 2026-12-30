@@ -128,24 +128,39 @@ and the chat (right), one message line, one status line.
 - **Agents.** Every agent of the project. Choosing one shows or hides its saved
   sessions and "New chat"; choosing a session opens it. With more saved projects
   the pane has a header for each, by name, with `open` at the open one. `Enter`
-  or a click unfolds a project and lists its agents and sessions; opening one
-  goes to that project and leaves the pane as it is. `F8` hides the pane.
+  or a click unfolds a project and lists its agents and sessions; a folded row
+  shows `▸` and an unfolded one `▾`. Opening one goes to that project and
+  leaves the pane as it is. `F8` hides the whole pane, its heading too, and
+  keeps the fold for when it comes back.
+  Its heading, `Agents (type to filter)`, folds the pane with `Enter` or a
+  click (`▾` open, `▸` folded) and keeps the focus on it. Typing in a folded
+  pane unfolds it and filters with the same letter; the filter survives folding.
+  `Up` from the first row reaches the heading, `Down` goes back to the first row.
   The border below it and the one beside the chat can be dragged; a double click
   restores the automatic size (32 columns; as many lines as there are rows, at
   most half of the column). Drags stop where 18 columns, 40 columns of chat or
-  two lines of a pane would be lost. The choice and the sizes are kept in
-  `tui-view.json` in the state root and removed by the reset.
+  two lines of a pane would be lost. The choice, the sizes and the folds are
+  kept in `tui-view.json` in the state root and removed by the reset.
 - **Chat list.** State and agent per chat (the agent before the title from 40
   columns on, otherwise below it), an empty line between two chats, the directory when it is
   not that of the project, unread mark `*`, pinned
   chats first (`Pinned` in the second line), and the
   chat's subagents below it. `>` marks the open entry. A group of idle
   subagents is one row that opens and closes. When another project has a live
-  chat too, the list has a header per project. `Enter` or a click folds it;
-  `Ctrl+F` or a click on its `+` starts a chat there. Choosing a chat of another
+  chat too, the list has a header per project. `Enter` or a click folds it, and
+  its `▸` or `▾` shows which; `Ctrl+F` or a click on its `+` starts a chat there.
+  Choosing a chat of another
   project goes to that project and chat. `F9` finds the chats of all projects.
   "This terminal client" in the menu chooses whether all active subagents of
   other projects are listed, or only those that wait for you.
+  Its heading, `Chats (F9: find)`, folds the whole chat list with `Enter` or a
+  click (`▾` open, `▸` folded), the same way as the Agents pane.
+  While either pane is folded the border between them is hidden and the other
+  pane takes the freed height; with both folded both headings stay and the
+  rest of the column goes to the chat. The stored Agents height is kept and
+  comes back when the pane is unfolded. In the narrow terminal the Chats
+  window ignores the Chats fold: it has no heading to toggle and always shows
+  the rows.
 - **Chat.** Title and facts (state, agent, context use, cost), the transcript,
   the question panel, queued messages, the message box.
 - **Message line.** The most important message of this project; `F5`,
@@ -162,7 +177,8 @@ Going back to a chat returns to the place where you were reading, as long as the
 client runs.
 
 Tools, diffs and thoughts are one line each; a running thought and a failed tool
-are open. Two or more finished tool calls in a row fold into one line with their
+are open. A row that folds shows `▸` folded and `▾` unfolded. Two or more
+finished tool calls in a row fold into one line with their
 number, changed lines and kinds, as in the web app; a click opens and closes it,
 and so does a search that finds text inside. "Show" does not fold them. A click
 opens or closes one row, `F6` all of them. A context compaction is one line too;
@@ -187,7 +203,7 @@ the chat, send a message, or go away again and miss something new.
 | `F1` | Show or hide the help |
 | `F2`, `Ctrl+P` | Go to the chat list |
 | `F9` | Find a chat or subagent by name, agent or directory |
-| `F8` | Show or hide the Agents pane |
+| `F8` | Show or hide the Agents pane; the fold is kept while it is hidden |
 | `F3`, `Ctrl+O` | Choose another project |
 | `F4`, `Ctrl+N` | Start a new chat |
 | `F5` | Menu |
@@ -195,7 +211,7 @@ the chat, send a message, or go away again and miss something new.
 | `Alt+T`, `Alt+R` | Next display of tool calls, of reasoning |
 | `F7` | Go to the next chat that needs an answer, in any project |
 | `Tab` | Move between message box, question, chat list and agents |
-| `Enter` | Send, or choose the selected entry |
+| `Enter` | Send, choose the selected entry, or fold or unfold a heading in the left panes |
 | `Alt+Enter`, `Ctrl+J` | New line in the message |
 | `Alt+S` | While the agent works: send now instead of queue, or the reverse |
 | `Ctrl+V` | Attach the image in the clipboard |
@@ -207,7 +223,7 @@ the chat, send a message, or go away again and miss something new.
 | `Alt+O` | Model and other options of this chat |
 | `Alt+M` | What you can do with the selected chat, agent or session; the same as a right click on it. Elsewhere: with the open chat |
 | `F10`, `Alt+I` | Show or hide "This chat": context use, plan, running work and queued messages |
-| `Up` | In an empty message box: earlier messages |
+| `Up` | In a list: the heading from the first row; in an empty message box: earlier messages |
 | `PgUp`, `PgDn`, `Ctrl+Home`, `End` | Scroll |
 | `F12`, `Alt+K`, `Ctrl+Shift+F` | Find a text in this chat, also in folded tools and thoughts; `Enter`, `Shift+Enter`: next, previous match |
 | Letters in a menu, in "Find a chat" or in the Agents pane | Show only the entries with these words; `Ctrl+U` empties the filter, in the Agents pane also `Esc` |
@@ -235,17 +251,24 @@ themselves.
 
 A pane at the right with the context use and cost (a warning from 80 % on), the
 usage limits of the account where the agent reports them, the agent's latest plan with its progress, and what runs: subagents and background
-work. From 140 columns on it stands beside the conversation and comes by itself
+work. From 140 columns on it stands beside the chat and comes by itself
 while there is a plan or something runs. `F10`, `Alt+I`, or "Sidebar: context, plan,
 running and queued work" in the menu (`F5`), hides it, or shows it also without either. In a narrower
-terminal the key opens it in a window.
+terminal the key opens it in a window; its headings fold there too, the same
+as beside the conversation.
 
-A click on the plan or on running work goes to it in the conversation, or opens
-the subagent; **Stop** is there where the agent offers it. With the keyboard:
-`Tab` to the pane, `Up` and `Down`, then `Enter` to go there or `S` to stop. The
-border can be dragged, and a double click restores its 34 columns. The choice
-and the width are kept in `tui-view.json`. In a subagent's view, context and plan
-are the subagent's, and only subagents are listed as running.
+Each heading (Context, Plan usage, Queued, Plan, Running) folds with `Enter` or
+a click and shows `▾` while open or `▸` while folded; its fact stays, and a
+warning stands on the heading only while folded. A click on the plan's lines or
+on running work goes to it in the chat, or opens the subagent; **Stop**
+is there where the agent offers it. The Plan heading itself only folds; its
+lines still open the plan. With the keyboard: `Tab` to the pane, `Up` and
+`Down`, then `Enter` to toggle a heading or go to an entry, or `S` to stop. The
+border can be dragged, and a double click restores its 34 columns. The choice,
+the width and the folded sections are kept in `tui-view.json`. While Queued is
+folded, the waiting messages stand above the message box again with their
+buttons. In a subagent's view, context and plan are the subagent's, and only
+subagents are listed as running.
 
 ### Filter of the Agents pane
 
@@ -253,7 +276,9 @@ Go there with `Tab` and type. A session is found by its own name and by the
 names of its agent and project, which stay above it. Folded projects and agents
 are not searched, and neither are sessions the agent has not listed yet; its
 "Load more…" stays for that reason. The filter stays while you open a session,
-also one of another project.
+also one of another project. Typing in a folded Agents pane unfolds it first,
+and the same letter goes into the filter; folding keeps the filter for when
+the pane unfolds.
 
 ### Scrollbars
 
@@ -386,7 +411,7 @@ Some terminals keep the right button for a menu of their own; use `Alt+M` there.
   `/model` opens the list of models, filtered as you type; `/model opus` starts
   with that filter. These two commands stay in the client, also when the agent
   has a command of the same name; until the agent named its options they go to it.
-- **Agent definitions…** in the menu adds, edits and removes agents, for this
+- **Agent definitions** in the menu adds, edits and removes agents, for this
   project or for all. **Add agent…** also stands in the list of a new chat.
   `Esc` keeps what was typed. A definition that another client changed meanwhile
   is never overwritten without a question, and removing a global one first
@@ -485,12 +510,12 @@ open the session again: the draft in the message box, the queue paused. So this
 client keeps no copy of a draft that its own server saves when it stops, and
 removes its copy of a text that comes back into the message box. A server that
 keeps running does not offer drafts again, so after **Quit, but keep the server
-running** they are in `tui-unsent.json`. "Saving messages…" in the menu
+running** they are in `tui-unsent.json`. "Saving messages" in the menu
 turns the server's saving off; then all drafts go to `tui-unsent.json` as before.
 
 ## Subagents
 
-Open a subagent from the chat list or from "Background work" in the menu. Its
+Open a subagent from the chat list or from "Background tasks" in the menu. Its
 view is read-only and has no message box; its permission requests can be
 answered. The menu goes to its parents and stops it, where the agent allows
 that. `Esc` returns to the chat.
@@ -502,9 +527,9 @@ open, copy the session id, load more, and forget. An agent that needs consent or
 a sign-in first says so in its row. What is listed and what "forget" and "delete" remove is
 specified in `docs/WEBAPP.md` (**History**).
 
-## Project files
+## Files
 
-"Project files" in the menu browses the project as the server allows it and
+"Files" in the menu browses the project as the server allows it and
 shows a file read-only with line numbers. `e` opens the file in the editor. It
 is offered only without `--server`, because a remote server's files are not
 here. The client gives the terminal to the editor and takes it back afterwards.

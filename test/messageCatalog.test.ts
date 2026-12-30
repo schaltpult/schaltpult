@@ -69,7 +69,7 @@ const SAMPLE_PARAMS: { [C in MessageCode]?: CatalogParams[C] } = {
   "configuration.file-problem": { file: "agents.json" },
   "launch.already-starting": { agent: "Claude" },
   "consent.not-saved": { reason: "disk full" },
-  "overview.announcement": { text: "No conversation needs input." },
+  "overview.announcement": { text: "No chat needs input." },
   "boundary.failure": { text: "Something went wrong." },
   "project.refused": { reason: "open request failed" },
   "recovery.reconnect-failed": { reason: "boom" },

@@ -111,15 +111,15 @@ describe("terminal client: menu and mouse", function () {
     const copied = (text: string): boolean => terminal.written().includes(`\x1b]52;c;${Buffer.from(text).toString("base64")}\x07`);
     const message = "Look:\n\n```ts\nconst a = 1;\n```";
     await server.startChat(message);
-    await terminal.waitForText(/\n[ *]+Conversation 1/);
-    await terminal.click("Conversation 1  ");
+    await terminal.waitForText(/\n[ *]+Chat 1/);
+    await terminal.click("Chat 1  ");
     await terminal.waitForText("Agent  copy");
     await terminal.waitForText(/const a = 1;[^`]*```/); // the whole answer
     await terminal.click("copy");
     await terminal.waitForText("Copied, if your terminal allows it.");
     assert.ok(copied(message));
-    await menu(terminal, "Write & read", "Copy from this chat", "Code (ts): const a = 1;");
-    await terminal.waitForNoText("Copy from this chat");
+    await menu(terminal, "Write & read", "Copy from this chat…", "Code (ts): const a = 1;");
+    await terminal.waitForNoText("Copy from this chat…");
     assert.ok(copied("const a = 1;"));
   });
 

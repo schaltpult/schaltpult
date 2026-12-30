@@ -8,8 +8,9 @@
 // only, so host text and reasons are never parsed as markup.
 
 import { formatSize } from "../util/format.js";
+import { COMMAND_COPY, withEllipsis } from "../presentation/commandCopy.js";
 import {
-  OUTCOME_FAILED, OUTCOME_UNCERTAIN, MEANING_FAILED, MEANING_UNCERTAIN, PREVIEW_ONE_ATTACHMENT, PREVIEW_NO_TEXT, DETAIL_SHOW, DETAIL_HIDE, RECOVER_LABEL, RETRY_LABEL, DISCARD_LABEL, DISCARD_PROMPT, CONFLICT_HEADING_DRAFT, CONFLICT_HEADING_RETAINED, CONFLICT_BODY, CONFLICT_REPLACE, CONFLICT_APPEND, CONFLICT_CANCEL, RECOVERED_DRAFT, RECOVERED_RETAINED, REPLACED_DRAFT, APPENDED_DRAFT, RECOVERY_NOT_CONFIRMED, RETRIED_SENTENCE, DISCARDED_SENTENCE, DISCARD_CANCELLED, INSERTED_FAILED, INSERTED_UNCERTAIN, couldntRecover, couldntDiscard, couldntRetry, conflictCancelled, conflictOpened, conflictNames,
+  OUTCOME_FAILED, OUTCOME_UNCERTAIN, MEANING_FAILED, MEANING_UNCERTAIN, PREVIEW_ONE_ATTACHMENT, PREVIEW_NO_TEXT, DETAIL_SHOW, DETAIL_HIDE, DISCARD_PROMPT, CONFLICT_HEADING_DRAFT, CONFLICT_HEADING_RETAINED, CONFLICT_BODY, CONFLICT_REPLACE, CONFLICT_APPEND, CONFLICT_CANCEL, RECOVERED_DRAFT, RECOVERED_RETAINED, REPLACED_DRAFT, APPENDED_DRAFT, RECOVERY_NOT_CONFIRMED, RETRIED_SENTENCE, DISCARDED_SENTENCE, DISCARD_CANCELLED, INSERTED_FAILED, INSERTED_UNCERTAIN, couldntRecover, couldntDiscard, couldntRetry, conflictCancelled, conflictOpened, conflictNames,
 } from "../presentation/failedWorkCopy.js";
 import { h } from "../webview/dom.js";
 import { BYTES_UNAVAILABLE_SENTENCE } from "./uploadCopy.js";
@@ -315,8 +316,8 @@ export function createFailedWorkView(opts: FailedWorkViewOptions): FailedWorkVie
 
     const actions = h("div", "failed-work-actions");
     const detail = button("failed-work-detail", DETAIL_SHOW);
-    const recover = button("failed-work-recover", RECOVER_LABEL);
-    const discard = button("failed-work-discard", DISCARD_LABEL);
+    const recover = button("failed-work-recover", COMMAND_COPY["failedWork.recover"].label);
+    const discard = button("failed-work-discard", withEllipsis(COMMAND_COPY["failedWork.discard"].label));
     actions.append(detail, recover, discard);
 
     const detailBody = h("div", "failed-work-detail-body");
@@ -367,7 +368,7 @@ export function createFailedWorkView(opts: FailedWorkViewOptions): FailedWorkVie
       append: button("failed-work-append", CONFLICT_APPEND),
       cancel: button("failed-work-cancel", CONFLICT_CANCEL),
       confirmPrompt: h("p", "failed-work-confirm-prompt"),
-      confirmDiscard: button("failed-work-discard", DISCARD_LABEL),
+      confirmDiscard: button("failed-work-discard", COMMAND_COPY["failedWork.discard"].label),
       confirmKeep: button("failed-work-keep", "Keep"),
     };
     buildConflict(st);
@@ -428,7 +429,7 @@ export function createFailedWorkView(opts: FailedWorkViewOptions): FailedWorkVie
       return;
     }
     if (st.retry !== undefined) return;
-    const retry = button("failed-work-retry", RETRY_LABEL);
+    const retry = button("failed-work-retry", COMMAND_COPY["failedWork.retry"].label);
     retry.addEventListener("click", () => retryRow(st));
     st.actions.insertBefore(retry, st.discard);
     st.retry = retry;

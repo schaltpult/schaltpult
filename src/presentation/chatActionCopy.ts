@@ -1,22 +1,22 @@
-// The conversation actions of the displayed chat: the same permissions and
-// action list a conversation card uses (`cardActions`), with the terminal's
-// "this chat" wording as an explicit label override.
+// The chat actions of the displayed chat: the same permissions and
+// action list a chat card uses (`cardActions`), with the "this chat" wording
+// as an explicit label override.
 
 import { cardActions } from "../agentOverview/cardActions.js";
 import type { CardSummary } from "../agentOverview/contract.js";
+import { COMMAND_COPY, withEllipsis } from "./commandCopy.js";
 
 export type ActionCard = Pick<CardSummary, "permittedActions" | "unread" | "pinned">;
 
-/** Displayed-chat menu labels. The card menu keeps the general row wording. */
-export const DISPLAYED_CHAT_ACTION_LABELS = {
-  rename: "Rename this chat…",
-  markUnread: "Mark this chat as unread",
-  pin: "Pin this chat to the top",
-  unpin: "Unpin this chat",
-  stopAndClose: "Stop and close this chat…",
-} as const;
-
 export type DisplayedChatActionId = "rename" | "mark-unread" | "pin" | "stop-and-close";
+
+const labels = {
+  rename: withEllipsis(COMMAND_COPY["chat.rename"].thisChat),
+  markUnread: COMMAND_COPY["chat.markUnread"].thisChat,
+  pin: COMMAND_COPY["chat.pin"].thisChat,
+  unpin: COMMAND_COPY["chat.unpin"].thisChat,
+  stopAndClose: COMMAND_COPY["chat.stopAndClose"].thisChat,
+} as const;
 
 /** The displayed chat's actions: the card's permission-filtered set, limited to
  * the actions the chat menu offers, in the shared order with its own labels. */
@@ -24,7 +24,6 @@ export function displayedChatActions(
   card: ActionCard | undefined,
 ): readonly { id: DisplayedChatActionId; label: string }[] {
   if (card === undefined) return [];
-  const labels = DISPLAYED_CHAT_ACTION_LABELS;
   const actions: { id: DisplayedChatActionId; label: string }[] = [];
   for (const { id } of cardActions(card)) {
     switch (id) {

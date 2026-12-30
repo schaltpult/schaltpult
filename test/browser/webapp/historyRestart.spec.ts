@@ -72,7 +72,7 @@ test("after a real restart every agent is collapsed with no session, card or cha
     await expect(page.locator("#agents-region [data-role='agents-row']:is([data-kind='hint'],[data-kind='load-more'])")).toHaveCount(0);
     await expect(page.locator("#agents-region [data-role='row-status']")).toHaveCount(0);
     await expect(inlineBlock(page)).toHaveCount(0);
-    await expect(page.locator("#running-region").getByText("No open conversations")).toBeVisible();
+    await expect(page.locator("#running-region").getByText("No open chats")).toBeVisible();
     await expect(page.locator("#running-region [data-role='running-card']")).toHaveCount(0);
     await expect(page.locator("#stop-chat")).toBeHidden();
     await expect(composer(page)).toBeHidden();

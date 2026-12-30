@@ -2,6 +2,7 @@
 // the state Esc returns to, and one sizing rule for the lists inside them.
 
 import { wrapTextWithAnsi, type Component, type Focusable, type OverlayHandle, type OverlayOptions, type SizeValue, type Terminal } from "@earendil-works/pi-tui";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import type { ReviewNotes } from "../presentation/reviewNotes.js";
 import type { Dialog, MenuEntry, MenuPage, ScreenPlace } from "./chatMenu.js";
 import { noteLines, shownFile, type ShownFile } from "./changesPage.js";
@@ -283,7 +284,8 @@ export function createAppOverlays(ctx: OverlayContext) {
         .map((line, index) => `${index === 0 ? ctx.theme.bold(names.padEnd(keyWidth)) : " ".repeat(keyWidth)}${line}`));
     };
     const view = new LinesView({ theme: ctx.theme, scrollbars: ctx.scrollbars, lines, height: () => overlayHeight(ctx.terminal.rows), onKey() {} });
-    const title = !ctx.canChangeKeys() || ctx.chat() === undefined ? "Keys" : `Keys  (change them: ${ctx.keys.name("menu")}, Keys)`;
+    const keysTitle = COMMAND_COPY["panel.keyboardShortcuts"].label;
+    const title = !ctx.canChangeKeys() || ctx.chat() === undefined ? keysTitle : `${keysTitle}  (change them: ${ctx.keys.name("menu")}, ${keysTitle})`;
     showBox("help", title, view, { width: "80%" });
   }
 

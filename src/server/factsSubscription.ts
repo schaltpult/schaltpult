@@ -488,7 +488,7 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
             raiseStopStopped(stopSink, stopKey, clearedQueued, endedHasFailed, ctx.tabId, clearedNext);
           } else if (endedLabel !== undefined) {
             if (successor !== undefined) {
-              raiseStopSuccessor(stopSink, stopKey, endedLabel, ctx.conn.rootsPresentation?.titleOf(successor) ?? "the conversation", ctx.tabId);
+              raiseStopSuccessor(stopSink, stopKey, endedLabel, ctx.conn.rootsPresentation?.titleOf(successor) ?? "the chat", ctx.tabId);
             } else {
               raiseStopSuccessorLauncher(stopSink, stopKey, endedLabel, ctx.tabId);
             }

@@ -7,12 +7,23 @@
     "R"
   ],
   "counts": {
-    "P": 2150,
-    "E": 6833,
+    "P": 2157,
+    "E": 6920,
     "R": 0
   },
   "defaulted": [],
   "tests": {
+    "test/abandonedRequests.test.ts": {
+      "abandoned requests > a turn ends all it asked, but not what a subagent or the time before asked": "E",
+      "abandoned requests > root: a website to open is not part of the work": "E",
+      "abandoned requests > root: ends the one request it was blocked on, whichever came first": "E",
+      "abandoned requests > root: leaves a request that background work can still wait for": "E",
+      "abandoned requests > root: leaves requests when it is not certain which one is meant": "E",
+      "abandoned requests > subagent: a website to open is not part of the work": "E",
+      "abandoned requests > subagent: ends the one request it was blocked on, whichever came first": "E",
+      "abandoned requests > subagent: leaves a request that background work can still wait for": "E",
+      "abandoned requests > subagent: leaves requests when it is not certain which one is meant": "E"
+    },
     "test/about.test.ts": {
       "formatAboutDetail > renders build version and license on separate lines": "E",
       "package.json About contribution > adds schaltpult.about to the Agents pane overflow via view/title": "E",
@@ -341,11 +352,11 @@
       "agentOverviewProjection > §5.2 directory collision disambiguation > identical paths are one directory: both labels stay the basename": "E",
       "agentOverviewProjection > §5.2 directory collision disambiguation > identical paths still disambiguate against a different directory sharing the basename": "E",
       "agentOverviewProjection > §5.2 title precedence > empty session title falls through to the next rung": "E",
-      "agentOverviewProjection > §5.2 title precedence > fallback ordinal produces 'Conversation N'": "E",
+      "agentOverviewProjection > §5.2 title precedence > fallback ordinal produces 'Chat N'": "E",
       "agentOverviewProjection > §5.2 title precedence > user title beats session title beats historical title": "P",
       "agentOverviewProjection > §5.4 Quick Pick attention ranking > groups needs-input > crash/recovery > unread > other, one group only": "E",
       "agentOverviewProjection > §6.2 creating/stopping operation flags > creatingSession is Creating session with 'Preparing the first message', never Ready/Working": "P",
-      "agentOverviewProjection > §6.2 creating/stopping operation flags > stopping → Stopping with 'Closing conversation'": "P",
+      "agentOverviewProjection > §6.2 creating/stopping operation flags > stopping → Stopping with 'Closing chat'": "P",
       "agentOverviewProjection > §6.2 failed-open intent split > failed-open beats generic lifecycle error": "P",
       "agentOverviewProjection > §6.2 failed-open intent split > first-send failure → Session creation failed, without a session id": "P",
       "agentOverviewProjection > §6.2 failed-open intent split > gone → Session unavailable with 'Previous session no longer exists'": "E",
@@ -384,7 +395,7 @@
       "agentOverviewProvider lifecycle (06.3-06 Task 2) > malformed persisted view state is discarded and a fresh snapshot still replays (belt 2)": "E",
       "agentOverviewProvider lifecycle (06.3-06 Task 2) > readiness replays a fresh snapshot without clearing unread or rebuilding Chat DOM (AO-14, §11.2)": "P",
       "agentOverviewProvider lifecycle (06.3-06 Task 2) > visibility restore re-posts a fresh snapshot; hidden publications are withheld (AO-14)": "E",
-      "agentOverviewProvider manifest (06.3-06 Task 2) > contributes exactly three schaltpult views in order Agents → Running agents → Chat, Chat renamed with the id unchanged (AO-01)": "E",
+      "agentOverviewProvider manifest (06.3-06 Task 2) > contributes exactly three schaltpult views in order Agents → Chats → Chat, Chat renamed with the id unchanged (AO-01)": "E",
       "agentOverviewProvider tracer (06.3-06 §15.3 step 3) > activating a card displays the conversation in Chat with zero aggregate-seam traffic (AO-05)": "P",
       "agentOverviewProvider tracer (06.3-06 §15.3 step 3) > forged chatId never reaches the coordinator (§11.4 gate before any call)": "P",
       "agentOverviewProvider tracer (06.3-06 §15.3 step 3) > renders one card end-to-end: registry → coordinator snapshot → provider post → renderer card": "P",
@@ -414,8 +425,8 @@
       "agentOverviewRenderer (06.3-04) > §14.4/AO-16: Escape while the rename input is focused dismisses the rename and never emits cancel-turn; the local-UI belt-2 signal rides open/close": "P",
       "agentOverviewRenderer Queued badge (17-03 QUEUE-06) > renders '3 queued' after [Draft] in the status row and hides at 0 with identity preserved": "E",
       "agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4) > AO-08 (12): Draft badge and detail/health rows toggle the hidden attribute exactly with their data": "E",
-      "agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4) > Cancel turn appears only when permittedActions includes it and targets that card (§10.3)": "P",
-      "agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4) > More menu offers New conversation with this agent, prefilled from that card (§10.1)": "E",
+      "agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4) > More menu offers New chat with this agent, prefilled from that card (§10.1)": "E",
+      "agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4) > Stop turn appears only when permittedActions includes it and targets that card (§10.3)": "P",
       "agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4) > a renewed close confirmation re-arms Stop and close while repeated snapshots of the same question stay disabled (§10.4)": "E",
       "agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4) > compares the host question number across count changes and re-arms on a new number (§10.4)": "E",
       "agentOverviewRenderer actions (06.3-08 §5.1/§10.1/§10.3/§10.4) > inline confirmation disables repeat destructive clicks until the host settles it (§10.4)": "P",
@@ -1353,7 +1364,7 @@
       "simultaneous hidden permission+form coalesce to one Open-only toast; pending old toast never stacks, stale Open is inert, the new episode is offered exactly once": "E",
       "the native card X is host-relayed: it hides both surfaces, survives a re-presentation and clears on healthy": "E",
       "the warning's settings link asks the host to open the inactivity setting": "E",
-      "warning renders honest copy with Cancel turn and Restart while turn truth stays unchanged": "E"
+      "warning renders honest copy with Stop turn and Restart the agent while turn truth stays unchanged": "E"
     },
     "test/browser/webapp/agentAccount.spec.ts": {
       "a signed-out agent offers sign-in at once; the View menu shows the account and signs out after a question": "E",
@@ -1370,6 +1381,8 @@
     "test/browser/webapp/appearance.spec.ts": {
       "Dense drops corners, shadows and motion but keeps a visible selection": "E",
       "Mocha is the palette under both OS color-scheme emulations": "E",
+      "a grown message box does not move a reader who opened tools at the end of the chat": "E",
+      "changing density with the transcript at its end keeps it at the end": "E",
       "density moves spacing and bars while the control floors hold": "E",
       "every surface follows the density switch without small targets or sideways scroll (desktop)": "E",
       "every surface follows the density switch without small targets or sideways scroll (phone)": "E",
@@ -1413,8 +1426,14 @@
       "the View menu searches earlier messages and saves the chat; keys jump; a card pins": "E"
     },
     "test/browser/webapp/chatSidebar.spec.ts": {
+      "a held message while Queued is folded is shown once above the message box": "E",
+      "a limit warning shows on the folded Plan usage heading": "E",
+      "folding still works until reload when storage is unavailable": "E",
+      "folds queued messages above the message box once, with working buttons": "E",
+      "folds sections from the mouse and keyboard, keeps focus, and remembers them across a reload": "E",
       "in a narrow window it is a drawer, and a subagent opens from it": "E",
       "the right column opens by default on a wide window and shows the plan and running work": "E",
+      "two tabs folding different sections keep both folds": "E",
       "what waits to be sent stands in the sidebar instead of above the message box": "E"
     },
     "test/browser/webapp/childAnswers.spec.ts": {
@@ -1425,7 +1444,7 @@
       "two tabs racing the same child answer settle once and the loser gets the stale-action notice": "E"
     },
     "test/browser/webapp/childCancel.spec.ts": {
-      "Cancel current work sends one host-validated cancel and Cancelling… gives way to the reported outcome": "E",
+      "Stop this subagent's work sends one host-validated cancel and Stopping… gives way to the reported outcome": "E",
       "a fresh observed episode re-authorizes one more cancel": "E",
       "a non-plain cancel grant never shows the control and posts no cancel": "E",
       "an ordinary finish clears pending and is never reported as a cancellation": "E",
@@ -1511,7 +1530,8 @@
       "configuration and consent survive a real server restart over one state root": "E",
       "env values are editable in the management surface and absent from every ordinary surface": "E",
       "global removal stops only the inheriting project's chat while an override project keeps running": "E",
-      "literal argv with spaces, quotes and metacharacters reaches the spawned process exactly": "E"
+      "literal argv with spaces, quotes and metacharacters reaches the spawned process exactly": "E",
+      "the open Agent definitions drawer shows its title once": "E"
     },
     "test/browser/webapp/configurationRaw.spec.ts": {
       "raw JSON applies a protocol value and refuses an unknown one": "E",
@@ -1674,6 +1694,16 @@
     "test/browser/webapp/launcherReconnect.spec.ts": {
       "a launcher opened while reconnecting is inert and the old chat never receives its first message": "E"
     },
+    "test/browser/webapp/leftPanesFold.spec.ts": {
+      "a This chat toggle is one quiet full-width disclosure row, with keyboard, hover and focus-visible evidence": "E",
+      "at narrow width the drawer ignores stored folds and shows the real body with no toggle": "E",
+      "folds the Agents and Chats headings by mouse and keyboard, keeps focus, and persists both across reload": "E",
+      "gives every fold state its own geometry, hides the split, and lets the expanded pane take the freed height": "E",
+      "ignores absent, unknown and corrupt stored fold ids": "E",
+      "keeps the stored agentsHeight and restores the same split after folding and unfolding": "E",
+      "search and New work while Chats is folded, the saved fold stays chats, and closing search restores the fold": "E",
+      "two tabs folding different left panes merge into one stored set": "E"
+    },
     "test/browser/webapp/lifecycle.spec.ts": {
       "closing the last page drops only the lease; the in-flight work survives and is re-presented": "E",
       "server shutdown retires every acquired owner and reports a confirmed result": "E"
@@ -1719,7 +1749,7 @@
     },
     "test/browser/webapp/pendingStrip.spec.ts": {
       "a row removed between snapshot and click changes only the status line": "E",
-      "a snapshot removal of the focused row moves focus to the next Open, then New conversation": "E",
+      "a snapshot removal of the focused row moves focus to the next Open, then New chat": "E",
       "an unanswered consent card hides the strip until it is resolved": "E",
       "the strip lists another root's request and Open selects with zero ACP calls": "E",
       "the strip stays hidden before the first roots snapshot and while unauthorized": "E",
@@ -1801,7 +1831,7 @@
       "removing a queued prompt during a running turn drops it without a failed-work row or a bubble": "E"
     },
     "test/browser/webapp/protocolV2Subagents.spec.ts": {
-      "Cancel current work on a v2 child sends one cancel and confirms from its idle cancelled (V7)": "E",
+      "Stop this subagent's work on a v2 child sends one cancel and confirms from its idle cancelled (V7)": "E",
       "a v2 child appears in the strip, streams in its own tab and answers its permission (V7)": "E"
     },
     "test/browser/webapp/protocolV2Terminal.spec.ts": {
@@ -1877,7 +1907,9 @@
       "inactivity warning dismissal > the chat warning X removes the card, survives an unrelated re-render, and returns for a new stall": "E",
       "inactivity warning dismissal > the overview warning X hides the alert row while card activation and a later stall still work": "E",
       "live health (52-01, HEALTH-01) > a live stall renders the verbatim card and overview line, announces once and clears with progress": "E",
-      "stale banner after a same-chat re-presentation > re-presenting the stalled chat never wedges the header warning after progress": "E"
+      "stale banner after a same-chat re-presentation > re-presenting the stalled chat never wedges the header warning after progress": "E",
+      "the inactivity warning card stays inside the viewport (loaded at 390)": "E",
+      "the inactivity warning card stays inside the viewport (shrunk from 1280 to 390)": "E"
     },
     "test/browser/webapp/recoveryRestart.spec.ts": {
       "crash-row reconnect (52-06) > Reconnect is single-shot while in flight and restores the same chat with the draft": "E",
@@ -1962,11 +1994,11 @@
       "the agents region caps at a share of the rail and scrolls with many definitions": "E",
       "the chat content shares the rail's inset at the pane split": "E",
       "the four pane title bands share one baseline at 1440": "E",
-      "the running card shares the Running agents heading's left edge": "E",
+      "the running card shares the Chats heading's left edge": "E",
       "with no conversation the rail drops its duplicate start and count, and agent rows rest unhighlighted": "E"
     },
     "test/browser/webapp/round2RailData.spec.ts": {
-      "Agents precedes Running agents in the rail and a project-scoped row keeps its badge": "E",
+      "Agents precedes Chats in the rail and a project-scoped row keeps its badge": "E",
       "browser agent rows hide the Global badge, show no scope chip without a project override, and keep the path in the tooltip": "E",
       "two conversations in one project omit the repeated project label and each card carries its relative activity time": "E"
     },
@@ -2050,6 +2082,7 @@
       "saving a global log level persists and applies, and removing it restores the info default": "E",
       "saving one key preserves a dirty draft in the other key": "E",
       "settings.json and configuration.json survive a real server restart": "E",
+      "the inactivity warning placeholder is readable in full at 1280 and 390 px in every density": "E",
       "the root-chat override is inherited by a child session's permission request": "E",
       "the settings view renders one panel with the six rows, its sections and no agent-management section": "E",
       "two tabs of the same root chat mirror the temporary approval override": "E"
@@ -2466,6 +2499,7 @@
       "ChatAggregate > regression WR-01: the echo claim window closes at the prompt-response boundary (success and cancellation)": "P",
       "ChatAggregate > stderr → timeline stderr row; crash → lifecycle crashed + crash item + kill handle disposed": "P",
       "ChatAggregate > stop(): session/cancel once, tracker entries resolved cancelled, full teardown; second stop is a no-op": "P",
+      "ChatAggregate > the end of a v1 turn cancels what the turn asked, and nothing else": "E",
       "ChatAggregate E2 activity time > carries the agent's session updatedAt when it is the newest fact": "E",
       "ChatAggregate E2 activity time > ignores an unparseable updatedAt instead of inventing a time": "E",
       "ChatAggregate E2 activity time > keeps the newer host-observed prompt time over an older agent updatedAt": "E"
@@ -2890,7 +2924,20 @@
       "chat sidebar content > lists active subagents and background work, a subagent only once": "P",
       "chat sidebar content > lists the messages that wait, the held one first, and not those on their way": "E",
       "chat sidebar content > names the chat and leaves out what the agent did not report": "P",
-      "chat sidebar content > shows the last plan and its progress": "P"
+      "chat sidebar content > shows the last plan and its progress": "P",
+      "chat sidebar headings > gives context its percentage and the warning only when full": "E",
+      "chat sidebar headings > gives plan the progress and running its count and a needs-input warning": "E",
+      "chat sidebar headings > gives plan usage the highest known percentage and warns on any limit": "E",
+      "chat sidebar headings > gives queued the total, or the waiting count when it is empty, and warns on a held message": "E",
+      "chat sidebar headings > keeps today's order and leaves out absent sections": "E"
+    },
+    "test/chatSidebarView.test.ts": {
+      "chat sidebar view folds (fake DOM) > draws the present sections in order from the shared headings": "E",
+      "chat sidebar view folds (fake DOM) > keeps queue buttons working while unfolded and hidden while folded": "E",
+      "chat sidebar view folds (fake DOM) > keeps the fact and shows the heading warning only while folded": "E",
+      "chat sidebar view folds (fake DOM) > leaves every body out when all are folded, and draws absent sections not at all": "E",
+      "chat sidebar view folds (fake DOM) > makes the whole heading row one quiet toggle with the label as its accessible name": "E",
+      "chat sidebar view folds (fake DOM) > toggles from the button, keeps focus on it across the full redraw, and opens the plan from its body only": "E"
     },
     "test/chatV2Delivery.test.ts": {
       "Retry while a send-now request is in flight becomes a next row and releases only at insertion": "E",
@@ -3213,15 +3260,15 @@
       "search: searchOverview root hits > returns no hits for an empty or whitespace query": "E"
     },
     "test/childStripCancel.test.ts": {
-      "child strip cancel confirmation (browser-supplied fact) > Cancel work posts exactly one child/cancel-work and removes the confirmation; a second activation posts nothing": "E",
       "child strip cancel confirmation (browser-supplied fact) > Escape inside the confirmation dismisses it without posting or bubbling a cancel": "E",
-      "child strip cancel confirmation (browser-supplied fact) > Keep waiting dismisses, posts nothing, restores the button and returns focus to it": "E",
+      "child strip cancel confirmation (browser-supplied fact) > Keep working dismisses, posts nothing, restores the button and returns focus to it": "E",
+      "child strip cancel confirmation (browser-supplied fact) > Stop work posts exactly one child/cancel-work and removes the confirmation; a second activation posts nothing": "E",
       "child strip cancel confirmation (browser-supplied fact) > a child-facts patch that removes the fact closes an open confirmation and restores the native control in the same pass": "E",
       "child strip cancel confirmation (browser-supplied fact) > a failed synchronous send (host error notice for this child) returns the cancel control for a retry": "E",
       "child strip cancel confirmation (browser-supplied fact) > a mid-view confirmation-copy change patches the open box in place": "E",
       "child strip cancel confirmation (browser-supplied fact) > a native payload (no confirmation fact) keeps the shipped single-activation cancel": "E",
       "child strip cancel confirmation (browser-supplied fact) > an error notice for another child does not release a confirmed cancel": "E",
-      "child strip cancel confirmation (browser-supplied fact) > cancelPending shows only Cancelling…, removes the confirmation and hands focus to the timeline": "E",
+      "child strip cancel confirmation (browser-supplied fact) > cancelPending shows only Stopping…, removes the confirmation and hands focus to the timeline": "E",
       "child strip cancel confirmation (browser-supplied fact) > first activation swaps the control for the host-copied confirmation and focuses the confirm button": "E",
       "child strip cancel confirmation (browser-supplied fact) > pending clears with a grant: the button returns exactly once; without the grant nothing renders": "E"
     },
@@ -3491,6 +3538,22 @@
       "8F8 command bridge > records every draft edit locally": "E",
       "8F8 command bridge > refuses a URL open without an open socket and delivers the local result": "E",
       "8F8 command bridge > releases an offline welcome/click through the launcher feature and sends nothing": "P"
+    },
+    "test/commandCopy.test.ts": {
+      "command copy catalog > contains no ellipsis, three dots or ampersand except progress text": "P",
+      "command copy catalog > counts needs input with one shared function": "E",
+      "command copy catalog > does not say conversation": "P",
+      "command copy catalog > gives each accessible name its visible label": "P",
+      "command copy catalog > keeps the decided wording": "P",
+      "command copy catalog > matches the package.json command titles and category": "P",
+      "command copy catalog > rejects unknown command ids at compile time": "P",
+      "command copy catalog > uses one spelling for on and off marks in the terminal menu": "E"
+    },
+    "test/commandLiteralCopy.test.ts": {
+      "command copy literal scan > has no literal copy of a catalog string in src/ or the generators outside the catalog": "E",
+      "command copy literal scan > rejects the old fold signs as a prefix of a label in the generators": "E",
+      "command copy matcher self-tests > finds exact, ellipsis, template and different-capitalisation copies": "E",
+      "command copy matcher self-tests > rejects near misses and single-word case changes": "E"
     },
     "test/commandPalette.test.ts": {
       "palette fuzzy matching (UI refresh stage 7) > accepts acronym-style matches whose runs start at word boundaries": "E",
@@ -4661,6 +4724,15 @@
     "test/focusable.test.ts": {
       "focusableIn (S-6) > keeps candidates in document order and drops hidden, hidden-ancestor and zero-rect nodes": "P"
     },
+    "test/folds.test.ts": {
+      "fold state > parses arrays of string ids and keeps unknown ids": "E",
+      "fold state > reads the stored set again before each write so another tab keeps its folds": "E",
+      "fold state > reads the web app key, and corrupt text folds nothing": "E",
+      "fold state > recovers from corrupt stored text with the next toggle": "E",
+      "fold state > serialises a set and toggles without changing the old one": "E",
+      "fold state > still folds in memory while storage is unavailable or throws": "E",
+      "fold state > treats corrupt storage as nothing folded": "E"
+    },
     "test/format.test.ts": {
       "format: basename (D-3) > splits on both separators and returns the final segment verbatim": "P",
       "format: formatSize > never shows 1000 of a unit": "E",
@@ -5289,7 +5361,7 @@
       "layout shell — renderer [data-role='bottom'] structure > transient views (welcome, consent, add-agent, loading) render inside the new shell": "E",
       "preserved-behavior invariants (BRIEF AC 9) > [data-role='timeline'] stays the sole scroll owner across shell rebuilds and never unmounts": "P",
       "preserved-behavior invariants (BRIEF AC 9) > drafts restore across shell rebuilds (verbatim, before user interaction)": "P",
-      "welcome launcher (06.1 step 4 — D-05/D-06/D-08 + A2) > Start conversation emits the existing welcome/click intent; no manage QuickPick entry remains": "P",
+      "welcome launcher (06.1 step 4 — D-05/D-06/D-08 + A2) > Start chat emits the existing welcome/click intent; no manage QuickPick entry remains": "P",
       "welcome launcher (06.1 step 4 — D-05/D-06/D-08 + A2) > default selection = most-recent agent for the cwd; falls back to the first entry": "P",
       "welcome launcher (06.1 step 4 — D-05/D-06/D-08 + A2) > zero agents → direct configuration action instead of an empty selector": "E"
     },
@@ -5304,6 +5376,12 @@
       "leaf helpers (P02b domain) > stableJson sorts object keys, keeps array order and omits undefined members": "P",
       "leaf helpers (P02b domain) > truncateWithEllipsis keeps text at the cap and ends longer text with one ellipsis": "P",
       "leaf helpers (P02b domain) > viewport helpers expose the 600px breakpoint and a 1440 fallback without a window": "P"
+    },
+    "test/leftPaneFolds.test.ts": {
+      "left pane folds (fake DOM shell) > has one row template per fold state and hides the split when either pane folds": "E",
+      "left pane folds (fake DOM shell) > never changes the stored agentsHeight while folding and restores it on unfold": "E",
+      "left pane folds (fake DOM shell) > puts quiet disclosure toggles inside both h2 headings, with exact accessible names": "E",
+      "left pane folds (fake DOM shell) > search expands Chats and shows its results without changing the saved fold": "E"
     },
     "test/legacyMessages.test.ts": {
       "legacy messages (2C adapter) > timeline records > a child row scopes the entry to the child and keys it apart from the root row": "P",
@@ -5899,7 +5977,7 @@
       "overview view-title actions (06.3-08 §8.2/§10.2/§10.3) > overview rename shares the one title write (overview card + Chat header + snapshot)": "E",
       "unified New-conversation launcher (06.3-08 §10.1) > Change folder… re-picks the launcher directory through the native picker": "E",
       "unified New-conversation launcher (06.3-08 §10.1) > New prefills the current conversation's agent/cwd; cancel before registration creates no card and returns to it": "P",
-      "unified New-conversation launcher (06.3-08 §10.1) > Start conversation registers exactly one new conversation with the shown directory": "P",
+      "unified New-conversation launcher (06.3-08 §10.1) > Start chat registers exactly one new chat with the shown directory": "P",
       "untargeted Next input (07-02 IN-01, §8.2) > arrivals update counts without selection changes; nextInput cycles creation order with zero ACP RPCs": "E"
     },
     "test/overviewRoots.test.ts": {
@@ -5927,7 +6005,7 @@
       "overview watchdog health (08-04) > only live named restart requests pass the bridge — forged targets and absent offers are rejected": "P",
       "overview watchdog health (08-04) > overview restart request reveals the named confirmation deliberately; keeping it has zero process effects": "E",
       "overview watchdog health (08-04) > progress and settlement clear owner health; a redraw/reload has no timing or automatic actions": "E",
-      "overview watchdog health (08-04) > renderer shows health as text beside the unchanged state; Restart… menu stays keyed to its card": "E",
+      "overview watchdog health (08-04) > renderer shows health as text beside the unchanged state; Restart the agent… menu stays keyed to its card": "E",
       "overview watchdog health (08-04) > replacement/closure during confirmation invalidates it; confirm happens exactly once and never replays": "E"
     },
     "test/ownedRetirement.test.ts": {
@@ -5968,7 +6046,7 @@
       "package command contract (CROSS-01) > contributes exactly the core six plus the pre-existing, Phase 3, 05-04 and 06 commands": "E",
       "package command contract (CROSS-01) > declares the schaltpult-sessions webview ABOVE schaltpult.chat.view in the schaltpult container (D-01, 13-01)": "E",
       "package command contract (CROSS-01) > opens the stock Settings editor filtered to this extension": "E",
-      "package command contract (CROSS-01) > places Schaltpult: Debug Agents Config in the schaltpult-sessions overflow": "E"
+      "package command contract (CROSS-01) > places Debug Agent Definitions in the schaltpult-sessions overflow": "E"
     },
     "test/packageFreshness.test.ts": {
       "package freshness > archive excludes standalone outputs and server-only dependencies": "E",
@@ -6204,7 +6282,7 @@
       "panel intent security > chat/cancel-turn ownership > rejects retired identities after replacement; a closed owner reaches the aggregate, which acts on nothing": "E",
       "panel intent security > chat/cancel-turn ownership > rejects welcome and consent view cancellation without starting or granting anything": "E",
       "panel intent security > chat/close affordances (D-03) > Keep dismisses the card and keeps the chat; a later forged close-stop without a pending card is a no-op": "E",
-      "panel intent security > chat/close affordances (D-03) > Stop & close cancels-and-closes the confirmed chat; a duplicate close-stop is a no-op": "P",
+      "panel intent security > chat/close affordances (D-03) > Stop and close cancels-and-closes the confirmed chat; a duplicate close-stop is a no-op": "P",
       "panel intent security > chat/close affordances (D-03) > a natural agent exit retires a pending Stop/Keep card — no stale confirm card, forged close-stop is inert (WR-01)": "E",
       "panel intent security > chat/close affordances (D-03) > an unsent draft makes close show the card; clearing the draft restores immediate close": "E",
       "panel intent security > chat/close affordances (D-03) > closing a chat with a running turn shows the inline Stop/Keep card and closes nothing": "P",
@@ -6282,13 +6360,13 @@
       "auth card reveal and return (U01/B12) > chat/auth-return is allow-listed and validated against the owning flow": "E",
       "auth card reveal and return (U01/B12) > setup-failed card offers Retry sign-in and Cancel sign-in with the approved failure copy": "E",
       "auth card reveal and return (U01/B12) > terminal-waiting card carries the approved Waiting copy, Cancel sign-in and Return to chat": "E",
-      "load overlay (06-02, HIST-08) > Cancel Load posts the allow-listed host-validated intent": "E",
+      "load overlay (06-02, HIST-08) > Cancel loading posts the allow-listed host-validated intent": "E",
       "load overlay (06-02, HIST-08) > Escape over the overlay cancels the load, never the turn (CROSS-03)": "P",
       "load overlay (06-02, HIST-08) > a show-chat snapshot envelope with loadInProgress reconstructs the overlay (reload-safe)": "E",
       "load overlay (06-02, HIST-08) > chat/cancel-load is allow-listed and validated against the host-owned loading chat": "P",
-      "load overlay (06-02, HIST-08) > focus moves to Cancel Load when the overlay appears": "E",
+      "load overlay (06-02, HIST-08) > focus moves to Cancel loading when the overlay appears": "E",
       "load overlay (06-02, HIST-08) > overlay lift removes the scrim, re-enables the composer and returns focus to it": "E",
-      "load overlay (06-02, HIST-08) > renders the overlay with verbatim copy, status role and Cancel Load; composer disabled while up": "P",
+      "load overlay (06-02, HIST-08) > renders the overlay with verbatim copy, status role and Cancel loading; composer disabled while up": "P",
       "load overlay (06-02, HIST-08) > the resume notice renders both copy lines as the first timeline row": "E"
     },
     "test/panelState.test.ts": {
@@ -6502,7 +6580,7 @@
       "captures the request position and preserves it on the permission audit record": "E",
       "permission timeline chronology > keeps answered permissions before later messages after subsequent pushes and replay": "E",
       "permission timeline chronology > orders mixed pending and settled interactions at the same anchor across replay": "E",
-      "reanchors a pending request when a definitely failed prompt removes its echo": "E",
+      "reanchors a request when a definitely failed prompt removes its echo": "E",
       "repositions early interactions when their anchor is appended": "E"
     },
     "test/permissionV2.test.ts": {
@@ -8758,7 +8836,7 @@
       "attention surfacing e2e (21-05, ATTN-04/05, INSP-04) > next-input with ONLY a descendant pending opens the child transcript (ATTN-05 wiring)": "E",
       "child navigation e2e (21-03, INSP-01/02, AC-05/07) > a forged root-shaped send/queue/draft while the child is displayed is inert — no frame, no root state change; the queued prompt survives": "P",
       "child navigation e2e (21-03, INSP-01/02, AC-05/07) > an armed restart confirmation is NOT confirmable from the child view — §11 restricted set (21-CR-01)": "P",
-      "child navigation e2e (21-03, INSP-01/02, AC-05/07) > cancel from the child header strip rides the panel dispatch: exactly one session/cancel, then the Cancelling… overlay clears on the authoritative idle": "E",
+      "child navigation e2e (21-03, INSP-01/02, AC-05/07) > cancel from the child header strip rides the panel dispatch: exactly one session/cancel, then the Stopping… overlay clears on the authoritative idle": "E",
       "child navigation e2e (21-03, INSP-01/02, AC-05/07) > renderer: a foreign-child snapshot never repaints the displayed child": "E",
       "child navigation e2e (21-03, INSP-01/02, AC-05/07) > renderer: root-owned recovery/restart/stalled cards never render in the child view — snapshot replay and live pushes are inert there (21-CR-01)": "E",
       "child navigation e2e (21-03, INSP-01/02, AC-05/07) > renderer: the restricted child shell renders the strip and PHYSICALLY omits every forbidden control (INSP-02)": "E",
@@ -9654,7 +9732,7 @@
       "subagents/treeView — prototype-named idle stop reasons > renders the raw reason verbatim instead of an inherited Object member": "E",
       "subagents/treeView — subagentTree() rows over a 3-level tree (OVER-01) > joins node + record into ordered rows with depth, ancestor titles and per-parent groups": "P",
       "subagents/treeView — subagentTree() rows over a 3-level tree (OVER-01) > unread/needsInput facts: a requires_action child row flags needsInput; view state stays read-only": "E",
-      "subagents/treeView — work-state label vocabulary (OVER-01) > cancelPending overlays \"Cancelling…\" first for EVERY stored state and never mutates the stored view (SUB-08)": "E",
+      "subagents/treeView — work-state label vocabulary (OVER-01) > cancelPending overlays \"Stopping…\" first for EVERY stored state and never mutates the stored view (SUB-08)": "E",
       "subagents/treeView — work-state label vocabulary (OVER-01) > each state carries a stable tag and no error flag except an idle error outcome": "E",
       "subagents/treeView — work-state label vocabulary (OVER-01) > idle outcome text maps every KNOWN_STOP_REASONS member; unknown reasons stay raw and bounded (D-WORK-02, E6)": "E"
     },
@@ -9835,8 +9913,8 @@
       "close UX via the shared §10.4 guard (TABS-04 equivalent) > §7.4: closing the focused chat focuses the next survivor in creation order; the last close returns to welcome": "E",
       "rename via the overview action (D-07 equivalent, §10.2) > a committed title publishes the shared snapshot; whitespace-only commits nothing meaningful": "E",
       "rename via the overview action (D-07 equivalent, §10.2) > overview/rename validation: membership, non-empty trim, 1k cap (T-4-03/T-4-08)": "E",
-      "renderer: the Stop/Keep card anchors in the interactions slot (never a modal, never under a tab) > Keep chat dismisses the card and emits close-keep for the owning chat": "E",
-      "renderer: the Stop/Keep card anchors in the interactions slot (never a modal, never under a tab) > a close/confirm for the focused chat renders inside [data-role='bottom']'s interaction slot with Stop & close / Keep chat": "E",
+      "renderer: the Stop/Keep card anchors in the interactions slot (never a modal, never under a tab) > Keep open dismisses the card and emits close-keep for the owning chat": "E",
+      "renderer: the Stop/Keep card anchors in the interactions slot (never a modal, never under a tab) > a close/confirm for the focused chat renders inside [data-role='bottom']'s interaction slot with Stop and close / Keep open": "E",
       "renderer: the Stop/Keep card anchors in the interactions slot (never a modal, never under a tab) > a confirmation for a NON-focused chat renders nothing in the Chat view — its card lives on the overview": "E"
     },
     "test/tabsStrip.test.ts": {
@@ -10465,12 +10543,15 @@
     },
     "test/tuiListView.test.ts": {
       "the list of the terminal client > a right click selects a row and asks for its menu, and opens nothing": "E",
+      "the list of the terminal client > behaves exactly as before without a heading": "E",
       "the list of the terminal client > cuts a long mark before it hides the name of its row": "E",
       "the list of the terminal client > filters a tree by the words of a row and of the rows above it": "E",
       "the list of the terminal client > gives a row only the lines it needs, and a gap belongs to no row": "E",
       "the list of the terminal client > goes to another open entry, and a list that takes its place starts at the same place": "E",
       "the list of the terminal client > has a scrollbar while it is longer than its place, to click and to drag": "E",
+      "the list of the terminal client > keeps a foldable heading apart from rows while filtering, paging and setRows, and typing while folded unfolds first": "E",
       "the list of the terminal client > names the agent before the title and parts the chats, not their subagents": "E",
+      "the list of the terminal client > reaches a foldable heading with Up, toggles it with Enter or a click, and returns Down to the first row": "E",
       "the list of the terminal client > scrolls with the wheel at once, wherever the selection is, and keys come back to it": "E"
     },
     "test/tuiMenu.test.ts": {
@@ -10499,6 +10580,10 @@
     "test/tuiMenuLayout.test.ts": {
       "terminal client: menu and mouse > continues in the browser: the link names the chat and signs one browser in": "E",
       "terminal client: menu and mouse > finds a chat by its agent, and filters a menu by letters": "E",
+      "terminal client: menu and mouse > folds the left panes from the keyboard, keeps the folds stored, and restores them after a restart": "E",
+      "terminal client: menu and mouse > hides a folded Agents pane with F8, keeps the fold while it is hidden, and restores it still folded": "E",
+      "terminal client: menu and mouse > hides the border and gives the other pane the freed height, keeping the dragged agents height": "E",
+      "terminal client: menu and mouse > ignores unknown stored fold ids": "E",
       "terminal client: menu and mouse > marks a model as a favourite and lists it first": "E",
       "terminal client: menu and mouse > returns to the place where the user was reading, per chat": "E",
       "terminal client: menu and mouse > reviews the changed files one after the other": "E",
@@ -10506,11 +10591,13 @@
       "terminal client: menu and mouse > shows the agents above the chats: sessions, a new chat, hiding, and borders to drag": "E",
       "terminal client: menu and mouse > shows, folds and hides tool calls as chosen, and remembers it": "E",
       "terminal client: menu and mouse > starts a chat in another directory, and Esc keeps the project": "E",
-      "terminal client: menu and mouse > starts and uses a chat with the mouse, and typing goes to the message box after a click in the list": "E"
+      "terminal client: menu and mouse > starts and uses a chat with the mouse, and typing goes to the message box after a click in the list": "E",
+      "terminal client: menu and mouse > unfolds a folded Agents pane when letters are typed, and keeps an existing filter through folding": "E"
     },
     "test/tuiMenuParity.test.ts": {
       "terminal client: menu layouts > the flat filter reaches deeper chooser leaves like the grouped filter": "P",
       "terminal client: menu layouts > the flat layout is the grouped layout flattened, with account and usage-limit entries": "P",
+      "the chat menu's on/off marks > uses one spelling for the auto-approve and auto-continue marks": "E",
       "the chat menu's turn actions > offers Restart the agent only for a live phase, and Stop this turn also while waiting": "E",
       "the values of a session option > the value in effect can be chosen again while another one is on its way": "E"
     },
@@ -10565,6 +10652,18 @@
       "terminal client process > restores the terminal and stops the server on SIGTERM": "E",
       "terminal client process > two clients that start together use one server": "E"
     },
+    "test/tuiProgramStatus.test.ts": {
+      "terminal client: status after a request > is done when a chat of another project ended without withdrawing its request": "E",
+      "terminal client: status after a request > is done when a chat of the open project ended without withdrawing its request": "E",
+      "terminal client: status after a request > is done when a subagent of another project ended without withdrawing its request": "E",
+      "terminal client: status after a request > is done when a subagent of the open project ended without withdrawing its request": "E",
+      "terminal client: status after a request > is done when the request of a chat of another project was answered": "E",
+      "terminal client: status after a request > is done when the request of a chat of the open project was answered": "E",
+      "terminal client: status after a request > is done when the request of a subagent of another project was answered": "E",
+      "terminal client: status after a request > is done when the request of a subagent of the open project was answered": "E",
+      "terminal client: status after a request > stays blocked by a question of background work in another project": "E",
+      "terminal client: status after a request > stays blocked by a question of background work in the open project": "E"
+    },
     "test/tuiProjects.test.ts": {
       "terminal client: several projects > F7 goes from a chat that waits to the one of the other project, and back": "E",
       "terminal client: several projects > adds a project from the list of projects, asks again for a wrong path, and Esc goes back": "E",
@@ -10591,7 +10690,8 @@
       "terminal prompts: one question > keeps a Send for a text that is not an own answer, and for a choice the agent needs": "E",
       "terminal prompts: one question > keeps the choices in view under a long question, within its height": "E",
       "terminal prompts: one question > takes an own answer in place of a choice, with letters and digits as text": "E",
-      "terminal prompts: one question > ticks several choices, counts them and sends them with Enter": "E"
+      "terminal prompts: one question > ticks several choices, counts them and sends them with Enter": "E",
+      "terminal prompts: stop and close questions > names the chat once, uses this chat for the displayed one, and falls back to the close reason": "P"
     },
     "test/tuiQuit.test.ts": {
       "terminal client: quitting with an own server > keeps the draft in the kept texts after quitting with \"keep the server\"": "E",
@@ -10631,6 +10731,7 @@
     },
     "test/tuiSettings.test.ts": {
       "terminal client: own keys and colours > gives a usual key of another action away, and says when none is left": "E",
+      "terminal client: own keys and colours > keeps the folded sections in the view file and leaves them out when empty": "E",
       "terminal client: own keys and colours > leaves out a capital letter, and the usual keys stay": "E",
       "terminal client: own keys and colours > leaves out a key chosen twice, and the usual keys stay": "E",
       "terminal client: own keys and colours > leaves out a key that is Enter, and the usual keys stay": "E",
@@ -10666,8 +10767,19 @@
     },
     "test/tuiSidebar.test.ts": {
       "terminal client: this chat > comes by itself with background work, and stops it": "E",
+      "terminal client: this chat > folds from the keyboard in the narrow window, keeping the selection on the heading": "E",
+      "terminal client: this chat > folds with the mouse, keeps all folded across a restart, and ignores absent sections": "E",
       "terminal client: this chat > opens and closes with Alt+I, keeps the choice and the width": "E",
-      "terminal client: this chat > opens over the conversation in a narrow terminal, and Enter opens a subagent": "E"
+      "terminal client: this chat > opens over the conversation in a narrow terminal, and Enter opens a subagent": "E",
+      "terminal client: this chat > shows a held message once above the message box while Queued is folded, with working buttons": "E",
+      "terminal client: this chat > shows the chat rows in the narrow Chats window even when the chats are folded in the wide layout": "E"
+    },
+    "test/tuiSidebarView.test.ts": {
+      "terminal sidebar headings > reaches headings with Up/Down; Enter toggles and keeps the selection on the heading": "E",
+      "terminal sidebar headings > selects the clicked heading explicitly, never another section's entry": "E",
+      "terminal sidebar headings > toggles from a click on the heading; body lines still open the plan": "E",
+      "terminal sidebar headings > uses the shared headings and facts, with only folded warnings beside the heading": "E",
+      "terminal sidebar headings > warns without a percentage and gives a warning its own line when it does not fit": "E"
     },
     "test/tuiStoredFiles.test.ts": {
       "terminal client: stored view settings and unsent texts > does not lose another client's view choice": "E",

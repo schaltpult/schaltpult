@@ -9,6 +9,7 @@ import {
   type AgentRemovalPlan, type ConfigurationFacts, type Rejection,
 } from "../../presentation/agentManagement.js";
 import { adoptionOf, markDraftEdited } from "../../client/agentDefinitions.js";
+import { COMMAND_COPY } from "../../presentation/commandCopy.js";
 import { SCOPE_LABELS } from "../../presentation/scopeLabels.js";
 import type { ServerFrameOf } from "../../wire/standaloneFrames.js";
 import type { ConfigurationDraft, ConfigurationPort, ConfigurationView } from "./configurationPort.js";
@@ -316,7 +317,7 @@ export function createConfigurationView(port: ConfigurationPort): ConfigurationV
         removeAgent.type = "button";
         removeAgent.className = "remove-agent";
         removeAgent.dataset.role = "configuration-remove-agent";
-        removeAgent.textContent = "Remove agent";
+        removeAgent.textContent = COMMAND_COPY["agents.removeDefinition"].short;
         removeAgent.addEventListener("click", () => requestRemoval(entry.name));
         row.append(removeAgent);
       }

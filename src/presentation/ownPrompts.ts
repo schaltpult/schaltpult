@@ -1,12 +1,14 @@
 // "Your messages in this chat": the user's own messages of the open chat, for
 // the list every client offers to jump between them.
 
+import { COMMAND_COPY } from "./commandCopy.js";
 import { filterTokens, matchesTokens } from "./textFilter.js";
 
+const ownMessages = COMMAND_COPY["transcript.ownMessages"];
+
 export const OWN_PROMPTS_COPY = {
-  action: "Your messages in this chat…",
-  title: "Your messages in this chat",
-  help: "Choose one of your messages and go to it",
+  action: ownMessages.label,
+  title: ownMessages.label,
   search: "Type a part of a message",
   empty: "You have not sent a message in this chat.",
   noMatch: "None of your messages matches.",

@@ -2,6 +2,7 @@
 // injected clock, timers and task queue, so every timing rule is deterministic.
 
 import assert from "node:assert/strict";
+import { COMMAND_COPY } from "../src/presentation/commandCopy.js";
 import { TRANSIENT_MS } from "../src/presentation/messagePlacement.js";
 import type { BarView, ScopeNames } from "../src/presentation/messagePlacement.js";
 import type { FieldRef, MessageAnchor, UserMessage } from "../src/messages/model.js";
@@ -144,7 +145,7 @@ describe("message bar (2B)", () => {
     for (const severity of ["error", "warning", "info"]) assert.equal(countOf(h, severity).hidden, true);
     assert.equal(listOf(h).hidden, true, "the list is closed");
     assert.equal(toggleOf(h).getAttribute("aria-expanded"), "false");
-    assert.equal(toggleOf(h).getAttribute("aria-label"), "Show messages");
+    assert.equal(toggleOf(h).getAttribute("aria-label"), COMMAND_COPY["panel.messages"].label);
     assert.equal(h.bar.isOpen(), false);
     assert.equal(h.root.dataset.tint, undefined);
     assert.equal(h.polite.getAttribute("aria-live"), "polite");

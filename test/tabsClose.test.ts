@@ -66,7 +66,7 @@ describe("close UX via the shared §10.4 guard (TABS-04 equivalent)", () => {
     await requestClose(h, chatId);
     await h.receive({ command: "chat/close-stop", chatId });
     await h.receive({ command: "chat/close-stop", chatId });
-    assert.deepEqual(h.panel.overview.snapshot().cards, [], "Stop & close tears down exactly once");
+    assert.deepEqual(h.panel.overview.snapshot().cards, [], "Stop and close tears down exactly once");
   });
 
   it("the requestClose verdicts stay host-owned: unknown chats and repeats are inert (§10.4)", async () => {
@@ -96,18 +96,19 @@ describe("renderer: the Stop/Keep card anchors in the interactions slot (never a
   const findCard = (root: FakeElement): FakeElement | undefined =>
     root.find((el) => el.classList.contains("close-confirm"));
 
-  it("a close/confirm for the focused chat renders inside \[data-role='bottom'\]'s interaction slot with Stop & close / Keep chat", () => {
+  it("a close/confirm for the focused chat renders inside \[data-role='bottom'\]'s interaction slot with Stop and close / Keep open", () => {
     const r = renderer(false);
     r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "T" });
     r.receive({ t: "close/confirm", chatId: "c" });
     const card = findCard(r.root);
     assert.ok(card, "card rendered");
+    assert.equal(card.children[0]!.textContent, "This chat has a running turn or an unsent draft.");
     const slot = r.root.find((e) => e.dataset.role === "interaction-slot")!;
     assert.ok(slot.contains(card), "anchored in the interactions slot above the composer");
     const row = card.children.find((e) => e.classList.contains("btn-row"))!;
     assert.ok(row, "action row rendered");
     const labels = row.children.filter((e) => e.tag === "button").map((e) => e.textContent);
-    assert.ok(labels.includes("Stop & close") && labels.includes("Keep chat"));
+    assert.ok(labels.includes("Stop and close") && labels.includes("Keep open"));
   });
 
   it("a confirmation for a NON-focused chat renders nothing in the Chat view — its card lives on the overview", () => {
@@ -117,11 +118,11 @@ describe("renderer: the Stop/Keep card anchors in the interactions slot (never a
     assert.equal(findCard(r.root), undefined);
   });
 
-  it("Keep chat dismisses the card and emits close-keep for the owning chat", () => {
+  it("Keep open dismisses the card and emits close-keep for the owning chat", () => {
     const r = renderer(false);
     r.receive({ t: "view", view: "show-chat", chatId: "c", cwd: "/ws", bannerTitle: "T" });
     r.receive({ t: "close/confirm", chatId: "c" });
-    const keep = findCard(r.root)!.children.flatMap((e) => e.children).find((e) => e.textContent === "Keep chat")!;
+    const keep = findCard(r.root)!.children.flatMap((e) => e.children).find((e) => e.textContent === "Keep open")!;
     keep.dispatch("click");
     assert.equal(findCard(r.root), undefined, "card dismissed");
     const keepMsg = r.sent.find((m) => m.command === "chat/close-keep") as { chatId?: string };

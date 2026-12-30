@@ -124,7 +124,7 @@ describe("terminal client: agent definitions", function () {
   it("removes a project's own definition, and the global one with its chats after a question", async () => {
     const terminal = await open();
     await server.startChat("hello");
-    await terminal.waitForText("Conversation 1");
+    await terminal.waitForText("Chat 1");
     await agent(terminal, "Echo", "Edit…");
     await terminal.click("( ) This project");
     await terminal.click("Save agent");

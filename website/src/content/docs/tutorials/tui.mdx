@@ -59,13 +59,13 @@ While the agent works, <Kbd>Enter</Kbd> queues your message and it is sent when 
 
 ## 8. Stop the turn
 
-Press <Kbd>Esc</Kbd> twice to stop the agent. The first press only asks, so a stray <Kbd>Esc</Kbd> does not end a long run. Queued messages then wait: open **Queued messages** in the menu and choose **Send the queue** or **Discard all**.
+Press <Kbd>Esc</Kbd> twice to stop the agent. The first press only asks, so a stray <Kbd>Esc</Kbd> does not end a long run. Queued messages then wait: open **Queued messages** in the menu and choose **Send queued** or **Discard**.
 
 <TutorialShot surface="tui" id="08-stop" title={"Stop the agent"} />
 
 ## 9. Mention a project file
 
-Type `@` and the start of a name to complete a path from the project root, one folder at a time. <Kbd>Tab</Kbd> takes the selected entry. A `/` at the start of the message lists the commands of the agent. To send a file itself, use **Attach files** in the menu, or <Kbd>Ctrl+V</Kbd> for an image in the clipboard. Over SSH that needs a terminal with the kitty clipboard protocol (OSC 5522).
+Type `@` and the start of a name to complete a path from the project root, one folder at a time. <Kbd>Tab</Kbd> takes the selected entry. A `/` at the start of the message lists the commands of the agent. To send a file itself, use **Attach files…** in the menu, or <Kbd>Ctrl+V</Kbd> for an image in the clipboard. Over SSH that needs a terminal with the kitty clipboard protocol (OSC 5522).
 
 <TutorialShot surface="tui" id="09-mention" title={"File completion"} />
 
@@ -77,7 +77,7 @@ Type `@` and the start of a name to complete a path from the project root, one f
 
 ## 11. Read project files
 
-Choose **Project files** in the menu and open a file to read it with line numbers. When the server runs on this computer, <Kbd>e</Kbd> opens the file in `$VISUAL` or `$EDITOR`, and closing the editor brings you back.
+Choose **Files** in the menu and open a file to read it with line numbers. When the server runs on this computer, <Kbd>e</Kbd> opens the file in `$VISUAL` or `$EDITOR`, and closing the editor brings you back.
 
 <TutorialShot surface="tui" id="11-files" title={"Project file"} />
 
@@ -91,13 +91,13 @@ Press <Kbd>F4</Kbd> again to start another chat; the first one keeps running. <K
 
 Press <Kbd>Ctrl+R</Kbd> to search what you sent before, in any chat of the project. Type a part of it; <Kbd>Enter</Kbd> puts it into the message box without sending it. For a long message, <Kbd>Alt+E</Kbd> opens the box in your editor. <Kbd>Shift+Up</Kbd> and <Kbd>Shift+Down</Kbd> go through your messages in the transcript.
 
-The server saves sent messages for the search, and they can contain secrets. **Saving sent messages…** in the menu turns that off and removes them. The menu also pins a chat to the top of the list and saves one as Markdown.
+The server saves sent messages for the search, and they can contain secrets. **Saving messages** in the menu turns that off and removes them. The menu also pins a chat to the top of the list and saves one as Markdown.
 
 <TutorialShot surface="tui" id="13-earlier" title={"Earlier messages"} />
 
 ## 14. Reopen a saved session
 
-Choose an agent in the **Agents** pane to list its saved sessions, then choose a session to reopen it. **New chat…** starts a fresh one. Agents that cannot list sessions say so in the pane.
+Choose an agent in the **Agents** pane to list its saved sessions, then choose a session to reopen it. **New chat** starts a fresh one. Agents that cannot list sessions say so in the pane.
 
 <TutorialShot surface="tui" id="14-history" title={"Saved sessions in the Agents pane"} />
 

@@ -225,7 +225,7 @@ describe("agentsViewRenderer consent revision and label ids (57 WR-03/WR-04)", (
     assert.notEqual(labelIds[0], labelIds[1], "ids are unique per row");
     rowById(view.root, spaced.id).dispatch("contextmenu");
     const menuItem = rowById(view.root, spaced.id).querySelectorAll(".row-menu-item")
-      .find(item => item.textContent === "Forget Session");
+      .find(item => item.textContent === "Forget session");
     assert.ok(menuItem, "the local row offers Forget");
     menuItem.dispatch("click");
     const block = rowById(view.root, spaced.id).querySelector(".agents-inline")!;

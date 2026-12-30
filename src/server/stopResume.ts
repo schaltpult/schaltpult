@@ -337,7 +337,7 @@ export function createStopResume(ctx: StopResumeCtx) {
             raiseStopStopped(stopSink, stopKey, outcome.clearedQueued, false, tabId, outcome.clearedNext ?? 0);
           } else if (stoppedLabel !== undefined) {
             if (successor !== undefined) {
-              raiseStopSuccessor(stopSink, stopKey, stoppedLabel, conn.rootsPresentation?.titleOf(successor) ?? "the conversation", tabId);
+              raiseStopSuccessor(stopSink, stopKey, stoppedLabel, conn.rootsPresentation?.titleOf(successor) ?? "the chat", tabId);
             } else {
               raiseStopSuccessorLauncher(stopSink, stopKey, stoppedLabel, tabId);
             }

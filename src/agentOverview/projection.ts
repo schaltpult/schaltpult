@@ -5,6 +5,7 @@
 // timers (browser-safe, WebviewBoundaryGate compatible).
 
 import type { LifecycleState } from "../connection/lifecycle.js";
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import type { SessionBinding } from "../connection/sessionBinding.js";
 import { detectPathFamily, type PathFamily } from "../util/pathFamily.js";
 import { splitSegments } from "../util/pathLexical.js";
@@ -29,7 +30,7 @@ export const PRIMARY_STATE_LABELS: Record<CardPrimaryState, string> = {
   "restoring-session": "Restoring session",
   "creating-session": "Creating session",
   "cancelling": "Cancelling",
-  "needs-input": "Needs input",
+  "needs-input": SHARED_TERMS.needsInput,
   "working": "Working",
   "ready": "Ready",
   "state-unavailable": "State unavailable",
@@ -78,7 +79,7 @@ type ProjectedCard = {
 
 /** §6.2 precedence, evaluated top-down; total — every input maps somewhere. */
 export function projectCard(input: ProjectionInput): ProjectedCard {
-  if (input.stopping) return { primary: "stopping", detail: "Closing conversation" };
+  if (input.stopping) return { primary: "stopping", detail: "Closing chat" };
 
   if (input.lifecycle.phase === "crashed") {
     return { primary: "crashed", detail: "Open Chat to inspect the retained transcript and recovery options" };
@@ -95,7 +96,7 @@ export function projectCard(input: ProjectionInput): ProjectedCard {
   }
 
   if (input.lifecycle.phase === "auth-required" || input.binding.state === "auth-required") {
-    return { primary: "sign-in-required", detail: "Open conversation to sign in" };
+    return { primary: "sign-in-required", detail: "Open chat to sign in" };
   }
 
   if (input.binding.state === "failed-open") {
@@ -171,7 +172,7 @@ function pendingDetail(unanswered: readonly PendingRequest[]): string | undefine
   return parts.join(" · ");
 }
 
-/** §5.2 title precedence: user > session > historical > `Conversation N`. */
+/** §5.2 title precedence: user > session > historical > `Chat N`. */
 type TitleSources = {
   userTitle?: string;
   sessionTitle?: string;
@@ -185,7 +186,7 @@ export function resolveTitle(sources: TitleSources): string {
   for (const rung of rungs) {
     if (rung !== undefined && rung !== "") return rung;
   }
-  return `Conversation ${sources.fallbackOrdinal}`;
+  return `Chat ${sources.fallbackOrdinal}`;
 }
 
 /** The coordinator's title precedence: local (custom) title, then the agent's
@@ -290,7 +291,7 @@ export function isWaitingState(state: CardPrimaryState): boolean {
 
 /** §5.4 urgency tiers over primary states alone: waiting > error/recovery >
  * any other active state > ready/state-unavailable. Shared by Quick Pick
- * ranking and the Running agents pane's most-urgent summary. */
+ * ranking and the Chats pane's most-urgent summary. */
 export function stateUrgencyTier(state: CardPrimaryState): number {
   if (isWaitingState(state)) return 0;
   if (ERROR_STATES.includes(state)) return 1;

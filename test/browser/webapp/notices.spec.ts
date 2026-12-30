@@ -58,7 +58,7 @@ async function createConversation(page: Page, expectedCards: number): Promise<vo
 
 async function renameCard(page: Page, index: number, title: string): Promise<void> {
   await cards(page).nth(index).locator("[data-role='card-menu']").click();
-  await page.locator("[data-role='card-menu-popup'] [data-role='card-menu-item']", { hasText: "Rename conversation" }).click();
+  await page.locator("[data-role='card-menu-popup'] [data-role='card-menu-item']", { hasText: "Rename chat" }).click();
   const input = cards(page).nth(index).locator(".card-rename");
   await input.fill(title);
   await input.press("Enter");
@@ -79,7 +79,7 @@ test("other-tab notices coalesce per conversation, take the line and expire into
     // One created sentence, never shown to the acting tab.
     await createConversation(page, 1);
     await expect(tabNotices(beside)).toHaveCount(1);
-    await expect(tabNotices(beside).first()).toHaveText("Created in another tab: Conversation 1.");
+    await expect(tabNotices(beside).first()).toHaveText("Created in another tab: Chat 1.");
     await expect(tabNotices(page)).toHaveCount(0);
 
     // A rename replaces that entry in place: created-then-renamed is one entry.
@@ -97,7 +97,7 @@ test("other-tab notices coalesce per conversation, take the line and expire into
 
     // Selecting a root in the acting tab is silent (P5).
     await cards(page).nth(1).locator("[data-role='card-main']").click();
-    await expect(page.locator("#chat-region-title")).toHaveText("Conversation 2");
+    await expect(page.locator("#chat-region-title")).toHaveText("Chat 2");
     await settleWindow(page, 300, "selecting the acting tab's own root sends no other-tab notice");
     await expect(tabNotices(beside)).toHaveCount(1);
 
@@ -105,15 +105,15 @@ test("other-tab notices coalesce per conversation, take the line and expire into
     // word precede the sentence); the newest text wins.
     const announced = await barAnnouncements(beside);
     const events = [
-      "Created in another tab: Conversation 1.",
+      "Created in another tab: Chat 1.",
       "Renamed in another tab: Shared plan.",
-      "Created in another tab: Conversation 2.",
-      "Created in another tab: Conversation 3.",
-      "Created in another tab: Conversation 4.",
+      "Created in another tab: Chat 2.",
+      "Created in another tab: Chat 3.",
+      "Created in another tab: Chat 4.",
     ];
     expect(announced).toHaveLength(events.length);
     events.forEach((sentence, index) => expect(announced[index]).toContain(sentence));
-    await expect(announcer(beside)).toContainText("Created in another tab: Conversation 4.");
+    await expect(announcer(beside)).toContainText("Created in another tab: Chat 4.");
 
     // The 15000 ms lifetime clears the line and announces nothing; every
     // conversation's notice now waits in Recent.
@@ -123,7 +123,7 @@ test("other-tab notices coalesce per conversation, take the line and expire into
     expect(await barAnnouncements(beside)).toHaveLength(5);
     const recent = await recentEntries(beside);
     await expect(recent.filter({ hasText: "Renamed in another tab: Shared plan." })).toHaveCount(1);
-    await expect(recent.filter({ hasText: "Created in another tab: Conversation 4." })).toHaveCount(1);
+    await expect(recent.filter({ hasText: "Created in another tab: Chat 4." })).toHaveCount(1);
   } finally { await ctx.dispose(); }
 });
 
@@ -247,7 +247,7 @@ test("notices that arrive while the tab is hidden expire unseen and are never re
     await expectNoStatus(beside);
     const whileHidden = await barAnnouncements(beside);
     expect(whileHidden).toHaveLength(1);
-    expect(whileHidden[0]).toContain("Created in another tab: Conversation 1.");
+    expect(whileHidden[0]).toContain("Created in another tab: Chat 1.");
 
     // Returning replays nothing: no row reappears and no announcement is re-issued.
     await setHidden(false);

@@ -26,7 +26,7 @@ async function stall(r: Renderer, chatId = "c1", dismissed = false) {
   });
 }
 
-test("warning renders honest copy with Cancel turn and Restart while turn truth stays unchanged", async ({ renderer: r }) => {
+test("warning renders honest copy with Stop turn and Restart the agent while turn truth stays unchanged", async ({ renderer: r }) => {
   await r.showChat({ ...CHAT });
   await turnRunning(r);
   await stall(r);
@@ -44,7 +44,7 @@ test("warning renders honest copy with Cancel turn and Restart while turn truth 
   await expect(send).toBeEnabled();
   await expect(send).toHaveText("Stop");
 
-  await card.getByRole("button", { name: "Cancel turn" }).click();
+  await card.getByRole("button", { name: "Stop turn" }).click();
   const cancel = await r.waitForMessage((m) => m.command === "chat/cancel-turn");
   expect(cancel.chatId).toBe("c1");
   expect(r.pageErrors()).toEqual([]);
@@ -57,7 +57,7 @@ test("Restart routes through the host-confirmed lease and is keyboard operable",
   const card = r.page.locator("[data-role=stalled-card]");
   await expect(card).toBeVisible();
 
-  await card.getByRole("button", { name: "Restart…" }).focus();
+  await card.getByRole("button", { name: "Restart the agent…" }).focus();
   await r.page.keyboard.press("Enter");
   const request = await r.waitForMessage((m) => m.command === "recovery/restart-request");
   expect(request.chatId).toBe("c1");
@@ -198,7 +198,7 @@ test("simultaneous hidden permission+form coalesce to one Open-only toast; pendi
     // The snapshot count is whatever had arrived at offer time (public toasts
     // are immutable; live counts stay in the overview) — 1 or 2 here.
     expect(calls[0]!.message).toMatch(/request(s)? needs? your answer/);
-    expect(calls[0]!.items).toEqual(["Open conversation"]);
+    expect(calls[0]!.items).toEqual(["Open chat"]);
 
     // Same-episode growth never reissues the pending toast.
     void tools.mock.requestPermission({
@@ -235,7 +235,7 @@ test("simultaneous hidden permission+form coalesce to one Open-only toast; pendi
     // Stale Open after the episode settled: zero authority — the selection
     // stays wherever the user left it, nothing activates.
     const selectionBefore = host.h.panel.overview.snapshot().selection;
-    settleToast[0]!("Open conversation");
+    settleToast[0]!("Open chat");
     await host.settle();
     expect(host.h.panel.overview.snapshot().selection).toEqual(selectionBefore);
 
@@ -310,7 +310,7 @@ test("fake-clock stall, form exclusion, unacknowledged cancel and confirmed Rest
     // Confirmed Restart from the REAL overview card menu (named target):
     // arms the shared lease, reveals the Chat confirmation.
     await host.overview.page.locator(`[data-role='running-card'][data-chat-id='${a}'] [data-role='card-menu']`).click();
-    await host.overview.page.getByRole("menuitem", { name: "Restart conversation…" }).click();
+    await host.overview.page.getByRole("menuitem", { name: "Restart the agent…" }).click();
     await host.settle();
     const confirm = host.chat.page.locator("[data-role=restart-card]");
     await expect(confirm).toBeVisible();

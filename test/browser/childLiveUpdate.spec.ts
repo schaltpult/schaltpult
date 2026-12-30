@@ -264,7 +264,7 @@ testWithOptions("cancelling: overlay text appears, the button is gone and focus 
 
   await r.receive(childFacts({ cancelPermitted: false, cancelPending: true }));
 
-  await expect(r.page.locator("[data-role='child-cancelling']")).toHaveText("Cancelling…");
+  await expect(r.page.locator("[data-role='child-cancelling']")).toHaveText("Stopping…");
   await expect(r.page.locator("[data-role='child-cancel']")).toHaveCount(0);
   await expect.poll(() => r.page.evaluate(() => (document.activeElement as HTMLElement | null)?.dataset.role)).toBe("timeline");
   expectNoPageErrors(r);

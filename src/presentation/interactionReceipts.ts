@@ -9,7 +9,7 @@ import type { SettledElicitationCard, SettledPermissionCard } from "../wire/prot
 const AUTO_APPROVAL_COPY: Record<AutoApprovalSource, string> = {
   "setting-global": "Auto-approval enabled by Settings (global)",
   "setting-project": "Auto-approval enabled by Settings (this project)",
-  chat: "Auto-approval enabled for this conversation",
+  chat: "Auto-approval enabled for this chat",
   rule: "Allowed by your rule",
 };
 

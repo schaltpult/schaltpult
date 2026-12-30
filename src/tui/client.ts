@@ -40,6 +40,7 @@ import { createEmitter } from "../util/emitter.js";
 import { randomUUID } from "node:crypto";
 import { isAllowedUrl } from "../util/safeUrl.js";
 import { messageText } from "../messages/catalog.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { createFailedWork, type FailedWork } from "./failedWork.js";
 import { createFileRequests, type ProjectFile } from "./fileRequests.js";
 import { createMessageSettings, type MessageSetting } from "./messageSettings.js";
@@ -310,7 +311,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     endOwner: chatId => receipts.endOwner(chatId),
     closeStopped: (_chatId, kept) => {
       closeChat();
-      emptyText = `This conversation was stopped.${kept === "" ? "" : " Its unsent text is kept: see Unsent texts in the menu."}`;
+      emptyText = `This chat was stopped.${kept === "" ? "" : ` Its unsent text is kept: see ${COMMAND_COPY["panel.unsentTexts"].label} in the menu.`}`;
       setDisplay("stopped");
       localStatus.clear(LOCAL_KEYS.loading);
     },

@@ -1,11 +1,14 @@
 // Texts that other places put into the message box: a quote, a selection, a
 // problem, the notes of a review. One wording for every client.
 
+import { COMMAND_COPY } from "./commandCopy.js";
 import { fenced, fileReference, type LineRange } from "./fileReferences.js";
 
+const quote = COMMAND_COPY["transcript.quote"];
+
 export const QUOTE_COPY = {
-  action: "Quote in message",
-  help: "Put the selected text into the message box as a quote",
+  action: quote.label,
+  help: quote.help,
 } as const;
 
 /** Markdown blockquote lines (`> …`, empty lines as `>`), without trailing spacing. */

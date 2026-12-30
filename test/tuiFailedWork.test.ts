@@ -27,6 +27,6 @@ describe("terminal client: failed work", () => {
     assert.equal(failed.first()?.busy, true);
     receive(failedWorkOutcomeFrame("c1", { kind: "refused", reason: "not-presented", recoveryId, itemId: "i1" }));
     assert.equal(failed.first()?.busy, false);
-    assert.deepEqual(told, ["That conversation is no longer open. The failed message is still listed."]);
+    assert.deepEqual(told, ["That chat is no longer open. The failed message is still listed."]);
   });
 });

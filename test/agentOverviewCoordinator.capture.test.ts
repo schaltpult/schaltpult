@@ -374,7 +374,7 @@ describe("agentOverviewCoordinator rung-3 historical title (06.3-12 §5.2)", () 
     const { h, calls } = rungHarness(() => "Old title");
     const b = h.addChat(); // provisional — sessionId undefined
     h.seams.get(b)!.onStateChange(statePayload());
-    assert.equal(h.coordinator.snapshot().cards.find((c) => c.chatId === b)!.title, "Conversation 2");
+    assert.equal(h.coordinator.snapshot().cards.find((c) => c.chatId === b)!.title, "Chat 2");
     assert.ok(calls.every((c) => c.sessionId !== undefined && typeof c.sessionId === "string"),
       "historicalTitleOf is never called for a provisional chat");
   });

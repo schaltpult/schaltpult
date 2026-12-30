@@ -1,4 +1,4 @@
-// The Running agents pane over all projects: the open project from its own
+// The Chats pane over all projects: the open project from its own
 // overview, the others from the project feed. Both clients draw this model.
 
 import type { CardPrimaryState, CardSummary, SummaryCounts } from "./contract.js";

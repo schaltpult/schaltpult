@@ -22,7 +22,7 @@ export const AGENTS_STATUS_TEXT = {
   /** An open whose load answered "no such session" — pruned from local history. */
   openGone: "This session no longer exists on the agent side. It was removed from local history.",
   /** An open that failed for any other reason (UI-SPEC §6 failure detail). */
-  openFailed: "Could not open the session. Start a new conversation.",
+  openFailed: "Could not open the session. Start a new chat.",
   /** The consent grant could not be persisted. */
   consentFailed: "Discovery access could not be saved. Try again.",
   /** The agent's agent definition changed between display and confirmation. */

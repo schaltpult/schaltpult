@@ -21,7 +21,7 @@ const childRow = (page: Page) =>
   card(page).locator("[data-role='child-row'][data-child-id]").filter({ has: page.locator("[data-role='child-title']", { hasText: "Researcher" }) });
 const rowState = (page: Page) => childRow(page).locator("[data-role='child-state']");
 const designation = (page: Page) => page.locator("[data-role='child-designation']");
-const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent conversation']");
+const childTimeline = (page: Page) => page.locator("[data-role='timeline'][aria-label='Subagent chat']");
 const rootTimeline = (page: Page) => page.locator("[data-role='timeline']").first();
 const cancelControl = (page: Page) => page.locator("[data-role='child-cancel']");
 const confirmStop = (page: Page) => page.locator("[data-role='child-cancel-confirm-stop']");
@@ -58,7 +58,7 @@ test("a v2 child appears in the strip, streams in its own tab and answers its pe
   }
 });
 
-test("Cancel current work on a v2 child sends one cancel and confirms from its idle cancelled (V7)", async ({ page }) => {
+test("Stop this subagent's work on a v2 child sends one cancel and confirms from its idle cancelled (V7)", async ({ page }) => {
   const ctx = await v2Server();
   try {
     await openChatShared(page, ctx.server.url, ctx.project, "v2");

@@ -14,6 +14,7 @@ import type { AgentProtocol } from "../domain/agentProtocol.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
 import type { EffectiveAgentDefinition } from "../discovery/catalog.js";
 import type { AgentRemovalPlan, RevokeFailure, ServerFrameOf } from "../wire/standaloneFrames.js";
+import { COMMAND_COPY } from "./commandCopy.js";
 import { SCOPE_LABELS } from "./scopeLabels.js";
 
 export type AgentScope = "global" | "project";
@@ -44,7 +45,7 @@ export const SCOPE_HINT = "Global definitions apply to every project; a project 
 
 /** The confirm label and the sentence of the agent-removal confirmation
  *  (the panel's pinned card and its native modal say the same). */
-export const REMOVE_AGENT_LABEL = "Remove agent";
+export const REMOVE_AGENT_LABEL = COMMAND_COPY["agents.removeDefinition"].short;
 export function removalConfirmText(agentName: string, liveChats: number): string {
   return liveChats > 0
     ? `Removing ${agentName} stops its ${liveChats} running chat${liveChats === 1 ? "" : "s"}.`
@@ -228,8 +229,8 @@ export function overrideRemovedText(message: ServerFrameOf<"configuration/remove
 }
 
 export const AGENT_MANAGEMENT_COPY = {
-  title: "Agent definitions",
-  add: "Add agent",
+  title: COMMAND_COPY["panel.agentDefinitions"].label,
+  add: COMMAND_COPY["agents.addDefinition"].short,
   save: "Save agent",
   cancel: "Cancel",
   empty: "No agents.",

@@ -1,6 +1,7 @@
 // The buttons of the queue in "This chat", for the terminal and the web app.
 
 import type { QueuedPromptView } from "../wire/protocol.js";
+import { COMMAND_COPY } from "./commandCopy.js";
 import { canSendQueued, queuedOnItsWay } from "./queueText.js";
 import { SEND_LATER_COPY } from "./sendLater.js";
 
@@ -14,16 +15,14 @@ export type QueueAction = {
     | { readonly edit: string };
 };
 
-export const QUEUE_COPY = { clearAll: "Clear all", send: "Send queued", discard: "Discard", remove: "Remove" } as const;
-
 /** Those of one message. */
 export function queueRowActions(item: QueuedPromptView, facts: { readonly sendNowOffered: boolean }): QueueAction[] {
   const { id } = item;
   const scheduled = item.state === "scheduled";
   return [
-    ...(scheduled || canSendQueued(item, facts) ? [{ label: SEND_LATER_COPY.sendNow, run: { command: "chat/queue-send", id } } as const] : []),
+    ...(scheduled || canSendQueued(item, facts) ? [{ label: COMMAND_COPY["composer.sendNow"].label, run: { command: "chat/queue-send", id } } as const] : []),
     ...(scheduled ? [{ label: SEND_LATER_COPY.edit, run: { edit: id } }] : []),
-    ...(queuedOnItsWay(item) && item.cancelable !== true ? [] : [{ label: QUEUE_COPY.remove, run: { command: "chat/queue-remove", id } } as const]),
+    ...(queuedOnItsWay(item) && item.cancelable !== true ? [] : [{ label: COMMAND_COPY["queue.remove"].label, run: { command: "chat/queue-remove", id } } as const]),
   ];
 }
 
@@ -32,9 +31,9 @@ export function queueRowActions(item: QueuedPromptView, facts: { readonly sendNo
 export function queueActions(queue: { readonly count: number; readonly paused?: true; readonly items: readonly QueuedPromptView[] }): QueueAction[] {
   if (queue.paused === true && (queue.count > 0 || queue.items.some(item => item.state === "next"))) {
     return [
-      { label: QUEUE_COPY.send, run: { command: "chat/queue-resume" } },
-      { label: QUEUE_COPY.discard, run: { command: "chat/queue-clear", includeNext: true } },
+      { label: COMMAND_COPY["queue.send"].label, run: { command: "chat/queue-resume" } },
+      { label: COMMAND_COPY["queue.discard"].label, run: { command: "chat/queue-clear", includeNext: true } },
     ];
   }
-  return queue.count > 0 ? [{ label: QUEUE_COPY.clearAll, run: { command: "chat/queue-clear" } }] : [];
+  return queue.count > 0 ? [{ label: COMMAND_COPY["queue.clearAll"].label, run: { command: "chat/queue-clear" } }] : [];
 }

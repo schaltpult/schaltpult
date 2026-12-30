@@ -24,17 +24,17 @@ import BusySendNote from '../../../components/docs/BusySendNote.astro';
 | `schaltpult.keepUnsent` | `save` | Whether drafts and waiting messages are kept, so that they survive a restart. Nothing is sent by itself. They can contain secrets. `off` also removes the saved ones. |
 | `schaltpult.notifyWhenFinished` | `false` | Notify when an agent finishes or stops with an error while its chat is not in view. |
 | `schaltpult.inactivityWarningSeconds` | `300` | Seconds without meaningful agent activity before the Chat shows a warning with Cancel and Restart. Not an ACP deadline. `0` disables it; malformed values fall back to 300. |
-| `schaltpult.responseReasoningDisplay` | `auto` | Starting display mode of reasoning in each conversation: `auto`, `collapsed`, `show` or `hide`. The banner toggle still wins for that conversation, and your last toggle is remembered. |
+| `schaltpult.responseReasoningDisplay` | `auto` | Starting display mode of reasoning in each chat: `auto`, `collapsed`, `show` or `hide`. The banner toggle still wins for that chat, and your last toggle is remembered. |
 | `schaltpult.responseToolCallDisplay` | `auto` | Same modes, for tool calls. With `hide`, a failed call keeps its notice. |
 | `schaltpult.logLevel` | `info` | Least severe level written to the **Schaltpult** output channel: `error`, `warn`, `info` or `debug`. The **Schaltpult Traffic** channel is controlled separately by `schaltpult.logTraffic`. Global only (window scope); applies immediately. |
 
 ## Views
 
-The **Schaltpult** Activity Bar container holds three webview views: **Agents**, **Running agents** and **Chat**.
+The **Schaltpult** Activity Bar container holds three webview views: **Agents**, **Chats** and **Chat**.
 
 ### Chat in an editor tab
 
-**Open Chat in Editor** (also a button in the Chat view's title) moves the chat into an editor tab, which you can split, pin or move like any other editor. **Move Chat to Sidebar** (also a button at the top right of the editor), or closing the tab, moves it back. Conversations, running turns and unsent drafts carry over. There is one chat at a time: it is in the sidebar or in the tab, never both. The location is remembered per workspace; in a workspace with no remembered location, `schaltpult.defaultChatLocation` chooses the sidebar or the editor tab.
+**Open Chat in Editor** (also a button in the Chat view's title) moves the chat into an editor tab, which you can split, pin or move like any other editor. **Move Chat to Sidebar** (also a button at the top right of the editor), or closing the tab, moves it back. Messages, running turns and unsent drafts carry over. There is one chat at a time: it is in the sidebar or in the tab, never both. The location is remembered per workspace; in a workspace with no remembered location, `schaltpult.defaultChatLocation` chooses the sidebar or the editor tab.
 
 <Gallery surface="vscode" ids={['06-editor-tab', '07-editor-split']} />
 
@@ -46,20 +46,20 @@ All commands are prefixed `Schaltpult:` in the Command Palette.
 |---|---|
 | `schaltpult.showLog` | Show Log |
 | `schaltpult.showTraffic` | Show Protocol Traffic |
-| `schaltpult.resetAll` | Reset Settings and State... |
+| `schaltpult.resetAll` | Reset Settings and State… |
 | `schaltpult.about` | About |
 | `schaltpult.openSettings` | Settings |
-| `schaltpult.permissionRules` | Always Allowed Requests... |
+| `schaltpult.permissionRules` | Always Allowed |
 | `schaltpult.connectToAgent` | Connect to Agent |
-| `schaltpult.addAgent` | Add Agent Configuration |
-| `schaltpult.removeAgent` | Remove Agent |
-| `schaltpult.debugAgentsConfig` | Debug Agents Config |
-| `schaltpult.newConversation` | New Conversation |
+| `schaltpult.addAgent` | Add Agent Definition |
+| `schaltpult.removeAgent` | Remove Agent Definition |
+| `schaltpult.debugAgentsConfig` | Debug Agent Definitions |
+| `schaltpult.newConversation` | New Chat |
 | `schaltpult.addSelectionToChat` | Add Selection to Chat |
 | `schaltpult.addFilesToChat` | Add File to Chat |
 | `schaltpult.switchChat` | Switch Chat |
-| `schaltpult.cancelCurrentTurn` | Cancel Current Turn |
-| `schaltpult.stopChat` | Stop Chat |
+| `schaltpult.cancelCurrentTurn` | Stop Turn |
+| `schaltpult.stopChat` | Stop and Close Chat |
 | `schaltpult.openChatPanel` | Open Chat Panel |
 | `schaltpult.openChatInEditor` | Open Chat in Editor |
 | `schaltpult.moveChatToSidebar` | Move Chat to Sidebar |
@@ -67,11 +67,11 @@ All commands are prefixed `Schaltpult:` in the Command Palette.
 | `schaltpult.setAgentModel` | Set Agent Model |
 | `schaltpult.chooseHistoryFolder` | Choose History Folder |
 | `schaltpult.refreshSessions` | Refresh Sessions |
-| `schaltpult.overview.newConversation` | New Conversation from Overview |
-| `schaltpult.overview.findConversation` | Find Conversation from Overview |
-| `schaltpult.overview.nextInput` | Go to Next Conversation Needing Input |
+| `schaltpult.overview.newConversation` | New Chat from Overview |
+| `schaltpult.overview.findConversation` | Find Chat |
+| `schaltpult.overview.nextInput` | Go to Next Chat Needing Input |
 
-Some commands are not in the Command Palette and are used from tree rows or menus: **Edit Agent**, **Copy Session ID**, **Forget Session** (removes metadata only, never agent-side state) and **Load More Sessions**.
+Some commands are not in the Command Palette and are used from tree rows or menus: **Edit Agent Definition**, **Copy Session ID**, **Forget Session** (removes metadata only, never agent-side state) and **Load More Sessions**.
 
 ## Add to chat
 
@@ -87,7 +87,7 @@ Paths are relative to the chat's directory. `@` file completion, quotes, saved p
 
 <Kbd>Alt+Up</Kbd> and <Kbd>Alt+Down</Kbd> in the chat go to your previous and next message. <Kbd>Alt+K</Kbd> finds a text in the chat, also in folded tools and reasoning.
 
-<Kbd>Escape</Kbd> runs **Cancel Current Turn** while a turn is in progress and the chat has keyboard focus, except when a popup, load overlay or overview-local UI is open.
+<Kbd>Escape</Kbd> runs **Stop Turn** while a turn is in progress and the chat has keyboard focus, except when a popup, load overlay or overview-local UI is open.
 
 ## History and recovery
 
@@ -98,9 +98,9 @@ Paths are relative to the chat's directory. `@` file completion, quotes, saved p
 
 ## Inactivity warning
 
-After `schaltpult.inactivityWarningSeconds` without meaningful agent activity in a running turn, the Chat shows a **possibly stalled** warning with **Cancel turn** and **Restart...** actions.
+After `schaltpult.inactivityWarningSeconds` without meaningful agent activity in a running turn, the Chat shows a **possibly stalled** warning with **Stop turn** and **Restart the agent…** actions.
 
 - **Counts as progress:** accepted agent messages, tool calls and updates, plan changes and usage changes for the live session. Typing, stderr output, titles and traffic logs do not count. Time spent waiting for your input or sign-in is not counted.
-- **Observe-only.** Expiry alone never cancels, kills or restarts anything. Only your explicit Cancel, or a confirmed Restart, acts.
-- **Restart** stops the running turn, starts a fresh agent process for the same conversation and restores the saved session when the agent supports it. Your prompt is never resent. **Dismiss** hides the card for that stalled turn.
+- **Observe-only.** Expiry alone never cancels, kills or restarts anything. Only your explicit **Stop turn**, or a confirmed **Restart now**, acts.
+- **Restart** stops the running turn, starts a fresh agent process for the same chat and restores the saved session when the agent supports it. Your prompt is never resent. **Dismiss** hides the card for that stalled turn.
 - Changes apply live, without a reload.

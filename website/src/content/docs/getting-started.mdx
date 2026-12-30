@@ -46,7 +46,7 @@ The same agent chats in a browser: a local server serves the app over loopback H
 
 4. The page exchanges the one-time fragment token for a session cookie and clears it from the address bar. Additional tabs and refreshes reuse the cookie. When password sign-in is configured, a browser without a valid session shows a **Sign in** form (username and password) instead; signing in enters the same authorized flow.
 
-5. Define at least one agent: open **Agent management** from the header menu, or write `~/.config/schaltpult/agents.json` (or the file named by `SCHALTPULT_CONFIG`). The server reads this file at startup, so restart it after editing the file by hand. For example:
+5. Define at least one agent: open **Agent definitions** from the header menu, or write `~/.config/schaltpult/agents.json` (or the file named by `SCHALTPULT_CONFIG`). The server reads this file at startup, so restart it after editing the file by hand. For example:
 
    ```json
    { "my-agent": { "command": "my-agent", "args": ["--acp"] } }
@@ -109,9 +109,9 @@ The extension targets VS Code `^1.125.0`.
 
    Some hosts require the VSIX version to differ from the installed one, otherwise the install can silently do nothing. If that happens, rebuild with a bumped `version`.
 
-2. Open the **Schaltpult** view in the Activity Bar. It contains the **Agents**, **Running agents** and **Chat** views.
+2. Open the **Schaltpult** view in the Activity Bar. It contains the **Agents**, **Chats** and **Chat** views.
 
-3. Define at least one agent: run **Schaltpult: Add Agent Configuration** from the Command Palette, or set `schaltpult.agents` in your settings. For example:
+3. Define at least one agent: run **Schaltpult: Add Agent Definition** from the Command Palette, or set `schaltpult.agents` in your settings. For example:
 
    ```json
    "schaltpult.agents": {

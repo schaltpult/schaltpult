@@ -1,6 +1,7 @@
 // "Agent definitions" in the menu: list, add, edit and remove agents. The
 // drafts live in the shared client core, so Esc never loses what was typed.
 
+import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import type { ClientCommand } from "../wire/clientCommands.js";
 import type { ManagementFormValues } from "../discovery/agentConfig.js";
 import type { AgentProtocol } from "../domain/agentProtocol.js";
@@ -14,6 +15,7 @@ import {
   savePreview, SCOPE_HINT, storeNotice, confirmRemovalCommand,
   type AgentScope, type ConfigurationEntry, type ConfigurationFacts, type LayerRevisions,
 } from "../presentation/agentManagement.js";
+import { COMMAND_COPY, withEllipsis } from "../presentation/commandCopy.js";
 import { SCOPE_LABELS } from "../presentation/scopeLabels.js";
 import type { Dialog, MenuEntry, MenuPage } from "./chatMenu.js";
 import { cleanLine, literalText } from "./sanitize.js";
@@ -210,7 +212,7 @@ export function agentForm(agents: AgentDefinitions, theme: Theme, host: AgentDef
   return () => {
     const key = `agent:${draft.editingName ?? ""}:${draft.version}`;
     if (draft.saved !== undefined) {
-      return { key: `${key}:saved`, title, rows: [words(cleanLine(draft.saved)), close, choice("Start a new chat…", () => { host.close(); host.newChat(); })] };
+      return { key: `${key}:saved`, title, rows: [words(cleanLine(draft.saved)), close, choice(withEllipsis(COMMAND_COPY["chat.new"].label), () => { host.close(); host.newChat(); })] };
     }
     if (draft.saving) return { key: `${key}:saving`, title, rows: [words(COPY.saving)] };
     const { rejection } = draft;
@@ -297,7 +299,7 @@ export function agentDefinitionPage(agents: AgentDefinitions, theme: Theme, host
   const entry = (): ConfigurationEntry | undefined => agents.entryOf(name);
   return {
     title: cleanLine(name),
-    empty: "This agent definition no longer exists.",
+    empty: SHARED_TERMS.emptyStates.panelEmpty.agentDefinitionGone,
     note: () => (["global", "project"] as const).flatMap(scope => {
       const layer = entry()?.layers[scope];
       return layer === undefined ? [] : [`${SCOPE_LABELS[scope]}: ${cleanLine(definitionSummary(layer.agentDefinition))}.`];
@@ -306,9 +308,9 @@ export function agentDefinitionPage(agents: AgentDefinitions, theme: Theme, host
       const { global, project } = entry()?.layers ?? {};
       if (global === undefined && project === undefined) return [];
       return [
-        { id: "edit", label: agents.hasDraft(name) ? "Go on editing…" : "Edit…", ask: () => agentForm(agents, theme, host, name) },
-        ...(project === undefined ? [] : [{ id: "remove-project", label: "Remove from this project…", ask: () => removalDialog(agents, host, name, "project") }]),
-        ...(global === undefined ? [] : [{ id: "remove-global", label: "Remove for all projects…", ask: () => removalDialog(agents, host, name, "global") }]),
+        { id: "edit", label: withEllipsis(agents.hasDraft(name) ? "Go on editing" : "Edit"), ask: () => agentForm(agents, theme, host, name) },
+        ...(project === undefined ? [] : [{ id: "remove-project", label: withEllipsis("Remove from this project"), ask: () => removalDialog(agents, host, name, "project") }]),
+        ...(global === undefined ? [] : [{ id: "remove-global", label: withEllipsis("Remove for all projects"), ask: () => removalDialog(agents, host, name, "global") }]),
       ];
     },
   };
@@ -325,7 +327,7 @@ export function agentDefinitionsPage(agents: AgentDefinitions, theme: Theme, hos
       return facts === undefined ? COPY.loading : notice !== undefined ? cleanLine(notice.text) : facts.entries.length === 0 ? COPY.empty : SCOPE_HINT;
     },
     entries: () => [
-      { id: "add", label: agents.hasDraft(undefined) ? `${COPY.add}: go on…` : `${COPY.add}…`, ask: () => agentForm(agents, theme, host) },
+      { id: "add", label: withEllipsis(agents.hasDraft(undefined) ? `${COPY.add}: go on` : COPY.add), ask: () => agentForm(agents, theme, host) },
       ...(agents.facts()?.entries ?? []).map((entry): MenuEntry => ({
         id: `agent:${entry.name}`, label: cleanLine(entry.agentDefinition.displayName ?? "") || cleanLine(entry.name), mark: SCOPE_LABELS[entry.scope],
         detail: cleanLine(definitionSummary(entry.agentDefinition)), open: () => agentDefinitionPage(agents, theme, host, entry.name),

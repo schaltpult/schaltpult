@@ -60,7 +60,7 @@ test.describe("host refusals (52-06)", () => {
       expect(removed.t).toBe("configuration/removed");
 
       const spawns = ctx.spawnedCount();
-      const reconnect = crashRow(page).getByRole("button", { name: "Reconnect" });
+      const reconnect = crashRow(page).getByRole("button", { name: "Reconnect the agent" });
       await reconnect.click();
       const notice = noticeRows(page).filter({ hasText: "Reconnect refused" });
       await expect(notice).toHaveCount(1);
@@ -100,7 +100,7 @@ test.describe("host refusals (52-06)", () => {
       expect(saved.t).toBe("configuration/saved");
 
       const spawns = ctx.spawnedCount();
-      await crashRow(page).getByRole("button", { name: "Reconnect" }).click();
+      await crashRow(page).getByRole("button", { name: "Reconnect the agent" }).click();
       const card = page.locator("#app .consent");
       await expect(card).toHaveCount(1);
       await expect(card.locator(".btn-primary")).toHaveText("Accept");
@@ -125,7 +125,7 @@ test.describe("unsupported, gone and auth-required (52-06)", () => {
       await openChat(page, ctx.server.url, ctx.project);
       await observeStatus(page);
       await crash(page);
-      await crashRow(page).getByRole("button", { name: "Reconnect" }).click();
+      await crashRow(page).getByRole("button", { name: "Reconnect the agent" }).click();
       await expect(recoveryCard(page).locator(".msg")).toHaveText("This agent cannot restore the previous session. Start a new session to continue with new agent context.");
       await expect(recoveryCard(page).locator(".btn-row button")).toHaveCount(1);
       await expect(recoveryCard(page).getByRole("button", { name: "Start a new session" })).toBeVisible();
@@ -144,7 +144,7 @@ test.describe("unsupported, gone and auth-required (52-06)", () => {
     try {
       await openChat(page, ctx.server.url, ctx.project);
       await crash(page);
-      await crashRow(page).getByRole("button", { name: "Reconnect" }).click();
+      await crashRow(page).getByRole("button", { name: "Reconnect the agent" }).click();
       await expect(recoveryCard(page).locator(".msg")).toHaveText("This session is no longer available. Start a new session to continue.");
       await expect(recoveryCard(page).locator(".btn-row button")).toHaveCount(1);
       await expect(recoveryCard(page).getByRole("button", { name: "Start a new session" })).toBeVisible();
@@ -158,7 +158,7 @@ test.describe("unsupported, gone and auth-required (52-06)", () => {
     try {
       await openChat(page, ctx.server.url, ctx.project);
       await crash(page);
-      await crashRow(page).getByRole("button", { name: "Reconnect" }).click();
+      await crashRow(page).getByRole("button", { name: "Reconnect the agent" }).click();
       // auth-required is not a recovery kind: no card, no competing action.
       await expect(recoveryCard(page)).toHaveCount(0, { timeout: 30_000 });
       await expect(page.getByRole("button", { name: "Start a new session" })).toHaveCount(0);

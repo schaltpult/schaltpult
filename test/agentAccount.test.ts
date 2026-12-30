@@ -357,6 +357,10 @@ describe("account menu", () => {
     controls.setAccount(account);
     assert.equal(find("account-group")!.querySelectorAll(".view-menu-account-text")[1]!.textContent, "Max (me)");
     find("sign-out")!.click();
+    assert.equal(
+      find("account-group")!.querySelector(".view-menu-account-text")!.textContent,
+      "Sign out of the agent? It may end chats that are already running.",
+    );
     controls.setAccount({ ...account });
     assert.deepEqual(calls, []);
     find("sign-out-cancel")!.click();

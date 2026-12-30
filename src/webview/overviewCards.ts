@@ -11,6 +11,7 @@ import type {
 import { cardActions, type CardActionId } from "../agentOverview/cardActions.js";
 import { cardFolderLabel, PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
 import { backgroundRunningText, backgroundTaskText, queuedLossText } from "../presentation/backgroundText.js";
+import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
 import { relativeTime } from "../util/format.js";
 import { createActionMenu } from "./actionMenu.js";
@@ -156,7 +157,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     const menuButton = h("button", "card-menu") as HTMLButtonElement;
     menuButton.dataset.role = "card-menu";
     menuButton.type = "button";
-    menuButton.setAttribute("aria-label", `More actions for ${card.title}`);
+    menuButton.setAttribute("aria-label", SHARED_TERMS.moreActionsFor({ title: card.title }));
     menuButton.setAttribute("aria-haspopup", "true");
     menuButton.setAttribute("aria-expanded", "false");
     menuButton.setAttribute("tabindex", "0"); // §14.3: menu follows in the tab sequence
@@ -181,8 +182,8 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
       alertDismiss = h("button", "card-alert-dismiss") as HTMLButtonElement;
       alertDismiss.type = "button";
       alertDismiss.textContent = "×";
-      alertDismiss.title = "Dismiss inactivity warning";
-      alertDismiss.setAttribute("aria-label", `Dismiss inactivity warning for ${card.title}`);
+      alertDismiss.title = COMMAND_COPY["recovery.dismissInactivityWarning"].label;
+      alertDismiss.setAttribute("aria-label", COMMAND_COPY["recovery.dismissInactivityWarning"].forTitle({ title: card.title }));
       alertDismiss.addEventListener("click", () => dismissCardHealth(card.chatId));
       alert.append(health, alertDismiss);
       toggleHidden(alert, true);
@@ -248,8 +249,8 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
       els.agentLine.title = card.directoryFull;
       setText(els.state, PRIMARY_STATE_LABELS[card.primary]);
       els.state.dataset.primary = card.primary;
-      els.menuButton.setAttribute("aria-label", `More actions for ${card.title}`);
-      els.alertDismiss?.setAttribute("aria-label", `Dismiss inactivity warning for ${card.title}`);
+      els.menuButton.setAttribute("aria-label", SHARED_TERMS.moreActionsFor({ title: card.title }));
+      els.alertDismiss?.setAttribute("aria-label", COMMAND_COPY["recovery.dismissInactivityWarning"].forTitle({ title: card.title }));
       els.item.classList.toggle("selected", selected);
       els.item.dataset.selected = selected ? "true" : "false";
     }
@@ -319,15 +320,16 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     const text = h("div", "card-confirm-text");
     const running = backgroundRunningText(conf.background ?? 0);
     const queued = queuedLossText(conf.queued ?? 0, conf.queueNext ?? 0);
+    const question = COMMAND_COPY["chat.stopAndClose"].questionWithAgent({ title: card.title, agent: card.agentDisplayName });
     text.textContent = (conf.hasDraft
-      ? `Stop ${card.title} (${card.agentDisplayName})? The unsent draft will be lost.`
-      : `Stop ${card.title} (${card.agentDisplayName})? The agent process will be terminated.`)
+      ? `${question} The unsent draft will be lost.`
+      : `${question} The agent process will be terminated.`)
       + (queued !== undefined ? ` ${queued}` : "")
       + (running !== undefined ? ` ${running}.` : "");
     const stop = h("button", "card-confirm-stop") as HTMLButtonElement;
     stop.dataset.role = "card-confirm-stop";
     stop.type = "button";
-    stop.textContent = "Stop and close";
+    stop.textContent = COMMAND_COPY["chat.stopAndClose"].confirm;
     // Once approval was sent, repeat destructive clicks stay disabled
     // for the same question; a renewed question is usable again.
     stop.disabled = approved;
@@ -337,7 +339,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     });
     const keep = h("button", "card-confirm-keep") as HTMLButtonElement;
     keep.type = "button";
-    keep.textContent = "Keep open";
+    keep.textContent = COMMAND_COPY["chat.stopAndClose"].cancel;
     keep.addEventListener("click", () => intents.closeCancel(card.chatId));
     box.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
@@ -359,7 +361,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     disclosure.dataset.role = "card-disclosure";
     disclosure.type = "button";
     disclosure.setAttribute("tabindex", "-1");
-    disclosure.setAttribute("aria-label", `Subagents of ${card.title}`);
+    disclosure.setAttribute("aria-label", SHARED_TERMS.subagentsOf({ title: card.title }));
     disclosure.setAttribute("aria-expanded", "true");
     disclosure.textContent = "⌄";
     const toggleBranches = (): void => {
@@ -403,7 +405,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     const parts = [...row.ancestorTitles, row.title];
     if (row.stateLabel !== undefined) parts.push(row.stateLabel);
     if (row.unread) parts.push("new activity");
-    if (row.needsInput) parts.push("needs input");
+    if (row.needsInput) parts.push(SHARED_TERMS.needsInput);
     return parts.join(", ");
   }
 
@@ -414,7 +416,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     const cancel = h("button", "child-cancel") as HTMLButtonElement;
     cancel.dataset.role = "child-cancel";
     cancel.type = "button";
-    cancel.textContent = "Cancel current work";
+    cancel.textContent = COMMAND_COPY["child.stop"].label;
     cancel.addEventListener("click", () => {
       if (ui.disposed) return;
       const row = cards.get(chatId)?.childRows.get(childId);
@@ -437,11 +439,11 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     box.dataset.role = "child-cancel-confirm";
     const text = h("div", "child-cancel-confirm-text");
     text.dataset.role = "child-cancel-confirm-text";
-    text.textContent = "Cancel current work?";
+    text.textContent = COMMAND_COPY["child.stop"].question;
     const stop = h("button", "child-cancel-confirm-stop") as HTMLButtonElement;
     stop.dataset.role = "child-cancel-confirm-stop";
     stop.type = "button";
-    stop.textContent = "Cancel";
+    stop.textContent = COMMAND_COPY["child.stop"].confirm;
     stop.addEventListener("click", () => {
       if (matchesChildConfirm(ui.childConfirmKey, chatId, childId)) closeChildConfirm(childConfirmKey(chatId, childId));
       intents.cancelChild(chatId, childId);
@@ -449,7 +451,7 @@ export function createOverviewCards(port: OverviewCardsPort): OverviewCards {
     const keep = h("button", "child-cancel-confirm-keep") as HTMLButtonElement;
     keep.dataset.role = "child-cancel-confirm-keep";
     keep.type = "button";
-    keep.textContent = "Keep";
+    keep.textContent = COMMAND_COPY["child.stop"].cancel;
     keep.addEventListener("click", () => {
       if (matchesChildConfirm(ui.childConfirmKey, chatId, childId)) closeChildConfirm(childConfirmKey(chatId, childId));
     });

@@ -2,6 +2,7 @@
 // and unfolds what a match is folded in. A row that was only passed is folded
 // again; the one where the search ends stays open.
 
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { FIND_COPY, findPattern, findPlaceText, rowHolds } from "../presentation/findInChat.js";
 import { rowOf } from "./timelineDom.js";
 import { h } from "./dom.js";
@@ -190,11 +191,11 @@ export function createFindBar(container: HTMLElement, env: FindBarEnv): FindBar 
     const el = h("div", "find-bar");
     el.dataset.role = "find-bar";
     el.setAttribute("role", "search");
-    el.setAttribute("aria-label", FIND_COPY.label);
+    el.setAttribute("aria-label", COMMAND_COPY["transcript.find"].label);
     const input = h("input", "find-input") as HTMLInputElement;
     input.type = "text";
-    input.placeholder = FIND_COPY.label;
-    input.setAttribute("aria-label", FIND_COPY.label);
+    input.placeholder = COMMAND_COPY["transcript.find"].label;
+    input.setAttribute("aria-label", COMMAND_COPY["transcript.find"].label);
     input.setAttribute("autocomplete", "off");
     input.setAttribute("spellcheck", "false");
     input.addEventListener("input", search);

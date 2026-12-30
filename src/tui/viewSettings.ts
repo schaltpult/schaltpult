@@ -2,6 +2,7 @@
 
 import { parseDisplayModes, type DisplayModeChoice } from "../wire/displayModes.js";
 import { DEFAULT_OTHER_SUBAGENTS, parseOtherSubagents, type OtherSubagents } from "../agentOverview/agentGroups.js";
+import { parseFolds, serializeFolds } from "../client/folds.js";
 import { isThemeId, type ThemeId } from "../presentation/themes.js";
 import { fieldsOf } from "../util/guards.js";
 import { openJsonFile } from "../util/jsonFile.js";
@@ -30,6 +31,8 @@ export type ViewSettings = DisplayModeChoice & {
   readonly menuLayout?: "flat" | "hierarchical";
   /** Where the user was, for the next start. */
   readonly last?: LastPlace;
+  /** Folded sections of "This chat" and the left panes; absent: none. */
+  readonly folds?: readonly string[];
 };
 export type LastPlace = {
   /** The address of the server; absent: the one of this computer. */
@@ -47,8 +50,9 @@ function parseLast(raw: unknown): LastPlace | undefined {
 }
 
 function parse(raw: unknown): ViewSettings {
-  const { agentsHidden, columnWidth, agentsHeight, sidebar, sidebarWidth, quiet, askProject, otherSubagents, scrollbars, dense, theme, menuLayout, last } = fieldsOf(raw);
+  const { agentsHidden, columnWidth, agentsHeight, sidebar, sidebarWidth, quiet, askProject, otherSubagents, scrollbars, dense, theme, menuLayout, last, folds } = fieldsOf(raw);
   const place = parseLast(last);
+  const folded = parseFolds(folds);
   return {
     ...parseDisplayModes(raw),
     agentsHidden: agentsHidden === true,
@@ -64,6 +68,7 @@ function parse(raw: unknown): ViewSettings {
     ...(isThemeId(theme) ? { theme } : {}),
     ...(menuLayout === "flat" || menuLayout === "hierarchical" ? { menuLayout } : {}),
     ...(place === undefined ? {} : { last: place }),
+    ...(folded.size === 0 ? {} : { folds: serializeFolds(folded) }),
   };
 }
 

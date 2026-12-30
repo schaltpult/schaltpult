@@ -22,7 +22,6 @@ import {
   DETAIL_SHOW,
   DISCARDED_SENTENCE,
   DISCARD_CANCELLED,
-  DISCARD_LABEL,
   DISCARD_PROMPT,
   INSERTED_FAILED,
   INSERTED_UNCERTAIN,
@@ -32,13 +31,16 @@ import {
   OUTCOME_UNCERTAIN,
   RECOVERED_DRAFT,
   RECOVERY_NOT_CONFIRMED,
-  RECOVER_LABEL,
   conflictCancelled,
   conflictNames,
   conflictOpened,
   couldntDiscard,
   couldntRecover,
 } from "../src/presentation/failedWorkCopy.js";
+import { COMMAND_COPY, withEllipsis } from "../src/presentation/commandCopy.js";
+
+const RECOVER_LABEL = COMMAND_COPY["failedWork.recover"].label;
+const DISCARD_LABEL = COMMAND_COPY["failedWork.discard"].label;
 
 function withHarness(run: (h: Harness) => void): void {
   withFailedWorkHarness(run, { escape: true });
@@ -73,7 +75,7 @@ describe("failed-work view: one row and the recover cycle (51-07)", () => {
     assert.equal(recover.textContent, RECOVER_LABEL);
     assert.equal(recover.getAttribute("aria-label"), "Recover failed message");
     const discard = item.querySelector(".failed-work-discard")!;
-    assert.equal(discard.textContent, DISCARD_LABEL);
+    assert.equal(discard.textContent, withEllipsis(DISCARD_LABEL));
     assert.equal(discard.getAttribute("aria-label"), "Discard failed message");
   }));
 

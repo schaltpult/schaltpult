@@ -111,8 +111,8 @@ describe("files panel changed marks (item 16)", () => {
     const readme = rowAt(h.root, "README.md")!;
     const badge = readme.querySelector(".files-row-badge")!;
     assert.equal(badge.textContent, "M");
-    assert.equal(badge.title, "Changed in this conversation");
-    assert.equal(readme.getAttribute("aria-label")!.includes("changed in this conversation"), true);
+    assert.equal(badge.title, "Changed in this chat");
+    assert.equal(readme.getAttribute("aria-label")!.includes("changed in this chat"), true);
 
     rowAt(h.root, "src")!.click();
     h.view.update(filesListing([{ name: "http", kind: "dir" }], "src"));
@@ -121,7 +121,7 @@ describe("files panel changed marks (item 16)", () => {
     h.view.update(filesListing([{ name: "client.ts", kind: "file" }], "src/http"));
     const file = rowAt(h.root, "src/http/client.ts")!;
     assert.equal(file.querySelector(".files-row-badge")!.textContent, "M");
-    assert.equal(rowAt(h.root, "README.md")!.querySelector(".files-row-badge")!.title, "Changed in this conversation");
+    assert.equal(rowAt(h.root, "README.md")!.querySelector(".files-row-badge")!.title, "Changed in this chat");
 
     h.view.setChangedFiles([]);
     assert.equal(rowAt(h.root, "src")!.querySelector(".files-row-dot"), undefined);

@@ -40,8 +40,8 @@ export function disposeSourceParser(): void {
   api = undefined;
 }
 
-export function parseSource<T>(file: string, read: (source: SourceFile) => T): T {
-  const retained = parser().createSourceFile(file, readFileSync(file, "utf8"), { scriptKind: ScriptKind.TS });
+export function parseSource<T>(file: string, read: (source: SourceFile) => T, scriptKind: ScriptKind = ScriptKind.TS): T {
+  const retained = parser().createSourceFile(file, readFileSync(file, "utf8"), { scriptKind });
   try {
     return read(retained.sourceFile);
   } finally {

@@ -5,6 +5,7 @@
 import type { StopCapture } from "../application/stopGuard.js";
 import type { BackgroundItemView, UsageView } from "../wire/protocol.js";
 import { getOwnValue } from "../storage/dictionary.js";
+import { COMMAND_COPY, SHARED_TERMS } from "./commandCopy.js";
 
 /** No Intl dependency — a small hard-coded symbol map with the
  * currency-code fallback when ambiguous/unsupported. */
@@ -40,7 +41,7 @@ export const BACKGROUND_KIND_LABELS: Readonly<Record<BackgroundItemView["kind"],
 /** v2: the one host-built background indicator string. Empty means the
  *  latest state_update reported no background work (or none at all). */
 export function backgroundTaskText(count: number): string {
-  return count > 0 ? `${count} background task${count === 1 ? "" : "s"}` : "";
+  return count > 0 ? SHARED_TERMS.counts.backgroundTasks({ count }) : "";
 }
 
 /** The indicator fact of one chat; `backgroundText` is empty without background work. */
@@ -51,15 +52,12 @@ export function backgroundFactOf(items: readonly BackgroundItemView[] | undefine
 
 /** `2 background tasks are still running`; undefined without any. */
 export function backgroundRunningText(count: number): string | undefined {
-  return count > 0 ? `${backgroundTaskText(count)} ${count === 1 ? "is" : "are"} still running` : undefined;
+  return count > 0 ? SHARED_TERMS.counts.backgroundRunning({ count }) : undefined;
 }
 
 /** Queued and send-now prompts that closing discards; undefined = none. */
 export function queuedLossText(queued: number, queueNext: number): string | undefined {
-  const parts: string[] = [];
-  if (queued > 0) parts.push(`${queued} queued prompt${queued === 1 ? "" : "s"}`);
-  if (queueNext > 0) parts.push(`${queueNext} prompt${queueNext === 1 ? "" : "s"} about to send`);
-  return parts.length > 0 ? `${parts.join(" and ")} will be lost.` : undefined;
+  return SHARED_TERMS.counts.queuedLoss({ queued, next: queueNext });
 }
 
 /** Requests that closing cancels; undefined = none. */
@@ -79,7 +77,7 @@ export function closeWarningText(capture: StopCapture): string | undefined {
     return unfinished ? undefined : "Nothing in this chat is running or waiting any more.";
   }
   const parts: string[] = [];
-  if (unfinished) parts.push("This chat has a running turn or an unsent draft.");
+  if (unfinished) parts.push(COMMAND_COPY["chat.stopAndClose"].closeReason);
   if (waiting !== undefined) parts.push(waiting);
   if (queued !== undefined) parts.push(queued);
   if (running !== undefined) parts.push(parts.length > 0 ? `${running}.` : `${running} in this chat.`);

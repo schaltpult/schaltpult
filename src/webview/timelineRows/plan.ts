@@ -1,6 +1,7 @@
 // The plan row (one per user turn). Moved out of createTimelineView; it reads
 // only what its parameters carry.
 
+import { SHARED_TERMS } from "../../presentation/commandCopy.js";
 import { icon } from "../icons.js";
 import { h } from "../dom.js";
 import { createHtmlBody } from "../htmlBody.js";
@@ -30,7 +31,7 @@ export function buildPlanRow(item: Item): RowHandle {
   row.classList.add("acp-card");
   head = h("div", "plan-head");
   const title = h("span", "plan-title");
-  title.textContent = "Plan";
+  title.textContent = SHARED_TERMS.sidebar.plan;
   const sep = h("span", "plan-sep");
   sep.setAttribute("aria-hidden", "true");
   sep.textContent = " · ";
@@ -43,7 +44,7 @@ export function buildPlanRow(item: Item): RowHandle {
   progress.appendChild(h("div", "plan-progress-bar"));
   row.append(head, progress);
   const list = h("ul", "plan-entries");
-  list.setAttribute("aria-label", "Plan");
+  list.setAttribute("aria-label", SHARED_TERMS.sidebar.plan);
   /** Where the agent keeps a Markdown plan. */
   const path = h("div", "plan-path");
   /** v2 markdown plans replace the item list in place. */

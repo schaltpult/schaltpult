@@ -3,8 +3,20 @@
 // Run: npm run screenshots:tui (needs `npm run build:tui`).
 import { join } from "node:path";
 import { test } from "@playwright/test";
+import { COMMAND_COPY, SHARED_TERMS, surfaceLabel, withEllipsis } from "../../src/presentation/commandCopy.js";
+import { QUEUED_STRIP_LABEL } from "../../src/presentation/queueAnnouncements.js";
+import { THEMES } from "../../src/presentation/themes.js";
+import { foldSign } from "../../src/tui/foldSign.js";
 import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, SIDEBAR_PROMPT, SIDEBAR_QUEUED, writeManifest, type Shot } from "./shared";
 import { KEYS, captureTui, openOtherProject, openTuiGallery, switchDense } from "./tuiSession";
+
+const AGENTS = surfaceLabel("panel.savedSessions", "panel");
+const FILES = COMMAND_COPY["panel.files"].label;
+const SESSION_OPTIONS = COMMAND_COPY["panel.sessionOptions"].label;
+const TERMINAL_CLIENT = COMMAND_COPY["panel.thisTerminalClient"].label;
+const THEME_MENU = withEllipsis(COMMAND_COPY["panel.theme"].label);
+const DONE_SUMMARY = "✓ done, 1 changed file";
+const DEMO_AGENT_ROW = `${foldSign(false)}Demo Agent`;
 
 const SHOTS: readonly Shot[] = [
   { id: "01-chat", title: "Chat turn", caption: "Agents and chats on the left, the conversation on the right, streamed as Markdown." },
@@ -12,11 +24,11 @@ const SHOTS: readonly Shot[] = [
   { id: "03-permission", title: "Permission request", caption: "The agent's questions appear above the message box and never take the keyboard." },
   { id: "04-consent", title: "First-run consent", caption: "The first launch of an agent shows its exact command and asks." },
   { id: "05-menu", title: "Menu", caption: "F5 opens everything about the chat, for keyboard and mouse." },
-  { id: "06-files", title: "Project files", caption: "Read project files in place, or open them in your own editor." },
+  { id: "06-files", title: FILES, caption: "Read project files in place, or open them in your own editor." },
   { id: "07-history", title: "Agents and sessions", caption: "The Agents pane starts chats and reopens each agent's saved sessions." },
-  { id: "08-projects", title: "Projects", caption: "Open a saved project, this directory or another one." },
+  { id: "08-projects", title: SHARED_TERMS.panels.projects, caption: "Open a saved project, this directory or another one." },
   { id: "09-all-projects", title: "Several projects", caption: "Running chats of every project, and which of them waits for you." },
-  { id: "10-sidebar", title: "This chat", caption: "F10 shows the chat's context use, the account's usage limits and its plan." },
+  { id: "10-sidebar", title: SHARED_TERMS.thisChat, caption: "F10 shows the chat's context use, the account's usage limits and its plan." },
   { id: "11-context-menu", title: "Context menu", caption: "A right click on a chat renames, pins or stops it, without opening it first." },
   { id: "12-theme", title: "Themes", caption: "Use your terminal's own colours, or one of the web app's themes." },
   { id: "13-sidebar-busy", title: "This chat: queued and running", caption: "In a narrow terminal F10 opens this chat in a window: usage limits, queued messages, the plan and a running subagent." },
@@ -29,10 +41,10 @@ for (const scheme of ["dark", "light"] as const) {
   test(`tui screenshots ${scheme}`, async ({ browser }) => {
     test.setTimeout(120_000);
     const session = await openTuiGallery(browser, { scheme, demoEnv: { DEMO_HISTORY: "1" } });
-    const { page, press, type, waitFor, click, rightClick } = session;
+    const { page, press, type, waitFor, waitForNo, click, rightClick } = session;
     const capture = (id: string, focus: string, lines: number): Promise<void> => captureTui(session, "screenshots", scheme, id, focus, lines);
     try {
-      await capture("08-projects", "Choose a project", 10);
+      await capture("08-projects", COMMAND_COPY["projects.choose"].label, 10);
       press(KEYS.enter);
       await waitFor("Connected");
       press(KEYS.f4);
@@ -51,24 +63,24 @@ for (const scheme of ["dark", "light"] as const) {
       await capture("01-chat", "I hardened", 12);
 
       press(KEYS.f10);
-      await waitFor(/This chat[\s\S]*Run unit tests/);
-      await capture("10-sidebar", "This chat", 14);
+      await waitFor(new RegExp(`${SHARED_TERMS.thisChat}[\\s\\S]*Run unit tests`));
+      await capture("10-sidebar", SHARED_TERMS.thisChat, 14);
       press(KEYS.escape);
       await page.waitForTimeout(200);
       await switchDense(session, "on");
       await capture("14-dense", "> Harden", 20);
       await switchDense(session, "off");
-      await rightClick("Conversation 1");
-      await waitFor("Stop and close conversation");
-      await capture("11-context-menu", "Rename conversation", 10);
+      await rightClick("Chat 1");
+      await waitFor(COMMAND_COPY["chat.stopAndClose"].label);
+      await capture("11-context-menu", COMMAND_COPY["chat.rename"].label, 10);
       press(KEYS.escape);
       await page.waitForTimeout(200);
 
       press(KEYS.f6);
       await waitFor("Details are shown");
       await page.waitForTimeout(3500); // its message leaves the screen
-      await session.wheelUpTo(/✓ done, 1 changed file/);
-      await capture("02-diff", "- ✓ done, 1 changed file", 10);
+      await session.wheelUpTo(new RegExp(DONE_SUMMARY));
+      await capture("02-diff", `${foldSign(true)}${DONE_SUMMARY}`, 10);
       press(KEYS.f6);
       await waitFor("Details are hidden");
       press(KEYS.end);
@@ -85,11 +97,11 @@ for (const scheme of ["dark", "light"] as const) {
       await waitFor(/Ready \|/);
 
       press(KEYS.f5);
-      await waitFor("Session options…");
+      await waitFor(SESSION_OPTIONS);
       await capture("05-menu", "Menu ", 12);
       await click("Project");
-      await waitFor("Project files…");
-      await click("Project files");
+      await waitFor(FILES);
+      await click(FILES);
       await waitFor("  src/");
       await click("  src/");
       await waitFor("  http/");
@@ -99,17 +111,17 @@ for (const scheme of ["dark", "light"] as const) {
       await waitFor("export async function fetchJson");
       await capture("06-files", "export async function fetchJson", 9);
       for (let step = 0; step < 5; step++) { press(KEYS.escape); await page.waitForTimeout(200); }
-      await click("+ Demo Agent");
+      await click(DEMO_AGENT_ROW);
       await waitFor("Update the retry delay test");
-      await capture("07-history", "Agents", 12);
+      await capture("07-history", AGENTS, 12);
 
       await openOtherProject(session);
       press(KEYS.f3);
       await waitFor("Another directory…");
       await click(join(session.root, PROJECT_NAME));
-      await waitFor(new RegExp(`^${PROJECT_NAME} ▾[\\s\\S]*Needs input`));
+      await waitFor(new RegExp(`^${PROJECT_NAME} ▾[\\s\\S]*${SHARED_TERMS.needsInput}`));
       await page.waitForTimeout(3500); // its message leaves the screen
-      await capture("09-all-projects", "Agents", 14);
+      await capture("09-all-projects", AGENTS, 14);
 
       // Everything the sidebar can show: usage limits, a waiting queue, the plan and a running subagent.
       const box = session.cell(60, 30); // the message box
@@ -120,13 +132,13 @@ for (const scheme of ["dark", "light"] as const) {
       for (let index = 0; index < SIDEBAR_QUEUED.length; index++) {
         await type(SIDEBAR_QUEUED[index]!);
         press(KEYS.enter);
-        await waitFor(`${index + 1} queued`);
+        await waitFor(SHARED_TERMS.counts.queuedBadge({ count: index + 1 }));
       }
       press(KEYS.f10);
-      await waitFor(/This chat[\s\S]*Plan usage/);
+      await waitFor(new RegExp(`${SHARED_TERMS.thisChat}[\\s\\S]*${SHARED_TERMS.sidebar.planUsage}`));
       press("\x1b[6~"); // one line more than fits: bring the running work into view
-      await waitFor(/Context[\s\S]*Plan usage[\s\S]*Queued[\s\S]*Reviewer[\s\S]*Subagent · Running/);
-      await capture("13-sidebar-busy", "This chat", 26);
+      await waitFor(new RegExp(`${SHARED_TERMS.sidebar.context}[\\s\\S]*${SHARED_TERMS.sidebar.planUsage}[\\s\\S]*${SHARED_TERMS.sidebar.queued}[\\s\\S]*Reviewer[\\s\\S]*Subagent · ${SHARED_TERMS.runningWork}`));
+      await capture("13-sidebar-busy", SHARED_TERMS.thisChat, 26);
       press(KEYS.escape);
       await page.waitForTimeout(200);
       press(KEYS.escape);
@@ -135,24 +147,24 @@ for (const scheme of ["dark", "light"] as const) {
       await waitFor("Stopped the release build.");
       await waitFor("2 queued, paused");
       press(KEYS.f5);
-      await waitFor("Session options…");
+      await waitFor(SESSION_OPTIONS);
       await click("Write & read");
-      await waitFor("Queued messages…");
-      await click("Queued messages");
-      await waitFor("Discard all");
-      await click("Discard all");
-      await waitFor(/Ready \|/);
-      await page.waitForTimeout(200);
+      await waitFor(QUEUED_STRIP_LABEL);
+      await click(QUEUED_STRIP_LABEL);
+      await waitFor(COMMAND_COPY["queue.discard"].label);
+      await click(COMMAND_COPY["queue.discard"].label, true);
+      await waitForNo(QUEUED_STRIP_LABEL);
+      await waitForNo("2 queued, paused");
 
       // Last: the client keeps the theme.
       press(KEYS.f5);
-      await waitFor("Session options…");
+      await waitFor(SESSION_OPTIONS);
       await click("Display");
-      await waitFor("This terminal client…");
-      await click("This terminal client…");
-      await waitFor("Theme…");
-      await click("Theme…");
-      const theme = scheme === "dark" ? "Tokyo Night" : "Tokyo Night Day";
+      await waitFor(TERMINAL_CLIENT);
+      await click(TERMINAL_CLIENT);
+      await waitFor(THEME_MENU);
+      await click(THEME_MENU);
+      const theme = THEMES.find(({ id }) => id === (scheme === "dark" ? "tokyo-night" : "tokyo-day"))!.label;
       await waitFor(theme);
       await click(`${theme}  `);
       await waitFor(new RegExp(`${theme} +chosen`));

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { joinTui, openTui, openTuiMenu, pastGuard, startChatFromMenu, startTuiServer, typeAndSend, type RunningTui, type TuiServer, ALLOW_AND_START, CONNECTED, READY, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
+import { joinTui, openTui, openTuiMenu, pastGuard, promptTitle, startChatFromMenu, startTuiServer, typeAndSend, type RunningTui, type TuiServer, ALLOW_AND_START, CONNECTED, READY, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
 import { KEYS, type VirtualTerminal } from "./support/virtualTerminal.js";
 import { openKeptTexts } from "../src/tui/keptText.js";
 import { readForAttachment } from "../src/tui/attachmentFile.js";
@@ -67,7 +67,7 @@ describe("terminal client: menu and mouse", function () {
     await terminal.waitForText("Answer to: hello");
     terminal.type("written before the stop");
     await menu(terminal, "This chat", "Stop and close this chat");
-    await terminal.waitForText("Stop this conversation?");
+    assert.equal(promptTitle(await terminal.waitForText("Stop and close this chat?")), "Stop and close this chat?");
     terminal.press(KEYS.tab);
     await pastGuard();
     terminal.press(KEYS.down);
@@ -84,7 +84,7 @@ describe("terminal client: menu and mouse", function () {
     terminal = join1();
     await terminal.waitForText("2 unsent texts");
     await start(terminal, true);
-    await menu(terminal, "Write & read", "Unsent texts…", "written before the stop");
+    await menu(terminal, "Write & read", "Unsent texts", "written before the stop");
     await terminal.waitForText("Put it into the message box");
     await pastGuard();
     await terminal.click("Put it into the message box");

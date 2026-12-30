@@ -62,7 +62,7 @@ describe("agentsViewRenderer two-step actions, menus and focus (57-03 Task 2)", 
     view.sent.filter((m) => m.command !== "agents/ready");
   const forgetButton = (view: ReturnType<typeof agentsRenderer>, id = confirmRow.id): Element =>
     rowById(view.root, id).querySelectorAll(".icon-btn")
-      .find((b) => b.getAttribute("aria-label") === "Forget Session")!;
+      .find((b) => b.getAttribute("aria-label") === "Forget session")!;
 
   it("Test 1: forget is two-step — open sends nothing, only the confirm emits, cancel and Escape close", () => {
     const view = boot([agentRow, confirmRow]);
@@ -154,7 +154,7 @@ describe("agentsViewRenderer two-step actions, menus and focus (57-03 Task 2)", 
     rowById(view.root, confirmRow.id).dispatch("keydown", { key: "ContextMenu" });
     let menu = view.root.querySelector(".row-menu-popup")!;
     assert.deepEqual(menu.querySelectorAll(".row-menu-item").map((b) => b.textContent),
-      ["Copy Session ID", "Forget Session"]);
+      ["Copy session ID", "Forget session"]);
 
     menu.dispatch("keydown", { key: "ArrowDown" });
     assert.equal(view.document.activeElement, menu.querySelectorAll(".row-menu-item")[1]);

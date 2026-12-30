@@ -3,6 +3,7 @@
 
 import { messageText } from "../messages/catalog.js";
 import type { AuthCardMessage } from "../wire/protocol.js";
+import { COMMAND_COPY } from "./commandCopy.js";
 import type { PromptChoice } from "./promptChoice.js";
 
 /** The prompt's headline. Empty for a state that shows no prompt ("none"). */
@@ -58,9 +59,9 @@ function retries(methods: readonly Method[]): PromptChoice[] {
 export function authChoices(m: AuthCardMessage): { picks: readonly PromptChoice[]; actions: readonly PromptChoice[] } {
   switch (m.state) {
     case "terminal-waiting":
-      return { picks: [], actions: [{ label: "Return to chat", command: "chat/auth-return" }, CANCEL] };
+      return { picks: [], actions: [{ label: COMMAND_COPY["auth.returnToChat"].label, command: "chat/auth-return" }, CANCEL] };
     case "dismissed":
-      return { picks: [], actions: [{ label: "Sign in", command: "chat/auth-open" }] };
+      return { picks: [], actions: [{ label: COMMAND_COPY["auth.signIn"].label, command: "chat/auth-open" }] };
     case "waiting-pick":
       return { picks: m.methods.map(pick), actions: [CANCEL] };
     case "agent-running":
@@ -70,7 +71,7 @@ export function authChoices(m: AuthCardMessage): { picks: readonly PromptChoice[
     case "manual-waiting": {
       const manual = (m.manualMethods ?? []).length;
       const again: readonly PromptChoice[] = manual === 0
-        ? [{ label: "Reconnect", command: "chat/reconnect", primary: true }]
+        ? [{ label: COMMAND_COPY["recovery.reconnect"].label, command: "chat/reconnect", primary: true }]
         : m.retainedEstablishment === true ? [RETRY_ESTABLISHMENT] : [];
       return { picks: [], actions: [...again, DISMISS] };
     }

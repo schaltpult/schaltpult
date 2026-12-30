@@ -16,13 +16,13 @@ This tour walks through a conversation with an Agent Client Protocol (ACP) agent
 
 ## 1. Open the Schaltpult views
 
-Select **Schaltpult** in the Activity Bar. The container holds **Agents** for configured agents and session history, **Running agents** for live chats, and **Chat** for the current conversation. Drag the side bar and pane sashes to give the chat more room.
+Select **Schaltpult** in the Activity Bar. The container holds **Agents** for configured agents and session history, **Chats** for live chats, and **Chat** for the current chat. Drag the side bar and pane sashes to give the chat more room.
 
 <TutorialShot surface="vscode" id="01-activity-bar" title={"Schaltpult views"} />
 
-## 2. Start a conversation and approve the agent
+## 2. Start a chat and approve the agent
 
-Choose **Start conversation** to launch the configured agent. Before an agent runs for the first time, a consent card shows the full command and arguments. Review them and choose **Accept** to run the agent under your account and credentials in the workspace folder.
+Choose **Start chat** to launch the configured agent. Before an agent runs for the first time, a consent card shows the full command and arguments. Review them and choose **Accept** to run the agent under your account and credentials in the workspace folder.
 
 <TutorialShot surface="vscode" id="02-consent" title={"First-run consent"} />
 
@@ -40,7 +40,7 @@ File edits appear as tool calls. Expand an edit row and choose **Review diff** t
 
 ## 5. Answer permission requests
 
-When an agent asks before acting, a permission card appears inline in the conversation. Answering it settles the request, and **Running agents** flags any conversation that needs your input.
+When an agent asks before acting, a permission card appears inline in the chat. Answering it settles the request, and **Chats** flags any chat that needs your input.
 
 <TutorialShot surface="vscode" id="05-permission" title={"Permission request"} />
 
@@ -60,13 +60,13 @@ Run **Schaltpult: Settings** from the Command Palette to open the extension's se
 
 ## 8. Move the chat into an editor tab
 
-Run **Schaltpult: Open Chat in Editor**, also available as a title bar action in the Chat view. The same conversation moves into a full-width editor tab, while the side bar keeps the agents and running chats.
+Run **Schaltpult: Open Chat in Editor**, also available as a title bar action in the Chat view. The same chat moves into a full-width editor tab, while the side bar keeps the agents and running chats.
 
 <TutorialShot surface="vscode" id="08-editor-tab" title={"Chat in an editor tab"} />
 
 ## 9. Split the chat beside your code
 
-Editor tabs move and split like any other tab. Move the chat tab into its own editor group to keep the conversation beside the file you are reading.
+Editor tabs move and split like any other tab. Move the chat tab into its own editor group to keep the chat beside the file you are reading.
 
 <TutorialShot surface="vscode" id="09-editor-split" title={"Chat beside your code"} />
 
@@ -82,11 +82,11 @@ While an agent works, messages you send join the chat queue; the composer shows 
 
 <TutorialShot surface="vscode" id="11-busy-controls" title={"Queued messages paused after Stop"} />
 
-## 12. Run several conversations at once
+## 12. Run several chats at once
 
-Run **Schaltpult: New Conversation** to start another chat while the current one keeps its own agent process, transcript and pending requests. **Running agents** lists every live chat and flags any that need input; select a card to switch the chat without interrupting the others.
+Run **Schaltpult: New Chat** to start another chat while the current one keeps its own agent process, transcript and pending requests. **Chats** lists every live chat and flags any that need input; select a card to switch the chat without interrupting the others.
 
-<TutorialShot surface="vscode" id="12-multiple-conversations" title={"Two conversations in Running agents"} />
+<TutorialShot surface="vscode" id="12-multiple-conversations" title={"Two chats in the Chats view"} />
 
 ## 13. Reopen a saved session
 
@@ -96,15 +96,15 @@ Expand an agent in the **Agents** view to list its saved sessions. Select a sess
 
 ## 14. Find an earlier message and work with the chat
 
-The View menu (the eye) works with the whole chat. **Search earlier messages…** finds what you sent in any chat of this folder and puts it into the message box without sending it. **Save as Markdown…** writes the conversation to a file, and **Write in an editor tab…** gives a long message a full editor: save the tab to put the text into the box. <Kbd>Alt+Up</Kbd> and <Kbd>Alt+Down</Kbd> go through your messages.
+The View menu (the eye) works with the whole chat. **Search earlier messages…** finds what you sent in any chat of this folder and puts it into the message box without sending it. **Save as Markdown…** writes the conversation to a file, and **Write in an editor tab** gives a long message a full editor: save the tab to put the text into the box. <Kbd>Alt+Up</Kbd> and <Kbd>Alt+Down</Kbd> go through your messages.
 
-Sent messages are saved for the search and can contain secrets; set `schaltpult.promptHistory` to `off` to remove them. The menu of a **Running agents** card pins a chat to the top.
+Sent messages are saved for the search and can contain secrets; set `schaltpult.promptHistory` to `off` to remove them. The menu of a **Chats** card pins a chat to the top.
 
 <TutorialShot surface="vscode" id="14-earlier" title={"Earlier messages"} />
 
 ## 15. Add or edit an agent
 
-Run **Schaltpult: Add Agent Configuration** from the Command Palette to define an agent; the Agents view row menu offers **Edit agent** and **Remove agent**. A definition is a literal command, one argument per box, optional environment values, protocol (`v1`, `v2` or `auto`) and `hiddenOptions` in `schaltpult.agents`. Changing the command, arguments or environment asks for consent again.
+Run **Schaltpult: Add Agent Definition** from the Command Palette to define an agent; the Agents view row menu offers **Edit agent** and **Remove agent**. A definition is a literal command, one argument per box, optional environment values, protocol (`v1`, `v2` or `auto`) and `hiddenOptions` in `schaltpult.agents`. Changing the command, arguments or environment asks for consent again.
 
 <TutorialShot surface="vscode" id="15-agent-management" title={"Add agent form"} />
 

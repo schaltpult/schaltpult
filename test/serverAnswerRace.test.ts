@@ -5,6 +5,7 @@
 // their request in EVERY connection — not only the focused one — and are
 // cleared when the chat stops.
 
+import { submitUntilAsked } from "./support/submitted.js";
 import assert from "node:assert/strict";
 import { client, type ClientConnection } from "@agentclientprotocol/sdk/unstable";
 import { tabNoticeChatId } from "../src/messages/tabMessages.js";
@@ -63,7 +64,7 @@ async function fixture(): Promise<Fixture> {
               .map(block => block.text)
               .join(" ");
             if (text.includes("permission")) {
-              void agent.requestPermission({
+              await agent.requestPermission({
                 sessionId: params.sessionId,
                 toolCall: { toolCallId: "race-tool", title: "Race tool" },
                 options: [
@@ -72,7 +73,7 @@ async function fixture(): Promise<Fixture> {
                 ],
               }).then(answer => { answers.push(`permission-answer:${answer.outcome.outcome}`); }).catch(() => {});
             } else if (text.includes("form")) {
-              void agent.elicitationCreate({
+              await agent.elicitationCreate({
                 sessionId: params.sessionId,
                 mode: "form",
                 message: "Race form",
@@ -155,14 +156,13 @@ async function startSecondChat(fx: Fixture, projectId: string): Promise<string> 
 
 async function sendPrompt(fx: Fixture, projectId: string, chatId: string, text: string): Promise<void> {
   const app = fx.projects.get(projectId)!.application()!;
-  const outcome = await app.service.acceptSubmission({
+  await submitUntilAsked(app, {
     chatId,
     text,
     actionId: `a-${fx.counts.prompts + 1}-${text.length}`,
     draftRevision: 1,
     identity: { runtimeId: projectId, projectId, tabId: "t-native" },
   });
-  if (outcome.status === "refused") throw new Error(`submission refused: ${outcome.reason}`);
   await settleTicks(25);
 }
 

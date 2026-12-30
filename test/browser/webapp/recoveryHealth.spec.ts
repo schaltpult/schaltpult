@@ -293,3 +293,31 @@ test.describe("header inactivity bar (52-WR-03)", () => {
     }
   });
 });
+
+for (const mode of ["loaded at 390", "shrunk from 1280 to 390"] as const) {
+  test(`the inactivity warning card stays inside the viewport (${mode})`, async ({ page }) => {
+    test.setTimeout(MEDIUM);
+    const ctx = await recoveryServer({ progressDelayMs: 15_000 });
+    try {
+      await page.setViewportSize(mode === "loaded at 390" ? { width: 390, height: 844 } : { width: 1280, height: 800 });
+      await openChat(page, ctx.server.url, ctx.project);
+      await typePrompt(page, "stay silent");
+      await expect(stalledCard(page)).toBeVisible({ timeout: 20_000 });
+      if (mode === "shrunk from 1280 to 390") await page.setViewportSize({ width: 390, height: 844 });
+      const measure = () => page.evaluate(() => {
+        const card = document.querySelector("#app [data-role='stalled-card']") as HTMLElement;
+        const box = card.getBoundingClientRect();
+        return { left: box.left, right: box.right, width: box.width, viewport: window.innerWidth };
+      });
+      await expect.poll(async () => {
+        const box = await measure();
+        return box.left >= -0.5 && box.right <= box.viewport + 0.5;
+      }).toBe(true);
+      const box = await measure();
+      expect(box.right, JSON.stringify(box)).toBeLessThanOrEqual(box.viewport + 0.5);
+      expect(box.left, JSON.stringify(box)).toBeGreaterThanOrEqual(-0.5);
+    } finally {
+      await ctx.dispose();
+    }
+  });
+}

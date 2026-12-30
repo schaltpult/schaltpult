@@ -7,8 +7,9 @@ import type { AgentLiteralFormValues } from "../discovery/agentConfig.js";
 import type { AgentProtocol } from "../domain/agentProtocol.js";
 import { createArgumentListEditor } from "./argumentList.js";
 import { h } from "./dom.js";
+import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { errorLine, fieldWithError, select } from "./formControls.js";
-import { PROTOCOL_HINT } from "../presentation/agentManagement.js";
+import { AGENT_MANAGEMENT_COPY, PROTOCOL_HINT } from "../presentation/agentManagement.js";
 
 export type AgentFormViewCtx = {
   byId(id: string): HTMLElement | null;
@@ -34,7 +35,7 @@ export function createAgentFormView(ctx: AgentFormViewCtx): (m: Extract<HostMess
     const editing = m.editing;
 
     const title = h("div");
-    title.textContent = editing !== undefined ? "Edit agent" : "Add an agent";
+    title.textContent = editing !== undefined ? COMMAND_COPY["agents.editDefinition"].short : COMMAND_COPY["agents.addDefinition"].short;
     app.appendChild(title);
 
     const fields: { key: "name" | "displayName" | "command"; role: string; label: string; placeholder: string }[] = [
@@ -97,7 +98,7 @@ export function createAgentFormView(ctx: AgentFormViewCtx): (m: Extract<HostMess
       accept.textContent = "Override & save";
       accept.addEventListener("click", () => ctx.emit("agent-form/override-accept", { values: formValues() }));
       const cancel = h("button", "btn-secondary");
-      cancel.textContent = "Cancel";
+      cancel.textContent = AGENT_MANAGEMENT_COPY.cancel;
       cancel.addEventListener("click", () => {
         // Only the question goes; the form keeps what was typed.
         card.remove();

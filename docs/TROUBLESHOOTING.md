@@ -79,7 +79,7 @@ per project, never persisted).
 - **Terminal sign-in:** the sign-in terminal is revealed and focused when the
   agent requests terminal authentication; complete (or cancel) the flow there
   and use the auth card's **Return to chat** action to go back to the owning
-  conversation. If you closed the terminal, cancel the sign-in state in the
+  chat. If you closed the terminal, cancel the sign-in state in the
   chat and retry.
 - **Reconnect asks for sign-in:** the chat stays open. In VS Code, complete the
   terminal sign-in and the chat reconnects by itself. Without a sign-in card, or
@@ -131,7 +131,7 @@ hand: `server.lock` in the state directory.
   `src` are distinguishable.
 - `Schaltpult: Forget Session` removes **metadata only** (never agent-side state) and is
   available from the Agents view rows, not the Command Palette. To remove the
-  agent's own record, use **Delete Session at the Agent…** on the row.
+  agent's own record, use **Delete session at the agent…** on the row.
 
 ## Agent options / mode / model
 

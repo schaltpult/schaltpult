@@ -144,7 +144,7 @@ describe("agentOverviewRenderer nested child rows (21-02)", () => {
     assert.equal(deep.getAttribute("aria-description"), "Child c1 › Deep");
     const btn = deep.children.find((c) => c.classList.contains("child-row-main"))!;
     const label = btn.getAttribute("aria-label") ?? "";
-    assert.ok(label.includes("Idle · error") && label.includes("needs input") && label.includes("new activity"));
+    assert.ok(label.includes("Idle · error") && label.includes("Needs input") && label.includes("new activity"));
     assert.ok(deep.children.find((c) => c.classList.contains("child-cancel")), "authorized cancel rendered");
     assert.ok(!rows[0]!.children.find((c) => c.classList.contains("child-cancel")), "unauthorized: no cancel chrome");
   });
@@ -301,7 +301,7 @@ describe("agentOverviewRenderer nested child rows (21-02)", () => {
     assert.equal(group.children.find((c) => c.classList.contains("child-state")), undefined,
       "group row has no separate state slot to duplicate the label");
     assert.ok(!text.includes("Idle ·"), "count only — no per-row outcome labels on the group row");
-    assert.ok(!text.includes("new activity") && !text.includes("needs input"),
+    assert.ok(!text.includes("new activity") && !text.includes("Needs input"),
       "no unread/needs-input aggregates on the group row");
   });
 

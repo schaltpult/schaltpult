@@ -59,6 +59,7 @@ import { createAppScope, type Feature } from "./appScope.js";
 import { holdPicture, startPage, type Handover, type Page, type PageApp } from "./page.js";
 import { createInputRound, waitingEntries } from "../client/nextInput.js";
 import { createRunningGroupsFeature } from "./features/runningGroupsFeature.js";
+import { createFoldStore } from "./foldStorage.js";
 import { otherProjects } from "../agentOverview/agentGroups.js";
 import { projectDisplayName } from "./projectName.js";
 import { createAgentProjects, createAgentsMemory } from "../client/agentProjects.js";
@@ -109,6 +110,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
    * there. "System" resolves through the OS media query and stays live. */
   const appearance = createAppearanceFeature({ appRoot, systemPrefersDark, applyTheme, applyDensity });
   appearance.begin();
+  const foldStore = createFoldStore(browserStorage());
   /** The shell frame is built once; surfaces mount inside its regions and
    * a selection change never recreates it. */
   const escapeStack = createEscapeStack();
@@ -186,8 +188,11 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
         if (open) escapeStack.open("menu", () => shell.closeViewMenu(true));
         else escapeStack.close("menu");
       },
+      onToggleFold: id => { foldStore.toggle(id); },
     },
   });
+  shell.setFolds(foldStore.current());
+  foldStore.subscribe(folds => shell.setFolds(folds));
   /** One instance of each shared port; features compose what they need. */
   const viewPort: ViewPort = { shell, session, escapeStack };
   const hostPort: HostPort = { postToHost };
@@ -682,6 +687,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     ...viewPort,
     ...hostPort,
     signal: scope.signal, files, storage: browserStorage(),
+    foldStore,
     card: chatId => connection.lastOverviewSnapshot === undefined ? undefined : cardById(connection.lastOverviewSnapshot.cards, chatId),
     branch: () => projectBranch.text(),
     goToRow: (rowId, terminalId) => chatView?.goToRow(rowId, terminalId) === true,
@@ -725,7 +731,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     },
   });
 
-  /** The shared Running agents component mounts once in the rail; the
+  /** The shared Chats (overview) component mounts once in the rail; the
    * server snapshot reaches it through this adapter (no renderer fork). */
   const overviewListeners = createEmitter<[OverviewSnapshot]>({ snapshot: false });
   const notifications = createNotificationsFeature({

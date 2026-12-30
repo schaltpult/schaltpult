@@ -3,10 +3,11 @@
 // bar). Rows navigate; Stop is offered only where the host says it is.
 
 import { BACKGROUND_KIND_LABELS } from "../presentation/backgroundText.js";
+import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import { h } from "./dom.js";
 import type { BackgroundItemView } from "../wire/protocol.js";
 
-const HIDDEN_ROW_NOTE = "This item is hidden in the conversation. Show tool calls in the View menu to see it.";
+const HIDDEN_ROW_NOTE = "This item is hidden in the chat. Show tool calls in the View menu to see it.";
 const EDGE = 8;
 
 type BackgroundListPort = {
@@ -31,7 +32,7 @@ export function backgroundIndicator(role: string, text: string, onOpen: (opener:
   const button = h("button", `${role} background-indicator`) as HTMLButtonElement;
   button.type = "button";
   button.dataset.role = role;
-  button.title = "Show background tasks";
+  button.title = COMMAND_COPY["panel.backgroundTasks"].tooltip;
   button.setAttribute("aria-haspopup", "dialog");
   button.textContent = text;
   button.addEventListener("click", () => onOpen(button));
@@ -92,8 +93,8 @@ export function createBackgroundList(port: BackgroundListPort): BackgroundList {
       const stop = h("button", "background-item-stop btn-secondary") as HTMLButtonElement;
       stop.type = "button";
       stop.dataset.part = "stop";
-      stop.textContent = "Stop";
-      stop.setAttribute("aria-label", `Stop ${item.label}`);
+      stop.textContent = SHARED_TERMS.stop;
+      stop.setAttribute("aria-label", SHARED_TERMS.stopAria.background({ label: item.label }));
       stop.addEventListener("click", () => port.stop(rowId));
       row.append(stop);
     }
@@ -103,7 +104,7 @@ export function createBackgroundList(port: BackgroundListPort): BackgroundList {
   function render(): void {
     if (open === undefined) return;
     const { heading, list, root } = open;
-    heading.textContent = `${items.length} background task${items.length === 1 ? "" : "s"}`;
+    heading.textContent = SHARED_TERMS.counts.backgroundTasks({ count: items.length });
     // A live update must not take the keyboard position away.
     const active = document.activeElement as HTMLElement | null;
     const focused = active !== null && root.contains(active)
@@ -141,7 +142,7 @@ export function createBackgroundList(port: BackgroundListPort): BackgroundList {
       const root = h("div", "background-list");
       root.dataset.role = "background-list";
       root.setAttribute("role", "dialog");
-      root.setAttribute("aria-label", "Background tasks");
+      root.setAttribute("aria-label", COMMAND_COPY["panel.backgroundTasks"].label);
       root.setAttribute("tabindex", "-1");
       const heading = h("div", "background-list-heading");
       const list = h("ul", "background-list-items");

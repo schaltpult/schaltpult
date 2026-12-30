@@ -14,7 +14,7 @@ describe("banner + composer resize (UI-09)", () => {
       // §5.2 overview cards use the ordinal rung until a real title exists;
       // the Chat banner keeps the agent-display-name fallback (UI-09).
       const card = h.panel.overview.snapshot().cards.find((c) => c.chatId === chatId)!;
-      assert.match(card.title, /^Conversation \d+$/);
+      assert.match(card.title, /^Chat \d+$/);
       const view = [...h.posts].reverse().find((p) => p.t === "view" && p.view === "show-chat") as Record<string, unknown>;
       assert.equal(view.bannerTitle, "demo-agent");
     });

@@ -1,6 +1,7 @@
 // Part of the message catalog: Agents-view history commands (4G; the palette/tree refusals).
 
 import type { Catalog } from "../catalogShape.js";
+import { COMMAND_COPY, withEllipsis } from "../../presentation/commandCopy.js";
 
 export const HISTORY_CATALOG: Pick<Catalog,
   | "history.forget-live"
@@ -23,7 +24,7 @@ export const HISTORY_CATALOG: Pick<Catalog,
   },
   "history.forget-needs-row": {
     severity: "info", lifetime: "transient", dismissible: true,
-    text: () => "Forget Session needs a local history row: select a session under an agent in the Agents view and use its context menu.",
+    text: () => `${COMMAND_COPY["history.forgetSession"].vscodePalette} needs a local history row: select a session under an agent in the Agents view and use its context menu.`,
   },
   "history.forget-stale": {
     severity: "info", lifetime: "transient", dismissible: true,
@@ -39,7 +40,7 @@ export const HISTORY_CATALOG: Pick<Catalog,
   },
   "history.copy-needs-row": {
     severity: "info", lifetime: "transient", dismissible: true,
-    text: () => "Copy Session ID needs a session row in the Agents view.",
+    text: () => `${COMMAND_COPY["history.copySessionId"].vscodePalette} needs a session row in the Agents view.`,
   },
   "history.copy-failed": {
     severity: "error", lifetime: "transient", dismissible: true,
@@ -47,7 +48,7 @@ export const HISTORY_CATALOG: Pick<Catalog,
   },
   "history.load-more-needs-row": {
     severity: "info", lifetime: "transient", dismissible: true,
-    text: () => "Load More Sessions needs the 'Load more…' row of an agent in the Agents view.",
+    text: () => `${COMMAND_COPY["history.loadMore"].vscodePalette} needs the '${withEllipsis(COMMAND_COPY["history.loadMore"].short)}' row of an agent in the Agents view.`,
   },
   "history.load-more-stale": {
     severity: "info", lifetime: "transient", dismissible: true,

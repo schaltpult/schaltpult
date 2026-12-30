@@ -145,7 +145,7 @@ const NOT_AN_IMAGE = Buffer.from('this is not an image at all', 'utf8').toString
 const RELEASE = process.env.UPLOAD_RELEASE;
 const pause = (): Promise<void> => delayWithSignal(100, transportClosed);
 /** 56-07: the observable pending window between a child cancel and its idle —
- * long enough for a slow browser round-trip to see `Cancelling…`. */
+ * long enough for a slow browser round-trip to see `Stopping…`. */
 const pendingWindow = (): Promise<void> => delayWithSignal(400, transportClosed);
 /** 56-07: the observable idle gap between two work episodes — the strip must
  * be seen without its control before the fresh grant arrives. */
@@ -904,12 +904,12 @@ const app = agent({ name: 'subagent-smoke' })
       // The release token settles the CHILD request only: a confirmed-cancelled
       // idle announcement runs the shared settle-once routine. The root request
       // stays outstanding on purpose (a root owner that never adds to the
-      // descendant rollup).
+      // descendant rollup), and the turn waits for it.
       await waitForRelease();
       await announce(sessionId, RESEARCHER_SESSION, 'Researcher', { state: 'idle', stopReason: 'cancelled' });
       mark('child-permission:settled');
       mark(`child-permission-answer:${(await childRequest).outcome.outcome}`);
-      void rootRequest;
+      await rootRequest;
       mark('prompt-done');
       return { stopReason: 'end_turn' };
     }

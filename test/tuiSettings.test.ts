@@ -107,4 +107,28 @@ describe("terminal client: own keys and colours", () => {
       await rm(dirname(path), { recursive: true });
     }
   });
+
+  it("keeps the folded sections in the view file and leaves them out when empty", async () => {
+    const path = join(await mkdtemp(join(tmpdir(), "tui-view-folds-")), "tui-view.json");
+    try {
+      await writeFile(path, '{"folds":["plan","agents","unknown"]}');
+      assert.deepEqual((await openViewSettings(path)).current().folds, ["plan", "agents", "unknown"]);
+      await writeFile(path, '{"folds":"not a list","quiet":true}');
+      const broken = (await openViewSettings(path)).current();
+      assert.equal("folds" in broken, false);
+      assert.equal(broken.quiet, true);
+      await writeFile(path, '{"folds":[]}');
+      assert.equal("folds" in (await openViewSettings(path)).current(), false);
+
+      const view = await openViewSettings(path);
+      view.set({ folds: ["queue"] });
+      await view.saved();
+      assert.deepEqual(JSON.parse(await readFile(path, "utf8")).folds, ["queue"]);
+      view.set({ folds: undefined });
+      await view.saved();
+      assert.equal("folds" in (JSON.parse(await readFile(path, "utf8")) as object), false);
+    } finally {
+      await rm(dirname(path), { recursive: true });
+    }
+  });
 });

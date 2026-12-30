@@ -42,12 +42,12 @@ describe("palette fuzzy matching (UI refresh stage 7)", () => {
   });
 
   it("rejects scattered matches whose runs do not start at word boundaries", () => {
-    assert.equal(fuzzyMatch("theme", "New conversation with Demo Agent"), null);
+    assert.equal(fuzzyMatch("theme", "New chat with Demo Agent"), null);
     assert.equal(fuzzyMatch("tme", "Theme: Tokyo Night"), null);
   });
 
   it("accepts acronym-style matches whose runs start at word boundaries", () => {
-    const acronym = fuzzyMatch("nc", "New conversation");
+    const acronym = fuzzyMatch("nc", "New chat");
     assert.notEqual(acronym, null);
     assert.deepEqual(acronym!.positions, [0, 4]);
     assert.notEqual(fuzzyMatch("tn", "Tokyo Night"), null);
@@ -105,7 +105,7 @@ describe("palette ranking (UI refresh stage 7)", () => {
     const entries = [
       entry("scattered", "p-r-o-j-e-c-t"),
       entry("first", "Project list"),
-      entry("second", "Project files"),
+      entry("second", "Projects"),
       entry("none", "Settings"),
     ];
     const ranked = rankEntries(entries, "project");

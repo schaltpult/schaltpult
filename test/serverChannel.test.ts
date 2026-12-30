@@ -181,7 +181,7 @@ describe("standalone channel", () => {
         assert.equal(message.projectId, projectId);
         assert.equal(message.name, "missing-agent-definition");
         assert.match(String(message.reason), /not in the current effective catalog/);
-        assert.match(String(message.hint), /management surface/);
+        assert.equal(String(message.hint), "Open Agent definitions to add or restore this agent definition.");
         assert.equal(client.frames.some(frame => frame.t === "view" && frame.view === "consent"), false, "no consent card");
       } finally {
         client.terminate();

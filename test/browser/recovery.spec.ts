@@ -26,7 +26,7 @@ test("retryable open failure renders the approved copy with Retry and Start a ne
   await expect(consequences).toHaveCount(2);
   await expect(consequences).toHaveText([
     "Retry keeps the original session target.",
-    "Start new uses a fresh agent context; it does not restore this conversation.",
+    "Start new uses a fresh agent context; it does not restore this chat.",
   ]);
   const msg = await card.locator(".msg").boundingBox();
   const block = await card.locator(".recovery-consequences").boundingBox();
@@ -51,7 +51,7 @@ test("restore failure names the kept conversation and offers Reconnect and resto
   await r.receive(recoveryFrame("restore-failed"));
   const card = r.page.locator("[data-role=recovery-card]");
   await expect(card.locator(".msg")).toHaveText(
-    "Could not restore this session with Demo Agent in /workspace/repo. Your displayed conversation has been kept, but the agent context is not restored.",
+    "Could not restore this session with Demo Agent in /workspace/repo. Your displayed chat has been kept, but the agent context is not restored.",
   );
   await expect(card.locator(".recovery-consequence")).toHaveText(["Retry keeps the original session target."]);
   await card.getByRole("button", { name: "Reconnect and restore" }).click();

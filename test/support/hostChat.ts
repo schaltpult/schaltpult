@@ -1,6 +1,7 @@
 // Drives one chat through the in-process project runtimes (no HTTP, no real
 // child): select a fresh project, grant consent, start a conversation, and
 // submit a prompt. Shared by the request-reachability and elicitation suites.
+import { submitUntilAsked } from "./submitted.js";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,7 +53,6 @@ export async function sendPrompt(
   text: string,
 ): Promise<void> {
   const app = fx.projects.get(projectId)!.application()!;
-  const outcome = await app.service.acceptSubmission({ chatId, text, actionId: `a-${fx.counts.prompts.length + 1}-${text.length}`, draftRevision: 1, identity: { runtimeId: projectId, projectId, tabId: "t-native" } });
-  if (outcome.status === "refused") throw new Error(`submission refused: ${outcome.reason}`);
+  await submitUntilAsked(app, { chatId, text, actionId: `a-${fx.counts.prompts.length + 1}-${text.length}`, draftRevision: 1, identity: { runtimeId: projectId, projectId, tabId: "t-native" } });
   await settleTicks(25);
 }

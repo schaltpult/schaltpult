@@ -1,4 +1,4 @@
-// The Running agents pane over several projects: real server, real Chromium.
+// The Chats pane over several projects: real server, real Chromium.
 import { READY } from "../support/copy.js";
 import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";

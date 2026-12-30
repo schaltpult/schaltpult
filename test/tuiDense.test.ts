@@ -38,7 +38,7 @@ describe("terminal client: dense chat", () => {
 
   it("has an empty line only above the user's message and no line for the speaker", () => {
     const { draw, setDense } = transcriptOf(turn);
-    assert.deepEqual(draw(), ["", "> fix it  copy", "+ Thought", "+ ✓ 2 tool calls, 2 reads", "Fixed.  copy"]);
+    assert.deepEqual(draw(), ["", "> fix it  copy", "▸ Thought", "▸ ✓ 2 tool calls, 2 reads", "Fixed.  copy"]);
     setDense(false);
     assert.equal(draw().length, 10);
     assert.equal(draw()[1], "You  copy");
@@ -53,9 +53,9 @@ describe("terminal client: dense chat", () => {
     click(0, 1);
     assert.equal(copied.length, 2, "beside the word nothing is copied");
     click(0, at("Thought"));
-    assert.deepEqual(draw().slice(2, 4), ["- Thought", "idea"]);
+    assert.deepEqual(draw().slice(2, 4), ["▾ Thought", "idea"]);
     click(0, at("2 tool calls"));
-    assert.deepEqual(draw().slice(4, 7), ["- ✓ 2 tool calls, 2 reads", "+ ✓ done: Tool a", "+ ✓ done: Tool b"]);
+    assert.deepEqual(draw().slice(4, 7), ["▾ ✓ 2 tool calls, 2 reads", "▸ ✓ done: Tool a", "▸ ✓ done: Tool b"]);
     click(0, at("Tool a"));
     assert.ok(at("inside a") > at("Tool a"));
     click(0, at("Tool b"));
@@ -86,9 +86,9 @@ describe("terminal client: dense chat", () => {
     assert.equal(lines[1], "> [file: a.txt]");
     assert.equal(lines[3], "Warning: Careful");
     assert.match(lines[4]!, /New since you left/);
-    assert.equal(lines[5], "+ ✓ done: Tool a");
+    assert.equal(lines[5], "▸ ✓ done: Tool a");
     click(0, 5);
-    assert.equal(draw()[5], "- ✓ done: Tool a");
+    assert.equal(draw()[5], "▾ ✓ done: Tool a");
     assert.equal(view.lineOf(view.anchorAt(5)!), 5);
   });
 });

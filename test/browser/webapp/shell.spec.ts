@@ -373,7 +373,7 @@ test("the header keeps search, the bell and one More menu; Settings opens from i
 
     await expect(page.locator("#command-palette")).toHaveAttribute("title", "Command palette (Ctrl+K)");
     await expect(page.getByRole("button", {
-      name: "Go to the next conversation needing input",
+      name: "Go to next chat needing input",
       exact: true,
     })).toBeVisible();
     // The bell stays rendered but quiet with nothing pending.
@@ -386,7 +386,7 @@ test("the header keeps search, the bell and one More menu; Settings opens from i
     const menu = page.locator("#header-more-menu");
     await expect(menu).toBeVisible();
     const items = menu.getByRole("menuitem");
-    await expect(items).toHaveText(["Projects", "Settings", "Agent management", "Diagnostics", "Keyboard shortcuts"]);
+    await expect(items).toHaveText(["Projects", "Settings", "Agent definitions", "Diagnostics", "Keyboard shortcuts"]);
     for (const item of await items.all()) {
       await expect(item.locator("svg")).toHaveCount(1);
       await expect(item.locator("svg")).toHaveAttribute("aria-hidden", "true");
