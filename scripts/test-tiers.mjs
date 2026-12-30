@@ -74,7 +74,8 @@ function walkMochaSuite(suite, prefix, out) {
 
 async function enumerateMocha(kind) {
   const require = createRequire(repoPath("package.json"));
-  const Mocha = require("mocha");
+  const mochaModule = require("mocha");
+  const Mocha = mochaModule.default ?? mochaModule;
   const base = require(repoPath("config/mochaBase.cjs"));
   const soak = require(repoPath("config/.mocharc.soak.cjs"));
   const config = kind === "soak" ? soak : base;

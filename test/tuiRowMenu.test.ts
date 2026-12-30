@@ -134,10 +134,10 @@ describe("terminal client: context menus", function () {
     await terminal.waitForNoText("Rename chat…");
     terminal.press(ALT_M);
     await terminal.waitForText("Rename chat…");
-    // Another row takes the menu over.
+    // Another row takes the menu over; the chat menu also offers New chat with this agent.
     await terminal.rightClick("▸ Scripted");
-    await terminal.waitForText("New chat with this agent");
-    assert.doesNotMatch(await terminal.text(), /Rename chat…/);
+    await terminal.waitForNoText("Rename chat…");
+    assert.match(await terminal.text(), /New chat with this agent/);
   });
 
   it("starts, edits and removes an agent, and copies the id of a session", async () => {

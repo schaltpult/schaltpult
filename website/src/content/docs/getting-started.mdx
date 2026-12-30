@@ -24,7 +24,7 @@ Agents are real processes that run under your user account and credentials. Read
 
 The same agent chats in a browser: a local server serves the app over loopback HTTP and WebSocket and spawns the same agent child processes.
 
-**Requirements:** Node 24 or newer, and a modern browser.
+**Requirements:** Node 24 or newer (recommended) or Bun 1.5 or newer, and a modern browser.
 
 <Steps>
 
@@ -39,8 +39,10 @@ The same agent chats in a browser: a local server serves the app over loopback H
 
    ```bash
    cd schaltpult
-   node server/main.js
+   bin/schaltpult-web
    ```
+
+   It uses Node, or Bun when Node is not installed. To choose the runtime yourself, start `bin/schaltpult-web-node` or `bin/schaltpult-web-bun`. All three take the server options, for example `--port 8080`; `--help` lists them.
 
 3. The server prints one line with a loopback URL, for example `http://127.0.0.1:41234/#<one-time-token>`. Open it in a browser on the same machine. The URL is the only place the token appears, and it still works once per runtime when password sign-in is configured.
 
@@ -137,7 +139,7 @@ Agents are configured as a literal command plus arguments and must speak ACP ove
 
 The same agent chats in a terminal. The client joins the server that already runs on this computer, or starts its own.
 
-**Requirements:** Node 24 or newer. Linux is the tested platform; macOS is expected to work but untested; on Windows, use WSL2.
+**Requirements:** Node 24 or newer (recommended) or Bun 1.5 or newer. Linux is the tested platform; macOS is expected to work but untested; on Windows, use WSL2.
 
 <Steps>
 
@@ -152,6 +154,8 @@ The same agent chats in a terminal. The client joins the server that already run
    ```bash
    schaltpult-tui-<version>/bin/schaltpult-tui
    ```
+
+   It uses Node, or Bun when Node is not installed. To choose the runtime yourself, start `schaltpult-tui-node` or `schaltpult-tui-bun` from the same folder.
 
 3. Choose a project, press <Kbd>F4</Kbd> and pick an agent. Agents are defined as for the web app, in `~/.config/schaltpult/agents.json`. The first line shows which project you are in; <Kbd>F3</Kbd> opens another, and **Add project…** in that list adds one.
 

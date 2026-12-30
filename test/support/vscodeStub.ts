@@ -1,8 +1,10 @@
-// One shared `vscode` module stub and Module._load loader for the VS Code
+// One shared `vscode` module stub and require-cache loader for the VS Code
 // harnesses. Each harness used to patch Module._load with its own partial API
 // and its own cache-bust list; a module it forgot to bust stayed bound to an
 // earlier stub. The base below is the superset every provider/panel module may
 // touch; harnesses overlay their recording seams and pass exact bust lists.
+// Replacements live in the require cache rather than Module._load, which Bun
+// ignores.
 
 import { isAbsolute } from "node:path";
 
@@ -129,6 +131,59 @@ export function createVscodeApi(overrides: Record<string, unknown> = {}): Record
   return mergeOverrides(base, overrides);
 }
 
+type CachedModule = { id: string; filename: string; loaded: boolean; exports: unknown };
+
+/** A module the test replaces for the duration of one load; `path` is absolute.
+ *  `load` resolves the real module once the cache was busted. */
+export type ModuleOverride = { path: string; exports: unknown } | { path: string; load(): unknown };
+
+let vscodePath: string | undefined;
+
+function vscodeModulePath(): string {
+  vscodePath ??= require.resolve("vscode");
+  return vscodePath;
+}
+
+/** Replace modules in the require cache for the duration of `fn`, then restore
+ *  the previous entries. Works on Node and Bun, unlike Module._load patching.
+ *  `load` thunks resolve the real module after the bust with only the vscode
+ *  stub installed, matching what the old loader interception saw. */
+function withModuleOverrides<T>(overrides: readonly ModuleOverride[], vscode: string, fn: () => T): T {
+  const cache = require.cache as unknown as Record<string, CachedModule | undefined>;
+  const saved = new Map<string, CachedModule | undefined>();
+  const install = (path: string, exports: unknown): void => {
+    cache[path] = { id: path, filename: path, loaded: true, exports };
+  };
+  for (const override of overrides) {
+    if (!saved.has(override.path)) saved.set(override.path, cache[override.path]);
+  }
+  try {
+    const vscodeOverride = overrides.find((override): override is { path: string; exports: unknown } => override.path === vscode && "exports" in override);
+    if (vscodeOverride !== undefined) install(vscode, vscodeOverride.exports);
+    const loaded: Array<{ path: string; exports: unknown }> = [];
+    for (const override of overrides) {
+      if ("load" in override) loaded.push({ path: override.path, exports: override.load() });
+    }
+    // Real modules loaded by `load` thunks stay cached after the call, as they
+    // did with the loader hook; remember them before the replacements go in.
+    for (const override of overrides) {
+      if (override.path !== vscode && saved.get(override.path) === undefined && cache[override.path] !== undefined) {
+        saved.set(override.path, cache[override.path]);
+      }
+    }
+    for (const override of overrides) {
+      if ("exports" in override) install(override.path, override.exports);
+    }
+    for (const { path, exports } of loaded) install(path, exports);
+    return fn();
+  } finally {
+    for (const [path, previous] of saved) {
+      if (previous === undefined) delete cache[path];
+      else cache[path] = previous;
+    }
+  }
+}
+
 /** Delete require-cache entries matching any pattern: an absolute path, a path
  *  suffix, or a RegExp tested against the resolved key. */
 export function bustRequireCache(patterns: readonly (string | RegExp)[]): void {
@@ -170,37 +225,15 @@ export function hostVscodeStub(
   });
 }
 
-export type ModuleLoadInterceptor = (ctx: {
-  request: string;
-  rest: unknown[];
-  origLoad: (...args: unknown[]) => unknown;
-  thisArg: unknown;
-}) => { matched: true; value: unknown } | { matched: false };
-
-/** Bust the listed modules, install `vscode` -> `api` for the duration of
- *  `fn`, and restore Module._load in `finally`. */
+/** Bust the listed modules, provide `vscode` -> `api` (plus any `modules`) for
+ *  the duration of `fn`, and restore the require cache in `finally`. */
 export function loadWithVscodeStub<T>(
-  options: { api: unknown; bust?: readonly (string | RegExp)[]; intercept?: ModuleLoadInterceptor },
+  options: { api: unknown; bust?: readonly (string | RegExp)[]; modules?: readonly ModuleOverride[] },
   fn: () => T,
 ): T {
-  const Module = require("node:module") as {
-    _load: (this: unknown, request: string, ...rest: unknown[]) => unknown;
-  };
   if (options.bust !== undefined) bustRequireCache(options.bust);
-  const origLoad = Module._load;
-  Module._load = function (this: unknown, request: string, ...rest: unknown[]) {
-    if (request === "vscode") return options.api;
-    if (options.intercept !== undefined) {
-      const result = options.intercept({ request, rest, origLoad: origLoad as (...args: unknown[]) => unknown, thisArg: this });
-      if (result.matched) return result.value;
-    }
-    return origLoad.apply(this, [request, ...rest] as never);
-  } as typeof Module._load;
-  try {
-    return fn();
-  } finally {
-    Module._load = origLoad;
-  }
+  const path = vscodeModulePath();
+  return withModuleOverrides([{ path, exports: options.api }, ...(options.modules ?? [])], path, fn);
 }
 
 /** The compiled extension's module graph: extension.js plus every src/vscode
@@ -230,7 +263,7 @@ export function loadCompiledExtension<T extends { activate(context: unknown): vo
   api: Record<string, unknown>;
   context: unknown;
   bust?: readonly (string | RegExp)[];
-  intercept?: ModuleLoadInterceptor;
+  modules?: readonly ModuleOverride[];
   activate?: boolean;
   entry?: string;
 }): T {
@@ -239,7 +272,7 @@ export function loadCompiledExtension<T extends { activate(context: unknown): vo
     {
       api: options.api,
       bust: [...EXTENSION_MODULE_PATTERNS, ...(options.bust ?? [])],
-      intercept: options.intercept,
+      modules: options.modules,
     },
     () => {
       ext = require(options.entry ?? require.resolve("../../src/extension.js")) as T;
@@ -255,7 +288,7 @@ export function withCompiledPanelModule<T>(
   options: {
     api: Record<string, unknown>;
     bust?: readonly (string | RegExp)[];
-    intercept?: ModuleLoadInterceptor;
+    modules?: readonly ModuleOverride[];
   },
   fn: (panelModule: { createPanel(context: unknown, deps: unknown): T }) => T,
 ): T {
@@ -263,7 +296,7 @@ export function withCompiledPanelModule<T>(
     {
       api: options.api,
       bust: [...PANEL_MODULE_PATTERNS, ...(options.bust ?? [])],
-      intercept: options.intercept,
+      modules: options.modules,
     },
     () => fn(require(require.resolve("../../src/vscode/panel.js")) as { createPanel(context: unknown, deps: unknown): T }),
   );

@@ -69,51 +69,48 @@ function activateHarness() {
       extension: { packageJSON: { version: "0.0.0-test" } },
       workspaceState: { get: () => undefined, update: async () => undefined },
     },
-    intercept: ({ request, rest, origLoad }) => {
-      if (request !== "./vscode/panel.js") return { matched: false };
-      return {
-        matched: true,
-        value: {
-          PANEL_VIEW_ID: "schaltpult.chat.view",
-          createPanel: (_context: unknown, deps: { openLocation: typeof openLocation }) => {
-            openLocation = deps.openLocation;
-            return {
-              overviewPort: {
-                subscribe: () => () => undefined,
-                snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
-                openChatIds: () => [],
-                restartOfferedChatIds: () => [],
-                childIdsByChat: () => ({}),
-                childIntents: {
-                  select: () => undefined,
-                  toggleExpand: () => undefined,
-                  toggleIdleGroup: () => undefined,
-                  cancel: () => undefined,
-                },
-                actions: {
-                  start: () => undefined,
-                  find: () => undefined,
-                  nextInput: () => undefined,
-                  rename: () => undefined,
-                  cancelTurn: () => undefined,
-                  restartRequest: () => undefined,
-                  closeRequest: () => undefined,
-                  closeConfirm: () => undefined,
-                  closeCancel: () => undefined,
-                },
+    modules: [{
+      path: require.resolve("../src/vscode/panel.js"),
+      exports: {
+        PANEL_VIEW_ID: "schaltpult.chat.view",
+        createPanel: (_context: unknown, deps: { openLocation: typeof openLocation }) => {
+          openLocation = deps.openLocation;
+          return {
+            overviewPort: {
+              subscribe: () => () => undefined,
+              snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
+              openChatIds: () => [],
+              restartOfferedChatIds: () => [],
+              childIdsByChat: () => ({}),
+              childIntents: {
+                select: () => undefined,
+                toggleExpand: () => undefined,
+                toggleIdleGroup: () => undefined,
+                cancel: () => undefined,
               },
-              overview: {
-                subscribe: () => () => undefined,
-                snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
-                openChatIds: () => [],
+              actions: {
+                start: () => undefined,
+                find: () => undefined,
+                nextInput: () => undefined,
+                rename: () => undefined,
+                cancelTurn: () => undefined,
+                restartRequest: () => undefined,
+                closeRequest: () => undefined,
+                closeConfirm: () => undefined,
+                closeCancel: () => undefined,
               },
-              onAuthFlowChange() {},
-              flushMessageDismissals: async () => undefined,
-            };
-          },
+            },
+            overview: {
+              subscribe: () => () => undefined,
+              snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
+              openChatIds: () => [],
+            },
+            onAuthFlowChange() {},
+            flushMessageDismissals: async () => undefined,
+          };
         },
-      };
-    },
+      },
+    }],
   });
   return {
     openLocation: (path: string, line?: number) => openLocation(path, line),

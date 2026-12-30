@@ -75,7 +75,15 @@ Run `node dist/server/main.js --help` (or `-h`; with npm: `npm run start:web -- 
 to list every server option and exit without starting the server.
 
 A packaged tarball (`npm run package:webapp`) already contains the build: extract
-it and run `node server/main.js`; no build step is needed.
+it and run `bin/schaltpult-web`; no build step is needed. The launcher uses Node,
+or Bun when Node is not installed; `bin/schaltpult-web-node` and
+`bin/schaltpult-web-bun` use only that runtime. All three pass their options on
+to the server, for example `bin/schaltpult-web --port 8080`.
+
+**Node ≥ 24** is the recommended runtime for the server and the terminal client.
+**Bun ≥ 1.5** is supported through the packaged launchers, which keep Bun from
+loading `bunfig.toml` and `.env` from the current directory. Working from a
+checkout needs Node. Details: [docs/RUNTIME.md](docs/RUNTIME.md).
 
 - **Loopback by default.** The server prints a URL carrying a one-time fragment
   token on stdout at startup (one line per bound address for a wildcard bind);
@@ -294,7 +302,8 @@ it and run `node server/main.js`; no build step is needed.
 ## Development
 
 - **Node ≥ 24** is the development tooling baseline (separate from the runtime
-  `engines.vscode: ^1.125`).
+  `engines.vscode: ^1.125`). `bun --bun run test:unit:bun` runs the server and
+  terminal client unit tests under Bun.
 - `npm install` · `npm run typecheck` · `npm run build:vscode` · `npm run test:unit:all` ·
   `npm run package` (VSIX) · `npm run test:vscode`
   (renderer/webview suite, run `npm run build:vscode` first).
@@ -325,4 +334,5 @@ it and run `node server/main.js`; no build step is needed.
 - Terminal client specification: `docs/TUI.md`
 - ACP feature matrix: `docs/ACP-FEATURE-MATRIX.md` (condensed version on the
   website: https://schaltpult.github.io/reference/acp-support/)
+- Node and Bun: `docs/RUNTIME.md`
 - Release/packaging guide: `docs/RELEASE.md`

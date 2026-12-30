@@ -62,6 +62,7 @@ describe("serverAgentsDiscovery: browser discovery over the real channel (57-05)
       await server.bindFresh(client);
 
       const projectId = server.project.projectId;
+      await client.sync();
       const expandFrom = client.frames.length;
       client.send({ command: "agents/toggle-expand", projectId, agentName: AGENT });
       await client.waitFor(

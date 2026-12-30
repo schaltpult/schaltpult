@@ -7,5 +7,5 @@ module.exports = {
   timeout: 10000,
   parallel: true,
   jobs: 4,
-  require: ['dist-test/test/support/processGuard.js', 'dist-test/test/support/panelHostHooks.js'],
+  require: ['dist-test/test/support/processGuard.js', 'dist-test/test/support/panelHostHooks.js', 'scripts/mocha-runtime-gate.cjs'],
 };

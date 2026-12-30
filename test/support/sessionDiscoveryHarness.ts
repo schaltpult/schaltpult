@@ -282,53 +282,57 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
     },
   };
 
+  const spawnModulePath = path.join(SRC_DIR, "connection", "spawn.js");
+  const transportModulePath = path.join(SRC_DIR, "connection", "transport.js");
+  const consentModulePath = path.join(SRC_DIR, "discovery", "consent.js");
+  const historyStorePath = path.join(SRC_DIR, "chat", "historyStore.js");
+  const historyCoordinatorPath = path.join(SRC_DIR, "host", "historyDiscoveryCoordinator.js");
+  const chatRegistryPath = path.join(SRC_DIR, "chat", "chatRegistry.js");
+  const chatApplicationPath = path.join(SRC_DIR, "application", "chatApplication.js");
+  const panelPath = path.join(SRC_DIR, "vscode", "panel.js");
+  const sdkPath = require.resolve("@agentclientprotocol/sdk/unstable");
+
   const loaded = loadExtension({
     api: probe.api,
     bust: bustPaths,
     extensionPath: EXT_PATH,
-    srcDir: SRC_DIR,
-    intercept: (ctx) => {
-      const { request, rest, parent, origLoad, thisArg } = ctx;
-      // 9B: the extension and the discovery connector now sit in different
-      // directories, so a relative request is compared by its resolved path.
-      const canon = (name: string): boolean =>
-        request.startsWith(".") && parent?.filename !== undefined
-          ? path.resolve(path.dirname(parent.filename), request) === path.join(SRC_DIR, name)
-          : false;
-      if (!(parent?.filename === EXT_PATH || parent?.filename === DISCOVERY_CONNECTION_PATH || parent?.filename === PEER_CONNECT_PATH)) {
-        return { matched: false };
-      }
-      if (request === "@agentclientprotocol/sdk/unstable") {
-        // eslint-disable-next-line @typescript-eslint/no-var-requires
-        const realSdk = require("@agentclientprotocol/sdk/unstable") as Record<string, unknown>;
-        return { matched: true, value: fake.sdkClientModule(realSdk) };
-      }
-      if (canon("connection/spawn.js")) return { matched: true, value: fake.spawnModule() };
-      if (canon("connection/transport.js")) return { matched: true, value: { connectTransport: () => ({}) } };
-      if (canon("discovery/consent.js")) {
-        const real = origLoad.apply(thisArg, [request, ...rest]) as {
-          createConsentStore: (...args: unknown[]) => NonNullable<typeof consentStore>;
-        };
-        return {
-          matched: true,
-          value: {
+    modules: [
+      {
+        path: sdkPath,
+        load: () => fake.sdkClientModule(require(sdkPath) as Record<string, unknown>),
+      },
+      {
+        path: spawnModulePath,
+        load: () => ({ ...(require(spawnModulePath) as Record<string, unknown>), ...fake.spawnModule() }),
+      },
+      {
+        path: transportModulePath,
+        load: () => ({ ...(require(transportModulePath) as Record<string, unknown>), connectTransport: () => ({}) }),
+      },
+      {
+        path: consentModulePath,
+        load: () => {
+          const real = require(consentModulePath) as {
+            createConsentStore: (...args: unknown[]) => NonNullable<typeof consentStore>;
+          };
+          return {
             ...real,
             createConsentStore: (...args: unknown[]) => {
               consentStore = real.createConsentStore(...args);
               return consentStore;
             },
-          },
-        };
-      }
-      if (canon("chat/historyStore.js")) {
-        const real = origLoad.apply(thisArg, [request, ...rest]) as {
-          createHistoryStore: (...args: unknown[]) => {
-            entriesFor(agentName: string, cwd: string): unknown[];
           };
-        };
-        return {
-          matched: true,
-          value: {
+        },
+      },
+      {
+        path: historyStorePath,
+        load: () => {
+          const real = require(historyStorePath) as {
+            createHistoryStore: (...args: unknown[]) => {
+              entriesFor(agentName: string, cwd: string): unknown[];
+            };
+          };
+          return {
             ...real,
             createHistoryStore: (...args: unknown[]) => {
               const store_ = real.createHistoryStore(...args);
@@ -339,18 +343,18 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
               };
               return store_;
             },
-          },
-        };
-      }
-      if (request === "./host/historyDiscoveryCoordinator.js") {
-        const real = origLoad.apply(thisArg, [request, ...rest]) as {
-          createHistoryDiscoveryCoordinator: (deps: Record<string, unknown>) => {
-            openSessionAllowed(agentName: string, cwd: string, sessionId: string): boolean;
           };
-        };
-        return {
-          matched: true,
-          value: {
+        },
+      },
+      {
+        path: historyCoordinatorPath,
+        load: () => {
+          const real = require(historyCoordinatorPath) as {
+            createHistoryDiscoveryCoordinator: (deps: Record<string, unknown>) => {
+              openSessionAllowed(agentName: string, cwd: string, sessionId: string): boolean;
+            };
+          };
+          return {
             ...real,
             createHistoryDiscoveryCoordinator: (deps: Record<string, unknown>) => {
               const local = deps.hasLocalEntry as
@@ -377,18 +381,18 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
               };
               return coordinator;
             },
-          },
-        };
-      }
-      if (canon("chat/chatRegistry.js")) {
-        const real = origLoad.apply(thisArg, [request, ...rest]) as {
-          createChatRegistry: (deps: unknown) => {
-            findBySession(agentName: string, cwd: string, sessionId: string): { chatId: string } | undefined;
           };
-        };
-        return {
-          matched: true,
-          value: {
+        },
+      },
+      {
+        path: chatRegistryPath,
+        load: () => {
+          const real = require(chatRegistryPath) as {
+            createChatRegistry: (deps: unknown) => {
+              findBySession(agentName: string, cwd: string, sessionId: string): { chatId: string } | undefined;
+            };
+          };
+          return {
             ...real,
             createChatRegistry: (deps: unknown) => {
               const registry = real.createChatRegistry(deps);
@@ -399,89 +403,81 @@ export function createSessionDiscoveryHarness(opts: HarnessOpts = {}): SessionDi
                 ) ?? findBySession(name, cwd_, sessionId);
               return registry;
             },
-          },
-        };
-      }
-      if (request === "./application/chatApplication.js") {
-        // A08 (06.2-21): the tree now invokes the service directly —
-        // record the same reopen trace the panel stub used to capture.
-        return {
-          matched: true,
-          value: {
-            createChatApplication: (ports: { registry: unknown }) => ({ registry: ports.registry, service: {
-              attach() {},
-              aggregateDeps: () => ({}),
-              startConversation: async () => ({ status: "started", chatId: "stub" }),
-              openSession: async (ref: { agentName: string; cwd: string; sessionId: string }) => {
-                openSessionRequests.push(ref);
-                return { status: "opened", chatId: "stub" };
-              },
-              submitPrompt: async () => ({ status: "sent", chatId: "stub", firstPrompt: false }),
-              closeConversation: async (chatId: string) => ({ status: "closed", chatId }),
-            } }),
-          },
-        };
-      }
-      if (request === "./vscode/panel.js") {
-        return {
-          matched: true,
-          value: {
-            PANEL_VIEW_ID: "schaltpult.chat.view",
-            createPanel: () => ({
-              overviewPort: {
-                        subscribe: () => () => undefined,
-                        snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
-                        openChatIds: () => [],
-                        restartOfferedChatIds: () => [],
-                        childIdsByChat: () => ({}),
-                        childIntents: {
-                          select: () => undefined,
-                          toggleExpand: () => undefined,
-                          toggleIdleGroup: () => undefined,
-                          cancel: () => undefined,
-                        },
-                        actions: {
-                          start: () => undefined,
-                          find: () => undefined,
-                          nextInput: () => undefined,
-                          rename: () => undefined,
-                          cancelTurn: () => undefined,
-                          restartRequest: () => undefined,
-                          closeRequest: () => undefined,
-                          closeConfirm: () => undefined,
-                          closeCancel: () => undefined,
-                        },
+          };
+        },
+      },
+      {
+        path: chatApplicationPath,
+        exports: {
+          createChatApplication: (ports: { registry: unknown }) => ({ registry: ports.registry, service: {
+            attach() {},
+            aggregateDeps: () => ({}),
+            startConversation: async () => ({ status: "started", chatId: "stub" }),
+            openSession: async (ref: { agentName: string; cwd: string; sessionId: string }) => {
+              openSessionRequests.push(ref);
+              return { status: "opened", chatId: "stub" };
+            },
+            submitPrompt: async () => ({ status: "sent", chatId: "stub", firstPrompt: false }),
+            closeConversation: async (chatId: string) => ({ status: "closed", chatId }),
+          } }),
+        },
+      },
+      {
+        path: panelPath,
+        exports: {
+          PANEL_VIEW_ID: "schaltpult.chat.view",
+          createPanel: () => ({
+            overviewPort: {
+                      subscribe: () => () => undefined,
+                      snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
+                      openChatIds: () => [],
+                      restartOfferedChatIds: () => [],
+                      childIdsByChat: () => ({}),
+                      childIntents: {
+                        select: () => undefined,
+                        toggleExpand: () => undefined,
+                        toggleIdleGroup: () => undefined,
+                        cancel: () => undefined,
                       },
-              overview: {
-                subscribe: () => () => undefined,
-                snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
-                openChatIds: () => [],
-              },
-              onAuthFlowChange() {},
-              requestConsent: (name: string) => consentRequests.push(name),
-              presentOpenSessionOutcome() {},
-              activateChat: () => {
-                counts.focus += 1;
-              },
-              onAgentsConfigChanged() {},
-              flushMessageDismissals: async () => undefined,
-              location: { reveal: async () => undefined, latch() {}, openInEditor: async () => undefined, moveToSidebar: async () => undefined },
-              // 4G: the real handle routes these to the bar or a native notification;
-              // this harness records the sentence the user would see.
-              notify: (code: MessageCode, params?: unknown) => {
-                probe.windowMessages.push((messageText as (c: MessageCode, p?: unknown) => string)(code, params));
-              },
-              reportFailure: (failure: Failure) => {
-                probe.windowMessages.push(failureText(failure));
-              },
-            }),
-          },
-        };
-      }
-      return { matched: false };
-    },
+                      actions: {
+                        start: () => undefined,
+                        find: () => undefined,
+                        nextInput: () => undefined,
+                        rename: () => undefined,
+                        cancelTurn: () => undefined,
+                        restartRequest: () => undefined,
+                        closeRequest: () => undefined,
+                        closeConfirm: () => undefined,
+                        closeCancel: () => undefined,
+                      },
+                    },
+            overview: {
+              subscribe: () => () => undefined,
+              snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
+              openChatIds: () => [],
+            },
+            onAuthFlowChange() {},
+            requestConsent: (name: string) => consentRequests.push(name),
+            presentOpenSessionOutcome() {},
+            activateChat: () => {
+              counts.focus += 1;
+            },
+            onAgentsConfigChanged() {},
+            flushMessageDismissals: async () => undefined,
+            location: { reveal: async () => undefined, latch() {}, openInEditor: async () => undefined, moveToSidebar: async () => undefined },
+            // 4G: the real handle routes these to the bar or a native notification;
+            // this harness records the sentence the user would see.
+            notify: (code: MessageCode, params?: unknown) => {
+              probe.windowMessages.push((messageText as (c: MessageCode, p?: unknown) => string)(code, params));
+            },
+            reportFailure: (failure: Failure) => {
+              probe.windowMessages.push(failureText(failure));
+            },
+          }),
+        },
+      },
+    ],
   });
-
   const activate = (): void => {
     loaded.activate(context);
     const webviewProvider = probe.webviewProvider;

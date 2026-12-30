@@ -212,6 +212,13 @@ function production() {
       },
     },
   });
+  const chatApplicationPath = require.resolve("../src/application/chatApplication.js");
+  const chatApplication = require(chatApplicationPath) as {
+    createChatApplication(d: { createHostDeps: typeof hostFactory }): unknown;
+  };
+  const panelPath = require.resolve("../src/vscode/panel.js");
+  const spawnPath = require.resolve("../src/connection/spawn.js");
+  const realSpawn = require(spawnPath);
   loadCompiledExtension<{ activate(context: unknown): void }>({
     api: vscode,
     context: {
@@ -219,105 +226,96 @@ function production() {
       workspaceState: { get: () => undefined, update: async () => {} },
       extension: { packageJSON: { version: "9.9.9-traffic" } },
     },
-    intercept: ({ request, rest, origLoad }) => {
-      if (request === "./application/chatApplication.js") {
-        const real = origLoad(request, ...rest) as {
-          createChatApplication(d: { createHostDeps: typeof hostFactory }): unknown;
-        };
-        return {
-          matched: true,
-          value: {
-            ...real,
-            createChatApplication: (d: { createHostDeps: typeof hostFactory }) => {
-              hostFactory = d.createHostDeps;
-              return real.createChatApplication(d);
+    modules: [
+      {
+        path: chatApplicationPath,
+        exports: {
+          ...chatApplication,
+          createChatApplication: (d: { createHostDeps: typeof hostFactory }) => {
+            hostFactory = d.createHostDeps;
+            return chatApplication.createChatApplication(d);
+          },
+        },
+      },
+      {
+        path: panelPath,
+        exports: {
+          PANEL_VIEW_ID: "panel",
+          createPanel: () => ({
+            overviewPort: {
+              subscribe: () => () => undefined,
+              snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
+              openChatIds: () => [],
+              restartOfferedChatIds: () => [],
+              childIdsByChat: () => ({}),
+              childIntents: {
+                select: () => undefined,
+                toggleExpand: () => undefined,
+                toggleIdleGroup: () => undefined,
+                cancel: () => undefined,
+              },
+              actions: {
+                start: () => undefined,
+                find: () => undefined,
+                nextInput: () => undefined,
+                rename: () => undefined,
+                cancelTurn: () => undefined,
+                restartRequest: () => undefined,
+                closeRequest: () => undefined,
+                closeConfirm: () => undefined,
+                closeCancel: () => undefined,
+              },
             },
-          },
-        };
-      }
-      if (request === "./vscode/panel.js") {
-        return {
-          matched: true,
-          value: {
-            PANEL_VIEW_ID: "panel",
-            createPanel: () => ({
-              overviewPort: {
-                subscribe: () => () => undefined,
-                snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
-                openChatIds: () => [],
-                restartOfferedChatIds: () => [],
-                childIdsByChat: () => ({}),
-                childIntents: {
-                  select: () => undefined,
-                  toggleExpand: () => undefined,
-                  toggleIdleGroup: () => undefined,
-                  cancel: () => undefined,
-                },
-                actions: {
-                  start: () => undefined,
-                  find: () => undefined,
-                  nextInput: () => undefined,
-                  rename: () => undefined,
-                  cancelTurn: () => undefined,
-                  restartRequest: () => undefined,
-                  closeRequest: () => undefined,
-                  closeConfirm: () => undefined,
-                  closeCancel: () => undefined,
-                },
-              },
-              overview: {
-                subscribe: () => () => undefined,
-                snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
-                openChatIds: () => [],
-              },
-              onAuthFlowChange() {},
-              // The chat's message port raises through the panel's center; this production wiring test has no bar.
-              messages: { raise: () => undefined, clear: () => false, dismiss: () => false },
-              flushMessageDismissals: async () => undefined,
-              notify: () => undefined,
-              reportFailure: () => undefined,
-              commands: {},
-            }),
-          },
-        };
-      }
-      if (request === "./connection/spawn.js") {
-        return {
-          matched: true,
-          value: {
-            warmShellEnv: async () => {},
-            captureShellEnv: async () => ({}),
-            spawnAgent: (): SpawnedAgent & { forceKill(): void } => {
-              const stdin = new PassThrough(), stdout = new PassThrough();
-              const child = { stdin, stdout } as unknown as ChildProcess;
-              let partial = "";
-              stdin.on("data", (bytes: Buffer) => {
-                partial += bytes.toString();
-                const frames = partial.split("\n");
-                partial = frames.pop()!;
-                for (const frame of frames.filter(Boolean)) {
-                  const msg = JSON.parse(frame);
-                  if (msg.id !== undefined && msg.method) {
-                    const result = msg.method === "initialize"
-                      ? { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: "same", version: "1" }, authMethods: [] }
-                      : msg.method === "session/new" ? { sessionId: "same" } : { stopReason: "end_turn" };
-                    stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
-                  }
+            overview: {
+              subscribe: () => () => undefined,
+              snapshot: () => ({ overviewRev: 0, selection: { t: "none" }, cards: [], counts: { open: 0 } }),
+              openChatIds: () => [],
+            },
+            onAuthFlowChange() {},
+            // The chat's message port raises through the panel's center; this production wiring test has no bar.
+            messages: { raise: () => undefined, clear: () => false, dismiss: () => false },
+            flushMessageDismissals: async () => undefined,
+            notify: () => undefined,
+            reportFailure: () => undefined,
+            commands: {},
+          }),
+        },
+      },
+      {
+        path: spawnPath,
+        exports: {
+          ...realSpawn,
+          warmShellEnv: async () => {},
+          captureShellEnv: async () => ({}),
+          spawnAgent: (): SpawnedAgent & { forceKill(): void } => {
+            const stdin = new PassThrough(), stdout = new PassThrough();
+            const child = { stdin, stdout } as unknown as ChildProcess;
+            let partial = "";
+            stdin.on("data", (bytes: Buffer) => {
+              partial += bytes.toString();
+              const frames = partial.split("\n");
+              partial = frames.pop()!;
+              for (const frame of frames.filter(Boolean)) {
+                const msg = JSON.parse(frame);
+                if (msg.id !== undefined && msg.method) {
+                  const result = msg.method === "initialize"
+                    ? { protocolVersion: 1, agentCapabilities: {}, agentInfo: { name: "same", version: "1" }, authMethods: [] }
+                    : msg.method === "session/new" ? { sessionId: "same" } : { stopReason: "end_turn" };
+                  stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\n");
                 }
-              });
-              children.push({ child, stdin, stdout });
-              return fakeSpawned({
-                child,
-                kill: async () => { stdout.end(); },
-                // Required force signature ahead of the public contract (28-05).
-                onForceKill: () => { stdout.end(); },
-              });
-            },
+              }
+            });
+            children.push({ child, stdin, stdout });
+            return fakeSpawned({
+              child,
+              kill: async () => { stdout.end(); },
+              // Required force signature ahead of the public contract (28-05).
+              onForceKill: () => { stdout.end(); },
+            });
           },
-        };
-      }
-      return { matched: false };
-    },
+        },
+      },
+    ],
   });
   const make = (chatId: string) => createChatAggregate({ chatId, cwd: "/ws", agentDefinition: { command: "mock" }, deps: { ...hostFactory(), emit() {}, onStateChange() {} } });
   return { make, lines, children, disable: () => { settings.logTraffic = false; configCallback({ affectsConfiguration: (s) => s === "schaltpult.logTraffic" }); } };

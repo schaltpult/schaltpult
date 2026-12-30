@@ -24,8 +24,9 @@ function stubChild(): StubChild {
   const stdout = new PassThrough();
   // A real ChildProcess carrier for the piped stdio; no process was spawned.
   const child = new ChildProcess();
-  child.stdin = stdin;
-  child.stdout = stdout;
+  // Bun makes ChildProcess.stdin/stdout read-only.
+  Object.defineProperty(child, "stdin", { value: stdin, configurable: true });
+  Object.defineProperty(child, "stdout", { value: stdout, configurable: true });
   return { child, stdin, stdout };
 }
 

@@ -1,5 +1,5 @@
 // Shared host-trace harness (04-01 Task 1): the compiled panel controller driven
-// through a vscode stub (Module._load), wired to the REAL chat registry, REAL
+// through a vscode require-cache stub, wired to the REAL chat registry, REAL
 // chat aggregates, and per-chat mock ACP agents — posts recorded host-side.
 // This is the D-11 fixture substrate: every race is a deterministic trace.
 //

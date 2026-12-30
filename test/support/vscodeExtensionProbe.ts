@@ -1,8 +1,8 @@
 // Bundled `vscode` API stub, extension loader with an explicit cache-bust list
 // and a deactivate that restores the same list. Harnesses overlay their
-// recording seams and pass module interceptors for the seams they fake.
+// recording seams and pass module replacements for the seams they fake.
 
-import { bustRequireCache, createVscodeApi, loadWithVscodeStub } from "./vscodeStub.js";
+import { bustRequireCache, createVscodeApi, loadWithVscodeStub, type ModuleOverride } from "./vscodeStub.js";
 
 /** One native Quick Pick presentation observed by a probe. */
 export type QuickPickView = {
@@ -287,51 +287,24 @@ export type ExtModule = {
   __chatInitializeForTest?(): (agentName: string, peer: unknown) => Promise<unknown>;
 };
 
-export type ModuleInterceptContext = {
-  request: string;
-  rest: unknown[];
-  parent: { filename?: string } | undefined;
-  srcDir: string;
-  thisArg: unknown;
-  origLoad: (...args: unknown[]) => unknown;
-};
-
-export type ModuleInterceptResult = { matched: true; value: unknown } | { matched: false };
-
 export type LoadedExtension = {
   activate(context: unknown): void;
   deactivate(): Promise<void>;
   readonly module: ExtModule | undefined;
 };
 
-/** Load `extensionPath` against `api`, busting exactly `bust` before and after.
- *  `intercept` sees every unresolved request while activate() runs. */
+/** Load `extensionPath` against `api`, busting exactly `bust` before and after,
+ *  with `modules` replacing seams for the duration of activate(). */
 export function loadExtension(options: {
   api: Record<string, unknown>;
   bust: readonly string[];
   extensionPath: string;
-  srcDir: string;
-  intercept?: (ctx: ModuleInterceptContext) => ModuleInterceptResult;
+  modules?: readonly ModuleOverride[];
 }): LoadedExtension {
   let ext: ExtModule | undefined;
   return {
     activate(context: unknown): void {
-      loadWithVscodeStub({
-        api: options.api,
-        bust: options.bust,
-        intercept: ({ request, rest, origLoad, thisArg }) => {
-          if (options.intercept === undefined) return { matched: false };
-          const parent = rest[0] as { filename?: string } | undefined;
-          return options.intercept({
-            request,
-            rest,
-            parent,
-            srcDir: options.srcDir,
-            thisArg,
-            origLoad: origLoad as (...args: unknown[]) => unknown,
-          });
-        },
-      }, () => {
+      loadWithVscodeStub({ api: options.api, bust: options.bust, modules: options.modules }, () => {
         // eslint-disable-next-line @typescript-eslint/no-var-requires
         ext = require(options.extensionPath) as ExtModule;
         ext.activate(context);

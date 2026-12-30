@@ -20,28 +20,19 @@ describe("R01 protocol boundary extraction", () => {
         assert.match(line, /import type|export type/, `protocol.ts has a runtime import: ${line.trim()}`);
       }
     }
-    // Runtime graph check on the compiled module: intercept resolution and
-    // require dist-test/src/wire/protocol.js — nothing host-side may load.
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const Module = require("node:module") as { _load: (...a: unknown[]) => unknown };
-    const resolved: string[] = [];
-    const orig = Module._load;
-    Module._load = function (this: unknown, request: string, ...rest: unknown[]) {
-      resolved.push(request);
-      return orig.apply(this, [request, ...rest]);
-    } as typeof Module._load;
+    // Runtime graph check on the compiled module: requiring it must pull no
+    // modules at all (types-only at runtime), so nothing host-side can load.
+    const protocolPath = require.resolve("../src/wire/protocol.js");
+    delete require.cache[protocolPath];
+    const before = new Set(Object.keys(require.cache));
     try {
       const mod = require("../src/wire/protocol.js");
       assert.equal(Object.keys(mod).length, 0, "protocol must be types-only at runtime");
+      const loaded = Object.keys(require.cache).filter(path => !before.has(path) && path !== protocolPath);
+      assert.deepEqual(loaded, [], `protocol runtime graph pulled modules: ${loaded.join(", ")}`);
     } finally {
-      Module._load = orig;
+      delete require.cache[protocolPath];
     }
-    const offenders = resolved.filter((r) => r === "vscode" || r.startsWith("vscode/"));
-    assert.deepEqual(offenders, [], `protocol runtime graph pulled host infrastructure: ${offenders.join(", ")}`);
-    assert.ok(
-      !resolved.some((r) => /chatAggregate|chatRegistry|panel\.js|spawn|authController/.test(r)),
-      "protocol runtime graph must not import host modules",
-    );
   });
 
   // 09-05 (T-9-17): client-file bytes stay host-side after handoff — no

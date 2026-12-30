@@ -60,5 +60,12 @@ for (const f of globSync("src/**/*.css", { cwd: ROOT })) {
   mkdirSync(path.dirname(out), { recursive: true });
   writeFileSync(out, `module.exports = ${JSON.stringify(readFileSync(path.join(ROOT, f), "utf8"))};\n`);
 }
+// Tests replace `vscode` in the require cache; a physical package makes
+// require.resolve("vscode") portable between Node and Bun. Loading it without
+// an installed stub still fails, like the missing module used to.
+const vscodeStub = path.join(DIST, "node_modules", "vscode");
+mkdirSync(vscodeStub, { recursive: true });
+writeFileSync(path.join(vscodeStub, "package.json"), `${JSON.stringify({ name: "vscode", version: "0.0.0", private: true, main: "index.js" })}\n`);
+writeFileSync(path.join(vscodeStub, "index.js"), `throw new Error("vscode is only available inside loadWithVscodeStub");\n`);
 const res = spawnSync(process.execPath, [path.join(ROOT, "node_modules/typescript/bin/tsc"), "-p", "tsconfig.test.json", ...process.argv.slice(2)], { cwd: ROOT, stdio: "inherit" });
 process.exit(res.status ?? 1);

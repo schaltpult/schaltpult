@@ -5,6 +5,7 @@
 
 import { spawn } from "node:child_process";
 import { KEEP_MESSAGE, KEPT_MESSAGE, signInLocally, type LocalServerRecord } from "../util/localServer.js";
+import { isolatedRuntimeArgs } from "../util/runtime.js";
 import { createServerLink } from "./nodePorts.js";
 import { parseLoginLink, UsageError, type LoginLink } from "./options.js";
 
@@ -33,7 +34,7 @@ type OwnServerOptions = {
 };
 
 export async function startOwnServer(options: OwnServerOptions): Promise<OwnServer> {
-  const child = spawn(process.execPath, [options.serverPath, "--host", "127.0.0.1", "--port", "0", ...options.args], {
+  const child = spawn(process.execPath, [...isolatedRuntimeArgs(), options.serverPath, "--host", "127.0.0.1", "--port", "0", ...options.args], {
     env: options.env,
     // Outside the terminal's process group: Ctrl+C in the user's editor is not
     // for the server. The IPC channel still ends it with this client.

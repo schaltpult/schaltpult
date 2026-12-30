@@ -1,8 +1,10 @@
 # Release Guide — Schaltpult
 
 **Node tooling vs host support:** development and packaging tooling
-(`@vscode/vsce` 4.x) requires **Node ≥ 24** (recorded in `devEngines`).
-The extension itself targets **VS Code ≥ 1.125** (`engines.vscode`); the two
+(`@vscode/vsce` 4.x, webpack) requires **Node ≥ 24** (recorded in `devEngines`).
+The standalone server and the terminal client also run on **Bun ≥ 1.5**
+through the packaged launchers; the
+extension itself targets **VS Code ≥ 1.125** (`engines.vscode`). These
 baselines are separate and must not be conflated.
 
 ## Freshness commands (portable, run from the checkout root)
@@ -15,9 +17,11 @@ npm run test:unit:all      # full suite, natural exit — never use mocha --exit
 npm run test:soak          # soak gate (serial)
 npm run package            # builds, then packages artifacts/schaltpult-<build>.vsix (version from .vsix-version)
 npm run package:webapp     # builds, then packages artifacts/schaltpult-webapp-<build>.tar.gz (version from .vsix-version)
-npm run package:all        # both artifacts (VSIX + webapp tarball)
+npm run package:tui        # builds, then packages artifacts/schaltpult-tui-<build>.tar.gz (version from .vsix-version)
+npm run package:all        # all three artifacts (VSIX, web app and terminal client tarballs)
 ACP_VERIFY_PACKAGE=1 npm run test:unit:all                  # gated: packaged bytes fresh
 npm run test:unit:all -- --grep "installer"                 # installer preservation suite
+bun --bun run test:unit:bun                                 # server and terminal client unit tests under Bun
 npm run test:vscode        # builds the webviews, then the Playwright renderer/webview suites
 ```
 
@@ -26,13 +30,19 @@ On native Windows use the PowerShell form before the final suite:
 
 ## Platform jobs (Linux + native Windows)
 
-`.github/workflows/release-validation.yml` defines `release-linux` and
-`release-windows`:
+`.github/workflows/release-validation.yml` defines `release-linux`,
+`release-linux-bun` and `release-windows`. It runs only on GitHub and only when
+started by hand (`workflow_dispatch`); no push or release tag starts it, and
+`origin` (GitLab) runs no CI:
 
 - **Linux (ubuntu-latest):** `npm ci` → typecheck → build → full unit suite →
   soak gate → package → `ACP_VERIFY_PACKAGE` freshness gate → isolated
   installer preservation suite → Playwright Chromium webview specs
-  (`npm run test:vscode`).
+  (`npm run test:vscode`) → `build:webapp` → Playwright Chromium web app specs
+  (`npm run test:webapp`).
+- **Linux + Bun (ubuntu-latest):** `npm ci` with Node 24 → the server and
+  terminal client unit tests under Bun 1.5 (`bun --bun run test:unit:bun`).
+  Everything else, including the browser suites, runs on Node in the job above.
 - **Windows (windows-latest):** `npm ci` → typecheck → build → full unit suite
   → soak gate → package → freshness gate, with `ACP_VERIFY_PACKAGE=1` set in
   PowerShell (no POSIX `VAR=1 npm`) and the **full** unit suite (no `--grep`,

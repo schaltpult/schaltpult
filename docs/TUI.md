@@ -20,7 +20,8 @@ especially for untrusted repositories or agents.
 
 ## Baseline
 
-- **Node ≥ 24**, as for the server.
+- **Node ≥ 24** is recommended, as for the server; **Bun ≥ 1.5** is supported
+  through the packaged launcher `bin/schaltpult-tui`.
 - **Platforms.** The package is the same for every platform. Only Linux is
   tested. macOS is expected to work but is untested; on Windows use WSL2.
 - An interactive terminal of at least 40 columns by 10 rows. Below that the
@@ -43,8 +44,13 @@ npm run package:tui    # artifacts/schaltpult-tui-<version>.tar.gz
 ```
 
 The tarball holds the client, the server, the web app that the server serves,
-and the launcher `bin/schaltpult-tui`. The launcher can be linked into a
-directory on `PATH`. No build step is needed after extracting it.
+and the launchers. `bin/schaltpult-tui` uses Node, or Bun when Node is not
+installed; `bin/schaltpult-tui-node` and `bin/schaltpult-tui-bun` use only that
+runtime. All three take the options below and can be linked into a directory on
+`PATH`. No build step is needed after extracting the tarball.
+
+Under Bun the launchers turn off loading `bunfig.toml`, which can run code, and
+`.env` from the current directory, which may be an untrusted project.
 
 | Option or variable | Meaning |
 |---|---|
@@ -73,8 +79,8 @@ Without `--server` and `SCHALTPULT_LOGIN_URL`:
 2. **Refuse.** If the server in the file exists but does not answer, the client
    ends with a sentence. It does not start a second server beside it, because
    two servers on one state root can overwrite each other's chats.
-3. **Start its own.** Otherwise it starts `dist/server/main.js` on
-   `127.0.0.1` with a free port and signs in with the one-time token, which it
+3. **Start its own.** Otherwise it starts `dist/server/main.js`, with the runtime
+   it runs on itself, on `127.0.0.1` with a free port and signs in with the one-time token, which it
    reads from the server's output and never logs. Only one client at a time does
    this (`tui-start.lock` in the state root); another one that starts meanwhile
    waits and then joins the new server.

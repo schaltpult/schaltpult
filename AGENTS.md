@@ -31,6 +31,7 @@
 
 - `reference/acp/` — key ACP documentation; `reference/README.md` maps each file to its upstream URL.
 - `docs/DECISION-LOG.md` — distilled product and architecture decisions.
+- `docs/RUNTIME.md` — when Node and Bun are used, the launchers and the flags Bun needs.
 
 ## Test
 
@@ -45,6 +46,7 @@ Every test is P (priority: fast, deterministic, core), E (exhaustive: slow, real
 | `npm run test:vscode` | Playwright renderer/webview suite | webview changes |
 | `npm run test:tui` | terminal client only (`test/tui*.test.ts`), a subset of `test:unit:exhaustive`; `npm run build:tui` builds `dist/tui` and its server | TUI changes |
 | `npm run test:unit:all` | all mocha including R | CI |
+| `bun --bun run test:unit:bun` | server, terminal client and process unit tests under Bun (`config/.mocharc.bun.cjs`) | runtime, process or transport changes |
 | `npm run test:unit:removable` | R mocha | reviewing R tests |
 | `npm run test:soak` | soak suite; serial, never parallelize | long-running behaviour |
 | `npm run test:full` | `test:unit:all`, `test:vscode`, `test:webapp`, `test:soak` | everything |

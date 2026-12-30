@@ -65,6 +65,16 @@ describe("release validation workflow (T04)", () => {
     assert.match(j, /npm run test:vscode(?:\s|$)/);
     assert.ok(!j.includes("npm run test:vscode-webview"), "obsolete test:vscode-webview script must not return");
     assert.match(j, /--grep\s+"?[^"\n]*installer/);
+    assert.ok(stepOrder(j, "npx playwright install chromium") < stepOrder(j, "npm run test:webapp"));
+    assert.ok(stepOrder(j, "npm run build:webapp") < stepOrder(j, "npm run test:webapp"));
+  });
+
+  it("the Linux Bun job runs only the server and terminal client unit tests under Bun", () => {
+    const j = job(workflow(), "release-linux-bun");
+    assert.match(j, /oven-sh\/setup-bun@v2/);
+    assert.match(j, /bun-version:\s*["']?1\.5/);
+    assert.ok(stepOrder(j, "npm ci") < stepOrder(j, "bun --bun run test:unit:bun"));
+    assert.ok(!j.includes("test:webapp"), "the web app browser specs run on Node");
   });
 
   it("Windows job assigns ACP_VERIFY_PACKAGE natively, never POSIX-style", () => {

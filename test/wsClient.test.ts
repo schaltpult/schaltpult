@@ -109,8 +109,8 @@ describe("createFrameClient (SUP-F2)", () => {
       const [peer] = [...server.sockets];
       assert.ok(peer);
       peer.on("message", () => {
-        peer.send(JSON.stringify({ t: "diagnostics", entries: [] }));
         peer.send(JSON.stringify({ t: "late", chatId: "c1" }));
+        peer.send(JSON.stringify({ t: "diagnostics", entries: [] }));
       });
       await assert.rejects(
         client.assertNoFrame(0, frame => frame.t === "late", "no late frames"),

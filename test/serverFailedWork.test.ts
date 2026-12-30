@@ -286,6 +286,8 @@ describe("51-04 direct failures, uncertainty and explicit refusals (FAIL-01, D-0
       const presentFrom = b.frames.length;
       activate(b, server, root.chatId);
       await b.waitFor(frame => frame.t === "view" && frame.view === "show-chat" && frame.chatId === root.chatId, "B presentation", presentFrom);
+      await a.sync();
+      await b.sync();
 
       const actionId = "x".repeat(130);
       const fromA = a.frames.length;

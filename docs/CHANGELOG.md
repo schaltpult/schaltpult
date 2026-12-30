@@ -7,8 +7,23 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-30
+
+### Added
+
+- Web app and terminal client: the server and the terminal client also run on
+  **Bun 1.5 or newer**. Node 24 or newer stays the recommended runtime.
+- Web app and terminal client: the tarballs contain launchers.
+  `bin/schaltpult-web` (new) and `bin/schaltpult-tui` use Node, or Bun when Node
+  is not installed; the variants ending in `-node` and `-bun` use only that
+  runtime. All pass their options on, for example `--host` and `--port`. Under
+  Bun they keep `bunfig.toml` and `.env` of the current directory from being
+  loaded, because the directory may be an untrusted project.
+
 ### Changed
 
+- Server: the startup log line names the runtime and its version
+  (`runtime=node v24.…` or `runtime=bun 1.5.…`) instead of `node=…`.
 - Web app and VS Code: the live-chat pane is called **Chats**, as in the
   terminal client, instead of **Running agents**.
 
@@ -739,7 +754,8 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 - VS Code: chat in the sidebar or an editor tab, display modes, traffic log, and
   inactivity warning settings.
 
-[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.16.0...main
+[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.17.0...main
+[0.17.0]: https://github.com/schaltpult/schaltpult/compare/0.16.0...0.17.0
 [0.16.0]: https://github.com/schaltpult/schaltpult/compare/0.15.0...0.16.0
 [0.15.0]: https://github.com/schaltpult/schaltpult/compare/0.14.0...0.15.0
 [0.14.0]: https://github.com/schaltpult/schaltpult/compare/0.13.0...0.14.0

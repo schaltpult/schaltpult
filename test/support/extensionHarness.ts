@@ -318,6 +318,7 @@ export function createHarness(opts: HarnessOpts = {}): Harness {
   };
 
   const activate = () => {
+    const panelPath = require.resolve("../../src/vscode/panel.js");
     const loaded = loadCompiledExtension<{
       activate(context: unknown): void;
       __autoApproveSettingForTest(): DurableAutoApproveSetting;
@@ -325,14 +326,13 @@ export function createHarness(opts: HarnessOpts = {}): Harness {
     }>({
       api: vscodeApi,
       context,
-      intercept: ({ request, rest, origLoad }) => {
-        if (request !== "./vscode/panel.js") return { matched: false };
-        const real = origLoad(request, ...rest) as {
-          createPanel(context: unknown, deps: typeof capturedPanelDeps): unknown;
-        };
-        return {
-          matched: true,
-          value: {
+      modules: [{
+        path: panelPath,
+        load: () => {
+          const real = require(panelPath) as {
+            createPanel(context: unknown, deps: typeof capturedPanelDeps): unknown;
+          };
+          return {
             ...real,
             createPanel(ctx: unknown, deps: typeof capturedPanelDeps) {
               capturedPanelDeps = deps;
@@ -344,9 +344,9 @@ export function createHarness(opts: HarnessOpts = {}): Harness {
               };
               return handle;
             },
-          },
-        };
-      },
+          };
+        },
+      }],
     });
     lastExtension = loaded as Record<string, unknown>;
     autoApproveSetting = loaded.__autoApproveSettingForTest;

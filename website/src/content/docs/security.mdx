@@ -16,6 +16,10 @@ Run Schaltpult and the agents it spawns inside a sandbox, ideally a **dedicated 
 - **Consent.** The first launch of each `(name, command, args, env)` identity asks for explicit consent. Changing the command, arguments or environment asks again. Updates to the agent itself do not.
 - **Permissions.** With `schaltpult.autoApprovePermissions` set to `ask` (the default), agent permission requests render as cards you answer explicitly. `allowAll` auto-answers with the agent's first allow option and records an audit card.
 
+## Running on Bun
+
+Start the server and the terminal client on Bun only with the launchers from the tarballs. Plain `bun` loads `bunfig.toml`, which can run code, and `.env` from the current directory before Schaltpult starts, and that directory may be an untrusted project. The launchers turn both off. Node does not load these files.
+
 ## Web app access control
 
 - **Loopback by default.** The server binds loopback only and is not reachable from other hosts. The loopback default is a convenience, not a security boundary.

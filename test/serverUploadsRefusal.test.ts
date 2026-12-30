@@ -45,6 +45,7 @@ describe("55-02 whole-send refusal (real server, real agent)", () => {
         sendFrom,
       );
       assert.equal(refused.reason, "attachment-unrepresentable");
+      await client.sync();
 
       // The refusal is the one status-bearing frame: no receipt, no prompt error.
       const statusFrames = client.frames.slice(sendFrom)
@@ -96,6 +97,7 @@ describe("55-02 whole-send refusal (real server, real agent)", () => {
         from,
       );
       assert.equal(refused.reason, "prompt-too-large");
+      await client.sync();
 
       const notices = client.frames.slice(from).filter(frame => frame.t === "notice" && frame.chatId === chatId);
       assert.equal(notices.length, 1, "one chat-scoped notice");

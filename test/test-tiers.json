@@ -7,8 +7,8 @@
     "R"
   ],
   "counts": {
-    "P": 2157,
-    "E": 6920,
+    "P": 2160,
+    "E": 6922,
     "R": 0
   },
   "defaulted": [],
@@ -7301,7 +7301,8 @@
       "release validation workflow (T04) > Windows job assigns ACP_VERIFY_PACKAGE natively, never POSIX-style": "E",
       "release validation workflow (T04) > Windows job runs the full unit suite so native ownership assertions cannot be skipped": "E",
       "release validation workflow (T04) > both jobs build before unit tests and package before the freshness gate": "E",
-      "release validation workflow (T04) > both jobs use lockfile installs and development Node 24": "E"
+      "release validation workflow (T04) > both jobs use lockfile installs and development Node 24": "E",
+      "release validation workflow (T04) > the Linux Bun job runs only the server and terminal client unit tests under Bun": "E"
     },
     "test/reportProtocolVersion.test.ts": {
       "report protocol projection parity > both builders project protocolVersion/fellBackFromV2 identically for null, number and malformed input": "E",
@@ -7335,6 +7336,9 @@
       "resetAll sequencer > formatOutcomeLog assigns per-line levels and runReset dispatches them": "P",
       "resetAll sequencer > runs the steps in order; a skip is not a failure": "P",
       "resetAll sequencer > the gate is single-flight": "P"
+    },
+    "test/resetAllFileList.test.ts": {
+      "reset-all file list > every static writeAtomicFile target under src/server is in the exported lists; dynamic targets are only the config and credential paths": "P"
     },
     "test/resetAllVscode.test.ts": {
       "resetAll VS Code command > a failing reload falls back to a modal error": "E",
@@ -7524,6 +7528,12 @@
       "roving navigation helper > mirrors the active index into aria-checked and the single tab stop": "P",
       "roving navigation helper > moves focus, activates and prevents default for a handled key": "P",
       "roving navigation helper > moves with wrap on both axes and jumps to Home/End": "P"
+    },
+    "test/runtimeLabel.test.ts": {
+      "Bun project file isolation > adds the flags only under Bun": "P",
+      "Bun project file isolation > the packaged launchers choose their runtime, pass every argument on and give only Bun the flags": "E",
+      "runtimeLabel > names Bun with its own version when Bun runs the process": "P",
+      "runtimeLabel > names Node with its version outside Bun": "P"
     },
     "test/sameLaunchIdentity.test.ts": {
       "sameLaunchIdentity (5B) > differs when only env differs; protocol and displayName stay outside identity": "E",
@@ -8290,7 +8300,6 @@
       "reset-all controller > a failed restart stops the process": "P",
       "reset-all controller > a wrong phrase is refused with no step run": "P",
       "reset-all controller > runs latch, drain, quiesce, broadcast, restart in order; a second reset is refused": "P",
-      "reset-all file list > every static writeAtomicFile target under src/server is in the exported lists; dynamic targets are only the config and credential paths": "P",
       "reset-all file surface > ENOENT counts as success; an unusable state dir fails the state files but still deletes config files": "P",
       "reset-all file surface > deletes named files and their temp leftovers only; keeps projects.json and unrelated files; unlinks symlinks": "P",
       "reset-all file surface > temp pattern matches only .<name>.<pid>.<hex>.tmp": "P",
@@ -11032,8 +11041,8 @@
       "shared vscode stub loader (SUP-F9) > createSettingsConfiguration update writes through the backing record": "E",
       "shared vscode stub loader (SUP-F9) > createVscodeStub records commands, messages and the workspace state": "E",
       "shared vscode stub loader (SUP-F9) > hostVscodeStub backs workspace.getConfiguration with a mutable settings record": "E",
-      "shared vscode stub loader (SUP-F9) > installs the vscode stub for fn, restores Module._load, and busts requested modules": "E",
-      "shared vscode stub loader (SUP-F9) > loadCompiledExtension binds vscode during require and activate and restores Module._load": "E",
+      "shared vscode stub loader (SUP-F9) > installs the vscode stub for fn, restores the require cache, and busts requested modules": "E",
+      "shared vscode stub loader (SUP-F9) > loadCompiledExtension binds vscode during require and activate and restores the require cache": "E",
       "shared vscode stub loader (SUP-F9) > merges one-level overlay sections over the shared base": "E",
       "shared vscode stub loader (SUP-F9) > resetExtensionModules busts extension and src/vscode entries": "E"
     },

@@ -78,11 +78,23 @@ VS Code 1.143.0 has a regression in webview copying: before Copy runs (<Kbd>Ctrl
 
 ## Which browsers and platforms are supported?
 
-- **Web app:** Node 24 or newer and a modern browser. Development and tests use Chromium; Firefox, Safari and other modern browsers are expected to work but are not covered by the test suite.
+- **Web app:** Node 24 or newer (recommended) or Bun 1.5 or newer, and a modern browser. Development and tests use Chromium; Firefox, Safari and other modern browsers are expected to work but are not covered by the test suite.
+- **Terminal client:** Node 24 or newer (recommended) or Bun 1.5 or newer, and an interactive terminal of at least 40 columns by 10 rows.
 - **Platforms:** Linux is the tested platform. macOS is expected to work but untested. On Windows, run the server inside WSL2.
 - **VS Code extension:** targets VS Code `^1.125.0` and works in VSCodium.
 
 See [Getting started](/getting-started/) for setup.
+
+## Should I use Node or Bun?
+
+Use Node 24 or newer if you have it: it is the recommended runtime for the web app server and the terminal client. Both also run on Bun 1.5 or newer.
+
+- `bin/schaltpult-web` and `bin/schaltpult-tui` use Node, or Bun when Node is not installed.
+- To choose the runtime yourself, start `schaltpult-web-node` or `schaltpult-web-bun`, and `schaltpult-tui-node` or `schaltpult-tui-bun`.
+- When the terminal client starts its own server, that server uses the same runtime.
+- On Bun, always start with a launcher, not with plain `bun`: see [Running on Bun](/security/#running-on-bun).
+
+The VS Code extension needs neither: it runs inside VS Code. An agent can have requirements of its own.
 
 ## Can I use multiple projects, chats and tabs?
 

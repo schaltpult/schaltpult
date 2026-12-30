@@ -61,6 +61,8 @@ describe("serverDiscoveryTabs: independent tabs, release and shutdown (57-05 Tas
       const tokenA = await server.bindFresh(a);
       const b = await server.connect();
       await server.bindFresh(b);
+      await a.sync();
+      await b.sync();
       return { server, project: server.project, a, b, tokenA, chatPid, allPids: [chatPid] };
     } catch (error) {
       killLeftovers(pidsOf(await server.markerLines()).filter(alive));

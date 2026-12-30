@@ -42,7 +42,11 @@ const directory = mkdtempSync(join(base, `${PREFIX}${process.pid}-`));
 const cache = join(dirname(fileURLToPath(import.meta.url)), "..", "node_modules", ".cache", "playwright-transform");
 mkdirSync(cache, { recursive: true });
 
-const invocation = toolInvocation(command, args, { root: ROOT });
+// workerpool (mocha --parallel) needs the browser globals Bun defines removed;
+// the preload reaches forked mocha workers through process.execArgv.
+const invocation = command === "mocha" && process.versions.bun !== undefined
+  ? { command: process.execPath, args: ["--preload", join(ROOT, "config/bunMochaPreload.cjs"), join(ROOT, "node_modules/mocha/bin/mocha.js"), ...args] }
+  : toolInvocation(command, args, { root: ROOT });
 const child = spawn(invocation.command, invocation.args, {
   stdio: "inherit",
   ...(invocation.shell !== undefined ? { shell: invocation.shell } : {}),

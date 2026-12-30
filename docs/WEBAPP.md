@@ -16,8 +16,10 @@ security boundary.
 
 ## Baseline
 
-- **Node ≥ 24** (the packaged `devEngines.runtime` baseline). Node 24 LTS is the
-  supported floor; the extension itself targets VS Code `^1.125.0`.
+- **Node ≥ 24** (the packaged `devEngines.runtime` baseline) is recommended;
+  **Bun ≥ 1.5** is supported through the packaged launcher `bin/schaltpult-web`.
+  Node 24 LTS is the supported floor; the extension itself targets VS Code
+  `^1.125.0`. Building and packaging need Node ≥ 24.
 - A modern browser. Development and the automated tests use Chromium;
   Firefox, Safari and other modern browsers are expected to work but are not
   covered by the test suite.
@@ -43,7 +45,10 @@ node dist/server/main.js
 prints every server option and exits without starting the server.
 
 A packaged tarball (`npm run package:webapp`) already contains the build: extract
-it and run `node server/main.js`; no build step is needed.
+it and run `bin/schaltpult-web`; no build step is needed. The launcher uses Node,
+or Bun when Node is not installed; `bin/schaltpult-web-node` and
+`bin/schaltpult-web-bun` use only that runtime. All three pass their options on
+to the server, for example `bin/schaltpult-web --port 8080`.
 
 `start:web` prints one line: the loopback URL (for example
 `http://127.0.0.1:41234/#<one-time-token>`). Open it in a browser on the same

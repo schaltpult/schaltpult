@@ -31,8 +31,9 @@ describe("shared vscode stub loader (SUP-F9)", () => {
     assert.equal(await api.commands.executeCommand(), "done");
   });
 
-  it("installs the vscode stub for fn, restores Module._load, and busts requested modules", () => {
-    const dir = mkdtempSync(join(tmpdir(), "vscode-stub-"));
+  it("installs the vscode stub for fn, restores the require cache, and busts requested modules", () => {
+    // Inside dist-test, so the module can resolve the generated `vscode` stub package.
+    const dir = mkdtempSync(join(__dirname, "..", "vscode-stub-"));
     const modulePath = join(dir, "reads-vscode.js");
     writeFileSync(modulePath, "module.exports = require('vscode');\n");
     const api1 = createVscodeApi({ env: { marker: "one" } });
@@ -47,8 +48,9 @@ describe("shared vscode stub loader (SUP-F9)", () => {
       const fresh = loadWithVscodeStub({ api: api2, bust: [modulePath] }, () => require(modulePath) as { env: { marker: string } });
       assert.equal(fresh.env.marker, "two");
       assert.throws(() => loadWithVscodeStub({ api: api1 }, () => { throw new Error("boom"); }), /boom/);
-      // Module._load is restored after the throw.
+      // The cache is restored after the throw.
       assert.equal(require(modulePath), fresh);
+      assert.throws(() => require("vscode"), /vscode is only available inside loadWithVscodeStub/);
     } finally {
       delete require.cache[modulePath];
       rmSync(dir, { recursive: true, force: true });
@@ -100,8 +102,8 @@ describe("shared vscode stub loader (SUP-F9)", () => {
     await assert.rejects(api.env.clipboard.writeText("x"), /clipboard denied/);
   });
 
-  it("loadCompiledExtension binds vscode during require and activate and restores Module._load", () => {
-    const dir = mkdtempSync(join(tmpdir(), "compiled-ext-"));
+  it("loadCompiledExtension binds vscode during require and activate and restores the require cache", () => {
+    const dir = mkdtempSync(join(__dirname, "..", "compiled-ext-"));
     const entry = join(dir, "entry.js");
     writeFileSync(entry, "module.exports = { activate(ctx) { ctx.name = require('vscode').env.appName; } };\n");
     const context: { name?: string } = {};
@@ -113,8 +115,8 @@ describe("shared vscode stub loader (SUP-F9)", () => {
       });
       assert.equal(typeof ext.activate, "function");
       assert.equal(context.name, "probe-app");
-      // Module._load is restored after the call.
-      assert.throws(() => require("vscode"), /Cannot find module 'vscode'/);
+      // The cache is restored after the call.
+      assert.throws(() => require("vscode"), /vscode is only available inside loadWithVscodeStub/);
     } finally {
       delete require.cache[entry];
       rmSync(dir, { recursive: true, force: true });

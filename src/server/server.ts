@@ -55,6 +55,7 @@ import { httpOrigin, isWildcardHost } from "../util/bindAddress.js";
 import { isLoopbackHost } from "../util/loopback.js";
 import type { SessionLoginMethod } from "../wire/sessionProbe.js";
 import { INVALID_REQUEST_BODY } from "./requestBody.js";
+import { runtimeLabel } from "../util/runtime.js";
 
 export type ConfigSource = { kind: "default" } | { kind: "path"; path: string };
 export interface ServerOptions {
@@ -356,7 +357,7 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
   });
   server.on("listening", () => {
     const address = server.address();
-    log.info(`server: listening (schaltpult ${clientVersion}, host=${bindHost}, port=${typeof address === "object" && address !== null ? address.port : "?"}, node=${process.version}, platform=${process.platform}-${process.arch}, log level=${log.level()})`);
+    log.info(`server: listening (schaltpult ${clientVersion}, host=${bindHost}, port=${typeof address === "object" && address !== null ? address.port : "?"}, runtime=${runtimeLabel()}, platform=${process.platform}-${process.arch}, log level=${log.level()})`);
     log.debug(`server: config=${configPath}`);
   });
   // Reset-all (10.6): latch -> drain -> quiesce (no store flush) -> delete -> broadcast -> restart.

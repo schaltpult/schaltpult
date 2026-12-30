@@ -118,16 +118,19 @@ describe("55-03 uploads ingress rejection matrix (real server)", () => {
       const projectId = server.project.projectId;
       await waitForAttachmentSupport(client, chatId);
 
-      for (const image of [BIG_IMAGE_8, BIG_IMAGE_8]) {
+      for (const [index, image] of [BIG_IMAGE_8, BIG_IMAGE_8].entries()) {
         const from = client.frames.length;
         client.send({ command: "chat/attach-paste-image", projectId, chatId, bytesBase64: image.toString("base64") });
         const frame = await client.waitFor(
-          f => attachmentsFrame(chatId)(f) && attachmentsOf(f).length > 0,
+          f => attachmentsFrame(chatId)(f)
+            && attachmentsOf(f).length === index + 1
+            && attachmentsOf(f).every(entry => entry.pending === undefined),
           "accepted image",
           from,
         );
         assert.equal(frame.notices, undefined, "no display notices on the chip frame");
       }
+      await client.sync();
       const before = attachmentsOf(client.frames.filter(attachmentsFrame(chatId)).at(-1)!).length;
       assert.equal(before, 2);
 
@@ -135,6 +138,7 @@ describe("55-03 uploads ingress rejection matrix (real server)", () => {
       client.send({ command: "chat/attach-paste-image", projectId, chatId, bytesBase64: BIG_IMAGE_5.toString("base64") });
       const refused = await client.waitFor(rejectionOf(chatId), "combined-total rejection", from);
       assert.match(String(messageOf(refused).text), /Attachments exceed the 20 MB total budget/);
+      await client.sync();
       const lastChipFrame = client.frames.filter(attachmentsFrame(chatId)).at(-1);
       assert.equal(attachmentsOf(lastChipFrame ?? {}).length, 2, "the accepted chips survive the rejection");
       assert.equal(storeOf(server, projectId).size(), 2, "no rejected bytes were retained");

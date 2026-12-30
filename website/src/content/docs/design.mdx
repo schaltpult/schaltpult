@@ -50,7 +50,7 @@ metadata live outside project repositories, under the application state root.
 
 ## Stack
 
-- **Language and runtime:** strict TypeScript, ES modules, Node ≥ 24.
+- **Language and runtime:** strict TypeScript, ES modules, Node ≥ 24; the standalone server and terminal client also run on Bun ≥ 1.5 through the packaged launchers.
 - **Hosts:** VS Code extension targeting `^1.125.0` (webviews) and a Node HTTP +
   WebSocket server (`ws`, server-only).
 - **Protocol:** `@agentclientprotocol/sdk` over stdio, `zod` validation and

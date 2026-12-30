@@ -326,6 +326,8 @@ describe("queued-message full text on demand over the real server", function () 
       assert.ok(!JSON.stringify(queuedA).includes("TAIL-ONLY-FULL"), "full tail never rides queued-prompts");
 
       await marker(b, server, root.chatId, "queue settled");
+      await a.sync();
+      await b.sync();
       const showFromA = a.frames.length;
       const showFromB = b.frames.length;
       b.send({ command: "chat/queue-show", projectId: server.project.projectId, chatId: root.chatId, id: item.id });

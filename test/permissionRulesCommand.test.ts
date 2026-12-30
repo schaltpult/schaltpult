@@ -2,8 +2,8 @@
 // Remove choice.
 
 import assert from "node:assert/strict";
-import Module from "node:module";
 import type { PermissionRules } from "../src/chat/permissionRules.js";
+import { loadWithVscodeStub } from "./support/vscodeStub.js";
 
 type Item = { label: string; detail?: string };
 
@@ -11,14 +11,9 @@ describe("the permission rules command (VS Code)", () => {
   function load(picks: ((items: Item[]) => Item | undefined)[]) {
     const shown: Item[][] = [];
     const vscode = { window: { showQuickPick: async (items: Item[]) => { shown.push(items); return picks.shift()?.(items); } } };
-    const loader = Module as unknown as { _load(request: string, ...rest: unknown[]): unknown };
-    const original = loader._load;
-    loader._load = (request, ...rest) => request === "vscode" ? vscode : original.call(loader, request, ...rest);
-    try {
-      const path = require.resolve("../src/vscode/permissionRulesCommand.js");
-      delete require.cache[path];
-      return { shown, module: require(path) as typeof import("../src/vscode/permissionRulesCommand.js") };
-    } finally { loader._load = original; }
+    const path = require.resolve("../src/vscode/permissionRulesCommand.js");
+    const module = loadWithVscodeStub({ api: vscode, bust: [path] }, () => require(path) as typeof import("../src/vscode/permissionRulesCommand.js"));
+    return { shown, module };
   }
   function fakeRules() {
     const list = [{ id: "a", title: "This exact command", lines: ["Command: echo $(trash)", "Runs in: /ws"] }];

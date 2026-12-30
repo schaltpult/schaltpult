@@ -16,6 +16,8 @@ describe("alive (kill probe)", () => {
 describe("liveChildProcessCount (TOP-F5)", () => {
   it("counts a live spawned child and returns to baseline after it exits", async function () {
     this.timeout(10_000);
+    // Bun's process._getActiveHandles() does not expose ChildProcess handles.
+    if ((process.versions as { bun?: string }).bun !== undefined) this.skip();
     const baseline = liveChildProcessCount();
     const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
     try {
