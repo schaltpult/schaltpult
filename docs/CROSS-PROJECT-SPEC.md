@@ -64,7 +64,8 @@ project mints its own ids, so two projects can use the same one.
 2. The project feed never creates a runtime, activates an application, starts
    an agent, or changes any project's state.
 3. The feed carries no prompt text, transcript, request content, draft, URL or
-   raw agent session id.
+   raw agent session id. Its only read fact is one `unread` flag per chat and
+   listed active subagent, from that project's shared read state.
 4. The open project is always drawn from its own overview snapshot, never from
    the feed. The feed is only for other projects.
 5. Switching stops nothing: no chat, turn, request or agent process.
@@ -126,6 +127,8 @@ type ProjectCard = {
   queued?: number;
   background?: number;
   pinned?: true;
+  /** Unread in its project's shared read state; absent = read. */
+  unread?: true;
   /** "Possibly stalled", without the turn identity. */
   stalled?: true;
   /** Requests waiting in the root chat; kinds only. */
@@ -139,6 +142,8 @@ type ProjectChildRow = {
   title: string;
   stateLabel?: string;
   needsInput: boolean;
+  /** Unread in its project's shared read state; absent = read. */
+  unread?: true;
   /** 1 = direct child of the root chat. */
   depth: number;
 };
@@ -160,8 +165,15 @@ Rules:
   counts only the ancestors that are in the list. The server always sends the
   full active list and does not know the display choice (7.3); the client
   derives the count and filters the rows.
-- **No unread state.** Read state belongs to one tab in one project. The feed
-  MUST NOT invent one for another project.
+- **One unread flag, shared by the project.** Each project runtime owns one
+  read state (`createSharedReadStates`, the same `createReadStates` rules as
+  the per-tab model): appends mark a chat or subagent unseen, reading it in any
+  connection of that project (acknowledgment, open, write or **Mark all read**)
+  updates the same state, so the feed's flag appears on unseen output and clears
+  when read in another client or tab. **Mark as unread** and **Mark all read**
+  stay scoped to the open project and update that state. Only the flag crosses
+  the feed; drafts, content and the open project's per-tab read state do not.
+  The feed publishes on a flag flip, never for every streamed chunk.
 - **No "stopping" from other tabs.** That is per-connection state today. A chat
   that is ending may show its last state until it leaves the feed.
 
@@ -387,7 +399,7 @@ RUNNING AGENTS                     2 need input
 | Click / Enter | show the chat | switch, then show the chat |
 | Menu, rename, pin, cancel, stop | as today | not drawn |
 | Subagents | full tree | the user's choice, 7.3 |
-| Unread mark | as today | none |
+| Unread mark | as today | the same mark, from the project's shared read state |
 | Draft mark | as today | none |
 
 Controls that cannot work are left out, not disabled. The row's accessible name
@@ -446,7 +458,7 @@ The setting **Subagents in other projects** has two values:
 
 ### 7.7 Search
 
-"Search chats", the command palette and the TUI's finder search all
+The filter of the Chats pane, the command palette and the TUI's finder search all
 groups. Results of other projects show the project name and switch when chosen.
 Results in the open project come first when the match is equal.
 
@@ -640,7 +652,8 @@ branch at the top. The TUI's top line opens a list of the projects, with a click
 or `F3`. The branch comes from `GET /api/projects/<id>/branch`, which reads
 git's own files and starts no process; a client asks every five seconds and
 after a switch (`src/client/projectBranch.ts`), because an agent can change it at
-any time.
+any time. The counts behind it come from `GET /api/projects/<id>/git`, which does
+run git (D-103, `src/client/projectGit.ts`).
 
 ### Tests and documents
 - New tests are classified in `test/test-tiers.json`. The merged model, the
@@ -654,7 +667,9 @@ any time.
 
 ## 11. To revisit after use
 
-- **Finished mark (X-11).** Without a mark, a finished chat of another project
-  is noticed only through the notification and its state `ready`. If that is not
-  enough, the next step is a mark per client, kept in memory until the chat is
-  opened there. It needs no server change.
+- **Finished mark (X-11).** Live chats and listed active subagents of another
+  project now show the shared unread flag (D-98). A finished chat still leaves
+  the list and keeps no lasting mark, so it is noticed only through the
+  notification and its state `ready`. If that is not enough, the next step is a
+  mark per client, kept in memory until the chat is opened there. It needs no
+  server change.

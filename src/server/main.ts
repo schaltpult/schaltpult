@@ -65,6 +65,9 @@ Credential setup (--set-auth):
 
   -h, --help              Show this help and exit
 
+Only with bin/schaltpult-web of the package:
+  --node, --bun           Runtime to use (default: Node, or Bun without Node)
+
 Environment:
   SCHALTPULT_CONFIG       Agent definitions file (overridden by --config)
   SCHALTPULT_AUTH_FILE    Password credential file (overridden by --auth-file)

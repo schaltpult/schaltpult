@@ -31,6 +31,12 @@ import { childRowOf } from "../agentOverview/treeProjection.js";
 import { childNodeOf } from "../subagents/childNode.js";
 import { composeChildRecovery } from "../host/childRecoveryCopy.js";
 import { finishStop, stopNeedsConfirmation, stopOrderOf } from "./stopFlowState.js";
+import {
+  continueStartFailure,
+  type ContinuePayload,
+} from "../application/continueWith.js";
+import { CONTINUE_TEXT_LIMIT, joinContinueDraft } from "../domain/continueWith.js";
+import { messageText } from "../messages/catalog.js";
 
 import { errorMessage } from "../util/errorMessage.js";
 import type { Log } from "../util/log.js";
@@ -64,7 +70,7 @@ export type StopResumeCtx = {
     outcome: NonNullable<NonNullable<TabContext["launch"]>["outcome"]>,
   ): boolean;
   stopConsequences(capture: StopCapture): string[];
-} & Pick<ConnectionAccess, "show" | "cover" | "pendingRuntime" | "statusSinkFor" | "actingSinkFor">;
+} & Pick<ConnectionAccess, "show" | "cover" | "pendingRuntime" | "statusSinkFor" | "actingSinkFor" | "messageSinkOf">;
 
 export function createStopResume(ctx: StopResumeCtx) {
   const {
@@ -72,7 +78,37 @@ export function createStopResume(ctx: StopResumeCtx) {
     pendingRuntime, statusSinkFor, actingSinkFor, consentPending, sameLaunchTuple, consentMessage,
     presentLiveChat, presentResumedChat, presentChild, presentSuccessor, activationPorts,
     ensureFactsSubscribed, ensureAuthSubscribed, recordLaunchOutcome, stopConsequences,
+    messageSinkOf,
   } = ctx;
+
+  /** A continue problem in the message bar of the source chat; logged when there is no center. */
+  function raiseContinueFailure(runtime: ProjectRuntime, sourceChatId: string, reason: string): void {
+    const problem = continueStartFailure(reason);
+    const sink = messageSinkOf(runtime.projectId);
+    if (sink === undefined) log.warn(`channel: ${problem.text}`);
+    else sink.raise(problem.code, { kind: "chat", chatId: sourceChatId }, problem.params, { targetTabId: tabId });
+  }
+
+  /** Join a continue's conversation before the new chat's draft. */
+  function applyContinueDraft(runtime: ProjectRuntime, chatId: string, continuation: ContinuePayload): void {
+    const entry = runtime.application()?.registry.get(chatId);
+    if (entry === undefined) return;
+    const display = conn.viewContext.displayStore;
+    const joined = joinContinueDraft(continuation.text, display.draftOf(chatId));
+    if (!joined.joined) {
+      entry.chat.appendNotice(messageText("continue.draft-exists", { limit: joined.limit }), "warning");
+      return;
+    }
+    display.setDraft(chatId, joined.text);
+    if (continuation.cut) {
+      entry.chat.appendNotice(messageText("continue.cut", { limit: CONTINUE_TEXT_LIMIT }), "warning");
+    }
+    if (conn.lease !== "active") return;
+    publishRoots();
+    if (conn.view === "show-chat" && conn.focusedChatId === chatId) {
+      send({ t: "draft-recovered", chatId, text: continuation.text, source: "continue" });
+    }
+  }
 
   /** Show one child of a chat this connection just presented. A child that is
    * gone keeps the root and says so; it is never a silent redirect. */
@@ -190,14 +226,35 @@ export function createStopResume(ctx: StopResumeCtx) {
     postWelcome();
   }
 
-  async function startGranted(runtime: ProjectRuntime, entry: CatalogEntry, startId?: string): Promise<void> {
+  async function startGranted(
+    runtime: ProjectRuntime,
+    entry: CatalogEntry,
+    startId?: string,
+    continuation?: ContinuePayload,
+  ): Promise<void> {
+    /** Back to the chat the continue came from, when it is still live. */
+    const restoreSource = (): boolean => {
+      if (continuation === undefined) return false;
+      const application = runtime.application();
+      if (application === undefined || application.registry.get(continuation.sourceChatId) === undefined) return false;
+      presentLiveChat(runtime, application, continuation.sourceChatId);
+      return true;
+    };
     // 47: one in-flight launch per agent in this project. A duplicate
     // launch is a notice with zero additional spawns and no view change — the
     // current selection stays exactly as it is.
     if (!runtime.beginLaunch(entry.name)) {
       log.warn(`channel: launch refused — ${entry.name} is already starting in this project`);
-      send(noticeFrame("launch.already-starting", { agent: entry.agentDefinition.displayName ?? entry.name }));
-      if (conn.view === "consent") {
+      if (continuation !== undefined) {
+        raiseContinueFailure(runtime, continuation.sourceChatId, `${entry.agentDefinition.displayName ?? entry.name} is already starting in this project`);
+        if (conn.view === "consent" && !restoreSource()) {
+          show({ kind: "launcher" });
+          postWelcome();
+        }
+      } else {
+        send(noticeFrame("launch.already-starting", { agent: entry.agentDefinition.displayName ?? entry.name }));
+      }
+      if (continuation === undefined && conn.view === "consent") {
         show({ kind: "launcher" });
         postWelcome();
       }
@@ -211,6 +268,7 @@ export function createStopResume(ctx: StopResumeCtx) {
     const launch: NonNullable<TabContext["launch"]> = {
       agentName: entry.name,
       ...(startId !== undefined ? { startId } : {}),
+      ...(continuation !== undefined ? { sourceChatId: continuation.sourceChatId } : {}),
     };
     if (conn.context !== undefined) conn.context.launch = launch;
     // The user may open another chat, consent card or launch while this one
@@ -222,10 +280,16 @@ export function createStopResume(ctx: StopResumeCtx) {
     };
     const presentFailure = (reason: string): void => {
       const keepView = movedOn();
-      const notice = noticeFrame("launch.failed", { reason });
+      const notice = continuation === undefined
+        ? noticeFrame("launch.failed", { reason })
+        : noticeFrame("continue.failed", { reason });
       const recorded = recordLaunchOutcome(launch, { kind: "failed", notice });
-      if (!recorded) send(notice);
+      if (!recorded) {
+        if (continuation === undefined) send(notice);
+        else raiseContinueFailure(runtime, continuation.sourceChatId, reason);
+      }
       if (keepView) return;
+      if (restoreSource()) return;
       show({ kind: "launcher" });
       if (conn.lease === "active") postWelcome();
     };
@@ -239,6 +303,7 @@ export function createStopResume(ctx: StopResumeCtx) {
         deps.ports.diagnostics.record(runtime.projectId, { kind: "lifecycle", outcome: "started", chatId: outcome.chatId });
         // view, focus and snapshot were set by the registered facts event
         recordLaunchOutcome(launch, { kind: "started", chatId: outcome.chatId });
+        if (continuation !== undefined) applyContinueDraft(runtime, outcome.chatId, continuation);
       } else {
         const reason = outcome.status === "failed" ? told(outcome.error) : outcome.status;
         deps.ports.diagnostics.record(runtime.projectId, {

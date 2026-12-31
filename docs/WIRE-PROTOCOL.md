@@ -98,10 +98,12 @@ restarted server process from the dying one (reset-all uses it).
 | `GET /api/projects` | session | — | `{"catalog": <catalog state>, "projects": [...]}`; each saved project carries `directory` state, `selected`, `active`, `liveChats`. |
 | `POST /api/projects/select` | session | Strict JSON `{"directory":"<absolute path>"}`, body ≤ 4096 bytes. | Adds or reopens a saved project: `{"projectId","canonicalDir","existed"}`. Invalid path/dir → `400 {"error":"<reason>"}`; catalog failure → `500`. |
 | `POST /api/projects/open` | session | Strict JSON `{"projectId":"<id>"}`, body ≤ 4096 bytes. | Reopens a saved project by id: project record (`projectId`, `displayName`, `chosenPath`, `canonicalDir`, `createdAt`, `lastOpenedAt`, `persisted`, optional `diagnostic`). `404 unknown-project`, `409 project-missing`, `500` otherwise. |
-| `POST /api/projects/forget` | session | Strict JSON `{"projectId":"<id>"}`, body ≤ 4096 bytes. | Forgets a missing project: `{"ok":true}` (optionally `"historyDropped":false`). `404 unknown-project`, `409 project-in-use`, `500`. |
+| `POST /api/projects/forget` | session | Strict JSON `{"projectId":"<id>"}`, body ≤ 4096 bytes. | Forgets a saved project whether or not its directory exists: `{"ok":true}` (optionally `"historyDropped":false`). `404 unknown-project`, `409 project-in-use` while a live runtime, tab, chat or agent listing uses it, `500`. |
 | `GET /api/projects/<id>/catalog` | session | — | Read-only agent catalog projection for a saved project: `{"projectId","canonicalDir","entries","source","store","diagnostics"}`. No runtime is created. |
 | `GET /api/projects/<id>/configuration` | session | — | Authorized management projection: same shape plus `env` values and `advertisedOptions`. Read-only. |
 | `GET /api/projects/<id>/branch` | session | — | `{"branch":"<name>","detached":<bool>}` or `{"branch":null}` outside a git repository. |
+| `GET /api/projects/<id>/git` | session | — | `{"state":"ready","changed":<n>,"files":[{"path","kind","oldPath"?}],"ahead"?,"behind"?}` (at most 1,000 files), or `{"state":"unavailable"\|"refused"\|"failed"}`. Can be some seconds old. |
+| `GET /api/projects/<id>/changes` | session | — | The same states; `ready` has at most 300 files, each with `hunks` or a `note` that says why there are no lines. Read anew on every request. |
 | `POST /api/tab/pagehide` | session | Strict JSON `{"projectId","token","tabId"?}`, body ≤ 256 bytes; `token` matches `^[A-Za-z0-9_-]{22}$`, `tabId` ≤ 64 chars. | Marks the named tab context resumable. Answers `204` for any well-formed body (known and unknown tokens alike — never an existence oracle); malformed → `400`. |
 
 `GET /api/projects/<id>/catalog|configuration|branch` answer `404` for an
@@ -723,8 +725,8 @@ browser shell consumes them locally or translates them before sending
 | `overview/select-child` | chat (overview child) | Present a child (`chatId`, `childId`). |
 | `overview/toggle-expand`, `overview/toggle-idle-group` | chat (overview child) | Per-connection disclosure state. |
 | `overview/rename`, `overview/pin` | chat (overview child) | Rename/pin a root (shared fact). |
-| `overview/mark-unread` | chat (overview child) | Keep a root unread until it is opened, written in or marked read with all others; acks do not clear it. |
-| `overview/mark-all-read` | project (overview child) | Clear every unread root and child of this connection up to now; an `unseen` frame with `firstUnseen: null` follows for each root that had a marker. |
+| `overview/mark-unread` | chat (overview child) | Keep a root unread until it is opened, written in or marked read with all others; acks do not clear it. Also sets the project's shared feed flag for that chat. |
+| `overview/mark-all-read` | project (overview child) | Clear every unread root and child of this connection and of the project's shared feed state up to now; an `unseen` frame with `firstUnseen: null` follows for each root that had a marker. Other projects' chats are never touched. |
 | `overview/close-request`, `overview/close-confirm`, `overview/close-cancel` | chat (overview child) | Card-local close confirmation. |
 | `overview/start`, `overview/next-input` | connection (overview child) | Project-optional launcher / jump to the next chat needing input. |
 | `overview/restart-request`, `overview/cancel-turn` | chat (overview child) | Overview variants routed into the recovery/stop families. |
@@ -901,7 +903,7 @@ also delivers host-shaped frames locally without a server round-trip:
 | `agents/browsing {projectId}` | Browse connection is bound and receives `agents` frames of this project. |
 | `agents/browse-refused {reason}` | Browse acquisition refused. |
 | `agents/opened {projectId, chatId}` | A session chosen from the browse pane is now a chat of that project. |
-| `projects/feed {rev, groups}` | Cross-project live chat feed; full state, sorted groups; coalesced (≤1 per 250 ms); carries no transcripts, prompts, drafts, read state, links, or raw session ids. |
+| `projects/feed {rev, groups}` | Cross-project live chat feed; full state, sorted groups; coalesced (≤1 per 250 ms); carries no transcripts, prompts, drafts, links, or raw session ids. Its only read fact is one `unread` flag per chat and listed active subagent from that project's shared read state. A frame follows a change, including a flip of that flag; streamed chunks alone never cause one. |
 
 ### 5.8 Configuration, settings, diagnostics and messages
 

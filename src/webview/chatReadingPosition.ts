@@ -5,6 +5,7 @@
 // consumes them after it.
 
 import type { EmitCommand } from "../wire/clientCommands.js";
+import type { BackToLastSeen } from "../presentation/backToLastSeen.js";
 import type { InteractionCapabilities } from "./capabilities.js";
 import type { ChatViewState } from "./chatViewState.js";
 import { frameInScope } from "../client/chatModel.js";
@@ -17,6 +18,7 @@ type ChatReadingPositionPort = {
   readonly viewState: ChatViewState;
   readonly capabilities: InteractionCapabilities;
   readonly emit: EmitCommand;
+  readonly lastSeen: BackToLastSeen;
   pruneRecords(chatId: string, childId?: string): void;
   renderSettledCards(): void;
   formsUpdate(): void;
@@ -44,7 +46,7 @@ type ChatReadingPositionHandle = {
 };
 
 export function createChatReadingPosition(port: ChatReadingPositionPort): ChatReadingPositionHandle {
-  const { viewState, capabilities, emit, pruneRecords, renderSettledCards, formsUpdate, recoveryCards } = port;
+  const { viewState, capabilities, emit, lastSeen, pruneRecords, renderSettledCards, formsUpdate, recoveryCards } = port;
 
 /** Scroll extras carried by the last show-chat view — consumed when the
  * snapshot arrives (the snapshot's firstUnseenItemId takes precedence). Null:
@@ -74,12 +76,19 @@ function renderSnapshot(m: { chatId: string; childId?: string; rev: number; item
   const liveReading = captureReadingPosition();
   const savedReading = liveReading ?? readingPosition;
   readingPosition = null;
-  // Set before the rebuild so the marker's flow height is
-  // present when the snapshot's scroll target is applied. Child transcripts
-  // never carry the root-only marker.
   viewState.handles.timelineView.setUnseenMarker(
     showUnseenMarker && m.childId === undefined ? m.firstUnseenItemId ?? null : null,
   );
+  // After the old marker settles (its report still sees the old transcript)
+  // and before the rebuild replaces the rows. Child transcripts never carry
+  // the root-only marker.
+  if (m.childId === undefined) {
+    lastSeen.firstUnseen(
+      m.chatId,
+      showUnseenMarker ? m.firstUnseenItemId ?? undefined : undefined,
+      false,
+    );
+  }
   // A snapshot carrying either viewport field replaces the
   // pair the show-chat view left behind — an in-place resume install has no
   // second view. Neither field present keeps the inherited behaviour exactly.

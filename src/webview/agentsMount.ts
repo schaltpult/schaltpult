@@ -5,7 +5,7 @@
 import type { AgentsIntent, AgentsPermittedAction, AgentsSnapshot } from "../agentsView/contract.js";
 import { defined } from "../util/defined.js";
 import { createAgentsView, type AgentsComponent } from "./agentsComponent.js";
-import type { AgentsIntents, ScopeBadges } from "./agentsRows.js";
+import type { AgentsIntents } from "./agentsRows.js";
 import { mountView } from "./mountView.js";
 import type { ViewBridge } from "./viewBridge.js";
 
@@ -18,14 +18,13 @@ export function mountAgentsView(args: {
   root: HTMLElement;
   bridge: ViewBridge<AgentsIntent, AgentsSnapshot>;
   capabilities?: AgentsCapabilities;
-  scopeBadges?: ScopeBadges;
   /** What the view scrolls in, when that is not its own list. */
   scrollHost?: HTMLElement;
   label?: string;
   /** False: the host has a filter box of its own. */
   filterBox?: boolean;
 }): { readonly view: AgentsComponent; dispose(): void } {
-  const { root, bridge, capabilities, scopeBadges, scrollHost, label, filterBox } = args;
+  const { root, bridge, capabilities, scrollHost, label, filterBox } = args;
 
   const intents: AgentsIntents = {
     ready: () => bridge.ready(),
@@ -62,5 +61,5 @@ export function mountAgentsView(args: {
     chooseFolderHint: (agentName) => bridge.post({ command: "agents/choose-folder-hint", agentName }),
   };
 
-  return mountView({ root, bridge, create: () => createAgentsView({ intents, capabilities, scopeBadges, scrollHost, label, filterBox }) });
+  return mountView({ root, bridge, create: () => createAgentsView({ intents, capabilities, scrollHost, label, filterBox }) });
 }

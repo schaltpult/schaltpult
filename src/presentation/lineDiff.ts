@@ -39,6 +39,9 @@ const DIFF_CONTEXT = 3;
 const DIFF_MAX_LINES = 2000;
 
 interface LineDiffOptions {
+  /** Leave out what both sides share at the beginning and the end. Large files
+   * with small changes are compared then: the cap counts the rest alone. */
+  trim?: boolean;
   /** Unchanged lines kept on each side of a change (default 3). */
   context?: number;
   /** Per-side line cap before the fallback (default 2000). */
@@ -59,15 +62,38 @@ export function splitLines(text: string): string[] {
  * report what is left on each side. Exact for pure inserts, deletes and single
  * middle edits; an upper bound for anything more entangled. */
 function boundedCounts(oldLines: readonly string[], newLines: readonly string[]): { added: number; removed: number } {
+  const { prefix, suffix } = commonEnds(oldLines, newLines);
+  return {
+    removed: oldLines.length - prefix - suffix,
+    added: newLines.length - prefix - suffix,
+  };
+}
+
+/** How many lines both sides share at the beginning and at the end. */
+function commonEnds(oldLines: readonly string[], newLines: readonly string[]): { prefix: number; suffix: number } {
   const limit = Math.min(oldLines.length, newLines.length);
   let prefix = 0;
   while (prefix < limit && oldLines[prefix] === newLines[prefix]) prefix++;
   let suffix = 0;
   while (suffix < limit - prefix && oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]) suffix++;
-  return {
-    removed: oldLines.length - prefix - suffix,
-    added: newLines.length - prefix - suffix,
-  };
+  return { prefix, suffix };
+}
+
+/** Compares only what lies between the common ends; the numbers stay those of the whole texts. */
+function compareTrimmed(oldLines: readonly string[], newLines: readonly string[], ends: { prefix: number; suffix: number }): DiffLine[] {
+  const { prefix, suffix } = ends;
+  const same = (from: number, count: number, shift: number): DiffLine[] =>
+    oldLines.slice(from, from + count).map((text, at) => ({ op: " ", text, oldNo: from + at + 1, newNo: from + at + 1 + shift }));
+  const middle = compareLines(oldLines.slice(prefix, oldLines.length - suffix), newLines.slice(prefix, newLines.length - suffix));
+  return [
+    ...same(0, prefix, 0),
+    ...middle.map(line => ({
+      ...line,
+      ...(line.oldNo === undefined ? {} : { oldNo: line.oldNo + prefix }),
+      ...(line.newNo === undefined ? {} : { newNo: line.newNo + prefix }),
+    })),
+    ...same(oldLines.length - suffix, suffix, newLines.length - oldLines.length),
+  ];
 }
 
 /** LCS over lines, then a backtrack that emits removals before additions so a
@@ -139,10 +165,12 @@ export function lineDiff(
   const maxLines = Math.max(1, opts.maxLines ?? DIFF_MAX_LINES);
   const oldLines = oldText === null ? [] : splitLines(oldText);
   const newLines = splitLines(newText);
-  if (oldLines.length > maxLines || newLines.length > maxLines) {
+  const ends = opts.trim === true ? commonEnds(oldLines, newLines) : { prefix: 0, suffix: 0 };
+  const shared = ends.prefix + ends.suffix;
+  if (oldLines.length - shared > maxLines || newLines.length - shared > maxLines) {
     return { tooLarge: true, ...boundedCounts(oldLines, newLines) };
   }
-  const ops = compareLines(oldLines, newLines);
+  const ops = opts.trim === true ? compareTrimmed(oldLines, newLines, ends) : compareLines(oldLines, newLines);
   let added = 0;
   let removed = 0;
   for (const line of ops) {

@@ -5,6 +5,8 @@
 
 import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import { FILES_DEFAULT_WIDTH, FILES_HINT_VERSION, type FilesEntryView, type FilesRefusal } from "../files/contract.js";
+import { KIND_LETTER, kindLabel } from "../presentation/uncommittedChanges.js";
+import type { GitChange, GitChangeKind } from "../wire/gitView.js";
 import { refusalCopy } from "../files/refusalCopy.js";
 import type { FilesRefusalCopy } from "../files/refusalCopy.js";
 import type { HostMessage } from "../wire/protocol.js";
@@ -63,6 +65,8 @@ export type FilesView = {
   /** Open a project-relative file at an optional line (expands ancestors,
    * requests listings and the read, scrolls the line into view). */
   openFile(path: string, line?: number): void;
+  /** What differs from the last commit; a file that is gone marks its folders alone. */
+  setGitChanges(changes: readonly GitChange[]): void;
   /** Files changed by the shown conversation (project-relative paths). */
   setChangedFiles(paths: readonly string[]): void;
   /** Drop in-flight listing requests whose answers died with the socket. */
@@ -249,6 +253,8 @@ export function createFilesView(options: FilesViewOptions): FilesView {
   let treeBinding: SplitterBinding | undefined;
   let changedFiles: ReadonlySet<string> = new Set();
   let changedDirs: ReadonlySet<string> = new Set();
+  let gitFiles: ReadonlyMap<string, GitChangeKind> = new Map();
+  let gitDirs: ReadonlySet<string> = new Set();
   let treeHeightPref = decodeTreeHeight(safeGet(storage, FILES_TREE_HEIGHT_KEY));
 
   function applyRootLabel(): void {
@@ -431,14 +437,17 @@ export function createFilesView(options: FilesViewOptions): FilesView {
     const label = [entry.name, entry.kind === "dir" ? "folder" : "file"];
     if (entry.symlink) label.push("symbolic link");
     if (entry.kind === "dir") label.push(isExpanded ? "expanded" : "collapsed");
-    if (entry.kind === "file" && changedFiles.has(path)) {
+    const inChat = entry.kind === "file" && changedFiles.has(path);
+    const gitKind = entry.kind === "file" ? gitFiles.get(path) : undefined;
+    if (inChat || gitKind !== undefined) {
       const badge = make("span", undefined, "files-row-badge");
-      badge.textContent = "M";
-      badge.title = "Changed in this chat";
+      badge.textContent = gitKind === undefined ? "M" : KIND_LETTER[gitKind];
+      const facts = [...(inChat ? ["Changed in this chat"] : []), ...(gitKind === undefined ? [] : [`Not committed: ${kindLabel(gitKind).toLowerCase()}`])];
+      badge.title = facts.join("\n");
       row.append(badge);
-      label.push("changed in this chat");
+      label.push(...facts.map(fact => fact.toLowerCase()));
     }
-    if (entry.kind === "dir" && changedDirs.has(path)) {
+    if (entry.kind === "dir" && (changedDirs.has(path) || gitDirs.has(path))) {
       const dot = make("span", undefined, "files-row-dot");
       dot.title = "Contains changed files";
       dot.setAttribute("aria-hidden", "true");
@@ -946,6 +955,8 @@ export function createFilesView(options: FilesViewOptions): FilesView {
       resetNavigation();
       changedFiles = new Set();
       changedDirs = new Set();
+      gitFiles = new Map();
+      gitDirs = new Set();
       applyHint(hint);
       renderTree();
       renderContent();
@@ -1005,6 +1016,14 @@ export function createFilesView(options: FilesViewOptions): FilesView {
     openFile(path: string, line?: number): void {
       if (disposed) return;
       openPath(path, line);
+    },
+    setGitChanges(changes: readonly GitChange[]): void {
+      if (disposed) return;
+      const next = new Map(changes.filter(change => isProjectRelativePath(change.path)).map(change => [change.path, change.kind]));
+      if (next.size === gitFiles.size && [...next].every(([path, kind]) => gitFiles.get(path) === kind)) return;
+      gitFiles = next;
+      gitDirs = new Set([...next.keys()].flatMap(ancestorsOf));
+      renderTree();
     },
     setChangedFiles(paths: readonly string[]): void {
       if (disposed) return;

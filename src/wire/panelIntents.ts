@@ -4,6 +4,7 @@
 // The names themselves live in protocol/intentSurface.ts.
 
 import type { AutoContinue } from "./protocol.js";
+import type { ContinueScope } from "../domain/continueWith.js";
 import type { AgentLiteralFormValues } from "../discovery/agentConfig.js";
 import type { PartialFormValues } from "../application/partialForms.js";
 import type { MessageActionFields, MessageDismissFields } from "../messages/messageIntents.js";
@@ -60,6 +61,8 @@ export type PanelIntentFields = {
   "chat/draft": Chat & { text: string };
   "chat/save-markdown": Chat;
   "chat/new-chat": Chat;
+  "chat/continue-options": Chat;
+  "chat/continue-with": Chat & { agent: string; scope: ContinueScope };
   "chat/edit-message": Chat & { text: string };
   "chat/attach-paste-image": Chat & { bytesBase64: string; mime?: string; fileName?: string };
   "chat/attach-paste-uri": Chat & { uri: string; fileName?: string };
@@ -169,6 +172,8 @@ export const PANEL_COMMAND_SPECS = {
   "chat/draft": onChat("chat", "text"),
   "chat/save-markdown": onChat("chat"),
   "chat/new-chat": onChat("chat"),
+  "chat/continue-options": onChat("chat"),
+  "chat/continue-with": onChat("chat", "agent", "scope"),
   "chat/edit-message": onChat("chat", "text"),
   "chat/attach-paste-image": onChat("chat", "bytesBase64", "mime", "fileName"),
   "chat/attach-paste-uri": onChat("chat", "uri", "fileName"),

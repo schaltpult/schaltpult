@@ -42,6 +42,7 @@ import type { StandalonePorts } from "./standalonePorts.js";
 import type { StandaloneReport } from "./standaloneReport.js";
 import type { StandaloneAuthDescription } from "./standaloneAuth.js";
 import type { ConsentPurpose, TabContext, TabLaunch } from "./tabContext.js";
+import type { ContinuePayload } from "../application/continueWith.js";
 
 /** Settings mutation routing. A global write goes to the settings.json
  * store; a project write goes to configuration.json's reserved settings
@@ -185,7 +186,7 @@ export type ViewPort = {
   consentPending(): ConsentPending | undefined;
   consentMessage(runtime: ProjectRuntime, pending: ConsentPending): HostMessage & { t: "view"; view: "consent" };
   showConsentCard(runtime: ProjectRuntime, entry: CatalogEntry, purpose: ConsentPurpose): void;
-  startGranted(runtime: ProjectRuntime, entry: CatalogEntry, startId?: string): Promise<void>;
+  startGranted(runtime: ProjectRuntime, entry: CatalogEntry, startId?: string, continuation?: ContinuePayload): Promise<void>;
   consentIsDurable(runtime: ProjectRuntime, granted?: CatalogEntry): Promise<boolean>;
   answerConsent(consentChatId: string, granted: boolean): boolean;
   restoreChatView(runtime: ProjectRuntime, chatId: string): void;

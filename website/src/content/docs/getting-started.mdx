@@ -28,21 +28,20 @@ The same agent chats in a browser: a local server serves the app over loopback H
 
 <Steps>
 
-1. Download `schaltpult-webapp-<version>.tar.gz` from <a href={RELEASES}>GitHub releases</a> and extract it into its own folder. There is nothing to build.
+1. Download `schaltpult-standalone-<version>.tar.gz` from <a href={RELEASES}>GitHub releases</a> and extract it. It holds the web app and the [terminal client](#terminal-client); there is nothing to build.
 
    ```bash
-   mkdir schaltpult
-   tar -xzf schaltpult-webapp-<version>.tar.gz -C schaltpult
+   tar -xzf schaltpult-standalone-<version>.tar.gz
    ```
 
 2. Start the server:
 
    ```bash
-   cd schaltpult
+   cd schaltpult-standalone-<version>
    bin/schaltpult-web
    ```
 
-   It uses Node, or Bun when Node is not installed. To choose the runtime yourself, start `bin/schaltpult-web-node` or `bin/schaltpult-web-bun`. All three take the server options, for example `--port 8080`; `--help` lists them.
+   It uses Node, or Bun when Node is not installed. To choose the runtime yourself, add `--node` or `--bun`. Server options work too, for example `--port 8080`; `--help` lists them.
 
 3. The server prints one line with a loopback URL, for example `http://127.0.0.1:41234/#<one-time-token>`. Open it in a browser on the same machine. The URL is the only place the token appears, and it still works once per runtime when password sign-in is configured.
 
@@ -143,19 +142,19 @@ The same agent chats in a terminal. The client joins the server that already run
 
 <Steps>
 
-1. Download `schaltpult-tui-<version>.tar.gz` from <a href={RELEASES}>GitHub releases</a> and extract it:
+1. Download `schaltpult-standalone-<version>.tar.gz` from <a href={RELEASES}>GitHub releases</a> and extract it. It is the same package as for the [web app](#standalone-web-app).
 
    ```bash
-   tar -xzf schaltpult-tui-<version>.tar.gz
+   tar -xzf schaltpult-standalone-<version>.tar.gz
    ```
 
 2. Run it:
 
    ```bash
-   schaltpult-tui-<version>/bin/schaltpult-tui
+   schaltpult-standalone-<version>/bin/schaltpult-tui
    ```
 
-   It uses Node, or Bun when Node is not installed. To choose the runtime yourself, start `schaltpult-tui-node` or `schaltpult-tui-bun` from the same folder.
+   It uses Node, or Bun when Node is not installed. To choose the runtime yourself, add `--node` or `--bun`.
 
 3. Choose a project, press <Kbd>F4</Kbd> and pick an agent. Agents are defined as for the web app, in `~/.config/schaltpult/agents.json`. The first line shows which project you are in; <Kbd>F3</Kbd> opens another, and **Add project…** in that list adds one.
 
@@ -169,6 +168,6 @@ From a checkout, with Node 24 or newer:
 
 ```bash
 npm ci
-npm run build:webapp   # then: npm run start:web
-npm run build:tui      # then: npm run start:tui
+npm run build:standalone   # server, web app and terminal client
+npm run start:web          # or: npm run start:tui
 ```

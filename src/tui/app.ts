@@ -12,7 +12,7 @@ import { createDisplayModeStore, DISPLAY_MODE_FIELD } from "../wire/displayModes
 import { nextMode, type DisplayModeKind, type VisibilityMode } from "../wire/visibilityMode.js";
 import { MODE_LABEL, MODE_SUBJECT } from "../presentation/displayModeCopy.js";
 import { hasWork, quitQuestion } from "./runningWork.js";
-import { browserLink, waitForRestart, checkSession, listAgents, listProjects, openDirectory, openProject, signInWithPassword, signInWithToken, type ListedProject, type SignInResult } from "./api.js";
+import { browserLink, waitForRestart, checkSession, forgetProject, listAgents, listProjects, openDirectory, openProject, signInWithPassword, signInWithToken, type ListedProject, type SignInResult } from "./api.js";
 import type { BrowserLink } from "./browserPage.js";
 import { createAgentsMemory, type AgentsMemory } from "../client/agentProjects.js";
 import type { ListPlace } from "./views/listView.js";
@@ -24,7 +24,7 @@ import { MESSAGE_CAP } from "../client/composerSubmission.js";
 import { basename, dirname, join, resolve } from "node:path";
 import { MAX_CLIENT_IMAGE_BYTES } from "../attachments/limits.js";
 import { readForAttachment } from "./attachmentFile.js";
-import { chatMenu, modelPage, settingPage, settingsPage, sessionSettings, type MenuEntry, type MenuHost, type MenuPage, THEME_REFUSED } from "./chatMenu.js";
+import { chatMenu, modelPage, settingPage, settingsPage, sessionSettings, type MenuEntry, type MenuHost, type MenuPage, THEME_REFUSED, uncommittedMenu } from "./chatMenu.js";
 import { chatRowMenu } from "./chatRowMenu.js";
 import { agentPaneEntries, historyPage } from "./agentRows.js";
 import { openKeptTexts, type KeptTexts } from "./keptText.js";
@@ -37,7 +37,7 @@ import { createFinishedTurns, programStatus, statusCards, type StatusView } from
 import { createChatMemory, type ChatMemory } from "../presentation/chatMemory.js";
 import { notePlace, REVIEW_NOTE_COPY, type ReviewNotes } from "../presentation/reviewNotes.js";
 import { agentForm } from "./agentDefinitions.js";
-import { chosenLines, type ShownFile } from "./changesPage.js";
+import { chosenLines, shownFile, type ShownFile } from "./changesPage.js";
 import { createQueuePages } from "./queuePages.js";
 import { createPrompts, type Prompts } from "./prompts.js";
 import { type ResetResult, createTuiClient, type Project, type TuiClient } from "./client.js";
@@ -67,6 +67,7 @@ import { PromptPanel } from "./views/promptPanel.js";
 import { PromptView } from "./views/prompt.js";
 import { TextBlock } from "./views/textBlock.js";
 import { createAppOverlays, overlayHeight, LONG_HINT_MS } from "./appOverlays.js";
+import { forgetProjectDialog, forgetProjectsPage, type ForgetProjectTarget } from "./projectForget.js";
 
 const MIN_COLUMNS = 40;
 const MIN_ROWS = 10;
@@ -83,6 +84,7 @@ const FAILURE_LINES = 12;
 const CURRENT_DIRECTORY = "current-directory";
 const OTHER_DIRECTORY = "other-directory";
 const ADD_PROJECT = "add-project";
+const FORGET_PROJECT = "\u0000forget-project";
 /** Never an agent's key. */
 const OTHER_PROJECT = "\u0000other-project";
 const ADD_AGENT = "\u0000add-agent";
@@ -463,14 +465,56 @@ export function createApp(options: AppOptions): App {
     terminal.write(`${silent ? "" : "\x07"}\x1b]9;Schaltpult: ${text}\x07`);
   }
 
+  function forgetHost(at: ServerLink, currentProjectId: string | undefined) {
+    return {
+      currentProjectId,
+      forget: (projectId: string) => forgetProject(at, projectId),
+      changed: () => render(),
+      close: () => { closeOverlay(); settleFocus(); render(); },
+      tell: (text: string) => tell(cleanLine(text), LONG_HINT_MS),
+    };
+  }
+
+  function openForgetProject(at: ServerLink, project: ForgetProjectTarget, currentProjectId: string | undefined, afterForgotten: () => void): void {
+    openDialog(forgetProjectDialog(theme, forgetHost(at, currentProjectId), project, afterForgotten), []);
+    render();
+  }
+
+  function openForgetProjects(at: ServerLink, currentProjectId: string | undefined, afterForgotten: () => void, listed?: readonly ListedProject[]): void {
+    const show = (projects: readonly ListedProject[]): void => {
+      openMenu([forgetProjectsPage(theme, projects.map(project => ({
+        projectId: project.projectId,
+        name: project.name,
+        directory: project.canonicalDir,
+      })), forgetHost(at, currentProjectId), afterForgotten)]);
+      render();
+    };
+    if (listed !== undefined) { show(listed); return; }
+    void listProjects(at).then(projects => { if (!over) show(projects); })
+      .catch((error: unknown) => tell(`The projects could not be listed: ${cleanLine(errorMessage(error))}.`, LONG_HINT_MS));
+  }
+
+  function reloadProjects(at: ServerLink): void {
+    void listProjects(at).then(projects => {
+      if (!over) showProjects(at, projects);
+    }).catch((error: unknown) => tell(`The projects could not be listed: ${cleanLine(errorMessage(error))}.`, LONG_HINT_MS));
+  }
+
   function showProjects(at: ServerLink, projects: readonly ListedProject[], problem?: string): void {
     const list = new ListView({
       theme, scrollbars, title: COMMAND_COPY["projects.choose"].label, empty: "",
       height: () => terminal.rows - 5,
       onOpen: id => {
         if (id === OTHER_DIRECTORY) return askDirectory(at, projects);
+        if (id === FORGET_PROJECT) return openForgetProjects(at, chat?.client.project.projectId, () => reloadProjects(at), projects);
         showWait("Opening the project…");
         run(() => enterProject(at, () => id === CURRENT_DIRECTORY ? openDirectory(at, options.cwd) : openProject(at, id), projects));
+      },
+      onMenu: id => {
+        const project = projects.find(candidate => candidate.projectId === id);
+        if (project === undefined) return;
+        openForgetProject(at, { projectId: project.projectId, name: project.name, directory: project.canonicalDir },
+          chat?.client.project.projectId, () => reloadProjects(at));
       },
     });
     list.setRows([
@@ -481,6 +525,7 @@ export function createApp(options: AppOptions): App {
         detail: cleanLine(project.canonicalDir),
         ...(project.available ? project.liveChats === 0 ? {} : { mark: `${project.liveChats} open` } : { mark: theme.warning("missing") }),
       })),
+      { id: FORGET_PROJECT, label: withEllipsis(COMMAND_COPY["projects.forget"].label) },
       { id: OTHER_DIRECTORY, label: "Open another directory…", detail: local ? "On this computer" : "On the server" },
     ]);
     const back = cameFrom;
@@ -938,6 +983,18 @@ export function createApp(options: AppOptions): App {
     settleFocus(currentChatId);
   }
 
+  /** The list, and over it the diff of one file as soon as it is read. */
+  function showUncommitted(client: TuiClient, path: string | undefined): void {
+    const page = uncommittedMenu(client, theme, menuHost(client, chat!.composer));
+    openMenu([page]);
+    if (path === undefined) return;
+    void client.git.load().then(() => {
+      // The user may have gone on, or the file may be as committed by now.
+      if (over || chat?.client !== client || overlays.menu?.pages.at(-1) !== page) return;
+      if (shownFile(client, theme, path, memoryOf(client).reviewNotes(client.feed.model.session.currentChatId), 0, "uncommitted") !== undefined) openChanges(client, path, [page], 0, "uncommitted");
+    });
+  }
+
   function followSidebar(client: TuiClient, action: SidebarAction): void {
     if (action.kind === "stop") { client.command("tool/cancel-item", { toolRowId: action.rowId }); return; }
     if (action.kind === "queue") {
@@ -951,6 +1008,7 @@ export function createApp(options: AppOptions): App {
       }
       return;
     }
+    if (action.kind === "changes") { showUncommitted(client, action.path); return; }
     closeOverlay();
     if (action.kind === "child") { openConversation(client, action.childId); return; }
     settleFocus();
@@ -1023,6 +1081,7 @@ export function createApp(options: AppOptions): App {
           };
         }),
         { id: ADD_PROJECT, label: "Add project…", run: () => addProject(client) },
+        { id: FORGET_PROJECT, label: withEllipsis(COMMAND_COPY["projects.forget"].label), run: () => openForgetProjects(at, client.project.projectId, () => { client.agentProjects.refresh(); client.refresh(); }) },
         { id: OTHER_DIRECTORY, label: "Another directory…", run: () => showOtherProjects(false) },
       ],
     }]);
@@ -1125,7 +1184,7 @@ export function createApp(options: AppOptions): App {
       runCommand: name => composer.runCommand(name),
       sendLater: at => composer.send("queue", at),
       newChat: openAgents,
-      viewChanges: path => openChanges(client, path, overlays.under ?? []),
+      viewChanges: (path, source) => openChanges(client, path, overlays.under ?? [], 0, source),
       keptTexts: () => kept?.list(canonicalDir) ?? [],
       removeKeptText: id => kept?.remove(id),
       insert: text => composer.insert(text),
@@ -1136,6 +1195,8 @@ export function createApp(options: AppOptions): App {
         editText: (text, done) => run(() => inEditor(async () => { done(await editText(text, options.editFile!)); })),
       }),
       jump: step => { if (chat !== undefined) jump(chat.screen, step); },
+      backToLastSeen: () => chat !== undefined && chat.client === client && chat.screen.backToLastSeen(),
+      goToLastSeen: () => { if (chat !== undefined && chat.client === client) chat.screen.goToLastSeen(); },
       findInChat: () => findInChat(client),
       sidebar: () => { if (chat !== undefined) toggleSidebar(chat.screen); },
       ownMessages: () => { if (chat !== undefined) openOwnMessages(client, chat.screen); },
@@ -1168,7 +1229,7 @@ export function createApp(options: AppOptions): App {
     const before = notes.draft();
     let text = before !== undefined && notePlace(before) === notePlace(place) ? before.text : "";
     const shown = text;
-    const back = (): void => { notes.setDraft(undefined); openChanges(client, file.path, pages); };
+    const back = (): void => { notes.setDraft(undefined); openChanges(client, file.path, pages, 0, file.source); };
     openDialog(() => ({
       key: "comment", title: `Comment on ${cleanLine(notePlace(place))}`,
       rows: [

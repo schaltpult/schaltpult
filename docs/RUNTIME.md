@@ -19,21 +19,27 @@ Both runtimes run the same JavaScript bundles; there is no separate Bun build.
 Agents are programs of their own: the runtime of Schaltpult does not decide what
 an agent runs on.
 
-## Launchers in the tarballs
+## Launchers in the standalone package
 
-| Runtime | Web app tarball | Terminal client tarball |
-|---|---|---|
-| Node, or Bun when Node is not installed | `bin/schaltpult-web` | `bin/schaltpult-tui` |
-| Node only | `bin/schaltpult-web-node` | `bin/schaltpult-tui-node` |
-| Bun only | `bin/schaltpult-web-bun` | `bin/schaltpult-tui-bun` |
+`bin/schaltpult-web` starts the server, `bin/schaltpult-tui` the terminal client.
 
-- Every launcher passes its arguments on unchanged, for example
-  `bin/schaltpult-web --host 127.0.0.1 --port 8080`.
+| Option | Runtime |
+|---|---|
+| none | Node, or Bun when Node is not installed |
+| `--node` | Node only |
+| `--bun` | Bun only |
+
+- The option can stand at any place. The launcher takes it out and passes all
+  other arguments on unchanged, for example
+  `bin/schaltpult-web --bun --host 127.0.0.1 --port 8080`. `main.js` itself does
+  not know it: there the runtime is already chosen.
+- Both options together are an error (exit 2).
 - A launcher looks for `node` and `bun` on `PATH`. It does not check their
-  version. Without a usable runtime it says what it needs and exits with 127.
+  version. Without the chosen runtime, or without any, it says what it needs and
+  exits with 127; it never takes the other one instead.
 - They are POSIX `sh` scripts and can be linked into a directory on `PATH`. On
   Windows use WSL2.
-- `scripts/lib/launcher.mjs` generates all of them.
+- `scripts/lib/launcher.mjs` generates both.
 
 From a checkout, `npm run start:web` and `npm run start:tui` use Node.
 

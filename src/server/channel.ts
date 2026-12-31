@@ -514,6 +514,7 @@ function attachView(
     cover: connectionAccess.cover,
     pendingRuntime, statusSinkFor,
     actingSinkFor,
+    messageSinkOf: connectionAccess.messageSinkOf,
   });
   consentSurface.attachStartGranted(resumeStartGranted);
 

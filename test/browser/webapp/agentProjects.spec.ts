@@ -184,8 +184,8 @@ test("a long list keeps its place in a switch, and scrolls afterwards", async ({
     expect(await top()).toBeGreaterThan(750);
 
     // Letters typed in the list filter it, over all projects; the filter stays in a switch.
-    const input = page.locator("[data-role='agents-filter-input']:visible");
-    await expect(input).toHaveCount(1);
+    const input = page.locator("#agents-region [data-role='pane-filter-input']");
+    await expect(input).toBeHidden();
     await sessions.filter({ hasText: "open in Chat" }).focus();
     const running = async (): Promise<number> => (await page.locator("#running-region").boundingBox())!.y;
     const below = await running();
@@ -197,7 +197,7 @@ test("a long list keeps its place in a switch, and scrolls afterwards", async ({
     await expect(page.locator("[data-role='agents-project']:visible")).toHaveCount(1);
     expect(await running(), "what is below stays there").toBe(below);
     await input.fill("no such session");
-    await expect(page.locator("[data-role='agents-filter-none']")).toBeVisible();
+    await expect(page.locator("#agents-region [data-role='pane-filter-none']")).toBeVisible();
     await input.fill("history agent");
     await expect(agents).toHaveCount(2);
     await input.fill("07 second");
@@ -213,6 +213,9 @@ test("a long list keeps its place in a switch, and scrolls afterwards", async ({
     if (process.env.AGENTS_SHOT !== undefined) await page.screenshot({ path: process.env.AGENTS_SHOT });
     await input.press("Escape");
     await expect(sessions).toHaveCount(60);
+    await input.press("Escape");
+    await expect(input).toBeHidden();
+    await expect(page.locator("#agents-filter")).toBeFocused();
   } finally {
     await ctx.dispose();
   }

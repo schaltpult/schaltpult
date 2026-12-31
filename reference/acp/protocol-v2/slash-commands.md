@@ -12,7 +12,7 @@ Agents can advertise a set of slash commands that users can invoke. Commands are
 
 ### Initial commands
 
-An Agent with commands **MUST** include them in `availableCommands` in the `session/new` and `session/resume` responses, alongside `configOptions` when supported, since a setup response replaces the Client's command list. This lets the Client display commands as soon as [session setup](https://agentclientprotocol.com/protocol/v2/session-setup.md#initial-session-state) completes, without requiring an `available_commands_update` notification before the `session/new` response.
+An Agent with commands **MUST** include them in `availableCommands` in successful `session/new` and `session/resume` responses. The [setup response](https://agentclientprotocol.com/protocol/v2/session-setup.md#initial-session-state) replaces the Client's command list, even if the Client received an `available_commands_update` during setup.
 
 For example, a `session/new` response can advertise a command with text input:
 
@@ -44,7 +44,7 @@ means none, and Clients replace any list they hold with it.
 
 Agents **MUST NOT** send `null` for this field.
 
-Agents that advertise `session.options` can also return advisory `availableCommands` from `session/options`, before a session exists. That list is a preview. The setup response replaces it. See [Options before a session exists](https://agentclientprotocol.com/protocol/v2/session-config-options.md#options-before-a-session-exists).
+Agents that advertise `session.options` can also return advisory `availableCommands` from `session/options`, before a session exists. A successful setup response replaces that preview. See [Options before a session exists](https://agentclientprotocol.com/protocol/v2/session-config-options.md#options-before-a-session-exists).
 
 ### Notifications
 

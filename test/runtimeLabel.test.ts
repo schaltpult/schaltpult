@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { isolatedRuntimeArgs, runtimeLabel } from "../src/util/runtime.js";
 
 const requireFromTest = createRequire(__filename);
-const { writeLaunchers } = requireFromTest("../../scripts/lib/launcher.mjs") as { writeLaunchers(directory: string, name: string, entry: string): void };
+const { writeLauncher } = requireFromTest("../../scripts/lib/launcher.mjs") as { writeLauncher(directory: string, name: string, entry: string): void };
 
 describe("runtimeLabel", () => {
   it("names Node with its version outside Bun", () => {
@@ -36,33 +36,34 @@ describe("Bun project file isolation", () => {
       }
       const fake = (name: string): void => writeFileSync(join(path, name), `#!/bin/sh\necho ${name}\nfor arg; do echo "$arg"; done\n`, { mode: 0o755 });
       const args = ["--host", "0.0.0.0", "--project", "a b", ""];
-      const launch = (name: string): { status: number | null; stdout: string; stderr: string } =>
+      const launch = (name: string, args: readonly string[]): { status: number | null; stdout: string; stderr: string } =>
         spawnSync(join(root, "bin", name), args, { env: { PATH: path }, encoding: "utf8" });
       const launchers = [["schaltpult-tui", "tui/main.js"], ["schaltpult-web", "server/main.js"]] as const;
-      for (const [name, entry] of launchers) writeLaunchers(root, name, entry);
+      for (const [name, entry] of launchers) writeLauncher(root, name, entry);
       const lines = (...parts: string[]): string => parts.map(part => `${part}\n`).join("");
       const main = (entry: string): string => `${realpathSync(root)}/bin/../${entry}`;
       const underBun = (entry: string): string => lines("bun", "--no-env-file", "--config=/dev/null", main(entry), ...args);
       const underNode = (entry: string): string => lines("node", main(entry), ...args);
-      const refused = (name: string, needs: string): void => {
-        const { status, stderr } = launch(name);
-        assert.equal(status, 127);
-        assert.equal(stderr, `${name} needs ${needs}.\n`);
+      const placed = (option: string): string[][] => [[option, ...args], [...args, option], [...args.slice(0, 2), option, ...args.slice(2), option]];
+      const refused = (name: string, more: readonly string[], status: number, message: string): void => {
+        const result = launch(name, [...args, ...more]);
+        assert.deepEqual([result.status, result.stdout, result.stderr], [status, "", `${name}${message}\n`]);
       };
       for (const [name] of launchers) {
-        refused(name, "Node 24 or newer, or Bun 1.5 or newer");
-        refused(`${name}-bun`, "Bun 1.5 or newer");
+        refused(name, [], 127, " needs Node 24 or newer, or Bun 1.5 or newer.");
+        refused(name, ["--bun"], 127, " --bun needs Bun 1.5 or newer.");
       }
       fake("bun");
       for (const [name, entry] of launchers) {
-        assert.equal(launch(name).stdout, underBun(entry));
-        refused(`${name}-node`, "Node 24 or newer");
+        assert.equal(launch(name, args).stdout, underBun(entry));
+        refused(name, ["--node"], 127, " --node needs Node 24 or newer.");
       }
       fake("node");
       for (const [name, entry] of launchers) {
-        assert.equal(launch(name).stdout, underNode(entry));
-        assert.equal(launch(`${name}-node`).stdout, underNode(entry));
-        assert.equal(launch(`${name}-bun`).stdout, underBun(entry));
+        assert.equal(launch(name, args).stdout, underNode(entry));
+        for (const given of placed("--node")) assert.equal(launch(name, given).stdout, underNode(entry));
+        for (const given of placed("--bun")) assert.equal(launch(name, given).stdout, underBun(entry));
+        refused(name, ["--bun", "--node"], 2, ": choose --node or --bun, not both.");
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

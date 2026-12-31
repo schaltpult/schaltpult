@@ -201,8 +201,8 @@ test("(a) a hidden tab keeps its dot and marker; becoming visible sends no ack; 
     // (h) additive marker: one separator, exact text, never a control.
     await expect(marker(b)).toHaveCount(1);
     await expect(marker(b)).toHaveAttribute("role", "separator");
-    await expect(marker(b)).toHaveAttribute("aria-label", "New since your last view");
-    await expect(marker(b).locator(".marker-text")).toHaveText("New since your last view");
+    await expect(marker(b)).toHaveAttribute("aria-label", "Since you left: 1 turn finished");
+    await expect(marker(b).locator(".marker-text")).toHaveText("Since you left: 1 turn finished");
     await expect(marker(b)).not.toHaveAttribute("tabindex", /.*/);
     await expect(marker(b).locator("button, [tabindex]")).toHaveCount(0);
 

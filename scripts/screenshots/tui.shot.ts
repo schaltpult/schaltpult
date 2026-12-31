@@ -1,17 +1,18 @@
 // Website gallery: the terminal client at 1920x1080 in Catppuccin's terminal
 // colours, Mocha (dark) and Latte (light). Real program, scripted demo agent.
-// Run: npm run screenshots:tui (needs `npm run build:tui`).
+// Run: npm run screenshots:tui (needs `npm run build:standalone`).
 import { join } from "node:path";
 import { test } from "@playwright/test";
 import { COMMAND_COPY, SHARED_TERMS, surfaceLabel, withEllipsis } from "../../src/presentation/commandCopy.js";
 import { QUEUED_STRIP_LABEL } from "../../src/presentation/queueAnnouncements.js";
 import { THEMES } from "../../src/presentation/themes.js";
 import { foldSign } from "../../src/tui/foldSign.js";
-import { FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, SIDEBAR_PROMPT, SIDEBAR_QUEUED, writeManifest, type Shot } from "./shared";
+import { DEMO_GIT_COUNTS, FIRST_PROMPT, PROJECT_NAME, SECOND_PROMPT, SIDEBAR_PROMPT, SIDEBAR_QUEUED, wantsShot, writeDemoChanges, writeManifest, type Shot } from "./shared";
 import { KEYS, captureTui, openOtherProject, openTuiGallery, switchDense } from "./tuiSession";
 
 const AGENTS = surfaceLabel("panel.savedSessions", "panel");
 const FILES = COMMAND_COPY["panel.files"].label;
+const UNCOMMITTED = COMMAND_COPY["transcript.uncommittedChanges"].label;
 const SESSION_OPTIONS = COMMAND_COPY["panel.sessionOptions"].label;
 const TERMINAL_CLIENT = COMMAND_COPY["panel.thisTerminalClient"].label;
 const THEME_MENU = withEllipsis(COMMAND_COPY["panel.theme"].label);
@@ -24,6 +25,7 @@ const SHOTS: readonly Shot[] = [
   { id: "03-permission", title: "Permission request", caption: "The agent's questions appear above the message box and never take the keyboard." },
   { id: "04-consent", title: "First-run consent", caption: "The first launch of an agent shows its exact command and asks." },
   { id: "05-menu", title: "Menu", caption: "F5 opens everything about the chat, for keyboard and mouse." },
+  { id: "15-uncommitted", title: UNCOMMITTED, caption: "Every file of the project that differs from the last commit, whoever changed it." },
   { id: "06-files", title: FILES, caption: "Read project files in place, or open them in your own editor." },
   { id: "07-history", title: "Agents and sessions", caption: "The Agents pane starts chats and reopens each agent's saved sessions." },
   { id: "08-projects", title: SHARED_TERMS.panels.projects, caption: "Open a saved project, this directory or another one." },
@@ -42,7 +44,7 @@ for (const scheme of ["dark", "light"] as const) {
     test.setTimeout(120_000);
     const session = await openTuiGallery(browser, { scheme, demoEnv: { DEMO_HISTORY: "1" } });
     const { page, press, type, waitFor, waitForNo, click, rightClick } = session;
-    const capture = (id: string, focus: string, lines: number): Promise<void> => captureTui(session, "screenshots", scheme, id, focus, lines);
+    const capture = (id: string, focus: string, lines: number): Promise<void> => !wantsShot(id) ? Promise.resolve() : captureTui(session, "screenshots", scheme, id, focus, lines);
     try {
       await capture("08-projects", COMMAND_COPY["projects.choose"].label, 10);
       press(KEYS.enter);
@@ -60,6 +62,8 @@ for (const scheme of ["dark", "light"] as const) {
       press(KEYS.enter);
       await waitFor("One test still fails");
       await waitFor(/Ready \|/);
+      await writeDemoChanges(join(session.root, PROJECT_NAME));
+      await waitFor(DEMO_GIT_COUNTS);
       await capture("01-chat", "I hardened", 12);
 
       press(KEYS.f10);
@@ -101,6 +105,17 @@ for (const scheme of ["dark", "light"] as const) {
       await capture("05-menu", "Menu ", 12);
       await click("Project");
       await waitFor(FILES);
+      await click(UNCOMMITTED);
+      await waitFor("jitter.ts  (New, not in git)");
+      await click("src/http/client.ts  (Modified)");
+      await waitFor("export async function fetchJson");
+      await capture("15-uncommitted", "export async function fetchJson", 9);
+      press(KEYS.escape);
+      await waitFor("jitter.ts  (New, not in git)");
+      press(KEYS.escape);
+      await waitFor(SESSION_OPTIONS);
+      await click("Project");
+      await waitFor(FILES);
       await click(FILES);
       await waitFor("  src/");
       await click("  src/");
@@ -136,8 +151,8 @@ for (const scheme of ["dark", "light"] as const) {
       }
       press(KEYS.f10);
       await waitFor(new RegExp(`${SHARED_TERMS.thisChat}[\\s\\S]*${SHARED_TERMS.sidebar.planUsage}`));
-      press("\x1b[6~"); // one line more than fits: bring the running work into view
-      await waitFor(new RegExp(`${SHARED_TERMS.sidebar.context}[\\s\\S]*${SHARED_TERMS.sidebar.planUsage}[\\s\\S]*${SHARED_TERMS.sidebar.queued}[\\s\\S]*Reviewer[\\s\\S]*Subagent · ${SHARED_TERMS.runningWork}`));
+      press("\x1b[6~"); // more than fits: the context goes, the rest comes into view
+      await waitFor(new RegExp(`${SHARED_TERMS.sidebar.planUsage}[\\s\\S]*${SHARED_TERMS.sidebar.queued}[\\s\\S]*Reviewer[\\s\\S]*Subagent · ${SHARED_TERMS.runningWork}[\\s\\S]*${UNCOMMITTED}`));
       await capture("13-sidebar-busy", SHARED_TERMS.thisChat, 26);
       press(KEYS.escape);
       await page.waitForTimeout(200);

@@ -11,7 +11,7 @@ type ScrollRange = {
   readonly top: number;
 };
 
-const THUMB = "┃";
+export const THUMB = "┃";
 const MIN_WIDTH = 8;
 
 export class Scrollbar {

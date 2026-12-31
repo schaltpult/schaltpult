@@ -46,10 +46,6 @@ export type AgentsRowView = {
   label: string;
   description?: string;
   tooltip?: string;
-  /** Browser-only additive (UI round 2): the agent definition's scope
-   * ("Global", "This project"). Native snapshots omit it, so their
-   * row DOM is unchanged. */
-  scopeLabel?: string;
   /** Agent-row expansion state (host-owned). */
   expanded?: boolean;
   /** Agent-row background-refresh spinner (model `$(sync~spin)`). */
@@ -82,7 +78,7 @@ export type AgentsRowView = {
 
 /** Host annotation keyed by row id, merged over the projected row last. */
 export type AgentsRowAnnotation = Partial<
-  Pick<AgentsRowView, "openable" | "refreshable" | "status" | "confirm" | "description" | "tooltip" | "scopeLabel">
+  Pick<AgentsRowView, "openable" | "refreshable" | "status" | "confirm" | "description" | "tooltip">
 >;
 
 /** Host-computed action capability. The renderer hides an affordance

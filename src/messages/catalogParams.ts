@@ -166,6 +166,11 @@ export interface CatalogParams {
   "consent.identity-changed": undefined;
   "consent.not-saved": { reason: string };
   "chat.previous-not-live": undefined;
+  "continue.no-messages": undefined;
+  "continue.same-agent": undefined;
+  "continue.failed": { reason: string };
+  "continue.draft-exists": { limit: number };
+  "continue.cut": { limit: number };
   "overview.none-need-input": undefined;
   "overview.announcement": { text: string };
   "agents.session-stale": undefined;

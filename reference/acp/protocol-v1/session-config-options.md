@@ -525,8 +525,10 @@ field or send `[]` to use `cwd` as the only workspace root.
 
 **sessionId** `SessionId`
 
-An existing session to get options for. Omitted and `null` are equivalent and
-mean a new session.
+The ID of an existing session. Omitted and `null` are equivalent and mean a
+new session. Clients **MUST NOT** send `sessionId` unless the Agent supports
+`session/load` (`loadSession`) or `session/resume`
+(`sessionCapabilities.resume`).
 
 The request has no `mcpServers` parameter. Agents **SHOULD NOT** connect to MCP servers to answer it.
 
@@ -558,7 +560,9 @@ The response contains the options the session would start with:
 
 The response can also include `modes`, the [mode state](https://agentclientprotocol.com/protocol/v1/session-modes.md) the session would start with. It has the same type as in the `session/new` response.
 
-When `sessionId` is present, the Agent returns what `session/load` or `session/resume` with the same `cwd` and `additionalDirectories` would return. `cwd` follows the same rules as on those methods. See [Working directory](https://agentclientprotocol.com/protocol/v1/session-setup.md#working-directory). The session doesn't have to be active on the connection. If it does not exist, the Agent **MUST** respond with `-32002` (Resource not found). Clients **MUST NOT** send `sessionId` unless the Agent supports `session/load` (`loadSession`) or `session/resume` (`sessionCapabilities.resume`).
+When `sessionId` names an existing session, the Agent returns the options that `session/load` or `session/resume` would return for the same `cwd` and `additionalDirectories`. The same [working directory rules](https://agentclientprotocol.com/protocol/v1/session-setup.md#working-directory) apply.
+
+The Agent doesn't require the session to be active on this connection. If the session does not exist, the Agent **MUST** respond with `-32002` (Resource not found).
 
 When it answers `session/options`, the Agent **MUST NOT** create or resume a session, send `session/update` notifications, add an entry to `session/list`, or change an existing session.
 

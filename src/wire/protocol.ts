@@ -11,6 +11,7 @@ import type { AuthCardMessage } from "./protocol/auth.js";
 import type { CapturedFrames } from "./protocol/captures.js";
 import type { ChildFrames } from "./protocol/children.js";
 import type { ConfigFrames } from "./protocol/config.js";
+import type { ContinueFrames } from "./protocol/continue.js";
 import type { InteractionFrames } from "./protocol/interactions.js";
 import type { PromptFrames } from "./protocol/prompts.js";
 import type { RecoveryFrames } from "./protocol/recovery.js";
@@ -29,6 +30,7 @@ export type HostMessage =
   | RecoveryFrames
   | InteractionFrames
   | ConfigFrames
+  | ContinueFrames
   | PromptFrames
   | CapturedFrames
   /** Inline auth card state for the named chat ("none" dismisses). */
@@ -78,6 +80,10 @@ export type {
   SubmissionMode,
   UsageLimitView,
 } from "./protocol/config.js";
+export type {
+  ContinueAgentView,
+  ContinueOptionsAnswer,
+} from "./protocol/continue.js";
 export type {
   ElicitationFieldView,
   ElicitationOptionView,

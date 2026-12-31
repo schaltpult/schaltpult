@@ -7,8 +7,10 @@ import type { MenuHost } from "../../src/tui/chatMenu.js";
 import { createChatFeed } from "../../src/client/chatFeed.js";
 import { createChatMemory } from "../../src/presentation/chatMemory.js";
 import { createAgentDefinitions } from "../../src/tui/agentDefinitions.js";
+import type { ServerSettingsView } from "../../src/tui/serverSettings.js";
 import { createFailedWork } from "../../src/tui/failedWork.js";
 import { createKeymap } from "../../src/tui/keymap.js";
+import { createBackToLastSeen } from "../../src/presentation/backToLastSeen.js";
 
 /** Every key of T must be present (optional ones may be explicitly undefined). */
 function complete<T>(value: T & Record<keyof T, unknown>): T {
@@ -85,6 +87,7 @@ export function agentProjectsStub(
     own: () => ({ unfolded: false, index: 0 }),
     foldOwn: () => {},
     saved: () => [],
+    refresh: () => {},
     setExpanded: () => {},
     send: () => false,
   });
@@ -118,6 +121,7 @@ export function tuiClientStub(overrides: TuiClientStubOverrides = {}): TuiClient
     readFile: async () => ({ text: "" }),
     earlierPrompts: async () => undefined,
     savedPrompts: async () => ({ prompts: [] }),
+    continueOptions: async () => undefined,
     agentDefinitions: createAgentDefinitions({
       post: () => {},
       live: () => false,
@@ -127,14 +131,16 @@ export function tuiClientStub(overrides: TuiClientStubOverrides = {}): TuiClient
       changed: () => {},
     }),
     permissionRules: async () => ({ rules: [] }),
-    saveMessages: () => {},
     keepsUnsent: () => false,
+    serverSettings: serverSettingsStub(),
     queuedText: async () => undefined,
     unreadRow: () => undefined,
+    lastSeen: createBackToLastSeen(),
     openChild: () => false,
     history: () => undefined,
     agentProjects: agentProjectsStub(),
     branch: () => undefined,
+    git: { status: () => undefined, offered: () => false, changes: () => ({ state: "loading" }), loading: () => false, load: async () => {} },
     projectCommand: () => true,
     markAllRead: () => {},
     dismiss: () => {},
@@ -166,6 +172,28 @@ export function tuiClientStub(overrides: TuiClientStubOverrides = {}): TuiClient
   };
 }
 
+/** A complete server settings view whose members are inert. */
+export function serverSettingsStub(overrides: Partial<ServerSettingsView> = {}): ServerSettingsView {
+  const defaults = complete<ServerSettingsView>({
+    facts: () => undefined,
+    edit: () => undefined,
+    busy: () => false,
+    change: () => {},
+    takeBack: () => {},
+    discardDraft: () => {},
+    save: () => ({ kind: "skipped" }),
+    remove: () => ({ kind: "skipped" }),
+    read: () => {},
+    conflict: () => undefined,
+    changedNotice: () => undefined,
+    useChangedCurrent: () => {},
+    applyConflict: () => ({ kind: "skipped" }),
+    useCurrent: () => {},
+    status: () => undefined,
+  });
+  return { ...defaults, ...overrides };
+}
+
 /** A complete MenuHost whose members are inert; a new interface member fails here. */
 export function menuHostStub(overrides: Partial<MenuHost> = {}): MenuHost {
   const memory = createChatMemory();
@@ -194,6 +222,8 @@ export function menuHostStub(overrides: Partial<MenuHost> = {}): MenuHost {
     writeInEditor: undefined,
     editText: undefined,
     jump: () => {},
+    backToLastSeen: () => false,
+    goToLastSeen: () => {},
     findInChat: () => {},
     sidebar: () => {},
     ownMessages: () => {},

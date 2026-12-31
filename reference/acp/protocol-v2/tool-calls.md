@@ -462,8 +462,8 @@ The Client cancels the tool call with a `tool_call/cancel` request:
 
 * The Client **MUST NOT** send it unless the tool call currently advertises `capabilities.cancel`.
 * `sessionId` is the session that reports the tool call. For a [subagent](https://agentclientprotocol.com/protocol/v2/subagents.md#restricted-methods)'s tool call, that is the child session: the tool call's own `cancel` enables the request even when the child doesn't advertise `cancel`.
-* The Agent responds with an empty result once it has accepted the cancellation. The response does not mean the work has stopped. The Agent confirms that with a `tool_call_update` to a final status, normally `cancelled`, and **MAY** send `completed` or `failed` if the work finished first.
-* The Agent responds with `-32602` if the tool call is unknown, already final, or not cancellable. This includes a request that the Client sends again after the first one was accepted and the tool call has since reached a final status. The `tool_call_update` with that status reports the outcome.
+* An empty result means the Agent accepted the request. The tool call can still be running. A `tool_call_update` reports the final status, usually `cancelled`. If the work finished first, the Agent **MAY** report `completed` or `failed`.
+* An Agent that implements `tool_call/cancel` **MUST** respond with `-32602` (Invalid params) if the tool call is unknown, has a final status, or cannot be cancelled. This includes retries after the tool call finishes, even if the Agent accepted the first request.
 * Cancelling a tool call does not change the foreground state by itself. This works for foreground tool calls too, so a user can stop one long-running step without cancelling the rest of the work.
 
 ## Content
@@ -618,8 +618,8 @@ The Agent **SHOULD** stop advertising `cancel` once the terminal reports `exitSt
 
 * The Client **MUST NOT** send it unless the terminal currently advertises `capabilities.cancel`.
 * `sessionId` is the session that reports the terminal. For a [subagent](https://agentclientprotocol.com/protocol/v2/subagents.md#restricted-methods)'s terminal, that is the child session: the terminal's own `cancel` enables the request even when the child doesn't advertise `cancel`.
-* The Agent responds with an empty result once it has accepted the cancellation. The response does not mean the process has stopped. The Agent confirms that with a `terminal_update` that sets `exitStatus`.
-* The Agent responds with `-32602` if the terminal is unknown, has already exited, or is not cancellable. This includes a request that the Client sends again after the first one was accepted and the process has since exited. The `terminal_update` that sets `exitStatus` reports the outcome.
+* An empty result means the Agent accepted the request. The process can still be running. The Agent confirms that it has stopped by setting `exitStatus` in a `terminal_update`.
+* An Agent that implements `terminal/cancel` **MUST** respond with `-32602` (Invalid params) if the terminal is unknown, has exited, or cannot be cancelled. This includes retries after the process exits, even if the Agent accepted the first request.
 * Cancelling stops the process but does not release the terminal: its output remains available for display and replay. It does not change the foreground state or the status of any tool call that references the terminal. If foreground work is waiting on the process, the Agent reports the tool call's outcome as it would for any other process exit.
 
 Input, resize, and other interactive control remain out of scope.
@@ -761,8 +761,9 @@ Clients **SHOULD** show affected paths from `changes`, not from `patch` headers.
 
 ### Sessions
 
-A session content item links the tool call to another session
-it operates on, such as a [subagent](https://agentclientprotocol.com/protocol/v2/subagents.md) it spawned or waits on:
+A `session` content item links a tool call to a session it operates on.
+For example, a tool call that waits for several [subagents](https://agentclientprotocol.com/protocol/v2/subagents.md)
+can include one `session` item for each child.
 
 ```json theme={null}
 {
@@ -773,21 +774,24 @@ it operates on, such as a [subagent](https://agentclientprotocol.com/protocol/v2
 
 **sessionId** `string` *required*
 
-The referenced session. It **MUST** already be known through ordinary session
-setup or a `subagent_update` announcement.
+The Agent **MUST** use a session ID the Client already knows from session
+setup or a `subagent_update` announcement, with one exception. A [replayed
+tool call](https://agentclientprotocol.com/protocol/v2/subagents.md#replayed-child-history) can keep the
+recorded ID of an unavailable session.
 
-Optional nullable `_meta` is scoped to this content item. Omission and `null`
-both mean that no item metadata was provided. A tool call can reference several
-sessions. The reference is display-only. It does not establish ownership,
-enable Client-initiated controls on the referenced session, or report that
-session's work state. The reference does not
-report a message a parent sends a child. The Agent reports that message as a
+The optional `_meta` field applies only to this item. Omitting it or setting it
+to `null` means the item has no metadata.
+
+The reference is for display only. It does not announce a session, establish
+ownership, give the Client control over the session, or report its work state.
+To report what a parent sent to a child, the Agent uses a
 [session-directed message](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#session-directed-messages).
 
-`content` on `tool_call_update` replaces the whole array, so an Agent that
-sends new content includes the session references again. When a tool addresses
-a session by a name or another handle, the Agent adds a reference only if it
-can resolve the handle to a known session.
+When a tool uses a name or another handle to identify a session, the Agent
+adds a reference only if it can resolve that handle to a known session.
+
+In `tool_call_update`, a new `content` array replaces the entire previous
+array. The Agent includes each session reference it wants to keep.
 
 ## Following the Agent
 

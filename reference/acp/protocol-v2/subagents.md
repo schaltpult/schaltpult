@@ -69,12 +69,12 @@ The first `subagent_update` for a child `sessionId` announces that the parent cr
 The Agent **MUST** send the announcing `subagent_update` before any request or notification that carries the child's `sessionId`. This covers:
 
 * `session/update` notifications for the child
-* a `session_message` that names the child as sender or recipient, except a replayed message whose other participant is unavailable. See [Replayed child history](#replayed-child-history)
+* a `session_message` that names the child as sender or recipient
 * a [`session` content item](https://agentclientprotocol.com/protocol/v2/tool-calls#sessions) that references the child
 * a [`background`](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle#background-work) list that names the child
 * `session/request_permission` and `elicitation/create` requests for the child
 
-The rule also applies to short-lived work.
+The rule also applies to short-lived work. In [replayed history](#replayed-child-history), a `session_message` or a `session` reference in a tool call can name an unavailable child without an announcement.
 
 **sessionId** `SessionId` *required*
 
@@ -445,13 +445,15 @@ When the Client sends `session/resume` for a session, it **MUST** discard the st
 
 * Each child's effective `capabilities` start empty, and its state starts unconfirmed. History the Client already shows can stay visible.
 * The Client **MUST NOT** send `session/cancel` for a child until the resume succeeds and a current `subagent_update` advertises `cancel`.
-* If the resume fails, the Client discards the child state and capabilities it received during that request.
+* If [the resume fails](https://agentclientprotocol.com/protocol/v2/session-setup.md#when-resume-fails), the Client discards child state and capabilities received during that request, even after the child's `replay_complete`. The Client can retry `session/resume` to get the current state and capabilities.
+
+For [overlapping replays](https://agentclientprotocol.com/protocol/v2/session-setup.md#replay-complete), the Client applies these rules to one request at a time. If the second request fails before it starts, the Client keeps the updates from the replay in progress.
 
 Which `subagent_update` notifications are current depends on the request:
 
 * **Resume without replay.** Every `subagent_update` and every child update is current. They can arrive before or after the response.
-* **Resume with replay.** Each session has its own [`replay_complete`](https://agentclientprotocol.com/protocol/v2/session-setup#child-sessions). No session waits for another.
-  * The Agent sends current updates for a child after that child's marker. A child's `state_update` is never replayed. If the root was already active, a live update the Agent sent before receiving the request can still be in flight.
+* **Resume with replay.** Each session has its own [`replay_complete`](https://agentclientprotocol.com/protocol/v2/session-setup#child-sessions). The Agent can send live updates for a child while it continues replaying the parent's history.
+  * The Agent sends live updates for a child after [that child's marker](https://agentclientprotocol.com/protocol/v2/session-setup.md#child-sessions). If replay stops early and the root stays active, they follow the error response. It never replays a child's `state_update`. If the root was already active, earlier live updates can still be in flight.
   * A `subagent_update` belongs to the child's immediate parent. During a replaying resume, only a `subagent_update` after that parent's marker can establish the child's current `capabilities` or mirrored `state`. An earlier update might have been replayed or already in flight. Neither confirms the child's state or permissions after resume.
 
 ### What the Agent sends
@@ -472,10 +474,11 @@ A resume with replay replays the parent's history as [Replay contents](https://a
 * Replayed child updates **MUST** keep their original `sessionId`, their known parent, and their order within each session. A child's `subagent_update` precedes its other replayed updates.
 * If the Agent can recover a child's identity and parent but not its conversation, it can replay only the `subagent_update`. That is history. It does not show that the child is running or that its transcript is complete.
 * If the Agent cannot reconstruct an association truthfully, it **MUST NOT** guess the parent or send updates for a child it has not announced. It can omit that child's history.
+* A tool call in a known session's history can refer to an unavailable session. For example, if a parent waited for a child, `params.sessionId` names the parent. The [`session` item](https://agentclientprotocol.com/protocol/v2/tool-calls#sessions) in `content` can keep the child's recorded ID without announcing the child.
 * A recorded `session_message` can still be replayed with the participant IDs and content the Agent has, even when the other participant's association or history is unavailable. Clients **MUST NOT** infer ownership, activity, or capabilities from such a message, and can show the other participant as unavailable. Agents **MUST NOT** invent a participant ID or report the content as a message to or from the user.
-* The Agent **MUST** send all history it selected for the replay before the response. Each child it announces during the request gets its own `replay_complete`. See [Child sessions](https://agentclientprotocol.com/protocol/v2/session-setup.md#child-sessions).
+* The Agent **MUST** send all selected history before returning a successful response. Each child it announces during replay gets [its own `replay_complete`](https://agentclientprotocol.com/protocol/v2/session-setup#child-sessions) when its replay finishes.
 * The Agent **SHOULD** report known gaps, for example with a [notice](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#session-notices) after `replay_complete`. Missing history does not show that a child never existed, stopped, failed, or was cancelled.
-* Replay **MUST NOT** send a recorded `session/request_permission`, `elicitation/create`, or other Agent request again. A new request for a child is live. It follows the child's announcement, and it **SHOULD** wait for the child's `replay_complete` like any other [Agent request](https://agentclientprotocol.com/protocol/v2/session-setup.md#replay-complete).
+* The Agent **MUST NOT** replay a recorded `session/request_permission`, `elicitation/create`, or other Agent request. It announces the child before sending a new request for it and **SHOULD** wait for [the child's marker or the resume error](https://agentclientprotocol.com/protocol/v2/session-setup.md#child-sessions).
 
 ## Usage and cost
 

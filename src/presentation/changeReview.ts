@@ -26,6 +26,8 @@ export type FileEdit = {
   readonly running: boolean;
   /** Position in the tool's own list, which the host's diff commands name. */
   readonly diffIndex: number;
+  /** The one comparison of the file, not one edit of several. */
+  readonly only?: true;
   /** The captured diff, reduced to this file. */
   readonly block: Record<string, unknown>;
 };

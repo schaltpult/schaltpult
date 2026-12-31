@@ -231,8 +231,25 @@ describe("projects feature (compiled module via shared fakeDom)", () => {
     assert.equal(rows[1]!.dataset.current, "true");
     assert.equal(rows[1]!.querySelector(".open-recent"), undefined, "the current project offers no same-tab open");
     assert.ok(rows[1]!.querySelector(".open-in-new-tab"));
-    assert.ok(rows[0]!.querySelector(".forget-project"), "a missing directory offers Forget");
+    const missingForget = rows[0]!.querySelector(".forget-project")!;
+    assert.ok(missingForget, "a missing directory offers Forget");
+    assert.equal(missingForget.disabled, false);
+    const currentForget = rows[1]!.querySelector(".forget-project")!;
+    assert.ok(currentForget, "the current row shows a disabled Forget");
+    assert.equal(currentForget.disabled, true);
+    assert.equal(currentForget.title, "Project in use — stop its work first");
+    assert.match(currentForget.getAttribute("aria-label") ?? "", /Project in use — stop its work first/);
     assert.ok(rows[0]!.querySelector(".open-recent"), "a non-current row offers Open");
+  });
+
+  it("offers Forget for an available non-current row too", async () => {
+    const { shell } = await mountedSetup({
+      selection: { projectId: "p9", canonicalDir: "/work/p9" },
+      recents: true,
+    });
+    const rows = shell.querySelector("#recents")!.children;
+    const forget = rows.find(row => row.dataset.projectId === "p1")!.querySelector(".forget-project")!;
+    assert.equal(forget.disabled, false, "an available project not open here can be forgotten");
   });
 
   it("forget asks first, says what stays, and sends nothing on Cancel", async () => {
@@ -247,6 +264,7 @@ describe("projects feature (compiled module via shared fakeDom)", () => {
     forget();
     const text = textOf(find(env, "confirm-dialog")!);
     for (const kept of ["agent definitions", "API keys", "settings", "consents", "favourites", "permission rules"]) assert.ok(text.includes(kept), kept);
+    for (const said of ["folder", "agents' own sessions stay as they are", "fresh entry", "history, sessions and saved messages"]) assert.ok(text.includes(said), said);
     find(env, "confirm-cancel")!.click();
     await waitUntil(() => find(env, "confirm-dialog") === undefined, "confirm dialog dismissed");
     assert.equal(find(env, "confirm-dialog"), undefined);
@@ -283,6 +301,22 @@ describe("projects feature (compiled module via shared fakeDom)", () => {
           : "Could not forget the project — the server could not be reached.",
       );
     }
+  });
+
+  it("forget shows the project-in-use refusal where the other failures go and keeps the row", async () => {
+    const { env, shell } = await mountedSetup({
+      forget: async () => ({ ok: false, status: 409, json: async () => ({ error: "project-in-use" }) }),
+      selection: { projectId: "p1", canonicalDir: "/work/p1" },
+      recents: true,
+    });
+    const recents = shell.querySelector("#recents")!;
+    const row = recents.children.find(candidate => candidate.dataset.projectId === "p2")!;
+    row.querySelector(".forget-project")!.click();
+    find(env, "confirm-accept")!.click();
+    const message = shell.querySelector("#project-message")!;
+    await waitUntil(() => message.dataset.result === "project-in-use", "in-use refusal rendered");
+    assert.equal(message.textContent, "Project in use — stop its work first");
+    assert.ok(recents.children.includes(row), "the row stays");
   });
 
   it("starts the add-project input empty with the shared placeholder and path completion", async () => {

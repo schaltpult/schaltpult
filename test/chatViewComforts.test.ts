@@ -18,6 +18,16 @@ function open(extra: Record<string, unknown> = {}): Dom {
 const role = (dom: Dom, name: string): Element | undefined => dom.root.querySelector(`[data-role='${name}']`);
 const input = (dom: Dom): Element => role(dom, "composer-input")!;
 
+function openReview(dom: Dom): Element {
+  const menu = role(dom, "view-menu");
+  assert.ok(menu, "the View menu is mounted");
+  if (menu!.hidden) role(dom, "view-menu-toggle")!.click();
+  role(dom, "review-changes")!.click();
+  const panel = role(dom, "review-panel");
+  assert.ok(panel, "the review panel opened");
+  return panel!;
+}
+
 function type(dom: Dom, text: string): void {
   const box = input(dom);
   box.value = text;
@@ -90,7 +100,7 @@ describe("chat view comforts", () => {
     assert.doesNotMatch(textOf(bar), /Send or clear/);
   });
 
-  it("says at the unread mark what came, and opens the changed files from it", () => {
+  it("says at the unread mark what came, with no file count and no link", () => {
     const dom = open({ showUnseenMarker: true });
     dom.receive({
       t: "snapshot", chatId: "c", rev: 1, firstUnseenItemId: "a1",
@@ -101,18 +111,17 @@ describe("chat view comforts", () => {
       ],
     });
     const marker = role(dom, "unseen-marker")!;
-    assert.equal(marker.getAttribute("aria-label"), "New since your last view: 1 answer, 1 file changed");
-    assert.equal(marker.getAttribute("role"), "group");
-    marker.querySelector(".marker-link")!.click();
-    assert.ok(role(dom, "review-panel"), "the review opened");
+    assert.equal(marker.getAttribute("aria-label"), "Since you left: 1 turn finished");
+    assert.equal(marker.getAttribute("role"), "separator");
+    assert.equal(marker.querySelector(".marker-link"), undefined);
+    assert.doesNotMatch(textOf(marker), /file/);
   });
 
   it("review: a failed insert problem stays until the notes change, not on a streaming render", async () => {
     const dom = open({ showUnseenMarker: true });
     const tool = (id: string, newText = "y\n", path = "/w/a.ts") => ({ type: "tool", id, toolCallId: id, title: "Edit", kind: "edit", status: "done", content: "", html: "", diffs: [{ path, oldText: "x\n", newText, oldTruncated: false, newTruncated: false, oldHtml: "", newHtml: "", previewHtml: "" }], blocks: [{ kind: "diff", index: 0 }] });
     dom.receive({ t: "snapshot", chatId: "c", rev: 1, firstUnseenItemId: "t0", items: [{ type: "user", id: "u0", text: "go" }, tool("t0")] });
-    role(dom, "unseen-marker")!.querySelector(".marker-link")!.click();
-    const panel = role(dom, "review-panel")!;
+    const panel = openReview(dom);
     panel.find((e) => e.classList.contains("diff-line") && e.dataset.op === "+")!.dispatchBubbling("click");
     const form = panel.find((e) => e.dataset.role === "review-comment-form")!;
     form.querySelector("textarea")!.value = "change this";
@@ -170,7 +179,7 @@ describe("chat view comforts", () => {
     const tool = (n: number, newText = "y\n") => ({ type: "tool", id: `t${n}`, toolCallId: `t${n}`, title: "Edit", kind: "edit", status: "done", content: "", html: "", diffs: [{ path: `/w/${n}.ts`, oldText: "x\n", newText, oldTruncated: false, newTruncated: false, oldHtml: "", newHtml: "", previewHtml: "" }], blocks: [{ kind: "diff", index: 0 }] });
     const items = (count: number) => [{ type: "user", id: "u0", text: "go" }, ...Array.from({ length: count }, (_, n) => tool(n))];
     dom.receive({ t: "snapshot", chatId: "c", rev: 1, firstUnseenItemId: "t0", items: items(5) });
-    role(dom, "unseen-marker")!.querySelector(".marker-link")!.click();
+    openReview(dom);
     const expanded = (): (string | null)[] => dom.root.querySelectorAll(".review-file-toggle").map(el => el.getAttribute("aria-expanded"));
     assert.deepEqual(expanded(), Array(5).fill("true"));
     // The first file changes again, and a sixth one comes.

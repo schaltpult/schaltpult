@@ -5,7 +5,7 @@
 // because search runs over the delivered snapshot and never re-opens anything.
 import assert from "node:assert/strict";
 import type { ChildRowSummary } from "../src/agentOverview/contract.js";
-import { matchSummary, searchOverview } from "../src/agentOverview/search.js";
+import { searchOverview } from "../src/agentOverview/search.js";
 import { card } from "./support/overviewFixtures.js";
 
 function childRow(overrides: Partial<ChildRowSummary> & { childId: string; title: string }): ChildRowSummary {
@@ -94,10 +94,5 @@ describe("search: searchOverview child hits", () => {
   it("lists child hits after every root hit", () => {
     const mixed = [card({ chatId: "root-2", title: "Reader rotation", children: [nested] })];
     assert.deepEqual(searchOverview(mixed, "reader").map(hit => hit.kind), ["root", "child"]);
-  });
-
-  it("counts child hits in the same match total", () => {
-    const mixed = [card({ chatId: "root-2", title: "Reader rotation", children: [nested] })];
-    assert.equal(matchSummary(searchOverview(mixed, "reader").length), "2 chats match");
   });
 });

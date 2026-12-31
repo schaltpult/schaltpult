@@ -4,7 +4,7 @@
 import type { AgentsIntent, AgentsSnapshot } from "../../agentsView/contract.js";
 import type { AgentProject, AgentProjects, AgentsMemory } from "../../client/agentProjects.js";
 import type { AgentsComponent } from "../../webview/agentsComponent.js";
-import { createAgentsFilter } from "../../webview/agentsFilter.js";
+import { createPaneFilter, type PaneFilter } from "../../webview/paneFilter.js";
 import { mountAgentsView } from "../../webview/agentsMount.js";
 import { filterTokens, matchesTokens } from "../../presentation/textFilter.js";
 import { h, setText, setTitle, toggleHidden } from "../../webview/dom.js";
@@ -19,10 +19,14 @@ type AgentProjectsFeatureCtx = {
   readonly actions: Pick<BrowserActions, "copyText">;
   /** Outlives this page: a switch of project keeps the filter. */
   readonly memory: Pick<AgentsMemory, "query" | "queryHeight">;
+  /** Shows the filter box. */
+  readonly filterButton: HTMLElement;
+  filterChanged(open: boolean): void;
   openProject(): { readonly projectId: string; readonly name: string } | undefined;
 };
 
 type AgentProjectsFeature = {
+  readonly box: Pick<PaneFilter, "isOpen" | "close">;
   /** Where the open project's own pane goes. */
   readonly own: HTMLElement;
   /** What scrolls once there are groups; the own pane measures against it. */
@@ -70,7 +74,7 @@ export function createAgentProjectsFeature(ctx: AgentProjectsFeatureCtx): AgentP
     memory.queryHeight ??= root.offsetHeight;
     root.style.flexBasis = `${memory.queryHeight}px`;
   }
-  const box = createAgentsFilter({
+  const box = createPaneFilter({
     filter(query) {
       hold(query);
       const tokens = filterTokens(query);
@@ -87,7 +91,8 @@ export function createAgentProjectsFeature(ctx: AgentProjectsFeatureCtx): AgentP
     },
     focusFirst: () => { visibleViews().some(view => view.focusFirst()); },
     activateFirst: () => { visibleViews().some(view => view.activateFirst()); },
-  });
+    isRow: element => element.dataset.rowId !== undefined || element.classList.contains("agent-group-toggle"),
+  }, { name: "agents.filter", toggle: { button: ctx.filterButton, changed: ctx.filterChanged } });
   const visibleViews = (): AgentsComponent[] => inOrder().flatMap(({ group, view }) =>
     view === undefined || group.section.hasAttribute("hidden") || group.body.hasAttribute("hidden") ? [] : [view]);
   box.listen(container);
@@ -112,7 +117,7 @@ export function createAgentProjectsFeature(ctx: AgentProjectsFeatureCtx): AgentP
     hint.dataset.role = "agent-group-hint";
     const mark = h("span", "agent-group-mark");
     mark.dataset.role = "agent-group-mark";
-    mark.textContent = "Open";
+    mark.textContent = "Current";
     toggle.append(icon("chevron-right", 16), name, hint, mark);
     toggle.addEventListener("click", toggled);
     toggle.addEventListener("keydown", event => {
@@ -142,7 +147,7 @@ export function createAgentProjectsFeature(ctx: AgentProjectsFeatureCtx): AgentP
     toggleHidden(group.mark, !facts.open);
     if (facts.directory !== undefined) setTitle(group.toggle, facts.directory);
     group.toggle.setAttribute("aria-expanded", String(facts.expanded));
-    group.toggle.setAttribute("aria-label", `Agents of project ${label}${facts.open ? ", open" : ""}`);
+    group.toggle.setAttribute("aria-label", `Agents of project ${label}${facts.open ? ", current" : ""}`);
     toggleHidden(group.body, !facts.expanded);
   }
 
@@ -155,7 +160,6 @@ export function createAgentProjectsFeature(ctx: AgentProjectsFeatureCtx): AgentP
     });
     const mount = mountAgentsView({
       root: group.body,
-      scopeBadges: "non-global",
       scrollHost: container,
       filterBox: false,
       label: `Agents of ${project.name}`,
@@ -230,6 +234,7 @@ export function createAgentProjectsFeature(ctx: AgentProjectsFeatureCtx): AgentP
   box.set(ctx.memory.query ?? "");
 
   return {
+    box,
     own: own.body,
     scrollHost: container,
     render,

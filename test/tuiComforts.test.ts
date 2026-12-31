@@ -160,10 +160,14 @@ describe("terminal client: comforts", function () {
   it("stops saving messages and removes the saved ones", async () => {
     const terminal = await open();
     await chat(terminal, "a secret", "Chat 1");
-    await menu(terminal, "Saving messages");
-    await terminal.waitForText("They can contain");
-    await terminal.click("Do not save sent");
-    await terminal.waitForText("The setting is changed.");
+    await menu(terminal, "Server settings");
+    await terminal.waitForText("Saved messages");
+    await terminal.click("Saved messages");
+    await terminal.waitForText("Off also");
+    await terminal.click("○ Off");
+    await terminal.waitForText("Saved Saved messages.");
+    terminal.press(KEYS.escape);
+    terminal.press(KEYS.escape);
     terminal.press(CTRL_R);
     await terminal.waitForText("Saving messages is turned off");
   });
@@ -358,12 +362,12 @@ describe("terminal client: comforts", function () {
     server.send(chatId, "seen at once");
     await terminal.waitForText("seen at once");
     await terminal.waitForText(READY);
-    assert.doesNotMatch(await terminal.text(), /New since you left/);
+    assert.doesNotMatch(await terminal.text(), /Since you left/);
     assert.doesNotMatch(terminal.written(), /\x1b\]9;/);
 
     terminal.press(KEYS.focusOut);
     server.send(chatId, "while you were away");
-    await terminal.waitForText(/New since you left[\s\S]*while you were away/);
+    await terminal.waitForText(/Since you left[\s\S]*while you were away/);
     await terminal.waitForText(READY);
     assert.match(terminal.written(), /\x07\x1b\]9;Schaltpult: The agent finished\x07/);
     const before = terminal.written().length;
@@ -375,9 +379,9 @@ describe("terminal client: comforts", function () {
     assert.doesNotMatch(terminal.written().slice(before), /\x07\x1b\]9;/, "such a terminal shows the end itself");
     terminal.press(KEYS.focusIn);
     terminal.type("answer");
-    await terminal.waitForText("New since you left");
+    await terminal.waitForText("Since you left");
     terminal.press(KEYS.enter);
-    await terminal.waitForNoText("New since you left");
+    await terminal.waitForNoText("Since you left");
   });
 
   it("stays quiet when notifications are off", async () => {
@@ -391,7 +395,7 @@ describe("terminal client: comforts", function () {
     terminal.press(KEYS.escape);
     terminal.press(KEYS.focusOut);
     server.send(chatId, "quietly");
-    await terminal.waitForText("New since you left");
+    await terminal.waitForText("Since you left");
     await terminal.waitForText(READY);
     assert.doesNotMatch(terminal.written(), /\x1b\]9;/);
   });

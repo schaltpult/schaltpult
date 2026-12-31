@@ -1,8 +1,9 @@
 // "Review changes": every file the displayed transcript's tools reported as
-// changed, over the transcript, in the web app and in VS Code. The diffs are
+// changed, over the transcript, in the web app and in VS Code. With a `source`
+// it lists what that has instead ("Uncommitted changes"). The diffs are
 // the tool rows' own (toolDiff.ts), including VS Code's "Review diff" editor.
 
-import { editTotals, failedEditsText, fileTotals, REVIEW_COPY, reviewChanges, reviewSummary, type ChangedFile, type FileEdit } from "../presentation/changeReview.js";
+import { editTotals, failedEditsText, fileTotals, REVIEW_COPY, reviewChanges, reviewSummary, type ChangedFile, type ChangeReview, type FileEdit } from "../presentation/changeReview.js";
 import { structuredChanges } from "../presentation/diffView.js";
 import { allocateDomId } from "./domId.js";
 import { h } from "./dom.js";
@@ -18,7 +19,20 @@ const OPEN_FILES = 5;
 /** A streaming tool patches its row many times a second. */
 const REFRESH_MS = 250;
 
+/** Changes from elsewhere than the transcript. */
+export type ReviewSource = {
+  readonly title: string;
+  readonly scope: string;
+  readonly empty: string;
+  review(): ChangeReview;
+  /** What there is to say about the list: why it is empty, or not whole. */
+  note(): string;
+  /** Reads the changes again; the panel does it when it opens. */
+  readonly refresh: { readonly label: string; run(): void; busy(): boolean };
+};
+
 export type ReviewPanelEnv = {
+  readonly source?: ReviewSource;
   /** Every tool row in transcript order, also folded and hidden ones. */
   toolItems(): readonly object[];
   directory: string | undefined;
@@ -37,7 +51,8 @@ export type ReviewPanelEnv = {
 };
 
 export type ReviewPanel = {
-  open(): void;
+  /** With a path: unfold that file and go to it, once it is listed. */
+  open(path?: string): void;
   close(): void;
   isOpen(): boolean;
   /** A tool row changed. */
@@ -47,8 +62,8 @@ export type ReviewPanel = {
   dispose(): void;
 };
 
-type Section = { root: HTMLElement; signature: string; isOpen(): boolean };
-type ReviewRefs = { summary: HTMLElement; banner: WaitingBanner; list: HTMLElement; failed: HTMLElement; insert: HTMLElement; problem: HTMLElement };
+type Section = { root: HTMLElement; signature: string; isOpen(): boolean; unfold(): void };
+type ReviewRefs = { summary: HTMLElement; banner: WaitingBanner; list: HTMLElement; failed: HTMLElement; insert: HTMLElement; problem: HTMLElement; empty: HTMLElement; refresh?: HTMLButtonElement };
 
 export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): ReviewPanel {
   let panel!: OverlayPanel<ReviewRefs>;
@@ -57,6 +72,8 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
   /** What the user chose, by file; it outlives closing the panel. */
   const choices = new Map<string, boolean>();
   let sections = new Map<string, Section>();
+  /** The file to go to; the list can still be on its way. */
+  let wanted: string | undefined;
   const comments = env.comments === undefined ? undefined : createReviewComments(env.comments.notes, notesChanged);
 
   function syncComments(): void {
@@ -123,11 +140,17 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
       diff.querySelector(".diff-changes")?.remove();
     }
     diff.querySelector(".diff-path")?.remove();
-    row.append(head, diff);
+    if (edit.only !== true) row.append(head, diff);
+    else if (edit.title === "") row.append(diff);
+    else {
+      const note = h("p", "review-note");
+      note.textContent = edit.title;
+      row.append(note, diff);
+    }
     return row;
   }
 
-  function section(file: ChangedFile, open: boolean): { node: HTMLElement; isOpen(): boolean; restoreFocus(): boolean } {
+  function section(file: ChangedFile, open: boolean): { node: HTMLElement; isOpen(): boolean; unfold(): void; restoreFocus(): boolean } {
     const el = h("section", "review-file");
     el.dataset.path = file.shownPath;
     const heading = h("h3", "review-file-heading");
@@ -157,15 +180,16 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
       for (const edit of file.edits) body.append(editNode(edit));
       restore = comments?.attach(file.shownPath, body);
     };
-    toggle.addEventListener("click", () => {
-      const next = body.hidden !== false;
+    const choose = (next: boolean): void => {
       choices.set(file.shownPath, next);
       apply(next);
-    });
+    };
+    toggle.addEventListener("click", () => choose(body.hidden !== false));
     apply(open);
     return {
       node: el,
       isOpen: () => body.hidden === false,
+      unfold: () => choose(true),
       restoreFocus() {
         if (restore === undefined) return false;
         restore();
@@ -178,10 +202,14 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
   function render(): void {
     const refs = panel.refs;
     if (refs === undefined) return;
-    const review = reviewChanges(env.toolItems(), env.directory);
+    const { source } = env;
+    const review = source === undefined ? reviewChanges(env.toolItems(), env.directory) : source.review();
+    const note = source?.note() ?? "";
     refs.summary.textContent = review.files.length === 0 ? "" : reviewSummary(review);
-    refs.failed.textContent = failedEditsText(review.failed);
-    refs.failed.hidden = review.failed === 0;
+    refs.failed.textContent = [note, failedEditsText(review.failed)].filter(text => text !== "").join(" ");
+    refs.failed.hidden = refs.failed.textContent === "";
+    refs.empty.hidden = note !== "";
+    if (refs.refresh !== undefined) refs.refresh.setAttribute("aria-disabled", String(source?.refresh.busy() === true));
     refs.banner.setWaiting(waiting);
     const next = new Map<string, Section>();
     for (const file of review.files) {
@@ -198,22 +226,34 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
       else refs.list.append(node);
       const restored = built.restoreFocus();
       if (hadFocus && !restored) node.querySelector<HTMLElement>(".review-file-toggle")?.focus();
-      next.set(file.shownPath, { root: node, signature, isOpen: built.isOpen });
+      next.set(file.shownPath, { root: node, signature, isOpen: built.isOpen, unfold: built.unfold });
     }
     for (const [path, old] of sections) if (!next.has(path)) old.root.remove();
     sections = next;
     refs.list.dataset.empty = String(review.files.length === 0);
     syncComments();
+    goToWanted();
+  }
+
+  function goToWanted(): void {
+    if (wanted === undefined) return;
+    const found = sections.get(wanted);
+    // Not listed any more once the answer is there.
+    if (found !== undefined || env.source?.refresh.busy() !== true) wanted = undefined;
+    if (found === undefined) return;
+    found.unfold();
+    found.root.scrollIntoView({ block: "start" });
+    found.root.querySelector<HTMLElement>(".review-file-toggle")?.focus({ preventScroll: true });
   }
 
   function build(close: () => void): { root: HTMLElement; refs: ReviewRefs } {
     const el = h("div", "review-panel");
     el.dataset.role = "review-panel";
     el.setAttribute("role", "region");
-    el.setAttribute("aria-label", REVIEW_COPY.title);
+    el.setAttribute("aria-label", env.source?.title ?? REVIEW_COPY.title);
     const head = h("div", "review-head");
     const title = h("h2", "review-title");
-    title.textContent = REVIEW_COPY.title;
+    title.textContent = env.source?.title ?? REVIEW_COPY.title;
     const summary = h("span", "review-summary tnum");
     summary.dataset.role = "review-summary";
     const back = h("button", "btn-secondary review-back");
@@ -225,40 +265,60 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     insert.type = "button";
     insert.dataset.role = "review-insert";
     insert.addEventListener("click", insertComments);
-    head.append(title, summary, insert, back);
+    let refresh: HTMLButtonElement | undefined;
+    if (env.source !== undefined) {
+      const { label, run, busy } = env.source.refresh;
+      refresh = h("button", "btn-secondary review-refresh");
+      refresh.type = "button";
+      refresh.dataset.role = "review-refresh";
+      refresh.textContent = label;
+      refresh.addEventListener("click", () => { if (!busy()) run(); });
+    }
+    head.append(title, summary, insert, ...(refresh === undefined ? [] : [refresh]), back);
     const problem = h("p", "review-note review-problem");
     problem.setAttribute("role", "alert");
     problem.textContent = REVIEW_NOTE_COPY.full;
     problem.hidden = true;
     const banner = createWaitingBanner(waiting);
     const scope = h("p", "review-note");
-    scope.textContent = comments === undefined ? REVIEW_COPY.scope : `${REVIEW_COPY.scope} ${REVIEW_NOTE_COPY.hint}`;
+    const about = env.source?.scope ?? REVIEW_COPY.scope;
+    scope.textContent = comments === undefined ? about : `${about} ${REVIEW_NOTE_COPY.hint}`;
     const failed = h("p", "review-note");
+    failed.setAttribute("role", "status");
     const list = h("div", "review-files");
     const empty = h("p", "review-empty");
-    empty.textContent = REVIEW_COPY.empty;
+    empty.textContent = env.source?.empty ?? REVIEW_COPY.empty;
     const scroller = h("div", "review-scroll");
     scroller.append(scope, failed, empty, list);
     el.append(head, banner.el, problem, scroller);
-    return { root: el, refs: { summary, banner, list, failed, insert, problem } };
+    return { root: el, refs: { summary, banner, list, failed, insert, problem, empty, ...(refresh === undefined ? {} : { refresh }) } };
   }
 
   panel = createOverlayPanel<ReviewRefs>({
     container,
     inert: env.transcript,
     build,
-    onOpen: () => render(),
+    onOpen: () => {
+      env.source?.refresh.run();
+      render();
+    },
     onUnmount: () => {
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
+      wanted = undefined;
       sections = new Map();
     },
     restoreFocus: env.restoreFocus,
   });
 
-  function open(): void {
+  function open(path?: string): void {
+    const wasOpen = panel.isOpen();
     panel.open();
     panel.element?.querySelector<HTMLElement>("[data-role='review-back']")?.focus();
+    if (path === undefined) return;
+    wanted = path;
+    if (wasOpen) env.source?.refresh.run();
+    goToWanted();
   }
 
   return {

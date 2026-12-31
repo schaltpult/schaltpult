@@ -119,6 +119,7 @@ describe("command copy catalog", () => {
       "message.rewind": "Edit here (rewind)",
       "transcript.find": "Find in this chat",
       "transcript.reviewChanges": "Review changes",
+      "transcript.uncommittedChanges": "Uncommitted changes",
       "transcript.previousMessage": "Your previous message",
       "transcript.nextMessage": "Your next message",
       "transcript.ownMessages": "Your messages in this chat",
@@ -156,6 +157,8 @@ describe("command copy catalog", () => {
       "failedWork.retry": "Retry",
       "failedWork.discard": "Discard",
       "command.findChat": "Find chat",
+      "chat.filter": "Filter chats",
+      "agents.filter": "Filter agents and sessions",
       "command.switchChat": "Switch chat",
       "command.duplicate": "Duplicate tab",
       "panel.agentDefinitions": "Agent definitions",
@@ -172,7 +175,7 @@ describe("command copy catalog", () => {
       "panel.continueInBrowser": "Continue in the browser",
       "panel.keepServer": "Quit, but keep the server running",
       "panel.stopServer": "Stop the server and quit",
-      "panel.savingMessages": "Saving messages",
+      "panel.serverSettings": "Server settings",
     };
     for (const [id, label] of Object.entries(labels) as [CommandId, string][]) {
       assert.equal(COMMAND_COPY[id].label, label, id);

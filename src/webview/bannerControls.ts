@@ -43,6 +43,8 @@ export type ViewMenuAction = {
   readonly help: string;
   /** It opens something that takes the focus. */
   readonly opens?: boolean;
+  /** Present: the item comes and goes with what this says. */
+  readonly offer?: { now(): boolean; subscribe(run: () => void): () => void };
   run(): void;
 };
 
@@ -104,6 +106,7 @@ export function buildVisibilityGroups(
     element.appendChild(groupEl);
   }
 
+  const ends: (() => void)[] = [];
   if (actions.length > 0) {
     const group = h("div", "view-menu-group");
     for (const action of actions) {
@@ -116,7 +119,22 @@ export function buildVisibilityGroups(
       button.textContent = action.label;
       button.title = action.help;
       button.addEventListener("click", action.run);
-      group.appendChild(button);
+      const { offer } = action;
+      if (offer === undefined) {
+        group.appendChild(button);
+        continue;
+      }
+      // An empty text keeps its place while it is not offered.
+      const place = document.createTextNode("");
+      group.appendChild(place);
+      const sync = (): void => {
+        const offered = offer.now();
+        if (offered === (button.parentNode === group)) return;
+        if (offered) group.insertBefore(button, place);
+        else button.remove();
+      };
+      sync();
+      ends.push(offer.subscribe(sync));
     }
     element.appendChild(group);
   }
@@ -229,7 +247,10 @@ export function buildVisibilityGroups(
     setForkOffered,
     setAccount,
     refresh,
-    dispose: () => { unsubscribe(); },
+    dispose: () => {
+      unsubscribe();
+      for (const end of ends) end();
+    },
   };
 }
 

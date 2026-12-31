@@ -268,17 +268,11 @@ describe("agentsView projection: browser switch (57-02 Task 1)", () => {
     });
   }
 
-  it("agent rows: the executable path moves to the tooltip and the host's scope chip stands in", () => {
+  it("agent rows: the executable path moves to the tooltip", () => {
     const state = browserState();
-    const bare = rowsOf(state, []).find((r) => r.id === "agent:demo-agent")!;
-    assert.equal(bare.description, undefined, "the executable path leaves the row text");
-    assert.ok(bare.tooltip!.includes("npx demo-agent"), "the path stays in the tooltip");
-    assert.ok(!("scopeLabel" in bare), "the scope is a host fact, never derived from history state");
-    const annotated = projectAgentsSnapshot({
-      state, expandedAgents: new Set<string>(), focusedRowId: null,
-      annotations: { "agent:demo-agent": { scopeLabel: "Global" } },
-    }).rows.find((r) => r.id === "agent:demo-agent")!;
-    assert.equal(annotated.scopeLabel, "Global");
+    const row = rowsOf(state, []).find((r) => r.id === "agent:demo-agent")!;
+    assert.equal(row.description, undefined, "the executable path leaves the row text");
+    assert.ok(row.tooltip!.includes("npx demo-agent"), "the path stays in the tooltip");
   });
 
   it("unsupported known-capability rows are openable:false; unknown-capability rows are not inert", () => {
@@ -298,7 +292,6 @@ describe("agentsView projection: browser switch (57-02 Task 1)", () => {
     for (const row of rows) {
       assert.ok(!("openable" in row), "no openable on native rows");
       assert.ok(!("methodId" in row), "no methodId on native rows");
-      assert.ok(!("scopeLabel" in row), "no scope chip on native rows");
     }
     assert.equal(rows.find((r) => r.id === "agent:demo-agent")!.description, "project");
   });

@@ -54,6 +54,8 @@ const BASE_ROWS: RouteRow[] = [
   { method: "POST", path: "/api/projects/p1/catalog", access: "session", anonymous: 401, session: 405, loopback: 401 },
   { method: "POST", path: "/api/projects/p1/configuration", access: "session", anonymous: 401, session: 405, loopback: 401 },
   { method: "POST", path: "/api/projects/p1/branch", access: "session", anonymous: 401, session: 405, loopback: 401 },
+  { method: "POST", path: "/api/projects/p1/git", access: "session", anonymous: 401, session: 405, loopback: 401 },
+  { method: "POST", path: "/api/projects/p1/changes", access: "session", anonymous: 401, session: 405, loopback: 401 },
   { method: "GET", path: "/api/unknown", access: null, anonymous: 404, session: 404, loopback: 404 },
   { method: "POST", path: "/api/logout", access: "session", anonymous: 401, session: 200, loopback: 401 },
 ];

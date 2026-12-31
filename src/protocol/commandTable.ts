@@ -103,6 +103,8 @@ export const COMMAND_TABLE = {
   "chat/saved-prompts": { surface: both, target: "chat", project: required },
   "chat/saved-prompt-set": { surface: both, target: "chat", project: required },
   "chat/saved-prompt-remove": { surface: both, target: "chat", project: required },
+  "chat/continue-options": { surface: both, target: "chat", project: required },
+  "chat/continue-with": { surface: both, target: "chat", project: required },
   "chat/option-select": { surface: both, target: "chat", project: required },
   "chat/option-favorite": { surface: both, target: "chat", project: required },
   "chat/anchor": { surface: both, target: "chat", project: required },

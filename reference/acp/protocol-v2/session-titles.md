@@ -72,16 +72,16 @@ The Client sends the session ID and the new title:
 
 **sessionId** `SessionId` *required*
 
-The session to rename. It doesn't have to be
-[active](https://agentclientprotocol.com/protocol/v2/session-setup.md#session-lifecycle) on this connection, so
-Clients can rename sessions they found through `session/list`.
+The ID of the session to rename. The Client can use an ID from
+[`session/list`](https://agentclientprotocol.com/protocol/v2/session-list) without resuming the session
+first.
 
 **title** `string` *required*
 
 The new title, in plain text. It can't be `null`, so this method can't clear a
 title or switch back to one the Agent generates.
 
-The Agent responds once it has stored the title. If it can't store the title, it returns an error instead.
+The Agent **MUST** store the title before returning success. If it cannot store the title, it returns an error.
 
 ```json theme={null}
 {
@@ -105,8 +105,10 @@ Agents **MAY** normalize a title before they store it. For example, an Agent can
 
 ## Errors
 
-* A session that does not exist gets `-32002` (Resource not found), as for [unknown sessions](https://agentclientprotocol.com/protocol/v2/error.md#unknown-sessions).
-* A title the Agent doesn't accept gets `-32602` (Invalid params), with a message that explains why. Agents choose their own rules for a valid title. A title that is empty after normalization always gets this error.
+The Agent **MUST NOT** reject `session/set_title` solely because the session isn't [active](https://agentclientprotocol.com/protocol/v2/session-setup.md#session-lifecycle) on this connection.
+
+* If the session does not exist, the Agent **MUST** respond with `-32002` (Resource not found) and copy `params.sessionId` to `data.sessionId`. See [Unknown sessions](https://agentclientprotocol.com/protocol/v2/error.md#unknown-sessions).
+* If the title is empty after [normalization](#normalization) or fails the Agent's other validation rules, the Agent **MUST** respond with `-32602` (Invalid params). The error message explains why the title is invalid.
 * Agents **MAY** refuse to rename a session they can't safely update, such as a session that isn't saved, or one that another process holds and would overwrite. The error message says why.
 
 ## Generated titles

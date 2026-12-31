@@ -17,7 +17,6 @@ import {
   runtimeTagOf,
 } from "../application/byteOwnership.js";
 import { createShutdownDeadline, type ProcessOwnership } from "../host/processOwnership.js";
-import { canonicalDirectoryState } from "../files/directoryState.js";
 import type { DiscoveryOperations } from "./discoveryOperations.js";
 import { createMemoryHistoryStores, type ProjectHistoryStores } from "./historyDocuments.js";
 import type { StandaloneAuthFlow } from "./standaloneAuth.js";
@@ -28,6 +27,7 @@ import { createStoppedChats } from "./stoppedChats.js";
 import { createFailedWorkRecovery } from "./failedWorkRecovery.js";
 import { createRuntimeTitles } from "./runtimeTitles.js";
 import { createRuntimeTabContexts } from "./runtimeTabContexts.js";
+import { createSharedReadStates } from "./sharedReadStates.js";
 import { createSubmissionSettlementWiring } from "./runtimeSubmissionSettlement.js";
 import { clearRetiredChatScopes } from "../messages/messageCenter.js";
 import type { ProjectMessageCenters } from "./messageCenters.js";
@@ -121,6 +121,8 @@ export function createProjectRuntimes(
     let authFlow: StandaloneAuthFlow | undefined;
     let unsubscribeChats: (() => void) | undefined;
     let unsubscribeChatScopes: (() => void) | undefined;
+    let unsubscribeSharedReadFacts: (() => void) | undefined;
+    const sharedReadStates = createSharedReadStates();
     // One tab-context store per runtime. Reclamation of
     // an evicted context releases its acceptance payloads and retained work.
     const tabContexts = createRuntimeTabContexts({
@@ -172,6 +174,7 @@ export function createProjectRuntimes(
       stores: () => historyStoresOf(),
       auth: () => authFlow,
       titles: () => titles,
+      sharedReadStates: () => sharedReadStates,
       onTitleChange(listener) {
         return runtimeTitles.onChange(listener);
       },
@@ -195,6 +198,9 @@ export function createProjectRuntimes(
           ...settlement,
           log: deps.log,
         });
+        // Read state for the cross-project feed is tracked whether or not a
+        // feed subscriber is connected, so observers share one truth.
+        unsubscribeSharedReadFacts = app.facts.subscribe(event => sharedReadStates.noteEvent(event));
         // Registry membership removal retires the chat's flow
         // synchronously; a closed chat can never keep a live flow.
         let members = new Set(app.registry.all().map(entry => entry.chatId));
@@ -267,6 +273,9 @@ export function createProjectRuntimes(
         if (disposed) return;
         disposed = true;
         tabContexts.dispose();
+        unsubscribeSharedReadFacts?.();
+        unsubscribeSharedReadFacts = undefined;
+        sharedReadStates.dispose();
         unsubscribeChats?.();
         unsubscribeChats = undefined;
         unsubscribeChatScopes?.();
@@ -371,10 +380,10 @@ export function createProjectRuntimes(
     },
 
     /**
-     * Forget only a provably dead row. A runtime that something uses or a
-     * directory still present at the canonical path is in use and refuses; the
-     * row, and the runtime that only browsing left behind, go after the durable
-     * write succeeded.
+     * Forget a saved row whose runtime is idle. A live runtime, a connected
+     * tab, a chat or a discovery listing is in use and refuses; a directory
+     * merely present on disk does not. The row, and the runtime that only
+     * browsing left behind, go after the durable write succeeded.
      */
     async forget(projectId: string): Promise<ForgetOutcome> {
       if (byId.get(projectId)?.idle() === false) return { ok: false, reason: "project-in-use" };
@@ -382,8 +391,6 @@ export function createProjectRuntimes(
       if (snapshot.state !== "ready") return { ok: false, reason: "catalog-error" };
       const record = snapshot.projects.find(candidate => candidate.id === projectId);
       if (record === undefined) return { ok: false, reason: "unknown-project" };
-      // Same canonical-identity rule as open: a retargeted alias is dead.
-      if (await canonicalDirectoryState(record.canonicalDir) === "available") return { ok: false, reason: "project-in-use" };
       // Checked again after the awaits; from here on nobody gets the runtime.
       const runtime = byId.get(projectId);
       if (runtime?.idle() === false) return { ok: false, reason: "project-in-use" };

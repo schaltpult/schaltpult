@@ -2,7 +2,7 @@
 // Catppuccin Mocha (dark) and once in Latte (light). The real program on a
 // pseudo-terminal with the paced scripted demo agent; captions, pointer and
 // end card are drawn by the video helper.
-// Run: npm run videos:tui (needs `npm run build:tui`).
+// Run: npm run videos:tui (needs `npm run build:standalone`).
 import { join } from "node:path";
 import { test } from "@playwright/test";
 import { SHARED_TERMS } from "../../src/presentation/commandCopy.js";

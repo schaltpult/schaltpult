@@ -123,7 +123,7 @@ describe("terminal client: message comforts", function () {
     const chatId = await chat(terminal, "hello");
     terminal.press(KEYS.focusOut);
     server.send(chatId, "while you were away");
-    await terminal.waitForText("New since you left: 1 answer");
+    await terminal.waitForText("Since you left: 1 turn finished");
   });
 });
 

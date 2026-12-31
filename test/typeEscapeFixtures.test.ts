@@ -267,6 +267,7 @@ describe("support/tuiStubs", () => {
     assert.deepEqual(await client.readFile("a"), { text: "" });
     assert.equal(await client.earlierPrompts(), undefined);
     assert.deepEqual(await client.savedPrompts({ command: "chat/saved-prompts" }), { prompts: [] });
+    assert.equal(await client.continueOptions(), undefined);
     assert.deepEqual(await client.permissionRules(), { rules: [] });
     assert.equal(client.keepsUnsent(), false);
     assert.equal(await client.queuedText("q"), undefined);

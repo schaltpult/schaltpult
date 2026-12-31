@@ -93,6 +93,7 @@ function fixture(options: FixtureOptions = {}): Fixture {
     deps: {
       projects,
       projectEvents: events,
+      catalogFor: () => [],
       ...(options.modelFavorites === true ? { modelFavorites: favorites } : {}),
       ...(options.maxPromptFrameBytes !== undefined ? { maxPromptFrameBytes: options.maxPromptFrameBytes } : {}),
     },
@@ -102,6 +103,9 @@ function fixture(options: FixtureOptions = {}): Fixture {
     log: sinkLog((line) => { logs.push(line); }),
     runSafely: (_label, work) => { pending.push(work); },
     authorizedRuntime: runtimeOf,
+    showConsentCard: () => {},
+    startGranted: async () => {},
+    consentIsDurable: async () => true,
     publishRoots: () => { publishes += 1; },
     state: { rootsPresentation: undefined, viewContext, context: tabContext, lease: "active", focusedChatId: "chat-1" },
     favoritesFor: () => ({}),

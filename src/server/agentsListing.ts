@@ -20,7 +20,6 @@ import type {
 import type { CatalogEntry } from "../discovery/catalog.js";
 import type { SessionCapabilityRecord } from "../discovery/capabilityCache.js";
 import { COMMAND_COPY } from "../presentation/commandCopy.js";
-import { SCOPE_LABELS } from "../presentation/scopeLabels.js";
 import type { AuthMethodView } from "../connection/initializeTypes.js";
 import { CONSENT_LOCAL_CODE_WARNING, CONSENT_NPX_NOTE } from "../discovery/consent.js";
 import type { HistoryEntry } from "../chat/historyStore.js";
@@ -171,7 +170,6 @@ export function buildAgentsSnapshot(input: BuildAgentsSnapshotInput): Omit<Agent
   for (const entry of input.catalog) {
     annotations[`agent:${entry.name}`] = {
       refreshable: input.refreshable.has(entry.name),
-      ...(entry.scope !== undefined ? { scopeLabel: SCOPE_LABELS[entry.scope] } : {}),
     };
   }
   if (input.historyCwd !== undefined) {

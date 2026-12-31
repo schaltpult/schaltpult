@@ -1,17 +1,19 @@
 // The first-unseen transcript marker. A
 // block in the transcript flow — never sticky, absolutely positioned or an
-// overlay. It says what happened since, and leads to the changed files and to
-// a waiting question; it never opens anything on its own.
+// overlay. It says what happened since, and leads to an open request; it
+// never opens anything on its own.
 
-import { awayParts, awayText, UNSEEN_TEXT, type AwaySummary } from "../presentation/awaySummary.js";
+import { AWAY_PREFIX, awayParts, awayText, UNSEEN_TEXT, type AwaySummary } from "../presentation/awaySummary.js";
 
-export type UnseenLinks = { files(): void; questions(): void };
+export type UnseenLinks = { questions(): void };
 
 interface UnseenMarker {
   /** Insert before `beforeRow` inside `container`; a detached or foreign row removes it. */
   place(container: HTMLElement, beforeRow: HTMLElement | null): void;
   /** What to say beside the fixed text; undefined: nothing. */
   describe(summary: AwaySummary | undefined): void;
+  /** Whether describe(summary) would change the marker's text; no DOM work. */
+  wouldChange(summary: AwaySummary | undefined): boolean;
   remove(): void;
   /** The placed node, or null while detached. */
   element(): HTMLElement | null;
@@ -36,19 +38,27 @@ export function createUnseenMarker(doc: MarkerDocument = document, links?: Unsee
   after.className = "marker-line";
   after.setAttribute("aria-hidden", "true");
   marker.append(before, text, after);
-  let said = "";
+  let said: string = UNSEEN_TEXT;
+
+  function labelOf(summary: AwaySummary | undefined): string {
+    const line = awayText(summary);
+    return line === "" ? UNSEEN_TEXT : line;
+  }
 
   function describe(summary: AwaySummary | undefined): void {
-    const label = awayText(summary);
+    const line = awayText(summary);
+    const label = line === "" ? UNSEEN_TEXT : line;
     if (label === said) return;
     said = label;
     marker.setAttribute("aria-label", label);
-    text.textContent = UNSEEN_TEXT;
+    text.textContent = line === "" ? UNSEEN_TEXT : AWAY_PREFIX;
     let linked = false;
-    for (const [index, part] of (summary === undefined ? [] : awayParts(summary)).entries()) {
+    const parts = summary === undefined ? [] : awayParts(summary);
+    for (const [index, part] of parts.entries()) {
       const lead = doc.createElement("span");
-      lead.textContent = index === 0 ? ":\u00a0" : ",\u00a0";
-      const open = part.kind === "files" ? links?.files : part.kind === "questions" ? links?.questions : undefined;
+      lead.className = "marker-sep";
+      lead.textContent = index === 0 ? ": " : ", ";
+      const open = part.kind === "questions" || part.kind === "permissions" ? links?.questions : undefined;
       const el = doc.createElement(open === undefined ? "span" : "button");
       el.textContent = part.text;
       if (open !== undefined) {
@@ -82,6 +92,9 @@ export function createUnseenMarker(doc: MarkerDocument = document, links?: Unsee
       container.insertBefore(marker, beforeRow);
     },
     describe,
+    wouldChange(summary) {
+      return labelOf(summary) !== said;
+    },
     remove() {
       marker.remove();
     },

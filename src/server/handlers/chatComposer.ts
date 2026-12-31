@@ -32,6 +32,10 @@ import {
   CHAT_COMPOSER_ANCHOR_COMMANDS,
   createChatComposerAnchorHandlers,
 } from "./chatComposerAnchor.js";
+import {
+  CHAT_COMPOSER_CONTINUE_COMMANDS,
+  createChatComposerContinueHandlers,
+} from "./chatComposerContinue.js";
 
 export const CHAT_COMPOSER_COMMANDS = [
   ...CHAT_COMPOSER_ATTACHMENT_COMMANDS,
@@ -41,6 +45,7 @@ export const CHAT_COMPOSER_COMMANDS = [
   "chat/saved-prompts",
   "chat/saved-prompt-set",
   "chat/saved-prompt-remove",
+  ...CHAT_COMPOSER_CONTINUE_COMMANDS,
   ...CHAT_COMPOSER_OPTION_COMMANDS,
   ...CHAT_COMPOSER_ANCHOR_COMMANDS,
   "chat/send",
@@ -67,6 +72,7 @@ export function createChatComposerHandlers(ctx: ChatComposerHandlersCtx): ChatCo
   const queue = createChatComposerQueueHandlers(ctx);
   const options = createChatComposerOptionHandlers(ctx);
   const anchor = createChatComposerAnchorHandlers(ctx);
+  const continueWith = createChatComposerContinueHandlers(ctx);
 
   const sendHandler = createChatSendHandler({
     ...ctx,
@@ -115,6 +121,10 @@ export function createChatComposerHandlers(ctx: ChatComposerHandlersCtx): ChatCo
         ctx.runSafely(authorized.command, savedPromptsAnswer(store, authorized.intent).then(answer => ctx.post({ t: "saved-prompts", chatId, ...answer })));
         return;
       }
+      case "chat/continue-options":
+      case "chat/continue-with":
+        continueWith.handle(authorized);
+        return;
       case "chat/option-select":
       case "chat/option-favorite":
         return options.handle(authorized);

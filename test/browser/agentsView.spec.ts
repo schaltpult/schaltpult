@@ -212,7 +212,7 @@ testWithOptions("AV-12/AV-13: single tab stop, ↑/↓/→/←/Home/End, Enter a
   // Exactly one tabbable row; Tab reaches it after the filter box, next Tab leaves the view.
   expect(await r.page.locator("[data-role='agents-row'][tabindex='0']").count()).toBe(1);
   await r.page.keyboard.press("Tab");
-  await expect(r.page.locator("[data-role='agents-filter-input']")).toBeFocused();
+  await expect(r.page.locator("[data-role='pane-filter-input']")).toBeFocused();
   await r.page.keyboard.press("Tab");
   await expect(demoAgent).toBeFocused();
   await r.page.keyboard.press("Tab");
@@ -424,7 +424,7 @@ testWithOptions("F33: Enter and Space activate Forget, Cancel and Grant inside a
 
 testWithOptions("letters typed in the list filter it, and the box works on its own", { viewport: { width: 320, height: 400 } }, async ({ agents: r }) => {
   await r.snapshot(makeSnapshot(1, TWO_AGENTS));
-  const input = r.page.locator("[data-role='agents-filter-input']");
+  const input = r.page.locator("[data-role='pane-filter-input']");
   await expect(input).toBeVisible();
   const label = (await sessionRow(r, "demo-agent", "s2").locator("[data-role='row-label']").textContent())!;
   await agentRow(r, "demo-agent").focus();

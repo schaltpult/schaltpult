@@ -12,7 +12,7 @@ The JSON-RPC specification doesn't define any standard mechanism for request can
 
 ## `$/cancel_request` notification
 
-To make cancellation consistent, ACP defines a `$/cancel_request` notification that can be sent to cancel requests. Its `requestId` identifies a request that the sender of `$/cancel_request` issued. Receivers match it only against requests they received from that sender, since each side chooses its own request IDs.
+Either side can send `$/cancel_request` to cancel a request it issued. Copy the original [request ID](https://agentclientprotocol.com/protocol/v2/overview.md#request-ids) into `requestId` without changing its type. The receiver matches it only against requests from the sender.
 
 ```json theme={null}
 {

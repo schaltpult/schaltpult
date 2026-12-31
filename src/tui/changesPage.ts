@@ -1,10 +1,12 @@
-// "Review changes" in the terminal: the files, then all edits of one file.
+// "Review changes" and "Uncommitted changes" in the terminal: the files, then
+// what changed in one file.
 
 import { SHARED_TERMS } from "../presentation/commandCopy.js";
 import type { ChangedFile, ChangeReview } from "../presentation/changeReview.js";
 import { editTotals, failedEditsText, fileTotals, REVIEW_COPY, reviewChanges, reviewSummary } from "../presentation/changeReview.js";
 import { truncateToWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import { insertNotesLabel, notePlace, REVIEW_NOTE_COPY, reviewNotesText, type ReviewNote, type ReviewNotes } from "../presentation/reviewNotes.js";
+import { UNCOMMITTED_COPY, uncommittedNote, uncommittedReview } from "../presentation/uncommittedChanges.js";
 import type { DiffLine } from "../presentation/lineDiff.js";
 import type { MenuEntry, MenuPage } from "./chatMenu.js";
 import type { TuiClient } from "./client.js";
@@ -17,6 +19,12 @@ export function chatReview(client: TuiClient): ChangeReview {
   return reviewChanges(client.feed.transcript.items(), client.feed.header()?.directory);
 }
 
+/** What the tools of the chat reported, or what git sees in the project. */
+export type ChangesSource = "chat" | "uncommitted";
+
+const reviewOf = (client: TuiClient, source: ChangesSource): ChangeReview =>
+  source === "chat" ? chatReview(client) : uncommittedReview(client.git.changes());
+
 function counts(theme: Theme, { added, removed }: { added: number; removed: number }): string {
   return `${theme.success(`+${added}`)} ${theme.error(`-${removed}`)}`;
 }
@@ -24,18 +32,20 @@ function counts(theme: Theme, { added, removed }: { added: number; removed: numb
 type Row = { readonly line: DiffLine; readonly edit: number };
 type Drawn = { readonly lines: string[]; readonly picks: readonly Pickable[]; readonly rows: readonly Row[] };
 export type ShownFile = {
+  readonly source: ChangesSource;
   readonly path: string;
   readonly title: string;
   draw(width: number): Drawn;
 };
 
 /** The file `step` places after `path` in the list; undefined at its ends. */
-export function shownFile(client: TuiClient, theme: Theme, path: string, notes: ReviewNotes, step = 0): ShownFile | undefined {
-  const { files } = chatReview(client);
+export function shownFile(client: TuiClient, theme: Theme, path: string, notes: ReviewNotes, step = 0, source: ChangesSource = "chat"): ShownFile | undefined {
+  const { files } = reviewOf(client, source);
   const at = files.findIndex(file => file.shownPath === path);
   const file = at === -1 ? undefined : files[at + step];
   if (file === undefined) return undefined;
   return {
+    source,
     path: file.shownPath,
     title: `${at + step + 1}/${files.length} ${cleanLine(file.shownPath)}  ${cleanLine(file.kind)}`,
     draw: width => drawFile(file, theme, width, notes.list().filter(note => note.path === file.shownPath)),
@@ -48,7 +58,8 @@ function drawFile(file: ChangedFile, theme: Theme, width: number, notes: readonl
   const rows: Row[] = [];
   file.edits.forEach((edit, index) => {
     if (index > 0) lines.push("");
-    lines.push(truncateToWidth(`${theme.bold(`Edit ${index + 1} of ${file.edits.length}`)} ${counts(theme, editTotals(edit))}${edit.running ? theme.warning(" running") : ""} ${theme.dim(cleanLine(edit.title))}`, width));
+    if (edit.only === true) { if (edit.title !== "") lines.push(theme.warning(truncateToWidth(cleanLine(edit.title), width))); }
+    else lines.push(truncateToWidth(`${theme.bold(`Edit ${index + 1} of ${file.edits.length}`)} ${counts(theme, editTotals(edit))}${edit.running ? theme.warning(" running") : ""} ${theme.dim(cleanLine(edit.title))}`, width));
     const top = lines.length;
     lines.push(...diffLines(edit.block, theme, width, (line, from, to) => {
       const pick = rows.push({ line, edit: index }) - 1;
@@ -67,7 +78,7 @@ export function chosenLines(file: ShownFile, first: number, last: number): reado
 
 type ChangesHost = {
   notes(): ReviewNotes;
-  view(path: string): void;
+  view(path: string, source: ChangesSource): void;
   /** Put a text into the message box; false when it cannot take it. */
   add(text: string): boolean;
   tell(text: string): void;
@@ -95,6 +106,37 @@ function commentEntries(host: ChangesHost): MenuEntry[] {
   ];
 }
 
+function fileEntries(review: ChangeReview, theme: Theme, open: (path: string) => void): MenuEntry[] {
+  return review.files.map(file => {
+    const total = fileTotals(file);
+    return {
+      id: file.shownPath,
+      label: `${cleanLine(file.shownPath)}  (${cleanLine(file.kind)})`,
+      ...(total.added + total.removed === 0 ? {} : { mark: counts(theme, total) }),
+      run: () => open(file.shownPath),
+    };
+  });
+}
+
+/** Reads the changes when it is opened; until then the last ones stay. */
+export function uncommittedPage(client: TuiClient, theme: Theme, host: ChangesHost): MenuPage {
+  const { git } = client;
+  void git.load();
+  const review = (): ChangeReview => uncommittedReview(git.changes());
+  return {
+    title: UNCOMMITTED_COPY.title,
+    empty: () => git.changes().state === "ready" ? UNCOMMITTED_COPY.empty : "",
+    note: () => [
+      review().files.length === 0 ? "" : reviewSummary(review()), uncommittedNote(git.changes()), UNCOMMITTED_COPY.scope,
+    ].filter(text => text !== "").join(" "),
+    entries: () => [
+      ...commentEntries(host),
+      ...fileEntries(review(), theme, path => host.view(path, "uncommitted")),
+      { id: "\u001frefresh", label: UNCOMMITTED_COPY.refresh, stays: true, ...(git.loading() ? { mark: UNCOMMITTED_COPY.loading } : {}), run: () => { void git.load(); } },
+    ],
+  };
+}
+
 export function changesPage(client: TuiClient, theme: Theme, host: ChangesHost): MenuPage {
   return {
     title: REVIEW_COPY.title,
@@ -103,12 +145,7 @@ export function changesPage(client: TuiClient, theme: Theme, host: ChangesHost):
       const review = chatReview(client);
       return [review.files.length === 0 ? "" : reviewSummary(review), REVIEW_COPY.scope, failedEditsText(review.failed)].filter(text => text !== "").join(" ");
     },
-    entries: () => [...commentEntries(host), ...chatReview(client).files.map(file => ({ file, total: fileTotals(file) })).map(({ file, total }) => ({
-      id: file.shownPath,
-      label: `${cleanLine(file.shownPath)}  (${cleanLine(file.kind)})`,
-      ...(total.added + total.removed === 0 ? {} : { mark: counts(theme, total) }),
-      run: () => host.view(file.shownPath),
-    }))],
+    entries: () => [...commentEntries(host), ...fileEntries(chatReview(client), theme, path => host.view(path, "chat"))],
   };
 }
 

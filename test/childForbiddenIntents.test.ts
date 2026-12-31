@@ -143,6 +143,8 @@ const ROOT_ENVELOPES: Record<string, Entry> = {
   "chat/saved-prompts": { envelope: { chatId: "c1" }, rootOnly: true },
   "chat/saved-prompt-set": { envelope: { chatId: "c1", name: "n", text: "t" }, rootOnly: true },
   "chat/saved-prompt-remove": { envelope: { chatId: "c1", name: "n" }, rootOnly: true },
+  "chat/continue-options": { envelope: { chatId: "c1" }, rootOnly: true },
+  "chat/continue-with": { envelope: { chatId: "c1", agent: "other", scope: "whole" }, rootOnly: true },
   "chat/prompts": { envelope: { chatId: "c1" }, rootOnly: true },
   "chat/queue-update": { envelope: { chatId: "c1", id: "q-1", text: "later" }, rootOnly: true },
   "chat/queue-send": { envelope: { chatId: "c1", id: "q-1" }, rootOnly: true },

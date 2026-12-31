@@ -284,6 +284,7 @@ export function createFactsSubscription(ctx: FactsSubscriptionCtx, state: FactsS
         // The tab context's read model survives a resume; a
         // bind without one (never in practice) keeps the default.
         readStates: ctx.conn.context?.readStates,
+        sharedReadStates: runtime.sharedReadStates(),
         displayNameFor: agentName =>
           agentDisplayName(ctx.deps.catalogFor(projectId), agentName),
         selection: () => ctx.conn.view === "show-child" && ctx.conn.displayedChild !== undefined

@@ -1,5 +1,6 @@
 // Shared pieces of the website screenshot generators (webapp.shot.ts,
 // mobile.shot.ts, vscode.shot.ts, tui.shot.ts): output layout, manifest writer and the demo project.
+import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -30,6 +31,12 @@ export const OTHER_PROMPT = "Update the retry test for the new delays";
 export const SIDEBAR_PROMPT = "Run the release build and check the changelog";
 /** Messages sent while that turn runs. */
 export const SIDEBAR_QUEUED = ["Also update the CHANGELOG", "Add a retry test"] as const;
+
+/** `SHOTS_ONLY=05-diff,06-files` takes only these; the scene still runs whole. */
+export function wantsShot(id: string): boolean {
+  const only = process.env.SHOTS_ONLY;
+  return only === undefined || only === "" || only.split(",").includes(id);
+}
 
 export type Surface = MediaSurface;
 export type Scheme = "dark" | "light";
@@ -274,18 +281,43 @@ export async function saveFocus(page: Page, surface: Surface, scheme: Scheme, id
   await writeIfChanged(page, shotPath(surface, scheme, id, collection).replace(/\.png$/, ".focus.png"), crop, `[${collection}] ${surface}/${scheme}/${id}.focus`);
 }
 
-/** A small, realistic project for the agent to "work" on. */
+/** Git without the settings of whoever makes the pictures. */
+function demoGit(project: string, ...args: string[]): void {
+  const { GIT_DIR: _dir, GIT_WORK_TREE: _tree, GIT_INDEX_FILE: _index, ...env } = process.env;
+  execFileSync("git", ["-C", project, "-c", "user.name=Demo", "-c", "user.email=demo@example.invalid", ...args], {
+    stdio: ["ignore", "ignore", "inherit"],
+    env: { ...env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1", GIT_AUTHOR_DATE: OPENED_AT, GIT_COMMITTER_DATE: OPENED_AT },
+  });
+}
+
+/** What the header shows after `writeDemoChanges`. */
+export const DEMO_GIT_COUNTS = "↑1 · 2 changed";
+
+/** What the first turn of the demo agent did, which only says so: the edit it
+ * reports, and a file that a command wrote. */
+export async function writeDemoChanges(project: string): Promise<void> {
+  await writeFile(join(project, "src/http/client.ts"), "import { jitter } from \"./jitter\";\n\nexport async function fetchJson(url: string, attempt = 0) {\n  const delay = Math.min(30_000, 2 ** attempt * 250);\n  await sleep(delay * jitter(attempt));\n  const response = await fetch(url);\n  return response.json();\n}\n\nconst sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));\n");
+  await writeFile(join(project, "src/http/jitter.ts"), "/** Parallel clients must not retry at the same moment. */\nexport const jitter = (attempt: number) => (attempt === 0 ? 1 : Math.random());\n");
+}
+
+/** A small, realistic project for the agent to "work" on: a git repository, one commit ahead. */
 export async function writeDemoProject(project: string): Promise<void> {
   await mkdir(join(project, "src/http"), { recursive: true });
   await mkdir(join(project, "test/http"), { recursive: true });
-  // Enough of a repository for the clients to name its branch.
-  await mkdir(join(project, ".git"));
-  await writeFile(join(project, ".git/HEAD"), "ref: refs/heads/main\n");
   await writeFile(join(project, "README.md"), "# Demo project\n\nA tiny HTTP client with retries.\n");
   await writeFile(join(project, "package.json"), `${JSON.stringify({ name: PROJECT_NAME, version: "1.0.0", scripts: { test: "node --test" } }, null, 2)}\n`);
   await writeFile(join(project, "src/http/client.ts"), "export async function fetchJson(url: string) {\n  const delay = 1000;\n  await sleep(delay);\n  const response = await fetch(url);\n  return response.json();\n}\n\nconst sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));\n");
   await writeFile(join(project, "src/http/retry.ts"), "export const ATTEMPTS = 5;\n");
   await writeFile(join(project, "test/http/retry.test.ts"), "import { test } from \"node:test\";\n\ntest(\"retries > caps delay at 30s\", () => {});\n");
+  demoGit(project, "init", "-q", "-b", "main");
+  demoGit(project, "add", ".");
+  demoGit(project, "commit", "-qm", "Add the HTTP client");
+  // The branch follows one that nobody fetches.
+  demoGit(project, "update-ref", "refs/remotes/origin/main", "HEAD");
+  demoGit(project, "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
+  demoGit(project, "config", "branch.main.remote", "origin");
+  demoGit(project, "config", "branch.main.merge", "refs/heads/main");
+  demoGit(project, "commit", "-q", "--allow-empty", "-m", "Describe the retries");
 }
 
 /** Cosmetic replacements: the temp root reads `~/code`, the node binary + demo script read as one agent command. */

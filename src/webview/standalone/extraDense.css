@@ -19,7 +19,7 @@
   /* What floats has no shadow and no other surface, so it keeps its frame. */
   :root:has(#app[data-density="extra-dense"]) :is(
     .view-menu, .background-list, .header-more-menu, #chat-view-menu, .chat-head-menu, .strip-more-menu, .row-menu-popup,
-    .palette, .find-bar, .quote-button, .mbar-list, .reset-dialog, [data-role="slash-popup"], [data-role="file-popup"], .jump-to-latest
+    .palette, .find-bar, .quote-button, .mbar-list, .reset-dialog, [data-role="slash-popup"], [data-role="file-popup"], .jump-to-latest, .back-to-last-seen
   ) { border: 1px solid var(--acp-border-strong); }
   /* Fields: a line to write on. */
   :root:has(#app[data-density="extra-dense"]) :is(input:not([type="checkbox"], [type="radio"]), select, textarea):not(.composer textarea) {

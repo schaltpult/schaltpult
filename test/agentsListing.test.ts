@@ -57,18 +57,6 @@ function hintRows(snapshot: { rows: readonly AgentsRowView[] }): AgentsRowView[]
 
 describe("buildAgentsSnapshot (browser host projection, 57-05)", () => {
 
-  it("agent rows are chipped with the definition's scope, and unchipped without one", () => {
-    const snapshot = buildAgentsSnapshot(input({
-      catalog: [
-        { ...catalog[0]!, scope: "project" },
-        { ...catalog[1]!, scope: "global" },
-        { name: "plain", agentDefinition: { command: "plain" } },
-      ],
-    }));
-    const chips = snapshot.rows.filter(row => row.type === "agent").map(row => [row.agentName, row.scopeLabel]);
-    assert.deepEqual(chips, [["claude", "This project"], ["gemma", "Global"], ["plain", undefined]]);
-  });
-
   it("a consented cold agent shows the cold body and no session rows", () => {
     const snapshot = buildAgentsSnapshot(input({ expanded: new Set(["gemma"]), consented: { gemma: true } }));
     assert.deepEqual(sessionRows(snapshot), []);

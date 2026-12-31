@@ -19,7 +19,7 @@ The web app runs the same agent chats as the VS Code extension, served to a loca
 npm run start:web        # or: node dist/server/main.js
 ```
 
-From a checkout, run `npm run build:webapp` once before starting. A downloaded tarball already contains the build: extract it and run `bin/schaltpult-web`; no build step is needed. The launcher uses Node, or Bun when Node is not installed; `bin/schaltpult-web-node` and `bin/schaltpult-web-bun` use only that runtime. All three pass their options on to the server, for example `bin/schaltpult-web --port 8080`.
+From a checkout, run `npm run build:standalone` once before starting. The downloaded package already contains the build: extract it and run `bin/schaltpult-web`. It uses Node, or Bun when Node is not installed; `--node` or `--bun` chooses one. All other options go to the server, for example `bin/schaltpult-web --port 8080`.
 
 `node dist/server/main.js --help` (or `-h`) prints every server option and exits without starting the server.
 
@@ -42,7 +42,7 @@ A project is a saved directory. The project catalog lives in the application sta
 - Any lexical or symlink alias that resolves to the same canonical directory reopens the same project.
 - A missing directory keeps its row, badged `missing`, until you forget it. A moved directory becomes a new project when you select its new path.
 - Different projects have independent runtimes, consent grants, agent processes, diagnostics and metadata. A live chat keeps the working directory captured when it started.
-- The header names the open project, its directory and its git branch.
+- The header names the open project, its directory and its git branch, with the commits ahead (`↑`) and behind (`↓`) and the number of changed files.
 
 ### Several projects at once
 
@@ -110,6 +110,10 @@ Failed, empty and replaced tool output stays inspectable. A failed row opens onc
 
 **Review changes** in the View menu (the eye) lists every file the chat's tools changed, with all diffs in one place. Changes made by shell commands or subagents are not in it. VS Code and the terminal client have the same page. Click a line to comment on it; **Put … comments into the message** then adds all comments with their files and lines. A comment you are still writing follows the lines you choose, also into another file.
 
+**Uncommitted changes** in the same menu lists every file of the project that differs from the last commit, whoever changed it: tools, commands, subagents, you or another program. **Read again** updates the list, and comments work as above. In the project files, changed files carry git's letter, such as `M` for modified or `?` for new. All this is read-only. It needs git on the server and an agent you have approved in the project; otherwise only the branch is shown. The terminal client has the same list; in VS Code, use Source Control.
+
+<Gallery surface="webapp" ids={['16-uncommitted']} />
+
 - Raw input and output are capped at 100 KB; a capped field shows `... truncated at 100 KB` and its Copy is disabled.
 - Copy uses the browser clipboard, which needs a secure context. Loopback qualifies. On a plain-HTTP network address the page falls back to the legacy copy command and reports `Copy failed` if that is refused too.
 - **Reasoning** and **Tool calls** display toggles cycle through modes. The last cycle is the starting mode for new chats and tabs, stored per browser.
@@ -129,7 +133,8 @@ Failed, empty and replaced tool output stays inspectable. A failed row opens onc
 
 ## When you come back
 
-- The line where unseen text begins says what came since: answers, changed files, failed tools and waiting questions. Click the files to open **Review changes**, or the questions to go to the first open one.
+- The line where unseen text begins says what came since: turns finished, failed tools, open questions and permission requests. Click a question or permission request to go to the first open one. It gives no count of changed files.
+- While the first unseen place is above the view, **Back to last seen** at the bottom of the chat returns to it, with the `Since you left` line above it while that line is still there. It goes away when the place comes into view, you send a message or leave the chat.
 - The title of the page begins with the number of waiting questions, as in `(2) Schaltpult`, so you see them on a tab in the background.
 - **Play a sound for the same news** in the settings adds a sound to the news that notifications tell. It also works where the browser offers no notifications, but only after you clicked or typed in the page once.
 - **Mark as unread** in the menu of a **Chats** card keeps a chat marked until you open it again.

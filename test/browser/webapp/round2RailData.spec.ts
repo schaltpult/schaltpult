@@ -1,12 +1,9 @@
 // E2 (F16/F17, D6): two conversations in one project omit the repeated project on the
 // rail card, each card carries its durable relative time, and browser agent
-// rows show a source-scope chip instead of the executable path. Real server +
-// real Chromium.
+// rows keep the executable path in the tooltip. Real server + real Chromium.
 import { READY } from "../support/copy.js";
 import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
 import { openChat, openProject, startAgent } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { agentServer } from "./support/agentServer";
@@ -20,7 +17,7 @@ const agentDefinition = (displayName: string) => ({
   displayName,
 });
 
-const railServer = (opts: { projectOverride?: boolean } = {}) => agentServer({
+const railServer = () => agentServer({
   configPrefix: "acp-r2-raildata-",
   projectPrefix: "acp-r2-raildata-project-",
   rawAgents: {
@@ -28,30 +25,6 @@ const railServer = (opts: { projectOverride?: boolean } = {}) => agentServer({
     beta: agentDefinition("Beta Agent"),
     smoke: agentDefinition(SMOKE_AGENT_NAME),
   },
-  ...(opts.projectOverride !== true ? {} : {
-    prepareState: async (stateDir: string, project: string) => {
-      await mkdir(stateDir, { recursive: true });
-      await writeFile(join(stateDir, "projects.json"), JSON.stringify({
-        version: 1,
-        projects: [{
-          id: "p1",
-          displayName: "demo",
-          chosenPath: project,
-          canonicalDir: project,
-          createdAt: "2026-01-01T00:00:00.000Z",
-          lastOpenedAt: "2026-01-01T00:00:00.000Z",
-        }],
-      }));
-      await writeFile(join(stateDir, "configuration.json"), JSON.stringify({
-        version: 2,
-        records: [{
-          projectId: "p1",
-          agentDefinitions: { alpha: agentDefinition("Alpha Agent") },
-          settings: {},
-        }],
-      }));
-    },
-  }),
 });
 
 type Ctx = Awaited<ReturnType<typeof railServer>>;
@@ -90,7 +63,7 @@ test("two conversations in one project omit the repeated project label and each 
   } finally { await ctx.dispose(); }
 });
 
-test("browser agent rows hide the Global badge, show no scope chip without a project override, and keep the path in the tooltip", async ({ page }) => {
+test("browser agent rows hide the description and keep the executable path in the tooltip", async ({ page }) => {
   const ctx: Ctx = await railServer();
   try {
     await openProject(page, ctx.server.url, ctx.project);
@@ -104,14 +77,13 @@ test("browser agent rows hide the Global badge, show no scope chip without a pro
     for (const name of ["Alpha Agent", "Beta Agent", SMOKE_AGENT_NAME]) {
       const row = agentRows(page).filter({ hasText: name });
       await expect(row).toHaveCount(1);
-      await expect(row.locator(".row-scope")).toHaveCount(0);
       expect(await row.locator("[data-role='row-label']").getAttribute("title")).toContain(process.execPath);
     }
   } finally { await ctx.dispose(); }
 });
 
-test("Agents precedes Chats in the rail and a project-scoped row keeps its badge", async ({ page }) => {
-  const ctx: Ctx = await railServer({ projectOverride: true });
+test("Agents precedes Chats in the rail", async ({ page }) => {
+  const ctx: Ctx = await railServer();
   try {
     await openProject(page, ctx.server.url, ctx.project);
     await expect(agentRows(page)).toHaveCount(3);
@@ -131,12 +103,5 @@ test("Agents precedes Chats in the rail and a project-scoped row keeps its badge
     expect(order.agentsFirst, JSON.stringify(order.children)).toBe(true);
     expect(order.agentsTop).toBeLessThan(order.runningTop);
     await expect(page.locator("#rail-split")).toHaveAttribute("aria-label", "Resize agents and chats");
-
-    const alpha = agentRows(page).filter({ hasText: "Alpha Agent" });
-    await expect(alpha.locator(".row-scope")).toHaveText("This project");
-    const beta = agentRows(page).filter({ hasText: "Beta Agent" });
-    await expect(beta.locator(".row-scope")).toHaveCount(0);
-    const smoke = agentRows(page).filter({ hasText: SMOKE_AGENT_NAME });
-    await expect(smoke.locator(".row-scope")).toHaveCount(0);
   } finally { await ctx.dispose(); }
 });

@@ -14,11 +14,11 @@ import ThisChatList from '../../../components/docs/ThisChatList.astro';
 The terminal client, `schaltpult-tui`, shows the same agent chats as the [web app](/guides/webapp/) in a terminal. It is a client of the same server: start a chat in the browser and answer it in the terminal, or the other way round. The [tutorial](/tutorials/tui/) goes through a first chat step by step. For setup see [Getting started](/getting-started/#terminal-client); for access control see [Security and sandboxing](/security/).
 
 ```bash
-bin/schaltpult-tui       # from the extracted tarball (uses Node, or Bun without Node)
-npm run start:tui        # from a checkout, after npm run build:tui
+bin/schaltpult-tui       # from the extracted package (uses Node, or Bun without Node)
+npm run start:tui        # from a checkout, after npm run build:standalone
 ```
 
-`schaltpult-tui --help` (or `-h`) prints every option and exits. `bin/schaltpult-tui-node` and `bin/schaltpult-tui-bun` take the same options and use only that runtime.
+`schaltpult-tui --help` (or `-h`) prints every option and exits. With `bin/schaltpult-tui`, `--node` or `--bun` chooses the runtime.
 
 <Aside type="caution">
 The server that the client starts spawns real agent processes under your user account and credentials. Run it sandboxed.
@@ -54,7 +54,7 @@ The connection is plain HTTP. Reach a server on another computer through an SSH 
 
 <Gallery surface="tui" ids={['01-chat']} />
 
-The first line names the project, its git branch and its directory. Below it, the agents are at the left, the chat list under them, and the chat on the right. At the bottom are one line for messages and one for the connection, counts and keys. The client needs at least 40 columns by 10 rows. Below 90 columns the chat list opens with <Kbd>F2</Kbd> and the agents with <Kbd>F8</Kbd>, each in a window of its own.
+The first line names the project, its git branch with the commits ahead and behind and the number of changed files, and its directory. Below it, the agents are at the left, the chat list under them, and the chat on the right. At the bottom are one line for messages and one for the connection, counts and keys. The client needs at least 40 columns by 10 rows. Below 90 columns the chat list opens with <Kbd>F2</Kbd> and the agents with <Kbd>F8</Kbd>, each in a window of its own.
 
 **Agents.** Choose an agent to see its saved sessions and **New chat**; choose a session to open it. <Kbd>F8</Kbd> hides the pane or shows it again. Drag the border below the pane or the one beside the chat to resize them; a double click on a border restores the automatic size. The client remembers all of this.
 
@@ -63,7 +63,9 @@ The first line names the project, its git branch and its directory. Below it, th
 - Tool calls, diffs and thoughts take one line each. <Kbd>F6</Kbd> or a click shows their details. **Display of reasoning** and **Display of tool calls** in the menu choose what is open or hidden from the start.
 - Click `copy` beside a speaker to copy the text. **Copy from this chat…** in the menu also lists code blocks and tool output.
 - **Review changes** in the menu lists every file the agent's tools changed; <Kbd>Enter</Kbd> shows its diffs, `n` and `p` go to the next and previous file. <Kbd>Up</Kbd>, <Kbd>Down</Kbd> and <Kbd>Enter</Kbd> comment on a line; the list of files then puts all comments into the message.
-- **New since you left** marks where text begins that arrived while you were away, and counts the answers, changed files, failed tools and waiting questions in it.
+- **Uncommitted changes** in the menu lists every file of the project that differs from the last commit, whoever changed it, with the same keys. It needs git and an agent you have approved in the project. See the [picture](/gallery/tui/).
+- **New since you left** marks where text begins that arrived while you were away, and says **Since you left: …** with the turns finished, failed tools, open questions and permission requests in it; zero counts are left out, and it gives no count of changed files.
+- When the first unseen place is above the view, a quiet **Back to last seen** line above the message box (and the same entry in the chat menu) returns to it; it goes away when the place comes into view, you send a message or leave the chat.
 - **Mark this chat as unread** in the menu keeps a chat marked until you open it again.
 - A line above the message box says when the context window is nearly full. The menu then offers a new chat, and the agent's own command to shorten the conversation where it has one.
 - **Pin this chat to the top** in the menu keeps a chat first in the list, in the web app and VS Code too.
@@ -159,7 +161,7 @@ Right-click a row for a menu at the pointer:
 
 - **Start.** <Kbd>F4</Kbd> lists the project's agents. The first launch of a definition shows its exact command and arguments and asks for consent.
 - **Send.** Your text leaves the message box only when the server has accepted it. While the agent works, <Kbd>Enter</Kbd> queues the message; the menu lists and removes queued messages. **Send later…** in the menu sends the message at a time you choose, while the server runs and the chat stays open.
-- **Earlier messages.** <Kbd>Ctrl+R</Kbd> puts something you sent before into the message box without sending it. The server saves sent messages for this, and they can contain secrets; **Saving messages** in the menu turns it off and removes them.
+- **Earlier messages.** <Kbd>Ctrl+R</Kbd> puts something you sent before into the message box without sending it. The server saves sent messages for this, and they can contain secrets; **Server settings** in the menu has **Saved messages** to turn that off and remove them.
 - **Saved prompts** and **Quote in message…** in the menu add a text you keep under a name, or a part of an answer, to the message.
 - **Your editor.** <Kbd>Alt+E</Kbd> opens the message in `$VISUAL` or `$EDITOR`. Close the editor to put the text back into the box.
 - **Save as Markdown…** writes the conversation to a new file.

@@ -6,13 +6,16 @@
 
 > Understanding content blocks in the Agent Client Protocol
 
-A content block is one piece of user-facing content: text, an image, audio, a link to a resource, or an embedded resource.
+A content block is one piece of content: text, an image, audio, a link to a resource, or an embedded resource.
 
 Content blocks appear in:
 
 * User prompts sent via [`session/prompt`](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle#1-user-message)
 * Language model output reported through [`session/update`](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle#3-agent-reports-output) notifications as message updates or streamed chunks
+* [Session-directed messages](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#session-directed-messages)
+* Summaries of [compacted context](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#session-compaction)
 * Progress updates and results from [tool calls](https://agentclientprotocol.com/protocol/v2/tool-calls.md), including streamed tool-call content chunks
+* [System prompts](https://agentclientprotocol.com/protocol/v2/session-setup.md#system-prompt) sent on session setup requests
 
 ## Plain text and Markdown
 

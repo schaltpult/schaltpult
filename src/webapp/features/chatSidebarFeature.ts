@@ -12,6 +12,7 @@ import { el } from "../../webview/dom.js";
 import { icon } from "../../webview/icons.js";
 import { isImeComposing } from "../../webview/ime.js";
 import { pressed } from "../../webview/shortcuts.js";
+import type { GitStatus } from "../../wire/gitView.js";
 import type { HostMessage } from "../../wire/protocol.js";
 import type { AppearanceStorage } from "../appearance.js";
 import { readFlag, writeFlag } from "../safeStorage.js";
@@ -34,6 +35,9 @@ type ChatSidebarFeatureCtx = ShellSessionPort & HostPort & {
   readonly foldStore?: FoldStore;
   card(chatId: string): CardSummary | undefined;
   branch(): string | undefined;
+  git(): GitStatus | undefined;
+  /** Show "Uncommitted changes" over the conversation, at one file or at all of them. */
+  openChanges(path?: string): void;
   /** Unfold a row of the conversation and go to it; false when it is not shown. */
   goToRow(rowId: string, terminalId?: string): boolean;
   closeDrawer(): void;
@@ -41,7 +45,7 @@ type ChatSidebarFeatureCtx = ShellSessionPort & HostPort & {
 
 export type ChatSidebarFeature = {
   noteFrame(frame: Record<string, unknown>): void;
-  /** The chat's card, its project's branch or the displayed chat changed. */
+  /** The chat's card, its project's branch or git state, or the displayed chat changed. */
   refresh(): void;
   rightChanged(): void;
 };
@@ -142,6 +146,17 @@ export function createChatSidebarFeature(ctx: ChatSidebarFeatureCtx): ChatSideba
 
   function open(target: SidebarTarget): void {
     const covered = shell.rightCoversChat();
+    const uncover = (): void => {
+      if (!covered) return;
+      if (shell.drawerKey() === "files") ctx.closeDrawer();
+      else shell.setFiles(false);
+    };
+    if (target.kind === "changes") {
+      // The page takes the focus, so the conversation has to be there first.
+      uncover();
+      ctx.openChanges(target.path);
+      return;
+    }
     if (target.kind === "child") {
       const { currentChatId: chatId } = session;
       if (chatId !== undefined) ctx.postToHost({ command: "child/select", chatId, childId: target.childId });
@@ -149,17 +164,15 @@ export function createChatSidebarFeature(ctx: ChatSidebarFeatureCtx): ChatSideba
       view.note(SHARED_TERMS.sidebar.gone);
       return;
     }
-    if (!covered) return;
-    if (shell.drawerKey() === "files") ctx.closeDrawer();
-    else shell.setFiles(false);
+    uncover();
     // A row cannot be scrolled to while the conversation has no place.
-    if (target.kind === "row") ctx.goToRow(target.rowId, target.terminalId);
+    if (covered && target.kind === "row") ctx.goToRow(target.rowId, target.terminalId);
   }
 
   function render(): void {
     const { currentChatId } = session;
     const shown = shell.rightShows("chat") && currentChatId !== undefined && feed.model.session.currentChatId === currentChatId;
-    const content = shown ? chatSidebar(feed, ctx.card(currentChatId), ctx.branch()) : undefined;
+    const content = shown ? chatSidebar(feed, ctx.card(currentChatId), ctx.branch(), ctx.git()) : undefined;
     // Listed once: here, or above the message box otherwise.
     document.body.toggleAttribute("data-queue-beside", content?.queue !== undefined && !folds().has("queue") && !shell.rightCoversChat());
     if (shell.rightShows("chat")) view.update(content);

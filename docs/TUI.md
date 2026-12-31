@@ -38,16 +38,16 @@ especially for untrusted repositories or agents.
 
 ```bash
 npm ci
-npm run build:tui      # server + terminal client
-npm run start:tui      # same as: node dist/tui/main.js
-npm run package:tui    # artifacts/schaltpult-tui-<version>.tar.gz
+npm run build:standalone   # server, web app and terminal client
+npm run start:tui          # same as: node dist/tui/main.js
+npm run package:standalone # artifacts/schaltpult-standalone-<version>.tar.gz
 ```
 
-The tarball holds the client, the server, the web app that the server serves,
-and the launchers. `bin/schaltpult-tui` uses Node, or Bun when Node is not
-installed; `bin/schaltpult-tui-node` and `bin/schaltpult-tui-bun` use only that
-runtime. All three take the options below and can be linked into a directory on
-`PATH`. No build step is needed after extracting the tarball.
+The package holds the client, the server, the web app that the server serves,
+and the launchers `bin/schaltpult-tui` and `bin/schaltpult-web`. They use Node,
+or Bun when Node is not installed; `--node` or `--bun` chooses one.
+`bin/schaltpult-tui` takes the options below, too, and can be linked into a
+directory on `PATH`. No build step is needed after extracting the package.
 
 Under Bun the launchers turn off loading `bunfig.toml`, which can run code, and
 `.env` from the current directory, which may be an untrusted project.
@@ -115,6 +115,17 @@ project shows the chat and the drafts you left there, as long as the client and
 the server run. A draft that the server no longer has is among the unsent texts,
 or comes back when you open its session again (see "Unsent text").
 
+"Forget project…" on the start page, or right-clicking a saved project there,
+forgets a saved project whether or not its folder still exists. The `F3` menu
+offers the same on another saved project. It asks first with the same question
+as the web app: the folder and the agents' own sessions stay as they are, as do
+the project's agent definitions (with their environment values), settings,
+consents, favourites and permission rules; adding the folder again starts a
+fresh entry without the forgotten history, sessions and saved messages. The
+project open in this client is shown as in use and cannot be forgotten, and a
+project used by a live runtime, tab or chat answers "Project in use — stop its
+work first".
+
 The client starts in the project and chat of the last time on the same server
 (kept in `tui-view.json`). If the current directory is itself a saved project of
 this computer's server, that project opens instead. `--choose` shows the list
@@ -131,6 +142,7 @@ and the chat (right), one message line, one status line.
 
 - **Project line.** The open project, its git branch (`detached at <commit>`
   without one) and its directory. The branch is read again every five seconds.
+  Commits ahead and behind and the number of changed files stand behind it.
 - **Agents.** Every agent of the project. Choosing one shows or hides its saved
   sessions and "New chat"; choosing a session opens it. With more saved projects
   the pane has a header for each, by name, with `open` at the open one. `Enter`
@@ -151,7 +163,10 @@ and the chat (right), one message line, one status line.
   columns on, otherwise below it), an empty line between two chats, the directory when it is
   not that of the project, unread mark `*`, pinned
   chats first (`Pinned` in the second line), and the
-  chat's subagents below it. `>` marks the open entry. A group of idle
+  chat's subagents below it. The unread mark is shown for chats and listed
+  active subagents of other projects too, from the shared read state of their
+  project; it clears when the chat is read there, in any client. `>` marks the
+  open entry. A group of idle
   subagents is one row that opens and closes. When another project has a live
   chat too, the list has a header per project. `Enter` or a click folds it, and
   its `▸` or `▾` shows which; `Ctrl+F` or a click on its `+` starts a chat there.
@@ -175,7 +190,8 @@ and the chat (right), one message line, one status line.
   needs input" in the menu visits all that wait, in every project.
   "Mark all read", in the menu and in the context menu of a chat, is there while
   a chat or subagent of this project is unread (`*`). It clears the marks of this
-  client only.
+  client and this project's shared marks in other projects' chat lists; chats
+  of other projects are not touched.
 - **Status line.** Connection, chats that need input, working chats, keys.
 
 The transcript follows new text until you scroll up. `End` follows again.
@@ -199,8 +215,28 @@ A chat counts as read after a key press or a wheel turn while the terminal has
 the focus and the chat is in front, not merely because text was drawn.
 
 "New since you left" stands before the first row that arrived while the terminal
-was in the background or another chat was open. The line stays until you leave
-the chat, send a message, or go away again and miss something new.
+was in the background or another chat was open. When something is countable it
+reads "Since you left: …" with turns finished (a finished turn whose unseen part
+has only tool rows counts too), failed tools, open questions and permission
+requests; zero counts are left out, and a request that was answered no longer
+counts. It gives no count of changed files: tool calls do not report what
+commands and subagents change (D-100). Changing the line keeps the reading
+place. The line stays until you leave the chat, send a message, or go away
+again and miss something new.
+
+When the first unseen place is above the view, a quiet `Back to last seen` line
+sits above the message box — only while there is room for it and a transcript
+line, and without taking a row when it is not shown. Clicking it scrolls the
+place to the top (the `Since you left` line above the row while the marker is
+still there) and puts focus in the transcript. The chat menu also has **Back to
+last seen** beside "previous message" while that line would be shown. It follows
+the shared rule in `src/presentation/backToLastSeen.ts`: the row is remembered
+per chat only in this client, nothing is stored or sent, and using the line
+marks nothing read or unread by itself. It goes away when the place comes into
+view, you send a message, leave the chat, or the row no longer exists; output
+while present does not bring it back, and a new first-unseen row after being
+away again does. A hidden or folded row leads to the nearest shown row as the
+marker does. No key is added; `Shift+Up` already stops at the new-text line.
 
 ## Keys
 
@@ -263,7 +299,13 @@ running and queued work" in the menu (`F5`), hides it, or shows it also without 
 terminal the key opens it in a window; its headings fold there too, the same
 as beside the conversation.
 
-Each heading (Context, Plan usage, Queued, Plan, Running) folds with `Enter` or
+**Uncommitted changes** stands last where git is available: up to ten files that
+differ from the last commit, in the whole project and whoever changed them.
+`Enter` or a click opens the lines of one, and `Esc` then leads to the list of
+all. Without changes the heading says "none", and "not available" when git could
+not read the project. Changes alone do not make the pane come by itself.
+
+Each heading (Context, Plan usage, Queued, Plan, Running, Uncommitted changes) folds with `Enter` or
 a click and shows `▾` while open or `▸` while folded; its fact stays, and a
 warning stands on the heading only while folded. A click on the plan's lines or
 on running work goes to it in the chat, or opens the subagent; **Stop**
@@ -401,8 +443,9 @@ Some terminals keep the right button for a menu of their own; use `Alt+M` there.
 - **After a finished turn** one line gives its time and tool calls. See `docs/WEBAPP.md` (**The line after a finished turn**).
 - **Earlier messages.** `Ctrl+R` searches what was sent in this project from any
   client. `Enter` puts one into the box without sending it. See
-  `docs/WEBAPP.md` (**Search earlier messages**) for what is saved; "Saving
-  messages" in the menu turns it off and removes the saved ones.
+  `docs/WEBAPP.md` (**Search earlier messages**) for what is saved; **Server
+  settings** in the menu has **Saved messages** to turn it off and remove the
+  saved ones.
 - **Saved prompts** in the menu keeps texts under a name on the server, for every
   project and client. Choosing one adds it to the message.
 - **Always allow…** below the answers of a permission request shows in full what
@@ -428,7 +471,8 @@ Some terminals keep the right button for a menu of their own; use `Alt+M` there.
 - **Context window.** A line above the message box says when it is nearly full;
   the menu then offers a new chat and the agent's own command to shorten it.
 - **Pin** keeps a chat at the top of the list, in every client.
-- **Mark this chat as unread** keeps a chat marked until it is opened again.
+- **Mark this chat as unread** keeps a chat marked until it is opened again;
+  other projects' chat lists show that mark too.
 - **Waiting chats** are counted in the title of the terminal, as in
   `(2) Schaltpult`.
 - **Attach.** By path (relative to the project, absolute, or with `~`) or from
@@ -446,6 +490,9 @@ Some terminals keep the right button for a menu of their own; use `Alt+M` there.
   several, and `Enter` comments on them; the list of files then offers to put
   all comments into the message. See `docs/WEBAPP.md` (**Review changes**) for what is
   included.
+- **Uncommitted changes.** The menu lists every file of the project that differs
+  from the last commit, whoever changed it, with the same keys as **Review
+  changes**. See `docs/WEBAPP.md` (**Uncommitted changes**).
 - **Copy.** Click `copy` beside a speaker, or beside the input or output of an
   open tool. "Copy from this chat" in the menu lists answers, their code blocks,
   your messages and tool texts, newest first. Texts that the server did not keep
@@ -453,6 +500,18 @@ Some terminals keep the right button for a menu of their own; use `Alt+M` there.
   removed.
 - **Save as Markdown** writes the messages, with one line per tool, to a new file
   on this computer (mode `0600`). An existing file is never overwritten.
+- **Continue with another agent.** When the chat has messages, **Continue with…**
+  in the menu lists the other agents of the project. Choosing one asks whether
+  the new chat gets the **Whole chat** or the **Last 20 messages**; the dialog
+  says that sending gives the text to that agent and its provider, that tool
+  input and output are left out, and that nothing is sent by itself. The text
+  goes into the new chat's message box before any text already typed there, one
+  empty line apart, with the cursor kept in the typed text and attachments
+  kept, and the source chat stays open and unchanged. When the two together
+  exceed the 100,000-character limit, the typed text stays unchanged and the
+  terminal says why. Over 90,000 characters (the limit leaves room to write) the
+  beginning is left out and the new chat says so. Consent is asked as for any
+  new chat; declining or a failed start returns to the source chat.
 - **Favourites.** A click on `☆` or `Ctrl+F` in the list of models makes one a
   favourite. Favourites come first and are shared with the web app.
 - **Links.** Links in answers, in the agent's question to open a website and to
@@ -516,8 +575,54 @@ open the session again: the draft in the message box, the queue paused. So this
 client keeps no copy of a draft that its own server saves when it stops, and
 removes its copy of a text that comes back into the message box. A server that
 keeps running does not offer drafts again, so after **Quit, but keep the server
-running** they are in `tui-unsent.json`. "Saving messages" in the menu
-turns the server's saving off; then all drafts go to `tui-unsent.json` as before.
+running** they are in `tui-unsent.json`. **Server settings**, **Unsent
+messages** in the menu turns the server's saving off; then all drafts go to
+`tui-unsent.json` as before.
+
+### Server settings
+
+**Server settings** in the menu (under **Server & agent setup**) shows and
+changes the shared server settings: Send while busy, Permission approval,
+Inactivity warning, Saved messages, Unsent messages and Log level. It is one
+menu page with one row per setting; each row shows what the selected scope
+stores (or `Not set, inherits …`) and, below it, the effective value and the
+layer it comes from (`Default`, `Global` or `This project`). The **Scope** row
+switches between **Global** and **This project**; it starts at **This project**
+when the menu opens. Log level is global only, and its row says so. A new
+shared setting comes from its catalog key and `SETTINGS_META` entry (required
+`section`, optional terminal `notice`), whose shared `SETTINGS_ORDER` gives
+both clients the same rows and order without a key list of their own.
+
+Enter on a setting opens its page. A setting with fixed values offers them
+directly; the current one is marked `●`. Inactivity warning has
+**Change value…**, which asks for a whole number of seconds from 0 to 86400
+(0 disables the warning). Typing in that dialog changes nothing until
+**Save**: **Cancel** or `Esc` drops the typed text, and the page shows the
+stored or inherited value again with no changed notice. Saving unchanged text
+does nothing too, compared with the value the dialog opened with. Invalid
+input and an offline or refused save stay in the dialog with the reason and
+keep the typed text. A draft that was sent but refused stays on its page as
+not saved, with **Discard unsaved value** to drop it unless a conflict offers
+its own choices. A scope that stores a value of its own offers **Remove
+stored value from …**; removing deletes that layer's entry, so the value is
+inherited again or falls back to the shipped default. It never writes 0 or
+another value. The Saved messages page says saved messages can contain
+secrets, and the Unsent messages page says saved drafts and queued messages
+can contain secrets.
+
+Saves and removals use the web app's keys, frames and commands
+(`settings/save`, `settings/remove`) with the stored revision, through the
+same logic in `src/client/settingsEdits.ts` as the web app
+(`docs/WEBAPP.md`, **Approval, inactivity and logging settings**). The
+inactivity dialog saves against the revision it opened with, so a broadcast or
+a lost and restored connection while it is open cannot overwrite a later
+change: the answer is a stale conflict showing the current value. A change
+made by another client meanwhile is never overwritten: a settings broadcast
+keeps your unsaved draft and shows **Use current**; a stale save or removal is
+refused, shows the current value and the layer's revision, and offers **Apply
+mine with current revision** or **Use current**. Saved messages and Unsent
+messages are the same two server settings as in the web app; there are no
+separate message-saving toggles in the terminal client.
 
 ## Subagents
 
@@ -619,14 +724,17 @@ chat state, submission and formatting are shared with the web app in
 | `test/tuiRowMenu.test.ts` | Context menus of chats, agents and sessions |
 | `test/tuiAgents.test.ts` | Agent definitions: add, edit, conflict with another client, removal |
 | `test/tuiMessageComforts.test.ts` | Saved prompts, quotes, comments on changes, unread mark, what came while away |
+| `test/tuiServerSettings.test.ts` | Server settings: rows, scope switch, change and remove, invalid input and Cancel, conflict with another client, stale save after reconnect, secrets notices |
+| `test/settingsEdits.test.ts` | Shared settings controller: revisions, offline and invalid refusals, echoes, frames |
 | `test/tuiClipboard.test.ts` | The clipboard image over OSC 5522: support, chunks, stalled packets, refusals |
 | `test/tuiProcess.test.ts` | Real process: exit paths, own and joined server, reset |
 | `test/tuiSanitize.test.ts`, `test/tuiOptions.test.ts`, `test/tuiSettings.test.ts`, `test/tuiShared.test.ts` | Text cleaning, options, shared modules |
 
 ## Limitations and non-claims
 
-- Not available: most settings, diagnostics, appearance, tab duplication,
-  command palette. Use the web app.
+- Not available: diagnostics, appearance, tab duplication and the command
+  palette. Use the web app. The shared server settings are in the menu
+  (**Server settings**); VS Code's own settings stay in VS Code.
 - Agent definitions: hidden options, raw JSON and values with line breaks or
   control characters can be changed only in the web app. They stay as they are
   when another field is saved.

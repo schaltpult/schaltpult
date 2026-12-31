@@ -178,7 +178,7 @@ test("branch and idle-group disclosure, rollup-free nesting and keyboard navigat
   }
 });
 
-test("Find reaches a child behind a collapsed branch and the host reveals the path", async ({ page }) => {
+test("the filter reaches a child behind a collapsed branch and the host reveals the path", async ({ page }) => {
   const ctx = await childServer();
   const sent = sentFrames<WireFrame>(page);
   try {
@@ -193,18 +193,16 @@ test("Find reaches a child behind a collapsed branch and the host reveals the pa
     await page.keyboard.press("ArrowLeft");
     await expect(childRow(page, "Editor")).toBeHidden({ timeout: 15_000 });
 
-    // Find is a snapshot projection: the hidden child is still a hit.
-    await page.locator("#running-search").click();
-    await expect(page.locator("#running-search-row")).toBeVisible();
-    await page.locator("#running-search-input").fill("Editor");
-    const childHit = page.locator("#running-search-results .search-result[data-kind='child']");
-    await expect(childHit).toHaveCount(1);
-    await expect(childHit.locator(".search-result-title")).toHaveText("Editor");
-    await expect(childHit.locator(".search-result-meta")).toHaveText("Planner › Reader › Editor");
-    await expect(page.locator("#running-search-status")).toHaveText("1 chat matches");
-
-    await childHit.click();
+    // The filter reads the snapshot: the hidden child is still found.
+    await page.locator("#running-filter").click();
+    const filter = page.locator("#running-region [data-role='pane-filter-input']");
+    await filter.fill("Editor");
+    await expect(childRow(page, "Editor")).toBeVisible();
+    await expect(childRow(page, "Planner")).toBeHidden();
+    await filter.press("Enter");
     await expect(page.locator("[data-role='child-designation']")).toHaveText(designationFor("Editor"), { timeout: 15_000 });
+    await page.locator("#running-filter").click();
+    await expect(filter).toBeHidden();
     // The host revealed the whole path: every ancestor row and the child row.
     await expect(childRow(page, "Planner")).toBeVisible();
     await expect(childRow(page, "Reader")).toBeVisible();

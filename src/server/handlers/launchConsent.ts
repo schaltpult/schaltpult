@@ -99,6 +99,9 @@ export function createLaunchConsentHandlers(ctx: LaunchConsentHandlersCtx): Laun
           if (coveredChatId !== "") ctx.restoreChatView(runtime, coveredChatId);
         };
         const launchStartId = pending.purpose.kind === "launch" ? pending.purpose.startId : undefined;
+        const continuation = pending.purpose.kind === "continue"
+          ? { sourceChatId: pending.purpose.sourceChatId, text: pending.purpose.text, cut: pending.purpose.cut }
+          : undefined;
         // Grant compares the captured identity against the CURRENT effective catalog.
         ctx.runSafely("consent/accept", (async () => {
           const granted = grantShownConsent(ctx.deps.catalogFor(pending.projectId), runtime.consent, pending);
@@ -110,7 +113,8 @@ export function createLaunchConsentHandlers(ctx: LaunchConsentHandlersCtx): Laun
               ctx.restoreChatView(runtime, pending.purpose.chatId);
               return;
             }
-            refuseLaunch();
+            if (pending.purpose.kind === "continue") ctx.restoreChatView(runtime, pending.purpose.sourceChatId);
+            else refuseLaunch();
             return;
           }
           const current = granted.entry;
@@ -121,6 +125,8 @@ export function createLaunchConsentHandlers(ctx: LaunchConsentHandlersCtx): Laun
             if (pending.purpose.kind === "reconnect") {
               ctx.answerConsent(pending.chatId, false);
               ctx.restoreChatView(runtime, pending.purpose.chatId);
+            } else if (pending.purpose.kind === "continue") {
+              ctx.restoreChatView(runtime, pending.purpose.sourceChatId);
             } else {
               refuseLaunch();
             }
@@ -132,7 +138,7 @@ export function createLaunchConsentHandlers(ctx: LaunchConsentHandlersCtx): Laun
             if (!ctx.answerConsent(pending.chatId, true)) ctx.reconnectChatAfterConsent(runtime, chatId);
             return;
           }
-          await ctx.startGranted(runtime, current, launchStartId);
+          await ctx.startGranted(runtime, current, launchStartId, continuation);
         })());
         return;
       }
@@ -146,6 +152,11 @@ export function createLaunchConsentHandlers(ctx: LaunchConsentHandlersCtx): Laun
           const runtime = ctx.authorizedRuntime(authorized.target.projectId);
           ctx.answerConsent(pending.chatId, false);
           ctx.restoreChatView(runtime, pending.purpose.chatId);
+          return;
+        }
+        if (matches && pending.purpose.kind === "continue") {
+          const runtime = ctx.authorizedRuntime(authorized.target.projectId);
+          ctx.restoreChatView(runtime, pending.purpose.sourceChatId);
           return;
         }
         ctx.show({ kind: "launcher" });

@@ -23,7 +23,7 @@ const SEARCH_EARLIER = withEllipsis(COMMAND_COPY["transcript.searchEarlier"].lab
 const SAVE_MARKDOWN = withEllipsis(COMMAND_COPY["transcript.saveMarkdown"].label);
 const WRITE_IN_EDITOR_TAB = COMMAND_COPY["transcript.writeInEditor"].surfaces.vscode;
 const ATTACH_FILES_MENU = withEllipsis(COMMAND_COPY["transcript.attachFiles"].label);
-const SAVING_MESSAGES = COMMAND_COPY["panel.savingMessages"].label;
+const SERVER_SETTINGS = COMMAND_COPY["panel.serverSettings"].label;
 const EDIT_AGENT = COMMAND_COPY["agents.editDefinition"].short;
 const REMOVE_AGENT = COMMAND_COPY["agents.removeDefinition"].short;
 const REFRESH_SESSIONS = vscodeCommand("schaltpult.refreshSessions").title;
@@ -169,7 +169,7 @@ export const TUTORIALS = {
         title: "Start the server and open the app",
         image: "Start page",
         body:
-          "From a checkout, run `npm run build:webapp` once, then start the local server with `npm run start:web` or `node dist/server/main.js`. A downloaded tarball already contains the build: extract it and run `bin/schaltpult-web`, with no build step needed. The `--help` (or `-h`) flag lists every server option and exits without starting. Open the loopback address the server prints in a browser on the same computer. The page exchanges the one-time token for a session cookie and shows the start page with recent projects.",
+          "From a checkout, run `npm run build:standalone` once, then start the local server with `npm run start:web` or `node dist/server/main.js`. A downloaded tarball already contains the build: extract it and run `bin/schaltpult-web`, with no build step needed. The `--help` (or `-h`) flag lists every server option and exits without starting. Open the loopback address the server prints in a browser on the same computer. The page exchanges the one-time token for a session cookie and shows the start page with recent projects.",
       },
       {
         id: "02-projects",
@@ -306,7 +306,7 @@ export const TUTORIALS = {
         title: "Start the client and open a project",
         image: "Project list",
         body:
-          "From a checkout, run `npm run build:tui` once, then `npm run start:tui`. A downloaded tarball needs no build: extract it and run `bin/schaltpult-tui`. The client joins the Schaltpult server that already runs on this computer, or starts its own.\n\nChoose a saved project, the current directory or another one with <Kbd>Up</Kbd>, <Kbd>Down</Kbd> and <Kbd>Enter</Kbd>, or click it. Everything in this tour works with the keyboard and with the mouse.",
+          "From a checkout, run `npm run build:standalone` once, then `npm run start:tui`. A downloaded tarball needs no build: extract it and run `bin/schaltpult-tui`. The client joins the Schaltpult server that already runs on this computer, or starts its own.\n\nChoose a saved project, the current directory or another one with <Kbd>Up</Kbd>, <Kbd>Down</Kbd> and <Kbd>Enter</Kbd>, or click it. Everything in this tour works with the keyboard and with the mouse.",
       },
       {
         id: "02-new-chat",
@@ -390,7 +390,7 @@ export const TUTORIALS = {
         title: "Find an earlier message",
         image: "Earlier messages",
         body:
-          "Press <Kbd>Ctrl+R</Kbd> to search what you sent before, in any chat of the project. Type a part of it; <Kbd>Enter</Kbd> puts it into the message box without sending it. For a long message, <Kbd>Alt+E</Kbd> opens the box in your editor. <Kbd>Shift+Up</Kbd> and <Kbd>Shift+Down</Kbd> go through your messages in the transcript.\n\nThe server saves sent messages for the search, and they can contain secrets. **" + SAVING_MESSAGES + "** in the menu turns that off and removes them. The menu also pins a chat to the top of the list and saves one as Markdown.",
+          "Press <Kbd>Ctrl+R</Kbd> to search what you sent before, in any chat of the project. Type a part of it; <Kbd>Enter</Kbd> puts it into the message box without sending it. For a long message, <Kbd>Alt+E</Kbd> opens the box in your editor. <Kbd>Shift+Up</Kbd> and <Kbd>Shift+Down</Kbd> go through your messages in the transcript.\n\nThe server saves sent messages for the search, and they can contain secrets. **" + SERVER_SETTINGS + "** in the menu has **Saved messages** to turn that off and remove them. The menu also pins a chat to the top of the list and saves one as Markdown.",
       },
       {
         id: "14-history",

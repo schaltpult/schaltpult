@@ -51,7 +51,7 @@ On a connection, a session is **active** from a successful `session/new` or `ses
 * Session-scoped requests such as `session/prompt` and `session/set_config_option` require an active session. Otherwise the Agent responds with `-32002`. See [Unknown Sessions](https://agentclientprotocol.com/protocol/v2/error.md#unknown-sessions). Agents ignore `session/cancel` for a session that isn't active.
 * A [child session](https://agentclientprotocol.com/protocol/v2/subagents.md) is not active in this sense. The Client does not create, resume, or close it. The Agent announces it with `subagent_update`, and the Client can then name it only in the requests that [Restricted methods](https://agentclientprotocol.com/protocol/v2/subagents.md#restricted-methods) allows, until the child's root session stops being active.
 * Closing a session ends it on the connection but doesn't discard it. Whether a closed session stays listed and resumable depends on how long the Agent keeps it.
-* Resuming a session that is already active on the connection synchronizes it again, like any resume. Ongoing work continues, and the request's MCP servers and workspace roots replace the previous ones.
+* Resuming a session that is already active on the connection synchronizes it again, like any resume. Ongoing work continues, and the request's MCP servers and workspace roots replace the previous ones. If the resume fails, the session stays active and its work continues, but the request's MCP servers, workspace roots, and configuration values might already apply. The Client can send `session/resume` again to synchronize the session.
 * Whether a session can be active on more than one connection at once is up to the Agent. An Agent that doesn't allow it **MAY** reject a `session/resume` for a session active on another connection, or end the session's activity on that other connection as if it were closed, for example when a Client reconnects before the Agent notices the old connection is gone.
 * When the connection ends, its sessions stop being active. The Agent **MAY** continue or cancel their foreground work, and it **MAY** insert or discard the prompts it was [holding](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#prompts-during-active-work). A later `session/resume` reports [current activity](#current-state-synchronization), not whether an unanswered prompt was inserted or its `idempotencyKey` was retained. Retrying with a forgotten key is a new submission. See [Retrying a prompt](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#retrying-a-prompt).
 
@@ -106,7 +106,7 @@ Agents **SHOULD** put initial state in the `session/new` response rather than se
 `session/resume` does not imply idle: an existing session may still be running
 or waiting for user action. See [Current-State Synchronization](#current-state-synchronization).
 
-The `session/new` and `session/resume` responses carry the session's [configuration options](https://agentclientprotocol.com/protocol/v2/session-config-options.md) in `configOptions` and [available slash commands](https://agentclientprotocol.com/protocol/v2/slash-commands.md) in `availableCommands`. Because a setup response replaces the lists the Client holds, an Agent whose session has configuration options or commands **MUST** include them in that response. For example, a new session can return both:
+The `session/new` and `session/resume` responses carry the session's [configuration options](https://agentclientprotocol.com/protocol/v2/session-config-options.md) in `configOptions` and [available slash commands](https://agentclientprotocol.com/protocol/v2/slash-commands.md) in `availableCommands`. If the session has options or commands, the Agent **MUST** include them in the successful response. For example, a new session can return both:
 
 ```json theme={null}
 {
@@ -136,7 +136,7 @@ The `session/new` and `session/resume` responses carry the session's [configurat
 
 `configOptions` and `availableCommands` are optional. Each is the complete current list for the session: omission or `[]` means none. Agents **MUST NOT** send `null` for these fields.
 
-When a `session/new` or `session/resume` response arrives, Clients replace the lists they hold for the session with the response's lists, including lists from updates received before the response. Later `config_option_update` and `available_commands_update` notifications each replace the complete list, including `[]` to clear it.
+A successful response replaces both lists, even if the Client received updates during setup. Each later `config_option_update` or `available_commands_update` replaces the corresponding list. An empty list (`[]`) clears it.
 
 ## Resuming sessions
 
@@ -205,12 +205,9 @@ To request full history replay, Clients set `replayFrom` to
 }
 ```
 
-Replay cursors are inclusive: replay includes the position identified by the
-cursor. For `{ "type": "start" }`, that means replaying all retained conversation history.
-
-When `replayFrom.type` is `"start"`, the Agent **MUST** replay all retained
-conversation history to the Client in the form of `session/update` notifications before
-responding. It marks the end of the replay with [`replay_complete`](#replay-complete).
+Replay includes the entry at the cursor. For `{ "type": "start" }`, the Agent
+**MUST** replay all retained conversation history as `session/update` notifications
+before returning a successful response.
 
 The schema accepts custom and future `replayFrom.type` values so intermediaries
 can preserve them. An Agent that does not support the supplied cursor type
@@ -226,10 +223,11 @@ The Agent can replay each entity's updates or only its current state, for exampl
 
 A replayed tool call whose work is no longer running or waiting **SHOULD** have a final status (`completed`, `failed`, or `cancelled`). Work that is still running after resuming keeps its live status and continues with live updates.
 
+Agents **SHOULD NOT** replay historical `usage_update`, `session_info_update`, `config_option_update`, or `available_commands_update` notifications. An old update can overwrite a newer value the Client already has. For current values, see [session info and usage](#current-state-synchronization) and [configuration options and available commands](#initial-session-state).
+
 Replay does not include:
 
 * Historical `state_update` notifications. See [Current-State Synchronization](#current-state-synchronization).
-* Historical `usage_update`, `session_info_update`, `config_option_update`, and `available_commands_update` notifications. They describe past values and **SHOULD NOT** be replayed. See [Current-State Synchronization](#current-state-synchronization).
 * [Notices](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#session-notices), which are live-only and **SHOULD NOT** be replayed. If the condition is still relevant after resuming, the Agent **MAY** send a new notice.
 * Pending permission requests and elicitations. See [Current-State Synchronization](#current-state-synchronization).
 
@@ -329,9 +327,7 @@ mention. When the Client may already hold metadata for an entity, the Agent
 removes stale keys by setting them to `null`, or sends `_meta: null` before the
 current object.
 
-When all requested replay entries have been reported to the Client, the Agent
-**MUST** send [`replay_complete`](#replay-complete), synchronize current state
-as described below, then respond to the original `session/resume` request.
+After [`replay_complete`](#replay-complete), the Agent [synchronizes current state](#current-state-synchronization) before returning a successful response. In this example, the session has no [configuration options or commands](#initial-session-state).
 
 ```json theme={null}
 {
@@ -341,13 +337,9 @@ as described below, then respond to the original `session/resume` request.
 }
 ```
 
-The response also includes the current `configOptions` and `availableCommands` as
-described in [Initial Session State](#initial-session-state), whether or not
-history replay was requested.
-
 ### Replay complete
 
-For each `session/resume` request with a `replayFrom` cursor, the Agent marks the end of the replay with a `replay_complete` update:
+A `replay_complete` update marks the end of one session's history replay.
 
 ```json theme={null}
 {
@@ -362,26 +354,32 @@ For each `session/resume` request with a `replayFrom` cursor, the Agent marks th
 }
 ```
 
-The update has no required fields.
+The only required field in `params.update` is `sessionUpdate`, set to `"replay_complete"`. The `_meta` field is optional.
 
-* The Agent **MUST** send `replay_complete` exactly once on the session named in the request, after the last replayed update and before the response.
-* The Agent **MUST** send it for an empty replay too. It is then the first `session/update` the Agent sends for that session after it receives the request.
-* The Agent **MUST NOT** send it when `replayFrom` is omitted or `null`, or for `session/new`.
-* The Agent **MUST NOT** send it when it cannot finish the replay.
+The marker has no request ID. Clients **SHOULD NOT** request a second replay of the same session on the same connection while the first is pending.
 
-From the time the Agent receives the replay request until it sends `replay_complete`, each `session/update` it sends for that session **MUST** be [replayed history](#replay-contents). The Agent holds every other update for the session and sends it after `replay_complete`. Examples are the chunks of a message that is still streaming, `notice`, `available_commands_update`, `config_option_update`, and the updates of [current-state synchronization](#current-state-synchronization).
+If two otherwise valid replay requests overlap for the same session on one connection, the Agent **MUST** either reject the second with `-32600` (Invalid request) or queue it until it has answered the first and sent the updates it held. Rejecting or cancelling the second request does not interrupt the first replay.
 
-Sending `session/resume` does not mark the start of replay for the Client. If that session is already active on the connection, a live `user_message` the Agent sent before it received the request can arrive after the Client sent it. The Client can therefore receive that message just before `replay_complete` even if the replay was empty.
+Replay starts when the Agent receives the request, or when it begins processing a queued request.
 
-Foreground work that is still running during a resume is split at a cut point. The updates up to the cut are history and come before `replay_complete`. The rest comes after it. Chunks are keyed by `messageId`, so the later chunks append to the replayed message.
+* When the Agent finishes replaying the requested session, it **MUST** send `replay_complete` exactly once, after the last replayed update and before the response.
+* For an empty replay, the Agent **MUST** send the marker as its first `session/update` for that session after replay starts.
+* The Agent **MUST NOT** send the marker for `session/new` or when `replayFrom` is omitted or `null`.
+* The Agent **MUST NOT** send the marker if it cannot finish the replay.
 
-Agent requests such as `session/request_permission` and `elicitation/create` are not history, so they **SHOULD** also wait until after `replay_complete`. This includes a pending request that the Agent reestablishes after a connection loss. A Client applies the `toolCall` of a permission request's [`tool_call` subject](https://agentclientprotocol.com/protocol/v2/tool-calls#requesting-permission) like a `tool_call_update`, so replayed updates that arrive after the request could overwrite that newer state.
+During replay, the Agent **MUST** hold live `session/update` notifications for that session until it sends `replay_complete` or returns an error. This includes notices, changes to configuration options or available commands, and [current-state updates](#current-state-synchronization).
 
-`replay_complete` does not make the session [active](#session-lifecycle). A session that was not active before the request becomes active with the successful response, so `session/prompt` fails with `-32002` until then.
+For example, the Agent **SHOULD NOT** [replay earlier title changes](#replay-contents). If the user renames the session during replay, the Agent holds the live `session_info_update` with the new title.
 
-`replay_complete` means that the Agent sent every update it selected for the replay. It does not mean that the Agent retained all history. Agents **SHOULD** report known gaps after `replay_complete`, for example with a [notice](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#session-notices).
+Foreground work can continue during replay. For a streaming message, the Agent replays the content so far and holds new chunks. It uses the same `messageId` so the Client can append those chunks to the replayed message.
 
-Together with the response, `replay_complete` tells the Client whether the replay was complete:
+On an active session, live updates sent before replay started can still arrive while the Client waits for `replay_complete`. For example, the Client can receive a live `user_message` just before the marker even if the replay is empty.
+
+The Agent **SHOULD** delay requests such as `session/request_permission` and `elicitation/create` until it sends the marker or returns an error. This includes requests it reestablishes after a connection loss. The Client applies the `toolCall` of a permission request's [`tool_call` subject](https://agentclientprotocol.com/protocol/v2/tool-calls#requesting-permission) like a `tool_call_update`. Replaying older updates after that request could overwrite the newer state.
+
+The marker confirms that the Agent sent all the history it selected. Agents **SHOULD** report known gaps after the marker, for example with a [notice](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#session-notices).
+
+An inactive session becomes [active](#session-lifecycle) only when `session/resume` succeeds. Until then, `session/prompt` fails with `-32002`, even after `replay_complete`. The Client can tell whether replay finished from the marker and the response.
 
 | What the Client received | Meaning |
 | - | - |
@@ -395,19 +393,38 @@ A `session/resume` that is cancelled with [`$/cancel_request`](https://agentclie
 
 An Agent that rejects the `replayFrom` cursor with `-32602` replays nothing and does not send `replay_complete`.
 
-Clients **SHOULD NOT** send a second `session/resume` with a `replayFrom` cursor for a session while the first one is pending.
+#### When resume fails
+
+After returning a `session/resume` error, the Agent **MUST NOT** send more history or markers for that request. Each `replay_complete` already sent still confirms its session's replay. The Client [discards child state and capabilities](https://agentclientprotocol.com/protocol/v2/subagents.md#what-the-client-keeps) received during the failed request.
+
+If the session was active on this connection, it [stays active](#session-lifecycle). The error does not cancel requests the Agent already sent.
+
+* If replay stopped before `replay_complete`, the Agent **MUST** send held live updates in order after the error response. Requests that waited for the marker also follow the error. Earlier updates would look like part of the replay.
+* The Agent **SHOULD** restore any fields the replay left incomplete. It **MUST** restore a field before sending a live chunk or patch that depends on it.
+* An error leaves the Client's lists of [configuration options](https://agentclientprotocol.com/protocol/v2/session-config-options.md#setup-response-and-notifications) and [available commands](https://agentclientprotocol.com/protocol/v2/slash-commands.md#dynamic-updates) in place. If either list changed, the usual notification rules apply.
+
+For example, suppose a message contains `AB`. Replay clears its `content`, sends `A`, then fails while live chunk `C` waits. After the error, the Agent can replace the content with `AB` before sending `C`. Otherwise the Client would show `AC`. The Agent can avoid a partial replay of the message by sending its full `content` in one update.
+
+If the session was inactive on this connection, it stays inactive even if the Agent sent `replay_complete`. The Agent handles the session and its children as follows.
+
+* Before returning the error, the Agent **MUST** cancel outstanding requests it sent for this attempt with [`$/cancel_request`](https://agentclientprotocol.com/protocol/v2/cancellation).
+* The Agent **MUST** discard unsent updates and requests for this attempt. After the error, it **MUST NOT** send further updates or requests for this attempt. It still answers pending Client requests.
+
+#### Closing during replay
+
+If [`session/close`](#closing-active-sessions) interrupts replay, the Agent can finish the resume first or stop replaying and fail the resume. If closing cancels foreground work while the Agent holds updates, it sends `replay_complete` or the resume error first. It then sends the final updates and `idle` with `stopReason: "cancelled"` before the close response. If no updates or requests remain to send, the close response can precede the resume error.
 
 #### Child sessions
 
-A resume with replay can also replay the history of [child sessions](https://agentclientprotocol.com/protocol/v2/subagents.md#replayed-child-history), at any depth. Each session has its own `replay_complete` on its own `sessionId`, and the rules above apply to each session separately:
+The Agent can also replay [child sessions](https://agentclientprotocol.com/protocol/v2/subagents.md#replayed-child-history) at any depth. The rules above apply separately to each `sessionId`.
 
-* The Agent **MUST** send `replay_complete` exactly once on each child session that it announces with `subagent_update` between the request and the response. It sends it after the announcement and after the last replayed update for that child. An announced child with no replayed history gets one too, like the session named in the request. A child that the Agent does not announce gets none.
-* After receiving the resume request, the Agent holds live updates and requests for each announced child until that child's `replay_complete`. They do not wait for the replay of any other session.
+* The Agent **MUST** send `replay_complete` exactly once for each child it announces with `subagent_update` between the start of replay and a successful response. The marker follows the announcement and any replayed updates for that child. A child with no replayed history also gets a marker. Unannounced children get no marker. If the resume fails, only children whose replay finished get a marker.
+* Until the child's marker or the resume error, the Agent **MUST** hold live updates for that child and **SHOULD** delay requests for it. If the resume fails before the marker and the root stays active, the Agent sends held updates and requests after the error response.
 * A `subagent_update` is an update for the parent session, so the parent's `replay_complete` separates replayed associations from current ones. The `capabilities` and `state` in a replayed `subagent_update` are historical. See [Resuming](https://agentclientprotocol.com/protocol/v2/subagents.md#resuming).
 * The `replay_complete` updates of different sessions have no required order. A parent's `replay_complete` says nothing about its children.
 * The table above applies to each session, with that session's `replay_complete` and the response to the request.
 
-Each marker covers only its own session. The successful `session/resume` response confirms that the Agent finished the replay for the requested session and all the children it included.
+A successful `session/resume` response confirms that the Agent finished replaying the requested session and all included children.
 
 ### Current-state synchronization
 
@@ -488,7 +505,7 @@ A [child session](https://agentclientprotocol.com/protocol/v2/subagents.md#restr
 Agents that advertise `session.additionalDirectories` allow Clients
 to include `additionalDirectories` on supported session lifecycle requests to
 expand the session's effective workspace root set. The supported stable requests
-are `session/new` and `session/resume`.
+are `session/new` and `session/resume`. When supported, [`session/options`](https://agentclientprotocol.com/protocol/v2/session-config-options#options-before-a-session-exists) also accepts `additionalDirectories` with the same rules and returns the options a session with those roots would have.
 
 ```json theme={null}
 {
@@ -582,7 +599,9 @@ Content delivered at system level carries more weight with the model than user t
 
 ## Initial config option values
 
-Agents that advertise `session.options` accept a `configOptions` list on `session/new` and `session/resume`. The Agent applies the entries in order, as if the Client had called `session/set_config_option` for each one after setup, and returns the resulting values in the response. Clients can get the options and allowed values before setup with `session/options`. See [Options before a session exists](https://agentclientprotocol.com/protocol/v2/session-config-options.md#options-before-a-session-exists).
+When the Agent advertises `session.options`, the Client can call [`session/options`](https://agentclientprotocol.com/protocol/v2/session-config-options#options-before-a-session-exists) to see which options and values are available before setup.
+
+The Client sends [initial values](https://agentclientprotocol.com/protocol/v2/session-config-options.md#initial-values) in `configOptions` on `session/new` or `session/resume`. The Agent applies the entries in order. The [setup response](#initial-session-state) shows which values the session uses.
 
 ## Session ID
 
@@ -597,14 +616,11 @@ Clients use this ID to:
 
 ## Working directory
 
-The `cwd` (current working directory) parameter establishes the primary file system context for the session. This directory:
+The Client **MUST** send an absolute path for `cwd`. If `cwd` is relative, the Agent **MUST** reject the request with `-32602` (Invalid params).
 
-* **MUST** be an absolute path. Agents reject a request with a relative `cwd` with `-32602`.
-* **MUST** be used for the session regardless of where the Agent subprocess was spawned
-* **MUST** remain the base for relative-path resolution
-* **MUST** be part of the session's effective root set
+The Agent **MUST** use `cwd` as the session's working directory, resolve relative paths against it, and include it in the session's effective root set. This applies even if the Agent starts in a different directory.
 
-On `session/resume`, Clients **MUST** send the session's working directory. Agents **MAY** reject a different directory with `-32602`. Agents **MAY** normalize paths when comparing, for example ignoring a trailing separator.
+On `session/resume`, the Client **MUST** send the session's working directory. The Agent **MAY** normalize paths before comparing them, for example by ignoring a trailing separator. If the absolute path refers to a different directory, the Agent **MAY** reject the request with `-32602`.
 
 When `session.additionalDirectories` is in use, the session's effective root set is `[cwd, ...additionalDirectories]`. This root set **SHOULD** serve as a boundary for tool operations on the file system.
 
@@ -622,13 +638,13 @@ The [Model Context Protocol (MCP)](https://modelcontextprotocol.io) allows Agent
 
 MCP servers can be connected to using different transports. Agents advertise supported transports during initialization using `session.mcp.stdio`, `session.mcp.http`, and any extension-specific transport capabilities. Agents **MUST** reject a request with a transport they don't support with `-32602`, including a transport they did not advertise and `sse`, which this protocol version does not define.
 
-Each server `name` **MUST** be unique within `mcpServers`. Agents reject duplicates with `-32602`.
+The Client **MUST** give each server in `mcpServers` a unique `name`. The Agent **MUST** reject duplicate names with `-32602` (Invalid params).
 
 On `session/resume`, `mcpServers` is the complete set of Client-provided servers for the session. Omitted and `[]` mean none. Agents **SHOULD NOT** restore servers from earlier `session/new` or `session/resume` requests. MCP servers the Agent is configured with independently of ACP are unaffected.
 
 ### Transport types
 
-Every MCP server object has a `type` discriminator that identifies its transport. Custom implementation-specific transport types **MUST** begin with `_`. Unknown non-underscore transport types are reserved for future ACP variants.
+Every MCP server object has a `name` and a `type`, including objects with a custom or future transport type. The `type` identifies the transport. Custom implementation-specific transport types **MUST** begin with `_`. Unknown non-underscore transport types are reserved for future ACP variants.
 
 #### Stdio transport
 
@@ -644,8 +660,9 @@ A human-readable identifier for the server
 
 **command** `string` *required*
 
-The path to the MCP server executable. It **MUST** be an absolute path. Agents
-reject a request with a relative `command` with `-32602`.
+The Client **MUST** supply an absolute path to the MCP server executable. If
+`command` is relative, the Agent **MUST** reject the request with `-32602`
+(Invalid params).
 
 **args** `string[]`
 
@@ -763,7 +780,7 @@ If `session.mcp.stdio` is omitted or `null`, the Agent does not support stdio tr
 If `session.mcp.http` is omitted or `null`, the Agent does not support HTTP transport.
 Supplying `{}` means the Agent supports the corresponding transport.
 
-Agents **SHOULD** connect to all MCP servers specified by the Client. If a server fails to launch or connect, the Agent **SHOULD** continue without that server and tell the user, for example with a [notice](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#session-notices).
+After validating the request, the Agent **SHOULD** connect to all MCP servers specified by the Client. If a server fails to launch or connect, the Agent **SHOULD** continue without that server and tell the user, for example with a [notice](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#session-notices).
 
 Clients **MAY** use this ability to provide tools directly to the underlying language model by including their own MCP server.
 

@@ -314,7 +314,7 @@ sequenceDiagram
     Agent-)Client: auth/status_update (state, accounts)
 ```
 
-Agents advertise support during initialization:
+The Agent sets `capabilities.auth.status` to `{}` during initialization to advertise support for `auth/status` and [status updates](#status-updates).
 
 ```json highlight={7-9} theme={null}
 {
@@ -336,7 +336,7 @@ Agents advertise support during initialization:
 }
 ```
 
-If `capabilities.auth.status` is omitted or `null`, the Agent does not support `auth/status` and Clients **MUST NOT** call it. Supplying `{}` means the Agent supports `auth/status` and can send `auth/status_update`.
+If the Agent omits `capabilities.auth.status` or sets it to `null`, the Client **MUST NOT** call `auth/status` and the Agent **MUST NOT** send `auth/status_update`.
 
 ### Querying the status
 
@@ -472,7 +472,7 @@ The `label` and `description` are plain text.
 
 ### Status updates
 
-The Agent sends `auth/status_update` to report a new status. The status can change without the Client doing anything, for example when the user signs in or out in another terminal, or when a token expires.
+The Agent sends `auth/status_update` when its authentication status changes. For example, a token can expire or the user can sign in or out in another terminal.
 
 ```json theme={null}
 {
@@ -484,9 +484,9 @@ The Agent sends `auth/status_update` to report a new status. The status can chan
 }
 ```
 
-The notification carries the same fields as the `auth/status` response. Each notification is a complete snapshot, not a diff. It replaces the status the Client holds. It applies to the whole connection, not to one session.
+Each notification has the same fields as an `auth/status` result. It is a complete snapshot that replaces the status the Client holds for the whole connection.
 
-Agents that advertise `capabilities.auth.status` **MAY** send `auth/status_update` at any time after `initialize`. They **SHOULD** send it when their status changes, including after `auth/login` or `auth/logout`, and **SHOULD** only send it when the reported status differs from the last one sent on the connection.
+Agents that advertise `capabilities.auth.status` **MAY** send `auth/status_update` at any time after `initialize`. They **SHOULD** send it when their status changes, including after `auth/login` or `auth/logout`. An update can repeat the status the Client already holds.
 
 A Client that remembered an outcome under an earlier snapshot, such as a `-32000` (Authentication required) error, **MAY** check it again when a new snapshot differs. A change does not identify an account or prove that the credentials are valid. An unchanged snapshot does not prove that the credentials are unchanged.
 

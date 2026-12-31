@@ -4,6 +4,7 @@ import type { ServerLink } from "./nodePorts.js";
 import { parseSessionLoginMethods } from "../wire/sessionProbe.js";
 import { parseSessionLink, SESSION_LINK_PATH, webAppPath } from "../wire/sessionLink.js";
 import { fieldsOf, isPlainObject } from "../util/guards.js";
+import { FORGET_PROJECT_IN_USE } from "../presentation/forgetProjectCopy.js";
 import type { CatalogRecord } from "../client/agentChoices.js";
 import type { Project } from "./client.js";
 
@@ -85,6 +86,20 @@ export async function openProject(link: ServerLink, projectId: string): Promise<
 
 export async function openDirectory(link: ServerLink, directory: string): Promise<Project> {
   return projectOf(await link.http("/api/projects/select", { method: "POST", json: { directory }, timeoutMs: TIMEOUT_MS }));
+}
+
+export type ForgetProjectResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+
+export async function forgetProject(link: ServerLink, projectId: string): Promise<ForgetProjectResult> {
+  const response = await link.http("/api/projects/forget", { method: "POST", json: { projectId }, timeoutMs: TIMEOUT_MS });
+  if (response.ok) return { ok: true };
+  const body = fieldsOf(await response.json().catch(() => undefined));
+  const error = typeof body.error === "string" ? body.error : "";
+  if (response.status === 409 || error === "project-in-use") return { ok: false, reason: FORGET_PROJECT_IN_USE };
+  if (response.status === 404 || error === "unknown-project") return { ok: false, reason: REFUSALS["unknown-project"]! };
+  if (error === "catalog-error") return { ok: false, reason: "The project list is not readable." };
+  if (error === "write-failed") return { ok: false, reason: "The project list could not be written." };
+  return { ok: false, reason: `The project could not be forgotten (${response.status}).` };
 }
 
 /** The agents this project can start. */

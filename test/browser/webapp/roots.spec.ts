@@ -166,7 +166,7 @@ test("rename under an active stream updates title without interrupting the turn"
   } finally { await ctx.dispose(); }
 });
 
-test("search activation switches with zero navigation; a gone card is inert with a truthful notice", async ({ page }) => {
+test("opening a chat from the filter switches with zero navigation, and the chat keeps its menu", async ({ page }) => {
   const ctx = await navServer();
   const frames = sentFrames<WireFrame>(page);
   try {
@@ -175,33 +175,30 @@ test("search activation switches with zero navigation; a gone card is inert with
     await selectCard(page, 1, "Chat 2");
     const sessionsBefore = await markerCount(ctx, line => line === "session-new");
 
-    // Search activation: exactly one overview/activate, zero ACP frames.
-    await page.locator("#running-search").click();
-    const searchInput = page.locator("#running-search-input");
-    await searchInput.fill("Chat 1");
-    await expect(page.locator(".search-result")).toHaveCount(1);
+    // Names that the random directory of the project cannot contain.
+    for (const [index, name] of ["Harbour", "Lantern"].entries()) {
+      await cardAction(page, index, "Rename chat");
+      await card(page, index).locator(".card-rename").fill(name);
+      await page.keyboard.press("Enter");
+      await expect(card(page, index).locator("[data-role='card-title']")).toHaveText(name);
+    }
+    // Enter opens the first match: exactly one overview/activate, zero ACP frames.
+    await page.locator("#running-filter").click();
+    const filter = page.locator("#running-region [data-role='pane-filter-input']");
+    await filter.fill("harbour");
+    await expect(page.locator("#running-region [data-role='running-card']:visible")).toHaveCount(1);
     const from = frames.length;
-    await page.locator(".search-result").click();
-    await expect(page.locator("#chat-region-title")).toHaveText("Chat 1");
+    await filter.press("Enter");
+    await expect(page.locator("#chat-region-title")).toHaveText("Harbour");
     await expect.poll(() => commandsSince(frames, from)).toEqual(["overview/activate"]);
     expect(await markerCount(ctx, line => line === "session-new")).toBe(sessionsBefore);
 
-    // Revalidation: capture a result, remove its root, then activate the stale node.
-    await page.locator("#running-search").click();
-    await searchInput.fill("Chat 2");
-    await expect(page.locator(".search-result")).toHaveCount(1);
-    await page.evaluate(() => {
-      const button = document.querySelector<HTMLButtonElement>(".search-result");
-      (window as unknown as { __staleSearch: HTMLButtonElement | null }).__staleSearch = button;
-    });
-    await page.locator("#running-search-close").click();
-    // Remove Chat 2 through its own scoped stop (no draft/turn → immediate).
+    // A row that was found is the row itself: its menu closes the chat.
+    await filter.fill("lantern");
     await cardAction(page, 1, "Stop and close chat");
+    await expect(page.locator("#running-region [data-role='pane-filter-none']")).toBeVisible();
+    await filter.press("Escape");
     await expect(cards(page)).toHaveCount(1);
-    const fromStale = frames.length;
-    await page.evaluate(() => (window as unknown as { __staleSearch: HTMLButtonElement }).__staleSearch.click());
-    await expect(page.locator("#running-search-status")).toHaveText("That chat is no longer open.");
-    expect(commandsSince(frames, fromStale)).toEqual([]);
   } finally { await ctx.dispose(); }
 });
 

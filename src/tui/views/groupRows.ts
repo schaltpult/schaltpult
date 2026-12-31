@@ -89,7 +89,7 @@ function chatRow(project: { projectId: string; name: string }, row: OtherRow, th
   ];
   return {
     id: otherId(project.projectId, card.chatId),
-    label: chatLabel(agentName ? card.agentDisplayName : "", card.title, theme),
+    label: `${card.unread === true ? "* " : ""}${chatLabel(agentName ? card.agentDisplayName : "", card.title, theme)}`,
     detail: facts.filter(fact => fact !== "").join(", "),
     mark: stateMark(card.primary, theme),
   };
@@ -101,7 +101,7 @@ export function otherRows(group: AgentGroup, theme: Theme, find = false, agentNa
     chatRow(group, row, theme, find, agentName),
     ...row.children.map(child => ({
       id: otherId(group.projectId, row.card.chatId, child.childId),
-      label: `${"  ".repeat(Math.min(child.depth, 4))}${cleanLine(child.title)}`,
+      label: `${"  ".repeat(Math.min(child.depth, 4))}${child.unread === true ? "* " : ""}${cleanLine(child.title)}`,
       ...childMark(child, theme),
     })),
   ]);

@@ -133,14 +133,14 @@ describe("banner visibility toggles (33-01 SC-1 tracer)", () => {
     assert.equal(toggle.dispatch("keydown", { key: "Enter" }), true);
     assert.equal(menu.hidden, false);
     const items = menu.querySelectorAll("button");
-    assert.equal(items.length, 17, "four modes in each of the two groups, then nine actions");
+    assert.equal(items.length, 18, "four modes in each of the two groups, then ten actions");
     assert.equal(r.document.activeElement, items[0], "the first item takes focus");
     menu.dispatch("keydown", { key: "ArrowDown" });
     assert.equal(r.document.activeElement, items[1]);
     menu.dispatch("keydown", { key: "ArrowUp" });
     assert.equal(r.document.activeElement, items[0]);
     menu.dispatch("keydown", { key: "End" });
-    assert.equal(r.document.activeElement, items[16]);
+    assert.equal(r.document.activeElement, items[17]);
     menu.dispatch("keydown", { key: "ArrowRight" });
     assert.equal(r.document.activeElement, items[0], "ArrowRight wraps across groups");
     assert.equal(menu.dispatch("keydown", { key: "Escape" }), true);

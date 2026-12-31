@@ -738,14 +738,22 @@ The working directory the session would use. Must be an absolute path.
 
 **sessionId** `[SessionId](#sessionid) | null`
 
-An existing session to get options for.
+The ID of an existing session.
 
-Optional. Omitted and `null` are equivalent and mean a new session. When present,
-the Agent returns what `session/load` or `session/resume` with the same `cwd` and
-`additionalDirectories` would return, with the same `cwd` rules. If the session
-does not exist, the Agent MUST respond with `-32002`. Clients MUST NOT send this
-unless the Agent supports `session/load` (`loadSession`) or `session/resume`
-(`sessionCapabilities.resume`).
+Optional. Omitted and `null` are equivalent and mean a new session.
+Clients MUST NOT send `sessionId` unless the Agent supports at least one
+of these methods.
+
+* `session/load` (`loadSession`)
+* `session/resume` (`sessionCapabilities.resume`)
+
+For an existing session, the Agent returns the options that `session/load`
+or `session/resume` would return for the same `cwd` and `additionalDirectories`.
+The same `cwd` rules apply.
+
+The Agent doesn't require the session to be active on this connection.
+If the session does not exist, the Agent MUST respond with `-32002`
+(Resource not found).
 
 #### SessionOptionsResponse
 
@@ -1107,8 +1115,9 @@ Sets the title of a session.
 
 This method is only available if the Agent advertises the `sessionCapabilities.title` capability.
 
-The session does not need to be active on the connection. The Agent stores the title
-and returns the title it stored, which can differ from the requested one.
+The Client can use an ID from `session/list` without loading or resuming the
+session first. The Agent returns the title it stored, which can differ
+from the requested title.
 
 #### SetSessionTitleRequest
 
@@ -1116,11 +1125,13 @@ Request parameters for setting the title of a session.
 
 Only available if the Agent supports the `sessionCapabilities.title` capability.
 
-The session does not need to be active on the connection, so Clients can rename sessions
-they found through `session/list`. A session that does not exist gets `-32002`.
+The Agent doesn't require the session to be active on this connection.
+If the session does not exist, the
+[recommended response](https://agentclientprotocol.com/protocol/v1/error.md#unknown-sessions)
+is `-32002` (Resource not found) with `data.sessionId` set to `params.sessionId`.
 
-The Agent responds once it has stored the title. After that, the Agent SHOULD NOT
-replace the title with one it generates.
+The Agent returns success only after storing the title. It SHOULD NOT
+replace the stored title with one it generates.
 
 See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v1/session-titles.md#setting-a-title)
 
@@ -1193,13 +1204,13 @@ See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v1/
 
 Notification the Agent sends when its authentication status changes.
 
-Carries the same fields as the `auth/status` response. Each notification is a
-complete snapshot that replaces the status the Client holds. It applies to the
-whole connection, not to one session.
+Each notification has the same fields as an `auth/status` result. It is a
+complete snapshot that replaces the status the Client holds for the
+whole connection.
 
-Agents that advertise the `auth.status` capability MAY send it at any time after
-`initialize`, and SHOULD only send it when the reported status differs from the
-last one sent on the connection.
+Agents that advertise `auth.status` MAY send `auth/status_update` at any
+time after `initialize`. An update can repeat the status the Client already
+holds.
 
 See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v1/authentication.md#status-updates)
 
@@ -6195,13 +6206,20 @@ See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v1/e
 
 ## SessionReference
 
-A display-only reference to another session that this tool call operates on,
-such as a subagent it created, delegated to, or is waiting on.
+A display-only reference to a session the tool call operates on.
 
-The referenced session must already be known to the Client through ordinary
-session setup or a `subagent_update` announcement. The reference does not
-establish ownership, grant any Client-initiated controls, or report that the
-referenced session received or finished any work.
+For example, a tool call that waits for several subagents can include
+one reference for each child.
+
+The Client already knows the session ID from session setup or a
+`subagent_update` announcement, with one exception. A replayed tool call
+can keep the recorded ID of an unavailable session.
+
+A reference does not announce a session, establish ownership, or give
+the Client control over it. It does not show whether the session received
+or finished any work.
+
+See protocol docs: [Sessions](https://agentclientprotocol.com/protocol/v1/tool-calls.md#sessions)
 
 **Type:** Object
 

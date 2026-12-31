@@ -21,6 +21,8 @@ import { parsePartialFormValues } from "../../application/partialForms.js";
 import { accept, capturedTurnOf, reject, type IntentRule } from "./shared.js";
 import type { PanelHostState } from "../intentValidator.js";
 import { parseAutoApproveFields, parseDismissHealthFields, parseViewportFields } from "../intentFields.js";
+import { isContinueScope } from "../../domain/continueWith.js";
+import { MAX_NAME_LENGTH } from "../../domain/wireLimits.js";
 
 /** The rejection reason shared by every prompt-text cap check. */
 export const PROMPT_TOO_LONG_REASON = "prompt text exceeds the 100k cap";
@@ -173,6 +175,13 @@ export const chatFork: IntentRule<"chat/fork"> = (raw, _state, { chatId }) => {
   const rowId = boundedString(raw, "rowId", MAX_ID_LENGTH, "invalid rowId");
   if (typeof rowId !== "string") return rowId;
   return accept({ chatId, rowId });
+};
+
+export const chatContinueWith: IntentRule<"chat/continue-with"> = (raw, _state, { chatId }) => {
+  const agent = boundedString(raw, "agent", MAX_NAME_LENGTH, "invalid agent");
+  if (typeof agent !== "string") return agent;
+  if (!isContinueScope(raw.scope)) return reject("invalid continue scope");
+  return accept({ chatId, agent, scope: raw.scope });
 };
 
 export const chatRewind: IntentRule<"chat/rewind"> = (raw, _state, { chatId }) => {

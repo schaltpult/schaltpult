@@ -43,6 +43,7 @@ Install the Agent or its ACP adapter, then give your Client the command that sta
 | CUGA | [`cuga-acp`](https://github.com/cuga-project/cuga-agent/tree/main/docs/examples/acp_stdio) |
 | Cursor | [CLI integration guide](https://cursor.com/docs/cli/acp) |
 | [Docker Agent (cagent)](https://github.com/docker/cagent) | [Serve an Agent configuration over ACP](https://docs.docker.com/ai/docker-agent/features/acp/) |
+| [Empryo](https://empryo.com) | [`empryo acp`](https://empryo.com/docs/surfaces/acp) |
 | [Factory Droid](https://factory.ai/) | [Droid CLI](https://factory.ai/product/cli) |
 | fast-agent | [ACP setup](https://fast-agent.ai/acp) |
 | fount | [Project repository](https://github.com/steve02081504/fount) |
@@ -62,11 +63,14 @@ Install the Agent or its ACP adapter, then give your Client the command that sta
 | Minion Code | [`mcode acp`](https://github.com/femto/minion-code) |
 | [Mistral Vibe](https://github.com/mistralai/mistral-vibe) | [`vibe-acp`](https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides) |
 | Muse Spark Code | [ACP guide for this unofficial Muse Spark Agent](https://github.com/RandyNorthrup/muse-spark-code/blob/main/docs/acp.md) |
+| [Nodecode](https://nodecode.ai) | [`nodecode acp`](https://nodecode.ai/docs/acp) |
 | Octomind | [`octomind acp`](https://github.com/muvon/octomind/blob/master/doc/integration/02-acp-protocol.md) |
 | OpenClaw | [`openclaw acp` gateway bridge](https://docs.openclaw.ai/cli/acp) |
 | [OpenCode](https://github.com/sst/opencode) | [`opencode acp`](https://opencode.ai/docs/cli/acp/) |
 | OpenHands | [`openhands acp`](https://docs.openhands.dev/openhands/usage/run-openhands/acp) |
 | [Pi](https://github.com/badlogic/pi-mono/tree/main/packages/coding-agent) | [pi-acp adapter](https://github.com/svkozak/pi-acp) |
+| [Piⁿ](https://github.com/zhexusun10/Pi-n) | [Enable ACP access, then run `pi-n-acp`](https://github.com/zhexusun10/Pi-n/blob/main/docs/t3-code.md) |
+| [Plurnk](https://github.com/plurnk/plurnk-service) | [`plurnk acp`](https://github.com/plurnk/plurnk-service/blob/main/plurnk-acp/README.md) |
 | Poolside | [`pool acp`](https://github.com/poolsideai/pool) |
 | Qoder CLI | [`qoder --acp`](https://docs.qoder.com/cli/acp) |
 | [Qwen Code](https://github.com/QwenLM/qwen-code) | [Editor setup](https://qwenlm.github.io/qwen-code-docs/en/users/integration-zed/) |

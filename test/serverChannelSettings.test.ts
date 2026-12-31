@@ -8,6 +8,7 @@ import { createViewChannel } from "../src/server/channel.js";
 import { createProjectEvents } from "../src/server/projectEvents.js";
 import { createStandalonePorts } from "../src/server/standalonePorts.js";
 import { createTabContextStore } from "../src/server/tabContext.js";
+import { createSharedReadStates } from "../src/server/sharedReadStates.js";
 import { createByteOwnership } from "../src/application/byteOwnership.js";
 import { connectClient, type WsClient } from "./support/wsClient.js";
 import { noopLog } from "../src/util/log.js";
@@ -271,6 +272,7 @@ describe("standalone channel: settings surface (SET-01/04)", () => {
       // 49-07: the connection resolves one tab context on its first bind.
       hold: () => () => {},
       tabContexts: () => createTabContextStore({ projectId: "p1" }),
+      sharedReadStates: () => createSharedReadStates(),
       // 55-07: the channel subscribes the context to the runtime byte store.
       bytes: () => createByteOwnership({ runtimeTag: "fa4e0000" }),
       // 57-12: a project bind projects the Agents tree from the history and

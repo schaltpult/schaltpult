@@ -1,5 +1,5 @@
-// "This chat" in the right column: context use, the plan, what runs, and what waits to be sent. The
-// content comes from `client/chatSidebar.ts`; host text goes in as text only.
+// "This chat" in the right column: context use, the plan, what
+// runs, what waits to be sent, and the uncommitted changes. The content comes from `client/chatSidebar.ts`; host text goes in as text only.
 
 import { sidebarSections, type ChatSidebar, type SidebarSection, type SidebarSectionId, type SidebarTarget } from "../client/chatSidebar.js";
 import { SHARED_TERMS } from "../presentation/commandCopy.js";
@@ -53,6 +53,14 @@ export function createChatSidebarView(root: HTMLElement, on: ChatSidebarHandlers
     node.setAttribute("aria-label", heading.label);
     const head = h("div", "chat-sidebar-heading");
     const title = h("h3", "");
+    if (heading.bare === true) {
+      const line = h("span", "chat-sidebar-bare");
+      line.append(text("span", "fold-toggle-label", heading.label), text("span", "chat-sidebar-fact", heading.fact));
+      title.append(line);
+      head.append(title);
+      node.append(head);
+      return node;
+    }
     const bodyId = `chat-sidebar-${heading.id}-body`;
     title.append(foldHeadingButton({
       key: `fold:${heading.id}`, label: heading.label, expanded: !folded, controls: bodyId,
@@ -175,6 +183,25 @@ export function createChatSidebarView(root: HTMLElement, on: ChatSidebarHandlers
     ];
   }
 
+  function changesBody({ files, more }: NonNullable<ChatSidebar["changes"]>): HTMLElement[] {
+    const list = h("ul", "chat-sidebar-work chat-sidebar-changes");
+    const add = (node: HTMLElement): void => { const row = h("li", ""); row.append(node); list.append(row); };
+    for (const { path, name, about, letter, kind } of files) {
+      const open = button("chat-sidebar-file", `change:${path}`, () => on.onOpen({ kind: "changes", path }));
+      open.title = `${path} (${kind})`;
+      const sign = text("span", "chat-sidebar-glyph mono", letter);
+      sign.setAttribute("aria-hidden", "true");
+      open.append(sign, text("span", "chat-sidebar-file-name", name), text("span", "chat-sidebar-job-about", about), text("span", "sr-only", ` (${kind})`));
+      add(open);
+    }
+    if (more > 0) {
+      const all = button("chat-sidebar-file", "changes:more", () => on.onOpen({ kind: "changes" }));
+      all.textContent = SHARED_TERMS.sidebar.moreFiles({ count: more });
+      add(all);
+    }
+    return [text("div", "chat-sidebar-about", SHARED_TERMS.sidebar.changesScope), list];
+  }
+
   return {
     note(words) { note.textContent = words; },
     update(content) {
@@ -201,10 +228,11 @@ export function createChatSidebarView(root: HTMLElement, on: ChatSidebarHandlers
         queue: () => queueBody(shown.queue!),
         plan: () => planBody(shown.plan!),
         running: () => runningBody(shown.running),
+        changes: () => changesBody(shown.changes!),
       };
       const parts = sidebarSections(shown).map(heading => {
         const isFolded = folded.has(heading.id);
-        const node = section(heading, isFolded, ...(isFolded ? [] : bodies[heading.id]()));
+        const node = section(heading, isFolded, ...(isFolded || heading.bare === true ? [] : bodies[heading.id]()));
         if (heading.id === "context" && shown.context?.full === true) node.dataset.full = "true";
         return node;
       });

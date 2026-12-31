@@ -26,7 +26,7 @@ type ShellLike = {
   sizes(): { agentsHeight: number | null; railWidth: number; filesWidth: number; filesOpen: boolean };
   setSizes(next: { agentsHeight: number | null; railWidth: number; filesWidth: number; filesOpen: boolean }): void;
   setFolds(folds: ReadonlySet<string>): void;
-  setSearchOpen(open: boolean): void;
+  setFilterOpen(pane: "agents" | "chats", open: boolean): void;
   dispose(): void;
 };
 
@@ -74,10 +74,10 @@ describe("left pane folds (fake DOM shell)", () => {
     assert.equal(byId(ctx.root, "agents-body"), shell.regions.agentsMount);
     assert.equal(byId(ctx.root, "running-body"), shell.regions.runningMount);
 
-    // Search and New stay beside the Running toggle, outside it and outside the h2.
+    // Filter and New stay beside the Running toggle, outside it and outside the h2.
     const head = runningHeading.parent!;
-    assert.equal(runningHeading.children.some(child => child.id === "running-search"), false);
-    assert.ok(head.children.some(child => child.id === "running-search"));
+    assert.equal(runningHeading.children.some(child => child.id === "running-filter"), false);
+    assert.ok(head.children.some(child => child.id === "running-filter"));
     assert.ok(head.children.some(child => child.id === "running-new"));
 
     // The whole toggle stays focused across the click; the handler gets the fold id.
@@ -144,30 +144,23 @@ describe("left pane folds (fake DOM shell)", () => {
     assert.match(ctx.root.style["--agents-height"] ?? "", /^420px$/);
   });
 
-  it("search expands Chats and shows its results without changing the saved fold", () => {
+  it("an open filter shows a folded pane without changing the saved fold", () => {
     const { shell } = setup();
+    const { rail, agentsMount, agentsToggle, runningMount, runningToggle } = shell.regions;
     shell.setFolds(new Set(["agents", "chats"]));
-    assert.equal(shell.regions.rail.dataset.paneLayout, "both-folded");
+    shell.setFilterOpen("chats", true);
+    assert.equal(rail.dataset.paneLayout, "agents-folded");
+    assert.equal(runningMount.hidden, false);
+    assert.equal(runningToggle.getAttribute("aria-expanded"), "true");
+    shell.setFilterOpen("agents", true);
+    assert.equal(rail.dataset.paneLayout, "split");
+    assert.equal(agentsMount.hidden, false);
+    assert.equal(agentsToggle.getAttribute("aria-expanded"), "true");
 
-    shell.setSearchOpen(true);
-    // Saved fold and aria remain folded, the body stays hidden, but Running's
-    // row gets the free height for the search results outside the body.
-    assert.equal(shell.regions.runningToggle.getAttribute("aria-expanded"), "false");
-    assert.equal(shell.regions.runningMount.hidden, true);
-    assert.equal(shell.regions.railSplit.hidden, true);
-    assert.equal(shell.regions.rail.dataset.paneLayout, "agents-folded");
-
-    shell.setSearchOpen(false);
-    assert.equal(shell.regions.rail.dataset.paneLayout, "both-folded");
-    assert.equal(shell.regions.runningToggle.getAttribute("aria-expanded"), "false");
-    assert.equal(shell.regions.runningMount.hidden, true);
-
-    // Only Running folded and search open keeps Agents at its split size.
-    shell.setFolds(new Set(["chats"]));
-    shell.setSearchOpen(true);
-    assert.equal(shell.regions.rail.dataset.paneLayout, "chats-wide");
-    assert.equal(shell.regions.runningToggle.getAttribute("aria-expanded"), "false");
-    shell.setSearchOpen(false);
-    assert.equal(shell.regions.rail.dataset.paneLayout, "chats-folded");
+    shell.setFilterOpen("chats", false);
+    shell.setFilterOpen("agents", false);
+    assert.equal(rail.dataset.paneLayout, "both-folded");
+    assert.equal(agentsMount.hidden, true);
+    assert.equal(runningMount.hidden, true);
   });
 });

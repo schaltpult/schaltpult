@@ -22,7 +22,7 @@ import { createPaletteFeature } from "./features/paletteFeature.js";
 import { createShortcutsFeature } from "./features/shortcutsFeature.js";
 import { createReadAckFeature } from "./features/readAckFeature.js";
 import { createReceiptsFeature } from "../client/receipts.js";
-import { createSearchFeature } from "./features/searchFeature.js";
+import { createChatsFilterFeature } from "./features/chatsFilterFeature.js";
 import { createPendingRequestsFeature } from "./features/pendingRequestsFeature.js";
 import { createDuplicateFeature } from "./features/duplicateFeature.js";
 import { createDisplayModesFeature } from "./features/displayModesFeature.js";
@@ -64,6 +64,8 @@ import { otherProjects } from "../agentOverview/agentGroups.js";
 import { projectDisplayName } from "./projectName.js";
 import { createAgentProjects, createAgentsMemory } from "../client/agentProjects.js";
 import { createProjectBranch } from "../client/projectBranch.js";
+import { createProjectGit } from "../client/projectGit.js";
+import { gitCountsInWords, gitLine } from "../presentation/uncommittedChanges.js";
 import { createProjectFeed } from "../client/projectFeed.js";
 import { createAgentProjectsFeature } from "./features/agentProjectsFeature.js";
 import { createConnectionFeature } from "./connectionFeature.js";
@@ -188,7 +190,15 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
         if (open) escapeStack.open("menu", () => shell.closeViewMenu(true));
         else escapeStack.close("menu");
       },
-      onToggleFold: id => { foldStore.toggle(id); },
+      onToggleFold: id => {
+        // An open filter shows a folded pane: folding it starts with the filter.
+        const filter = id === "agents" ? agentGroups.box : chatsFilter;
+        if (filter?.isOpen() === true) {
+          filter.close();
+          if (foldStore.current().has(id)) return;
+        }
+        foldStore.toggle(id);
+      },
     },
   });
   shell.setFolds(foldStore.current());
@@ -487,17 +497,6 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     ack.scheduleMeasure();
   }
 
-  const search = createSearchFeature({
-    ...viewPort,
-    ...hostPort,
-    lastOverviewSnapshot: connectionPort.lastOverviewSnapshot,
-    otherProjects: () => otherProjects(projectFeed.state().groups, session.selection.kind === "present" ? session.selection.projectId : undefined),
-    openOther: target => runningGroups.pane.open(target),
-    requestRootActivation,
-    closeLauncher: restoreFocus => launcher.close(restoreFocus),
-  });
-  search.mount();
-
   /** The pending-request strip: its own surface from the same roots snapshot. */
   const pendingRequests = createPendingRequestsFeature({
     ...viewPort,
@@ -678,11 +677,27 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     changed: agentsChanged,
     opened: target => goToProject(target),
   });
-  const projectBranch = createProjectBranch({
+  const watchedProject = {
     http: scope.http, timers: scope.timers,
     projectId: () => session.selection.kind === "present" && document.visibilityState === "visible" ? session.selection.projectId : undefined,
-    changed: () => { shell.setBranch(projectBranch.text()); sidebar?.refresh(); },
+  };
+  const showBranch = (): void => {
+    const status = projectGit.status();
+    const branch = projectBranch.text();
+    shell.setBranch(branch === undefined ? undefined : { line: gitLine(branch, status), words: [branch, gitCountsInWords(status)].filter(text => text !== "").join(", ") });
+  };
+  const gitListeners = createEmitter<[]>();
+  const projectGit = createProjectGit({
+    ...watchedProject,
+    changed: () => {
+      showBranch();
+      const status = projectGit.status();
+      files.setGitChanges(status?.state === "ready" ? status.files : []);
+      gitListeners.emit();
+      sidebar?.refresh();
+    },
   });
+  const projectBranch = createProjectBranch({ ...watchedProject, changed: () => { showBranch(); sidebar?.refresh(); } });
   sidebar = createChatSidebarFeature({
     ...viewPort,
     ...hostPort,
@@ -690,11 +705,14 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     foldStore,
     card: chatId => connection.lastOverviewSnapshot === undefined ? undefined : cardById(connection.lastOverviewSnapshot.cards, chatId),
     branch: () => projectBranch.text(),
+    git: projectGit.status,
+    openChanges: path => chatView?.openUncommitted(path),
     goToRow: (rowId, terminalId) => chatView?.goToRow(rowId, terminalId) === true,
     closeDrawer: () => closeShellDrawer(false),
   });
   bridgeListeners.on(frame => { if (typeof frame === "object" && frame !== null) sidebar?.noteFrame(frame as Record<string, unknown>); });
-  document.addEventListener("visibilitychange", () => projectBranch.refresh(), { signal: scope.signal });
+  document.addEventListener("visibilitychange", () => { projectBranch.refresh(); projectGit.refresh(); }, { signal: scope.signal });
+  let chatsFilter: ReturnType<typeof createChatsFilterFeature> | undefined;
   let ownAgents: AgentsSnapshot | undefined;
   function agentsChanged(): void {
     agentGroups.render();
@@ -709,6 +727,8 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     projects: agentProjects,
     actions: browserActions,
     memory: agentsMemory,
+    filterButton: shell.regions.agentsFilter,
+    filterChanged: open => shell.setFilterOpen("agents", open),
     openProject: () => {
       const { selection } = session;
       return selection.kind !== "present" ? opening
@@ -719,7 +739,6 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     root: agentGroups.own,
     scrollHost: agentGroups.scrollHost,
     filterBox: false,
-    scopeBadges: "non-global",
     bridge: {
       post: intent => { void agentsBridge.route(intent as AgentsIntent); },
       subscribe: listener => {
@@ -748,7 +767,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   const projectFeed = createProjectFeed(() => {
     groupsChanged();
     agentProjects.noteProjects((projectFeed.state().groups ?? []).map(group => group.projectId));
-    search.renderResults();
+    chatsFilter?.apply();
     pendingRequests.renderPendingStrip();
   }, handover?.groups);
   function groupsChanged(): void {
@@ -835,7 +854,15 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
       ready: () => {},
     },
   });
-
+  chatsFilter = createChatsFilterFeature({
+    region: shell.regions.running,
+    rows: shell.regions.runningMount,
+    button: shell.regions.runningFilter,
+    view: overviewMount.view,
+    memory: agentsMemory,
+    changed: open => shell.setFilterOpen("chats", open),
+  });
+  overviewListeners.on(() => chatsFilter?.apply());
 
   // Severity glyphs on the Running rows point at the bar; the bar's own changes
   // (see `onChange` above) and the rail's re-renders keep them current.
@@ -857,6 +884,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     revisions,
     setDisplay,
     openLauncher: sourceChatId => launcher.open(sourceChatId),
+    uncommitted: { ...projectGit, subscribe: run => gitListeners.on(run) },
     localStatus,
     storage: browserStorage(),
     decorateHostFrame: displayModes.stamp,
@@ -969,7 +997,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     switchProject: target => projectSwitch.switchProject(target),
     openLauncher: () => launcher.open(),
     renderChatEmpty: () => empty.render(),
-    syncFilesProject: () => { files.syncProject(); projectBranch.refresh(); },
+    syncFilesProject: () => { files.syncProject(); projectBranch.refresh(); projectGit.refresh(); },
     syncDuplicateAvailability: () => duplicate.syncAvailability(),
     applyLauncherCatalog: (projectId, entries) => launcher.applyCatalog(projectId, entries),
     refreshConfiguration: () => configuration.refresh(),
@@ -1311,7 +1339,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     viewPresentation,
     navigation,
     search: {
-      renderResults: () => search.renderResults(),
+      renderResults: () => chatsFilter?.apply(),
       focusAfterRootReveal: () => chatMount.focusAfterRootReveal(),
     },
     ack,
@@ -1357,6 +1385,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     palette,
     agentProjects,
     projectBranch,
+    projectGit,
     agentGroups,
     overviewMount,
     { dispose: () => pointers?.dispose() },

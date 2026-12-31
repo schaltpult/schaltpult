@@ -17,6 +17,8 @@ import type {
 import { anyUnread } from "../agentOverview/cardActions.js";
 import { COMMAND_COPY, SHARED_TERMS, withEllipsis } from "../presentation/commandCopy.js";
 import { PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
+import { filterChat } from "../agentOverview/search.js";
+import { filterTokens } from "../presentation/textFilter.js";
 import { backgroundTaskText } from "../presentation/backgroundText.js";
 import { otherCounts } from "../agentOverview/agentGroups.js";
 import { createOverviewGroups, type OverviewGroupsOptions } from "./overviewGroups.js";
@@ -46,6 +48,13 @@ export { formatActivityTime };
 export interface OverviewComponent {
   readonly root: HTMLElement;
   update(snapshot: OverviewSnapshot): void;
+  /** Hide the chats without these words; false when none has them. */
+  filter(query: string): boolean;
+  /** The first chat or subagent that the filter found. */
+  focusFirst(): void;
+  activateFirst(): void;
+  /** Does the keyboard go from row to row on this element? */
+  isRow(element: HTMLElement): boolean;
   dispose(): void;
 }
 
@@ -114,6 +123,7 @@ export function createOverview(opts: {
     own: [list, empty],
     walkKeys: (event, element) => walkKeys(event, element),
     announce: text => { status.textContent = text; },
+    ownFound: () => ownFound,
     timeOf: at => formatActivityTime(at, now()),
   });
   if (groups === undefined) root.append(countsLine, status, list, empty);
@@ -139,6 +149,9 @@ export function createOverview(opts: {
   };
   let lastCounts: OverviewSnapshot["counts"] = { open: 0 };
   let timeRefresh: unknown;
+  let tokens: readonly string[] = [];
+  /** The filter left a chat of the open project. */
+  let ownFound = true;
   /** Set from the first unread snapshot until all is read. */
   let markReadTimer: ReturnType<typeof setTimeout> | undefined;
   let timeRefreshStarted = false;
@@ -171,16 +184,17 @@ export function createOverview(opts: {
 
   renderEmpty("loading");
 
-  /** Rows of other projects changed: the open project's rows, the focus and an
+  /** Rows of other projects or the filter changed: the open project's rows, the focus and an
    * open rename field stay as they are. */
   function updateGroups(): void {
-    if (groups === undefined || ui.disposed) return;
+    if (ui.disposed) return;
     const active = document.activeElement as HTMLElement | null;
     const before = chain();
     const at = active === null ? -1 : before.indexOf(active);
     const home = at < 0 ? null : active!.closest(".agent-group");
-    groups.update();
-    renderCounts(lastCounts);
+    filterOwn();
+    groups?.update();
+    if (groups !== undefined) renderCounts(lastCounts);
     const after = chain();
     if (at < 0) {
       if (!after.some(element => element.getAttribute("tabindex") === "0")) setRovingFocus(after[0] ?? null);
@@ -196,7 +210,44 @@ export function createOverview(opts: {
     if (next !== undefined) focusChainEl(next);
   }
   const offGroups = opts.groups?.subscribe(updateGroups);
-  updateGroups();
+  if (groups !== undefined) updateGroups();
+
+  /** Hide the open project's rows that the filter does not find. */
+  function filterOwn(): void {
+    const around = groups?.wordsAroundOwn() ?? [];
+    ownFound = tokens.length === 0;
+    for (const card of ui.pendingCards) {
+      const els = cards.get(card.chatId);
+      if (els === undefined) continue;
+      const kids = card.children ?? [];
+      const found = tokens.length === 0 ? "whole" : filterChat(card, kids, [card.directoryLabel, ...around], tokens);
+      const onlyThese = found === "whole" ? undefined : found;
+      ownFound ||= found !== undefined;
+      toggleHidden(els.item, found === undefined);
+      els.button.dataset.around = String(onlyThese !== undefined);
+      // Which subagents show is then up to the filter, not to the fold.
+      if (els.disclosure !== undefined) toggleHidden(els.disclosure, onlyThese !== undefined);
+      for (const kid of kids) {
+        const row = els.childRows.get(kid.childId);
+        if (row !== undefined) toggleHidden(row.item, onlyThese === undefined ? kid.hidden : !onlyThese.has(kid.childId));
+      }
+    }
+  }
+
+  /** The entry itself, not a chat that only stands above what was found. */
+  function firstFound(): HTMLElement | undefined {
+    return chain().find(element => element.dataset.around !== "true"
+      && (element.classList.contains("card-main") || element.classList.contains("child-row-main")));
+  }
+
+  function filter(query: string): boolean {
+    tokens = filterTokens(query);
+    groups?.setFilter(tokens);
+    updateGroups();
+    const first = tokens.length === 0 ? undefined : firstFound();
+    if (first !== undefined && !chain().includes(document.activeElement as HTMLElement)) setRovingFocus(first);
+    return tokens.length === 0 || chain().length > 0;
+  }
 
   function orderIds(): string[] {
     return [...cards.keys()];
@@ -235,8 +286,9 @@ export function createOverview(opts: {
   function ownChain(): HTMLElement[] {
     const out: HTMLElement[] = [];
     for (const els of cards.values()) {
+      if (els.item.hasAttribute("hidden")) continue;
       out.push(els.button);
-      if (els.disclosure !== undefined) out.push(els.disclosure);
+      if (els.disclosure !== undefined && !els.disclosure.hasAttribute("hidden")) out.push(els.disclosure);
       for (const row of els.childRows.values()) {
         if (!row.item.hasAttribute("hidden")) out.push(row.button);
       }
@@ -538,6 +590,11 @@ export function createOverview(opts: {
       },
     });
 
+    if (tokens.length > 0) {
+      filterOwn();
+      groups?.update();
+    }
+
     // Exactly one element in the roving chain owns tabindex=0; a
     // collapse/removal that hides the focused element applies the survivor
     // rule (next in the old chain order, else the preceding).
@@ -574,5 +631,13 @@ export function createOverview(opts: {
     root.remove();
   }
 
-  return { root, update, dispose };
+  return {
+    root, update, filter, dispose,
+    focusFirst() {
+      const first = firstFound() ?? chain()[0];
+      if (first !== undefined) focusChainEl(first);
+    },
+    activateFirst: () => firstFound()?.click(),
+    isRow: element => ui.renamingChatId === null && chain().includes(element),
+  };
 }

@@ -29,20 +29,8 @@ export function vsixArtifactPath(root, version) {
   return join(root, "artifacts", `schaltpult-${version}.vsix`);
 }
 
-export function webappTarballName(version) {
-  return `schaltpult-webapp-${version}.tar.gz`;
-}
-
-export function webappTarballPath(root, version) {
-  return join(root, "artifacts", webappTarballName(version));
-}
-
-export function tuiTarballName(version) {
-  return `schaltpult-tui-${version}.tar.gz`;
-}
-
-export function tuiTarballPath(root, version) {
-  return join(root, "artifacts", tuiTarballName(version));
+export function standaloneTarballPath(root, version) {
+  return join(root, "artifacts", `schaltpult-standalone-${version}.tar.gz`);
 }
 
 /** `vsce package` arguments for an artifact under `out` (version optional). */

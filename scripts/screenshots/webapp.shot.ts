@@ -6,7 +6,7 @@ import { COMMAND_COPY, SHARED_TERMS } from "../../src/presentation/commandCopy.j
 import { openProject, startAgent } from "../../test/browser/webapp/support/openChat";
 import { clickHeaderMenu } from "../../test/browser/webapp/support/headerMenu";
 import { test } from "../../test/browser/webapp/support/serverHarness";
-import { FIRST_PROMPT, SECOND_PROMPT, SIDEBAR_PROMPT, SIDEBAR_QUEUED, VIEWPORT, capturePage, scrollRowToTop, writeManifest, type Scheme, type Shot } from "./shared";
+import { DEMO_GIT_COUNTS, FIRST_PROMPT, SECOND_PROMPT, SIDEBAR_PROMPT, SIDEBAR_QUEUED, VIEWPORT, capturePage, scrollRowToTop, wantsShot, writeDemoChanges, writeManifest, type Scheme, type Shot } from "./shared";
 import { openWebappGallery, startOtherProject } from "./webappSession";
 
 const SHOTS: readonly Shot[] = [
@@ -18,6 +18,7 @@ const SHOTS: readonly Shot[] = [
   { id: "13-dense", title: "Dense", caption: "The same chat with little space and a plain look.", focus: [".row.plan .plan-status >> nth=0", ".row.tool .tool-target >> nth=0", ".row.tool .tool-target >> nth=-1"] },
   { id: "14-comfortable", title: "Comfortable", caption: "The same chat with more space on every surface. Compact, between Dense and Comfortable, is the default.", focus: [".row.plan .plan-status >> nth=0", ".row.tool .tool-target >> nth=0", ".row.tool .tool-target >> nth=-1"] },
   { id: "05-diff", title: "Edit diff", caption: "File edits expand into a unified diff right in the transcript.", focus: [".row.tool[data-tool-call-id='demo-edit']"] },
+  { id: "16-uncommitted", title: COMMAND_COPY["transcript.uncommittedChanges"].label, caption: "Every file of the project that differs from the last commit, whoever changed it.", focus: ["[data-role='review-panel']"] },
   { id: "06-files", title: COMMAND_COPY["panel.files"].label, caption: "Browse the project tree and read files beside the conversation.", focus: ["#files-region"] },
   { id: "07-permission", title: "Permission request", caption: "Agents ask before acting; answer from the inline permission card.", focus: ["#app .permission-card .permission-head .mono", "#app .permission-card .opts button >> nth=0", "#app .permission-card .opts button >> nth=-1"] },
   { id: "08-palette", title: "Command palette", caption: "Ctrl+K reaches every command, theme and project.", focus: ["#palette-input", "#palette-listbox"] },
@@ -29,7 +30,8 @@ const SHOTS: readonly Shot[] = [
 
 test.beforeAll(async () => { await writeManifest("webapp", SHOTS); });
 
-function capture(page: Page, scheme: Scheme, id: string, root: string, keepFocus = false): Promise<void> {
+async function capture(page: Page, scheme: Scheme, id: string, root: string, keepFocus = false): Promise<void> {
+  if (!wantsShot(id)) return;
   const focus = (SHOTS.find(shot => shot.id === id)?.focus ?? []).map(selector => page.locator(selector));
   return capturePage(page, "webapp", scheme, id, { root, keepFocus, focus });
 }
@@ -70,6 +72,11 @@ for (const scheme of ["dark", "light"] as const) {
       await composer.press("Enter");
       await expect(page.locator(".composer [data-role='composer-btn'][data-action='send']")).toBeVisible({ timeout: 30_000 });
       await expect(page.getByText("One test still fails", { exact: false })).toBeVisible();
+      await writeDemoChanges(project);
+      await expect(async () => {
+        await page.clock.runFor(5_100); // the header asks every five seconds
+        await expect(page.locator("#shell-project-branch")).toHaveText(`main ${DEMO_GIT_COUNTS}`, { timeout: 500 });
+      }).toPass({ timeout: 20_000 });
       await page.clock.runFor(100); // the sidebar render is a rAF under the frozen clock
       await scrollRowToTop(page, ".row.user");
       const sidebar = page.locator("#chat-sidebar");
@@ -96,6 +103,17 @@ for (const scheme of ["dark", "light"] as const) {
       await expect(edit.locator(".diff-unified")).toBeVisible();
       await scrollRowToTop(page, ".row.tool[data-tool-call-id='demo-edit']");
       await capture(page, scheme, "05-diff", root);
+
+      await page.locator("[aria-controls='chat-view-menu']").first().click();
+      await page.locator("[data-role=uncommitted-changes]").click();
+      const uncommitted = page.locator("[data-role=review-panel]");
+      await expect(async () => {
+        await page.clock.runFor(300); // the page draws at most every 250 ms
+        await expect(uncommitted.locator(".review-file")).toHaveCount(2, { timeout: 100 });
+      }).toPass({ timeout: 10_000 });
+      await capture(page, scheme, "16-uncommitted", root);
+      await page.locator("[data-role=review-back]").click();
+      await expect(uncommitted).toHaveCount(0);
 
       await page.locator("#files-toggle").click();
       await expect(page.locator("#files-region")).toBeVisible();

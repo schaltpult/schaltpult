@@ -28,6 +28,9 @@ Options for the server this client starts:
   --auth-file <path> Password credential file for sign-in in a browser
   -h, --help         Show this help and exit
 
+Only with bin/schaltpult-tui of the package:
+  --node, --bun      Runtime to use (default: Node, or Bun without Node)
+
 Environment:
   ${LOGIN_URL_VARIABLE}   Login link printed by the server. Do not pass it
                          as an argument: other users can read those.

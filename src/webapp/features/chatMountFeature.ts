@@ -9,6 +9,7 @@ import { createChatMemory } from "../../presentation/chatMemory.js";
 import type { Emitter } from "../../util/emitter.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
 import type { BrowserActions } from "../browserActions.js";
+import type { UncommittedChanges } from "../../webview/capabilities.js";
 import { createWebappChatCapabilities } from "../chatCapabilities.js";
 import type { StatusSink } from "../../messages/deliveryMessages.js";
 import type { RevisionTracker } from "../../client/resumeInstall.js";
@@ -33,6 +34,7 @@ type ChatMountFeatureCtx = ViewPort & HostPort & {
   readonly revisions: RevisionTracker;
   setDisplay(state: ChatDisplay): void;
   openLauncher(sourceChatId: string): void;
+  readonly uncommitted?: UncommittedChanges;
   /** The window's local message sink. */
   readonly localStatus: StatusSink;
   /** Per-browser presentation storage (localStorage); absent when unavailable. */
@@ -107,7 +109,7 @@ export function createChatMountFeature(ctx: ChatMountFeatureCtx): ChatMountFeatu
       // trailing scroll idle; the native VSIX mount never passes this.
           // The server now accepts the shared
       // option intents, so the already-built session-controls cluster is offered.
-      capabilities: createWebappChatCapabilities(text => ctx.browserActions.copyText(text), (name, text) => ctx.browserActions.saveText(name, text), chatId => ctx.openLauncher(chatId)),
+      capabilities: createWebappChatCapabilities(text => ctx.browserActions.copyText(text), (name, text) => ctx.browserActions.saveText(name, text), chatId => ctx.openLauncher(chatId), ctx.uncommitted),
       memory,
       bridge: {
         post: ctx.postToHost,

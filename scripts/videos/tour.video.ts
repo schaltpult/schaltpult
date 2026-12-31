@@ -3,7 +3,7 @@
 // browser, its permission request is answered on the phone, and the terminal
 // client finishes it. All three are real clients of one real server.
 // Also writes the picture that the player shows before the clip loads.
-// Run: npm run videos:tour (needs `npm run build:webapp` and `npm run build:tui`).
+// Run: npm run videos:tour (needs `npm run build:standalone`).
 import { expect, type Page } from "@playwright/test";
 import { test } from "../../test/browser/webapp/support/serverHarness";
 import { FIRST_PROMPT, MOBILE_VIEWPORT, SECOND_PROMPT, VIEWPORT } from "../screenshots/shared";

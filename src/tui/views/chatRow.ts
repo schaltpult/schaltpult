@@ -24,7 +24,7 @@ const TOOL_STATUS: Readonly<Record<ToolItem["status"], readonly [symbol: string,
 };
 
 function unreadLine(width: number, about: string): string {
-  const text = `── New since you left${about === "" ? "" : `: ${about}`} `;
+  const text = `── ${about === "" ? "New since you left" : about} `;
   return truncateToWidth(text + "─".repeat(Math.max(0, width - text.length)), width);
 }
 

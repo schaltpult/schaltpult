@@ -9,25 +9,27 @@ import type { createChildStrip } from "./childStrip.js";
 import { createFindBar } from "./findBar.js";
 import type { InteractionCapabilities } from "./capabilities.js";
 import { createReviewPanel, type ReviewPanelEnv } from "./reviewPanel.js";
+import { UNCOMMITTED_COPY, uncommittedNote, uncommittedReview } from "../presentation/uncommittedChanges.js";
 import type { ViewPreferences } from "./viewPreferences.js";
 import type { ChatVisibility } from "./chatVisibility.js";
 import type { UnseenLinks } from "./unseenMarker.js";
 import type { Composer } from "./composer.js";
 import type { AnchorReport } from "./anchorReporter.js";
 import { createAnchorReporter } from "./anchorReporter.js";
-import { createJumpToLatest } from "./jumpToLatest.js";
+import { createTranscriptControls } from "./jumpToLatest.js";
 import { createQuestionTimeline } from "./questionTimeline.js";
 import { createTimelineView } from "./timelineView.js";
 import { timelineAnchorRead } from "./chatViewState.js";
 import { syncScrollbarWidth } from "./scrollbarWidth.js";
+import type { BackToLastSeen } from "../presentation/backToLastSeen.js";
 
 export function disposeAnchorReporter(viewState: ChatViewState): void {
   HANDLE_DISPOSERS.anchorScroll(viewState);
   HANDLE_DISPOSERS.anchorReporter(viewState);
 }
 
-export function disposeJumpToLatest(viewState: ChatViewState): void {
-  HANDLE_DISPOSERS.jumpToLatest(viewState);
+export function disposeTranscriptControls(viewState: ChatViewState): void {
+  HANDLE_DISPOSERS.transcriptControls(viewState);
 }
 
 /** The review of the timeline that was just mounted, for both shells. */
@@ -58,6 +60,31 @@ export function mountReviewPanel(
     },
   });
   viewState.handles.reviewPanel.setWaiting(permissionPending.length + pendingElicitations.length > 0);
+}
+
+/** The changes of the whole project, where the host can read them. */
+export function mountUncommitted(
+  ctx: { viewState: ChatViewState; capabilities: InteractionCapabilities; viewPrefs: ViewPreferences },
+  at: { middle: HTMLElement; timeline: HTMLElement; restoreFocus(): void; comments: NonNullable<ReviewPanelEnv["comments"]> },
+): void {
+  const { viewState, capabilities, viewPrefs } = ctx;
+  const { uncommitted } = capabilities;
+  if (uncommitted === undefined) return;
+  const panel = createReviewPanel(at.middle, {
+    source: {
+      ...UNCOMMITTED_COPY,
+      review: () => uncommittedReview(uncommitted.changes()),
+      note: () => uncommittedNote(uncommitted.changes()),
+      refresh: { label: UNCOMMITTED_COPY.refresh, run: () => { void uncommitted.load(); }, busy: uncommitted.loading },
+    },
+    toolItems: () => [], directory: undefined,
+    transcript: at.timeline, restoreFocus: at.restoreFocus, comments: at.comments,
+    row: { chatId: () => viewState.session.currentChatId, scope: () => "root", prefs: viewPrefs, hostDiffReview: false, emit: () => {} },
+  });
+  const end = uncommitted.subscribe(panel.changed);
+  viewState.handles.uncommitted = { ...panel, dispose: () => { end(); panel.dispose(); } };
+  const { permissionPending, pendingElicitations } = viewState.interactions;
+  panel.setWaiting(permissionPending.length + pendingElicitations.length > 0);
 }
 
 /** The search over the timeline that was just mounted, for both shells. */
@@ -92,6 +119,8 @@ export type TranscriptSurfaceOptions = {
   mountRootPanels?(at: { middle: HTMLElement; timeline: HTMLElement; restoreFocus(): void }): void;
   sessionState?(): { agentName: string; ready: boolean };
   unseenLinks?: UnseenLinks;
+  /** The client-local remembered place and link rule (root transcript only). */
+  lastSeen?: BackToLastSeen;
   receipts?: true;
   reviewDirectory?: string;
   reviewComments?: ReviewPanelEnv["comments"];
@@ -122,11 +151,12 @@ export function mountTranscriptSurface(
     emit: ctx.emit,
     onCrashSeen: options.onCrashSeen,
     ...(options.unseenLinks !== undefined ? { unseenLinks: options.unseenLinks } : {}),
+    ...(options.lastSeen !== undefined ? { lastSeen: options.lastSeen } : {}),
     ...(options.receipts === true ? { receipts: true } : {}),
     onToolsChanged: () => viewState.handles.reviewPanel?.changed(),
     onViewport: (state) => {
       syncScrollbarWidth(app, timeline);
-      viewState.handles.jumpToLatest?.update(state);
+      viewState.handles.transcriptControls?.update(state);
     },
   });
   if (options.includePanels) {
@@ -149,14 +179,17 @@ export function mountTranscriptSurface(
     timeline.addEventListener("scroll", listener, { passive: true });
     viewState.handles.anchorScroll = { element: timeline, listener };
   }
-  disposeJumpToLatest(viewState);
+  disposeTranscriptControls(viewState);
   if (options.jumpToLatest) {
-    const jumpToLatest = createJumpToLatest({
+    const controls = createTranscriptControls({
       onJump: () => viewState.handles.timelineView?.scrollToBottom(),
       focusNewest: () => viewState.handles.timelineView?.focusNewest() ?? false,
+      ...(options.lastSeen !== undefined && options.scope === "root"
+        ? { onBack: (focus: boolean) => { viewState.handles.timelineView?.goToLastSeen(focus); } }
+        : {}),
     });
-    viewState.handles.jumpToLatest = jumpToLatest;
-    middle.appendChild(jumpToLatest.root);
+    viewState.handles.transcriptControls = controls;
+    middle.appendChild(controls.root);
   }
 }
 
@@ -186,13 +219,17 @@ const HANDLE_DISPOSERS: Record<keyof ViewHandles, HandleDisposer> = {
     s.handles.timelineView?.dispose();
     s.handles.timelineView = null;
   },
-  jumpToLatest: s => {
-    s.handles.jumpToLatest?.dispose();
-    s.handles.jumpToLatest = null;
+  transcriptControls: s => {
+    s.handles.transcriptControls?.dispose();
+    s.handles.transcriptControls = null;
   },
   reviewPanel: s => {
     s.handles.reviewPanel?.dispose();
     s.handles.reviewPanel = null;
+  },
+  uncommitted: s => {
+    s.handles.uncommitted?.dispose();
+    s.handles.uncommitted = null;
   },
   promptSearch: s => {
     s.handles.promptSearch?.dispose();
@@ -201,6 +238,10 @@ const HANDLE_DISPOSERS: Record<keyof ViewHandles, HandleDisposer> = {
   savedPrompts: s => {
     s.handles.savedPrompts?.dispose();
     s.handles.savedPrompts = null;
+  },
+  continueWith: s => {
+    s.handles.continueWith?.dispose();
+    s.handles.continueWith = null;
   },
   ownPrompts: s => {
     s.handles.ownPrompts?.dispose();

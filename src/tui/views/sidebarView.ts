@@ -1,6 +1,6 @@
 // "This chat" beside the conversation, or in a window where the terminal is
-// narrow: context use, the plan, what runs, and what waits to be sent. The content comes from
-// `client/chatSidebar.ts`.
+// narrow: context use, the plan, what runs, what waits to be sent,
+// and the uncommitted changes. The content comes from `client/chatSidebar.ts`.
 
 import { matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component, type Focusable, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { sidebarSections, type ChatSidebar, type SidebarSection, type SidebarSectionId, type SidebarTarget } from "../../client/chatSidebar.js";
@@ -162,6 +162,7 @@ export class SidebarView implements Component, Focusable {
     const headings = sidebarSections(content);
     const folded = this.options.folded();
     const sections = headings.map((heading): Line[] => {
+      if (heading.bare === true) return this.headingLines(heading, false, width);
       const isFolded = folded.has(heading.id);
       const body = isFolded ? [] : this.sectionBody(heading.id, content, width);
       return [...this.headingLines(heading, isFolded, width), ...body];
@@ -177,6 +178,7 @@ export class SidebarView implements Component, Focusable {
       case "queue": return this.queue(content.queue!, width);
       case "plan": return this.plan(content.plan!, width);
       case "running": return this.running(content.running, width);
+      case "changes": return this.changes(content.changes!, width);
     }
   }
 
@@ -184,7 +186,7 @@ export class SidebarView implements Component, Focusable {
    * belongs to the heading only while folded, on its own line when it does not fit. */
   private headingLines(section: SidebarSection, folded: boolean, width: number): Line[] {
     const { theme } = this.options;
-    const label = `${foldSign(!folded)}${cleanLine(section.label)}`;
+    const label = `${section.bare === true ? "  " : foldSign(!folded)}${cleanLine(section.label)}`;
     const fact = cleanLine(section.fact);
     const warning = folded && section.warning !== undefined ? cleanLine(section.warning) : "";
     const entry: Entry = { id: `fold:${section.id}`, toggle: section.id };
@@ -195,6 +197,7 @@ export class SidebarView implements Component, Focusable {
       return `${styled}${" ".repeat(Math.max(1, width - used - visibleWidth(fact)))}${theme.dim(fact)}`;
     };
     const used = visibleWidth(label) + (warning === "" ? 0 : 1 + visibleWidth(warning));
+    if (section.bare === true) return [{ text: line("") }];
     const fits = warning === "" || used + (fact === "" ? 0 : 1 + visibleWidth(fact)) <= width;
     if (fits) return [{ text: line(warning), entry }];
     return [{ text: line(""), entry }, { text: theme.warning(warning), entry }];
@@ -259,6 +262,18 @@ export class SidebarView implements Component, Focusable {
           { text: needsInput ? theme.warning(second) : theme.dim(second), ...(entry === undefined ? {} : { entry }) },
         ];
       }),
+    ];
+  }
+
+  private changes({ files, more }: NonNullable<ChatSidebar["changes"]>, width: number): Line[] {
+    const { theme } = this.options;
+    return [
+      ...wrapTextWithAnsi(SHARED_TERMS.sidebar.changesScope, width).map(text => ({ text: theme.dim(text) })),
+      ...files.map(({ path, name, about, letter }): Line => ({
+        text: truncateToWidth(`${theme.accent(letter)} ${cleanLine(name)}${about === "" ? "" : `  ${theme.dim(cleanLine(about))}`}`, width, "…"),
+        entry: { id: `change:${path}`, open: { kind: "changes", path } },
+      })),
+      ...(more === 0 ? [] : [{ text: SHARED_TERMS.sidebar.moreFiles({ count: more }), entry: { id: "changes:more", open: { kind: "changes" } } } satisfies Line]),
     ];
   }
 

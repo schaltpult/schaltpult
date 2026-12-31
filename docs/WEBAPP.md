@@ -35,8 +35,8 @@ security boundary.
 npm ci
 npm run typecheck
 npm run build:vscode        # native extension + webviews
-npm run build:webapp    # standalone server + browser app
-npm run set-webapp-auth # optional: password sign-in (needs build:webapp)
+npm run build:standalone # server, web app and terminal client
+npm run set-webapp-auth # optional: password sign-in (needs the build)
 npm run start:web       # same as: node dist/server/main.js
 node dist/server/main.js
 ```
@@ -44,11 +44,11 @@ node dist/server/main.js
 `node dist/server/main.js --help` (or `-h`; with npm: `npm run start:web -- --help`)
 prints every server option and exits without starting the server.
 
-A packaged tarball (`npm run package:webapp`) already contains the build: extract
-it and run `bin/schaltpult-web`; no build step is needed. The launcher uses Node,
-or Bun when Node is not installed; `bin/schaltpult-web-node` and
-`bin/schaltpult-web-bun` use only that runtime. All three pass their options on
-to the server, for example `bin/schaltpult-web --port 8080`.
+The standalone package (`npm run package:standalone`) holds the server, the web
+app and the terminal client, already built: extract it and run
+`bin/schaltpult-web` or `bin/schaltpult-tui`. They use Node, or Bun when Node is
+not installed; `--node` or `--bun` chooses one. All other options go to the
+program, for example `bin/schaltpult-web --port 8080`.
 
 `start:web` prints one line: the loopback URL (for example
 `http://127.0.0.1:41234/#<one-time-token>`). Open it in a browser on the same
@@ -283,18 +283,26 @@ runtime.
     `projectId`, `canonicalDir` and `existed`.
   - `POST /api/projects/open` — reopen by `projectId`, revalidating the saved
     `canonicalDir`.
-  - `POST /api/projects/forget` — missing rows only. A row in use answers
-    `409 project-in-use`: a chat was started there since the server start, or a
-    client is connected to the project or lists its agents.
-    The web app asks first and says what stays on the server: the project's
-    agent definitions with their environment values, its settings, consents,
-    favourites and permission rules.
+  - `POST /api/projects/forget` — forgets a saved project whether or not its
+    folder still exists. A row in use answers `409 project-in-use`: a live
+    runtime, a connected tab, a chat or a client listing its agents uses it.
+    The web app always asks first and says what stays: the project folder and
+    the agents' own sessions stay as they are, as do the project's agent
+    definitions with their environment values, its settings, consents,
+    favourites and permission rules; adding the folder again starts a fresh
+    entry without the forgotten history, sessions and saved messages.
   - `GET /api/projects/<id>/catalog` and
     `GET /api/projects/<id>/configuration` — read-only projections for a
     saved project, open or not; no runtime is created and nothing spawns.
   - `GET /api/projects/<id>/branch` — `{branch, detached}` of the project's
     directory or a parent, or `{branch: null}` outside of a git repository. It
     reads git's own files and starts no process.
+  - `GET /api/projects/<id>/git` — `{state: "ready", changed, files, ahead?,
+    behind?}`, or `state` `unavailable` (no git, no repository, no approved
+    agent), `refused` (the folder belongs to another user) or `failed`. An
+    answer can be some seconds old; after a failure git rests up to 5 minutes.
+  - `GET /api/projects/<id>/changes` — the same states with the changed lines
+    of up to 300 files, always read again.
   - `POST /api/tab/pagehide` — the resume beacon (see **Reconnect, resume
     and receipts**).
 
@@ -342,10 +350,13 @@ runtime.
 - **Chats of the other projects.** The server offers the feature `project-feed`
   in `session/status`. After `projects/feed-subscribe` it sends `projects/feed`:
   the whole list of projects with a live chat, each with its chats' titles,
-  states, waiting request kinds and active subagents. It carries no transcript,
-  prompt, draft, read state, link or raw session id. A frame follows a change,
-  at most one per 250 ms; streaming text alone causes none. Reading the feed
-  opens no project and starts nothing. A subscription ends with its connection.
+  states, waiting request kinds, one unread flag per chat and listed active
+  subagent, and those subagents. It carries no transcript, prompt, draft, link
+  or raw session id. The unread flag comes from the project's shared read state
+  (see **Read and unread**); a frame follows a change, at most one per 250 ms.
+  Streaming text alone causes none, and neither does a new streamed item once a
+  chat is already unread. Reading the feed opens no project and starts nothing.
+  A subscription ends with its connection.
 - **Another project in a new tab.** `?project=<id>`
   preselects a catalog-validated saved project (fills the launcher, highlights
   the row and strips the query) without creating a runtime or spawning. The
@@ -378,7 +389,8 @@ above **Chats** in the left rail, and **Chat** in the remaining
 width. Each region keeps its own header, scroll container and empty/loading
 state. The header above them names the open project, its directory and its git
 branch (`detached at <commit>` without one); the branch is read again every five
-seconds while the page is visible. Narrow windows show the name alone. The rail is resizable (default 300 px, 240 px up to whatever leaves Chat 240 px) and the
+seconds while the page is visible. Behind it stand the commits ahead (`↑`) and
+behind (`↓`) and the number of changed files, see **Uncommitted changes**. Narrow windows show the name alone. The rail is resizable (default 300 px, 240 px up to whatever leaves Chat 240 px) and the
 Agents/Running split is resizable with 160 px minimums; both separators are
 `role="separator"` keyboard controls (arrows ±8 px, Shift+arrows ±32 px,
 Home/End or Enter/Space reset) that expose `aria-valuenow` and persist their size in
@@ -409,18 +421,25 @@ Home/End or Enter/Space reset) that expose `aria-valuenow` and persist their siz
   project and says so; it never starts an agent. The counts line, search and the
   command palette cover all projects. While the connection is down the other
   groups stay visible as the last known state and cannot be opened.
+  A chat or subagent of another project shows the same unread mark as one of
+  the open project (a semibold title and **New activity** in the accessible
+  name, and a dot on its subagent row), from that project's shared read state:
+  it appears on unseen output and goes away when the chat is read in any tab or
+  client of its project. Its row still only opens the chat.
   Settings, **Chats**, chooses whether their active subagents are
   counted, with a row only for those that wait (default), or all listed.
 - **Rename** is the existing inline card input (`Rename chat`): Enter
   commits, Escape cancels, an empty value is inert, and an open input keeps its
   typed value across background snapshots. The title precedence stays
   user → session → history → stable `Chat N`.
-- **Search** (`Search chats` in the Chats header) matches a
-  case-insensitive substring of title, agent display name and directory label,
-  keeps the attention ranking with stable creation order as the tiebreak, and
-  revalidates membership at click time. Activating a result switches without an
-  ACP call; a removed result is inert and announces `That chat is no
-  longer open.`
+- **Filter** (the funnel in the headers of Agents and Chats, or typing on a
+  row) shows a box under the heading and hides the rows in place, so each keeps
+  its menu. Every word must occur, in any case: for a chat in its title, agent,
+  directory label or project; for a subagent also in its own title, description
+  or path. A chat that is only there for a subagent shows just the subagents
+  that were found. Chats of other projects are filtered in their groups, folded
+  groups too. Down goes to the first match and Enter opens it; Escape clears the
+  words, a second one closes the box. A switch of project keeps the words.
 - **Next needing input** (`Go to next chat needing input` on a card
   menu, the shared overview button, or the header `Agent attention requested`
   control) reveals the round-robin owner; it never answers. With no owner the
@@ -474,12 +493,16 @@ session: it is there again when the session is reopened.
 
 **Mark as unread** in the same menu puts a chat aside for later: it stays unread
 in this tab, whatever else is read, until you open it, write in it or mark all
-as read. The mark is kept while the server runs.
+as read. The mark is kept while the server runs. Its chat also shows unread in
+other projects' chat lists, through the project's shared read state.
 
 **Mark all read** beside the counts is there while a chat or subagent of the open
 project is unread. It clears new activity, the marks of **Mark as unread** and the
-line where new text begins, without a question. Other tabs, VS Code and the
-terminal client keep their own marks. What comes later is unread again.
+line where new text begins, without a question. What it clears is also cleared
+for this project's chats in other projects' chat lists; chats of other
+projects are not touched. Other tabs of this project, VS Code and the terminal
+client keep their own marks on the open project's cards. What comes later is
+unread again.
 
 ## Files
 
@@ -640,6 +663,26 @@ A comment you are still writing follows the chosen lines, also into another file
 with file, line numbers and the lines themselves. Nothing is sent. Reloading
 the page discards comments that were not put into the message.
 
+### Uncommitted changes
+
+**Uncommitted changes** in the View menu lists every file of the project that
+differs from the last commit: changes by tools, commands, subagents, you and
+other programs. The page works like **Review changes**, comments included, and
+the terminal client has it as a menu entry. VS Code has its Source Control view.
+
+- Only files in the project's directory are listed, also when the repository is
+  larger. New files are listed, ignored ones are not.
+- The changes are read when the page opens and with **Read again**.
+- Binary, very large, linked and Git LFS files are listed without lines, and the
+  page says why. At most 300 files are listed.
+- In the Files tree, changed files carry git's letter (`M`, `A`, `?` for new).
+- The server runs `git status` and `git cat-file`, which write nothing, and only
+  in projects where you have approved an agent. As in your terminal, filters
+  that the repository configures can run. Its fsmonitor is not used.
+- Without git, or outside a repository, neither the numbers nor the menu entry
+  are there; the branch stays. When git fails or takes longer than 10 seconds,
+  the numbers are left out and the page says it.
+
 ### Jump between your messages
 
 `Alt+Up` and `Alt+Down`, or the View menu, scroll to your previous and next
@@ -677,6 +720,12 @@ without content are left out. A click on the plan or on running work goes to it
 in the chat, or opens the subagent; **Stop** is there where the agent
 offers it. In a subagent's view, context and plan are the subagent's, and only
 subagents are listed as running.
+
+**Uncommitted changes** stands last where git is available: up to ten files that
+differ from the last commit, in the whole project and whoever changed them. A
+click opens the page of that name at the file. Without changes the heading says
+"none", and "not available" when git could not read the project. It is not listed
+in a subagent's view.
 
 **Plan usage** shows each limit with the part used and when it resets. It needs
 an agent that reports them (`quota` capability, draft "Quotas and Limits"), such
@@ -763,17 +812,72 @@ cancelled. A click opens the summary the agent kept, if it sent one. The
 messages above stay readable, but the agent may no longer know their details.
 Not every agent reports this.
 
-### New since your last view
+### Since you left
 
-The line where unseen text begins says what came: answers, changed files, failed
-tools and waiting questions. The files lead to **Review changes**, the questions
-to the first open one.
+When a presented chat has unseen text, the line where it begins (the first-unseen
+marker) says what happened since you left: turns finished (a finished turn whose
+unseen part has only tool rows counts too), failed tools, open questions and
+permission requests. Zero counts are left out; when nothing is
+left to say the marker keeps its plain `New since your last view` text. The
+facts are the transcript rows and the requests the host has already pushed, and
+an answered request is no longer open and not counted. It gives no count of
+changed files: tool calls do not report file changes reliably — commands and
+subagents change files too, and the disk does not say who changed a file
+(D-100). Questions and permission requests lead to the first open one. Changing
+the line keeps the reader's scroll position, it is not a live region and is not
+re-announced, and it goes away together with the first-unseen marker.
+
+When the first unseen place is above the view — including at the end of the chat
+after long unseen output — **Back to last seen** sits beside **Jump to latest**
+at the bottom of the transcript. It scrolls the place to the top (the
+`Since you left` line above the row while the marker is still there) and, from
+the keyboard, moves focus to the row as Jump to latest does; pointer use leaves
+focus alone. It is a quiet button visible without hover and is not a live
+region. It goes away when the place comes into view (by the link or scrolling),
+a message is sent in this chat, the chat is left or the row no longer exists;
+new output while present or reading does not bring it back, a new first-unseen
+row after being away again does. The row is remembered per chat only in the
+open page and is never stored or sent, so it outlives the new-text line being
+acknowledged, and using the link marks nothing read or unread by itself. If a
+display mode hides or folds the row, the link leads to the nearest shown row as
+the marker does. There is no link when nothing unseen arrived or when the unseen
+text fits in the view. After using it, Jump to latest leads back to the end and
+following new output stays off until then. Both controls share one slot and
+never overlap each other, the composer or text at phone width and in dense
+display modes, and the link is suppressed wherever Jump to latest is. The rule
+lives in `src/presentation/backToLastSeen.ts`; each view supplies its geometry.
 
 ### Save as Markdown
 
 **Save as Markdown** in the View menu downloads the conversation: both sides'
 messages as they are, plans, notices, compactions and one line per tool with the files it
 changed. Tool input and output, reasoning, logs and compaction summaries are left out.
+
+### Continue with another agent
+
+**Continue with…** in the View menu of a chat with messages opens a page over
+the transcript. Choose another agent of the project and whether the new chat
+gets the whole chat or only the last 20 messages, then **Continue**. The page
+says that sending the text gives this conversation to that agent and its
+provider, that tool input and output are left out (each tool is one line), that
+nothing is sent by itself, and that the text is capped at 90,000 characters.
+
+The text uses the formatting of **Save as Markdown**, with a note in the text
+when only the last 20 messages are included. When it would be longer than
+90,000 characters (the 100,000-character draft cap minus room to write), its
+beginning is left out, the text says so, and the new chat shows a warning row.
+The conversation is put before whatever is already in the new chat's message
+box: conversation first, one empty line, then your text, with the cursor kept
+in that text and attachments kept. If together they would exceed the
+100,000-character limit, your text stays unchanged, the conversation is not
+inserted, and the new chat says why. The original chat stays open and
+unchanged, and nothing is sent until you edit and send the text yourself.
+
+Starting the new chat goes through the normal consent card for that agent.
+Declining it, or a start that fails, returns to the original chat with nothing
+lost; a failed start says why in the original chat's message bar. The command
+and text rules live in `src/domain/continueWith.ts`,
+`src/application/continueWith.ts` and `src/presentation/continueWith.ts`.
 
 ## Uploads and paste
 
@@ -1289,7 +1393,8 @@ directory and the session. Nothing is sent and no agent starts by itself.
 
 ## Read and unread
 
-Acknowledgment is per tab and per root, never a shared project fact. Displaying
+For the open project, acknowledgment is per tab and per root, never a shared
+project fact; the feed's flag of other projects is separate (below). Displaying
 a root never clears a child's unread state; child content is acknowledged only
 by a displayed child view.
 
@@ -1317,12 +1422,23 @@ of this holds:
   or moves/removes a newer first-unseen marker.
 - **First-unseen marker.** While a presented root has unseen items, the
   transcript shows one `New since your last view` marker immediately before the
-  first unseen item, and the existing
-  first-unseen > anchor > pinned bottom > bottom scroll precedence applies.
-- **No cross-tab effect.** One tab reading a root never clears another tab's
-  unread dot or marker. Unseen items are marked on every append, including in
-  the focused root, so a hidden or covered tab keeps accumulating unread until
-  it acknowledges.
+  first unseen item, with the `Since you left` summary described above, and the
+  existing first-unseen > anchor > pinned bottom > bottom scroll precedence
+  applies.
+- **No cross-tab effect on the open project's cards.** One tab reading a root
+  never clears another tab's unread dot or marker on the open project's cards.
+  Unseen items are marked on every append, including in the focused root, so a
+  hidden or covered tab keeps accumulating unread until it acknowledges.
+- **Other projects.** The project feed shows a chat or listed active subagent
+  of another project as unread from that project's own read state
+  (`src/server/sharedReadStates.ts`, using the same monotonic, revision-scoped
+  rules as the per-tab model). Every append marks it unseen; when any
+  connection of that project acknowledges the displayed revision, opens or
+  writes in the chat, or **Mark all read** runs there, the shared state clears
+  too, so the mark in another client's or tab's list goes away. **Mark as
+  unread** sets it there as well. The per-tab read state above is unchanged
+  for the open project's own cards; the shared state is runtime-local, keeps
+  no content or drafts, and only its unread flag crosses the feed.
 - **Silent.** Acknowledgment is announced never: the dot disappears, the marker
   moves with the acknowledged revision and then goes away, and no status line
   says "marked read".
@@ -1440,7 +1556,7 @@ acknowledges only its own revision; a root view never clears child unread, and
 a child view never clears a sibling's.
 
 **Build, start and evidence.** Build and start the standalone server with the
-commands in **Checkout, build and start** (`npm run build:webapp`,
+commands in **Checkout, build and start** (`npm run build:standalone`,
 `npm run start:web`). The subagent evidence runs against a real agent and a
 real browser:
 
@@ -1678,7 +1794,7 @@ documents (after the forget succeeded, before the response).
 
 ```bash
 npm ci
-npm run build:webapp      # standalone server + browser app
+npm run build:standalone  # server, web app and terminal client
 npm run start:web      # node dist/server/main.js; prints the loopback URL
 ```
 
@@ -1810,6 +1926,15 @@ management** drawer, reachable from the header and the narrow strip. That
 drawer follows the current selection: global definitions on the welcome
 surface, and the selected project's effective definitions when a project is
 open. The **Projects** drawer is the project catalog and setup surface only.
+The same six shared settings are offered in the terminal client's **Server
+settings** menu page (`docs/TUI.md`, **Server settings**): one row per setting
+with its effective value and layer, a **Global** / **This project** scope
+switch, and change or removal in the selected scope. Both clients share the
+keys, frames, save/remove commands, revision check and edit/conflict logic in
+`src/client/settingsEdits.ts`. A new setting needs only its catalog key and its
+`SETTINGS_META` entry (with a required `section`); both clients take their
+rows and the shared `SETTINGS_ORDER` from them, so neither keeps its own key
+list.
 
 - **Two durable layers.** The **global** layer is the versioned
   `settings.json` (`{ "version": 1, "settings": { ... } }`) beside the global
@@ -1829,7 +1954,9 @@ open. The **Projects** drawer is the project catalog and setup surface only.
   The view keeps your draft beside the returned value and resolves only through
   **Apply mine with current revision** or **Use current**. A settings broadcast
   updates the facts but never replaces an unfinished draft; it shows a
-  settings-changed notice with **Use current** instead.
+  settings-changed notice with **Use current** instead. The terminal client
+  reports the same stale answer and broadcast with the same choices and keeps
+  the draft as well.
 - **Invalid input and `0`.** The inactivity field is pre-validated in the view
   with the same bounds as the server — a whole number of seconds between `0`
   and `86400`. Invalid input is refused visibly and sends no command. `0` is a

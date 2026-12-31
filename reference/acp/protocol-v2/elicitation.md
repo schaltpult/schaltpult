@@ -92,9 +92,9 @@ that session.
 
 **requestId** `RequestId`
 
-For a request-scoped interaction outside a session. It **MUST** be the ID of a
-Client-to-Agent request on the same connection that the Agent has not yet
-responded to.
+Outside a session, the Agent **MUST** copy the [request
+ID](https://agentclientprotocol.com/protocol/v2/overview.md#request-ids) of a pending Client-to-Agent request on
+this connection, including its type.
 
 The Agent **MUST** cancel any pending request-scoped elicitations before it
 responds to their request.
@@ -314,11 +314,9 @@ complete independently. Cancellation can finish without waiting for it.
 
 ## URL security
 
-Agents and Clients implementing URL mode follow these requirements:
-
-These requirements adapt MCP's
+Agents and Clients implementing URL mode follow these requirements, which adapt MCP's
 [Safe URL Handling](https://modelcontextprotocol.io/specification/2026-07-28/client/elicitation#safe-url-handling)
-rules to ACP.
+rules to ACP:
 
 * Agents **MUST NOT** put credentials, personal data, or pre-authenticated
   access in the URL and **SHOULD** use HTTPS outside development.

@@ -18,6 +18,8 @@ import type { ConsentLaunchTuple } from "../storage/consentIdentity.js";
  * a named live chat. */
 export type ConsentPurpose =
   | { kind: "launch"; startId?: string }
+  /** Continue in a new chat: the text waits here while the card is shown. */
+  | { kind: "continue"; sourceChatId: string; text: string; cut: boolean }
   | { kind: "reconnect"; chatId: string };
 
 /** Documented defaults. Never silent: every eviction is reported. */

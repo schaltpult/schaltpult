@@ -10,7 +10,7 @@ Author(s): [@benbrandt](https://github.com/benbrandt)
 
 > What are you proposing to change?
 
-When a Client sends a request and never sees the response, it can't tell whether the Agent acted on it. For most ACP methods the Client can send the request again and nothing changes. For `session/prompt`, a second request inserts a second user message and may run the work twice.
+If a response never arrives, the Client might not know whether the Agent acted on the request. For most methods, repeating the request has the same intended effect as sending it once. Retrying `session/prompt` without an `idempotencyKey` can insert a second user message and run the work twice.
 
 This RFD proposes two changes for v2:
 
@@ -52,7 +52,7 @@ On stdio, the ambiguity needs a crash. On a remote transport, it only needs a dr
 
 ### Retry safety isn't written down per method
 
-Some methods already define what a repeat does. `session/close` is idempotent, `session/delete` of a missing session succeeds, and `session/resume` of an active session synchronizes it again. Other methods say nothing, and a Client or SDK author has to work out the answer from each page. Nothing states which requests an SDK may retry on its own.
+Some methods already describe what happens on a retry. For example, `session/close` is idempotent, and `session/resume` synchronizes an active session again. Other methods leave this open. Client and SDK authors have to check each method separately to decide whether to retry.
 
 ## What we propose to do about it
 
@@ -64,10 +64,16 @@ The overview page states one of four classes for each method:
 
 | Class | Meaning | Retry rule |
 | - | - | - |
-| Idempotent | Sending the request again with the same parameters has no effect beyond the first. This includes read-only requests. | The Client may send it again as is. The response reports current state. |
+| Idempotent | The receiver **MUST** ensure that repeating a request has the same intended effect on protocol state as sending it once. | The sender **MAY** retry with the same parameters. |
 | Keyed | The request accepts an `idempotencyKey`. The Agent recognizes retries while it retains the key. | The Client may retry with the same key. A missing or forgotten key makes the retry a new operation. |
 | Duplicating | Each request creates something new, and an extra one does little harm. | The Client may send it again. If the first request also took effect, what it created is left unused. |
-| Not retried | Notifications, which have no response to lose, and messages that only have meaning on one connection or for one pending request. | The sender doesn't send it again. It recovers through `session/resume` or a new connection. |
+| Not retried | Notifications have no response. Separate rules apply to [repeating `initialize`](https://agentclientprotocol.com/protocol/v2/initialization#repeating-initialization). | The sender **MUST NOT** retry a notification in this class, even after reconnecting. |
+
+The method's requirements apply to every attempt. For example, the Client **MUST NOT** retry `tool_call/cancel` unless the tool call still advertises `capabilities.cancel`.
+
+The receiver handles an idempotent retry using the current state. Even if the first attempt succeeded, a retry can prompt the user again, return a different result, or fail.
+
+Read-only requests are idempotent even when their results change. For example, a second `session/list` can include sessions created since the first request.
 
 The [method audit](#method-audit) finds one keyed method, `session/prompt`, and two duplicating methods, `session/new` and `session/fork`. Every method added to ACP later states its class.
 
@@ -112,7 +118,7 @@ The Agent looks the key up in the session:
 | A prompt with this key that is not inserted yet, such as a [held prompt](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#prompts-during-active-work) | Doesn't hold a second prompt. Answers this request when it answers the first one, with the same outcome. |
 
 * **A recognized insertion.** The Agent returns the original `messageId` without inserting another message or starting a second round of work. Whether it continues work that stopped before it finished is up to the Agent, as it is after any restart. The Client learns the session's current activity from live updates or from the `session/resume` snapshot.
-* **Errors leave the key unused.** An error response to `session/prompt` already means the message was not inserted. The Agent records nothing, and the Client can send the same prompt with the same key again.
+* **Failed insertions.** If the Agent rejects a new submission before insertion, the key stays unused. The Client can retry with the same prompt and key.
 * **A reused key.** The Agent **MUST NOT** insert a second message for a key it has recorded. If a request carries a recorded key with a different prompt, the Agent either answers as for a retry or, if it notices the difference, rejects the request with `-32602`. Agents are not required to compare prompts. After such a `-32602`, the key stays recorded for the first prompt.
 * **Cancelling.** An Agent that honors `$/cancel_request` for any pending request with the key withdraws the prompt if it is not inserted yet. It then answers every pending request for that key with `-32800`. Honoring `$/cancel_request` is optional. `session/cancel` and `session/close` answer held prompts the same way they do today.
 * **Keys stay private.** The Agent doesn't echo keys in session updates, `session/list` results, or replayed history, so one Client doesn't see another Client's keys. A key is not a credential. It only has meaning in a session the caller can already prompt.
@@ -121,13 +127,14 @@ The Agent looks the key up in the session:
 
 A key is scoped to the session named by `sessionId`. The same key string in another session, including a fork of this one, names an unrelated submission.
 
-There is no fixed retry window. Key retention depends on whether the Agent keeps the inserted message:
+There is no fixed retry window.
 
-* **Retained messages.** For a prompt whose inserted message the Agent retains, the Agent **MUST** recognize the key for as long as it retains the message. This holds across connections and Agent restarts. It follows the existing rule that a retained message keeps its `messageId`: if the Agent would still replay the message, it still recognizes the key.
-* **Live-only messages.** For a prompt whose message the Agent doesn't retain, such as a locally handled command, the Agent **MUST** recognize the key while the session stays active on a connection. After that it **MAY** forget it.
-* Once these retention requirements end, the Agent **MAY** forget the key. A prompt with a forgotten key is a new submission.
+* The Agent **MUST** recognize the key for as long as it retains the message, even across connections and Agent restarts.
+* If the Agent does not retain the message, as with some locally handled commands, it **MUST** recognize the key while the session stays active on the connection.
 
-Agents **SHOULD** store the key in the same step as the message, for example by deriving the message's ID from the key with a one-way function such as UUIDv5. The two then can't be stored or lost separately. If a restart loses a message that was never written to the stored session, the key is lost with it, and the retry inserts the message.
+After that period, the Agent **MAY** forget the key. A retry with a forgotten key counts as a new submission. The Agent **MUST** assign a new `messageId` if it inserts the prompt again.
+
+Agents **SHOULD** store the key and message in the same step. For example, an Agent can store a hash of `sessionId` and `idempotencyKey` alongside the message to look up its `messageId` on retry. Using the hash alone as the ID would reuse it after the Agent forgets the key.
 
 On a new connection, the Client calls `initialize` and `session/resume` before retrying. Neither resume nor replay reports which keys the Agent still holds. If a duplicate would matter and the Client cannot rule it out, the Client **SHOULD NOT** automatically resend an unanswered prompt. It **SHOULD** tell the user the prompt might already have run and let them decide whether to retry. A retry of the same submission sends the original prompt and key in a new `session/prompt` request. Proxies and conductors forward the key unchanged.
 
@@ -174,7 +181,7 @@ Where the record has to live follows from the transport:
 
 ### Method audit
 
-This audit covers the stable and unstable v2 methods. "Sending it again" means the same parameters, without a key.
+This audit covers stable and unstable v2 methods. The request tables describe what happens when the sender repeats a request with the same parameters and no `idempotencyKey`.
 
 #### Client to Agent requests
 
@@ -184,15 +191,17 @@ This audit covers the stable and unstable v2 methods. "Sending it again" means t
 | `session/new` | Creates a second session. If the first response was lost, the Client never learned that session's ID, so it is never prompted. It stays active until the connection ends, and Agents need not store a session that was never prompted. | Duplicating |
 | `session/fork` (unstable) | Creates a second copy of the source session. The Client can find the unused copy with `session/list` and remove it with `session/delete`. | Duplicating |
 | `session/resume` | Synchronizes the session again. The request's MCP servers and workspace roots replace the previous ones, which are the same on a retry. | Idempotent |
-| `session/close` | Succeeds. The spec already defines closing as idempotent. | Idempotent |
-| `session/delete` | Succeeds. Deleting a missing session already succeeds. | Idempotent |
+| `session/close` | If the session is already closed, the Agent **SHOULD** return an empty result. Clients **SHOULD** treat `-32002` as success. | Idempotent |
+| `session/delete` | If the session no longer exists, the Agent **SHOULD** return an empty result. Clients **SHOULD** treat `-32002` as success. | Idempotent |
 | `session/list` | Read-only. | Idempotent |
-| `session/set_config_option` | Sets the same value and returns the complete current options. A retry sent after a later change to the same option overwrites that change, so Clients retry before sending further changes. | Idempotent |
-| `session/set_title` | Sets the same value again. | Idempotent |
+| `session/set_config_option` | A retry can overwrite a newer value for the same option. On success, the Agent **MUST** return the complete list of options and their current values. | Idempotent |
+| `session/set_title` | A retry can overwrite a newer title. On success, the Agent returns the title it stored. | Idempotent |
 | `session/options` | Read-only. | Idempotent |
-| `tool_call/cancel`, `terminal/cancel` | Has no second effect. Once the tool call is final or the terminal has exited, the retry gets `-32602`, and the `tool_call_update` or `terminal_update` reports what happened. | Idempotent |
-| `auth/login` | Leads to the same authenticated state. The Agent may show the user a second login flow. | Idempotent |
-| `auth/logout` | Ends an authenticated state that has already ended. | Idempotent |
+| `tool_call/cancel` | If the tool call ends before the retry arrives, the Agent returns `-32602`. The Client can read the final status in [`tool_call_update`](https://agentclientprotocol.com/protocol/v2/tool-calls#cancelling-tool-calls). | Idempotent |
+| `terminal/cancel` | If the terminal exits before the retry arrives, the Agent returns `-32602`. The Client can read `exitStatus` in [`terminal_update`](https://agentclientprotocol.com/protocol/v2/tool-calls#cancelling-terminals). | Idempotent |
+| `session/rewind` (unstable) | A successful rewind invalidates its cursor. A retry fails with `-32602`, but the Agent can first [stop work that started after the rewind](https://agentclientprotocol.com/protocol/v2/draft/session-rewind.md#errors). | Idempotent |
+| `auth/login` | The Agent **MAY** ask the user to sign in again. A successful retry leaves the user signed in. | Idempotent |
+| `auth/logout` | If the user is already signed out, the Agent **SHOULD** return an empty result. | Idempotent |
 | `auth/status` | Read-only. | Idempotent |
 | `initialize` | Allowed before the first other request, where the latest successful one applies, and rejected with `-32600` afterwards. On Streamable HTTP each attempt opens a new connection. | Not retried |
 | `session/archive`, `session/unarchive` (unstable) | Succeeds. The RFD already defines both as idempotent. | Idempotent |
@@ -211,13 +220,16 @@ This audit covers the stable and unstable v2 methods. "Sending it again" means t
 
 #### Notifications
 
-| Method | Sending it again | Class |
+The [notification examples](https://agentclientprotocol.com/protocol/v2/overview.md#notifications-and-replay) show why matching parameters alone cannot identify a retry.
+
+| Notification | Effect of a duplicate | Class |
 | - | - | - |
-| `session/cancel` | A later copy can cancel newer foreground work or a newly held prompt. The Client does not resend it. | Not retried |
-| `$/cancel_request` | Receivers ignore a request ID that is unknown or already answered. | Not retried |
-| `session/update` | Upserts replace state by entity ID, but chunks append, so a resent chunk duplicates content. A Client that missed updates calls `session/resume`. | Not retried |
-| `elicitation/complete`, `auth/status_update` | Reports the same state again. | Not retried |
-| `quota/status_update` (unstable) | Reports the same state again. | Not retried |
+| `session/cancel` | A late copy can cancel new foreground work or a newly held prompt. | Not retried |
+| `$/cancel_request` | The receiver [ignores cancellations](https://agentclientprotocol.com/protocol/v2/cancellation.md) for unknown or already answered requests. | Not retried |
+| `session/update` | A late update can overwrite newer state. A duplicate chunk can appear twice in the message. | Not retried |
+| `elicitation/complete` | The Client [ignores the notification](https://agentclientprotocol.com/protocol/v2/elicitation.md#url-completion) if it already handled that `elicitationId`. | Not retried |
+| `auth/status_update` | An older [authentication status](https://agentclientprotocol.com/protocol/v2/authentication.md#status-updates) can replace a newer one. | Not retried |
+| `quota/status_update` | **Draft only.** An older quota snapshot can replace a newer one. | Not retried |
 
 When a connection ends, the Agent may insert or discard a held prompt. Discarding it before insertion leaves its key unused. If it was inserted, the [key lifetime](#how-long-a-key-lasts) determines whether a retry can insert it again.
 
@@ -248,39 +260,38 @@ It differs in four places:
 
 ### Adapter validation
 
-Adapters are the hardest case, because the runtime owns the stored session and the adapter can't write the key and the message in one step. The table shows what the v2 agents of claude-agent-acp and codex-acp do today, and what Claude Code 2.1.319 and Codex 0.166.0 did when tested directly.
+Claude Code and Codex store their own sessions. The table shows how the adapters pass message IDs to them and what we observed with Claude Code 2.1.319 and Codex 0.166.0.
 
 | | claude-agent-acp on Claude Code | codex-acp on Codex |
 | - | - | - |
-| ID of a prompt | The adapter generates a UUID, sends it as the `uuid` of the Claude Agent SDK user message, and returns it as the `messageId`. | The adapter generates a UUID, sends it as `clientUserMessageId` on `turn/start` or `turn/steer`, and returns it as the `messageId`. |
+| ID of a prompt | The adapter generates a UUID, sends it as the `uuid` of the Claude Agent SDK user message, and returns it as the `messageId`. | The adapter assigns a new ID, sends it as `clientUserMessageId` on `turn/start` or `turn/steer`, and returns it as the `messageId`. |
 | Stored for a prompt that starts work | A `user` transcript entry with that `uuid`. | `clientId` on the `userMessage` item. |
 | Stored for a prompt taken in mid-turn | A `queued_command` attachment with that ID as `source_uuid`. `getSessionMessages` returns it as a user message with that `uuid`. | `clientId` on the `userMessage` item, as for `turn/start`. |
 | After a restart | Both are still in the transcript. | Both are returned by `thread/turns/list` with full items. The summary view leaves out a prompt added with `turn/steer`. |
 | The same ID submitted again | Skipped with no second turn, in the same process and after a restart, even when the text differs. A prompt that was taken in mid-turn runs again after a restart. | A new turn every time. Codex does not compare IDs. |
 | Locally handled commands | The adapter's own `/remote-control` never reaches Claude Code. | `/status`, `/rename`, `/logout`, `/skills`, `/mcp`, and others run without a Codex turn and are not stored. |
 
-Both runtimes store an ID that the adapter chooses with each user message, and both adapters already use that ID as the v2 `messageId`. What follows from that:
+Both runtimes store the message ID the adapter supplies. Neither reliably prevents duplicate insertions. Adapters can recognize retries without a separate database.
 
-* **Prompt keys need no extra storage.** The adapter derives the ID from the key, for example a UUIDv5 of the `sessionId` and the key, in place of a random UUID. The runtime then writes the key and the message in one step.
-* **The adapter does the lookup itself.** Neither runtime can be relied on to refuse a repeated ID. Before it submits a keyed prompt, the adapter looks for the derived ID among its pending prompts and in the stored session.
-* **Finding the ID after a restart means reading history.** The adapter keeps an in-memory set of the session's user message IDs. It fills the set from the session's history once, on the first keyed prompt after a restart, and adds each ID when it inserts a message. The set is a cache. The stored session stays the record. Filling it is about the work of a replay, and a replay the Client asked for can fill it. claude-agent-acp's replay already reads the messages before each compaction, which `getSessionMessages` alone leaves out, and the lookup can use the same read. codex-acp pages `thread/turns/list` with full items.
-* **There is no stored prompt to compare a retry with.** The runtimes store the prompt in their own form, and Claude Code itself ignores the text when it skips a repeated ID. This is why comparing prompts is not required.
-* **Keys for locally handled commands can stay in memory.** If a command is live-only and the adapter forgets its key after disconnection, retrying can run the command again.
+* **Assign a distinct ID to each insertion.** Combine a hash of `sessionId` and `idempotencyKey` with a random suffix. The hash identifies the key without exposing it. The suffix distinguishes separate insertions.
+* **Check for retries before sending input.** Share a pending prompt's outcome. For a saved message, return its full ID, including any suffix. Comparing prompts is optional because the runtime can store the input in a different form.
+* **Recover keys from history.** After a restart, map each hash to its message ID on the first keyed prompt. Include messages saved before compaction in Claude Code and prompts added with `turn/steer` in Codex.
+* **Live-only commands can use an in-memory record.** If the adapter forgets a key after disconnection, a retry can run the command again. The new message gets a new ID.
 
 ### Plan
 
 1. Add an optional, nullable `idempotencyKey` to `PromptRequest` in the v2 schema, as an `IdempotencyKey` string type with a length of 1 to 255. Keep it strict: a malformed value fails with `-32602`.
 2. Document the retry classes in one table on the v2 overview page, and add the keyed-prompt rules to the prompt lifecycle, session setup, and transport pages. Replace the "outcome remains uncertain" paragraph in the prompt lifecycle with the keyed behavior.
 3. Add serialization and schema coverage for a valid key, `null`, an empty string, a string over 255 characters, and a non-string value.
-4. Exercise these traces in SDK tests and conformance suites: a retry on the same connection, a retry while held, a retry after an error, the same key in another session, and a retry of a prompt inserted during active work. For response loss followed by close/resume or restart, cover both branches in [How long a key lasts](#how-long-a-key-lasts): a retained message returns its original ID without new work. For a live-only command whose key the Agent forgot, verify that the Client does not automatically repeat a side effect and that a user-confirmed retry can insert a new message.
+4. Test retries on the same connection, while a prompt is held, after an error, and during active work. Check that the same key works independently in another session. After a lost response and a resume or restart, verify [both outcomes](#how-long-a-key-lasts). A retained message keeps its ID without repeating work. For a forgotten live-only command, the Client lets the user decide whether to retry. A new insertion gets a new ID.
 5. Have Client SDKs generate keys by default, and give Agent SDKs a helper that records keys for a session.
-6. Implement the derived ID and the lookup in claude-agent-acp and codex-acp.
+6. Implement key lookup and distinct message IDs in both adapters.
 
 Status on 2026-11-18:
 
 * **Steps 1 to 3 are done.** The field and its tests are in the v2 schema crate. The rules are on the v2 pages, with the retry classes in one table on the [overview page](https://agentclientprotocol.com/protocol/v2/overview.md#retrying-requests).
 * **Steps 4 and 5 are partly done.** Since 2026-11-18, the TypeScript and Rust SDKs let a Client send a key with a prompt. Their example Agents record keys, and their tests cover a retry on the same connection and a retry of a held prompt. Neither SDK generates a key by default or gives Agents a helper that records keys.
-* **Step 6 is open.** Neither adapter implements the lookup.
+* **Step 6 was open at the time.** [claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp/pull/1657) and [codex-acp](https://github.com/agentclientprotocol/codex-acp/pull/775) have since added key lookup.
 
 ## Frequently asked questions
 
@@ -304,13 +315,13 @@ Remote Agents that allocate a sandbox or other resources per session are the cas
 
 ### Why is there no error for a reused key?
 
-A payments API has to refuse a key that comes back with a different amount. Here the cases are narrower. A Client that follows the rules never reuses a key, because it creates one random key per submission. Adapters have no stored copy of the prompt to compare with after a restart. A dedicated error code would also need a rule for intermediaries that rewrite prompts. An Agent that does notice a different prompt rejects it with `-32602`. An Agent that doesn't notice answers as for a retry and inserts nothing.
+A Client uses one key per submission. An adapter might only have the runtime's version of the input after a restart. Intermediaries can also rewrite prompts. Comparing prompts is optional. If the Agent detects a different prompt for a recorded key, it can reject the request with `-32602` (Invalid params). Otherwise it answers as for a retry. Either way, the original key stays recorded.
 
 ### Why is there no time window?
 
 Payments APIs keep a key for a fixed time, such as Stripe's 24 hours. In ACP the key belongs to a message that the Agent already keeps or discards under its own retention. Tying the key to the message matches the rule that a retained message keeps its `messageId`. There is no minimum retry window after disconnect.
 
-A window would do one thing: an adapter could stop reading a session's history early when it looks for a key after a restart. Without one, the adapter reads the history once per session to build an in-memory set of user message IDs, and checks each keyed prompt against that set. The read is about the work of a replay. If that is too slow for long sessions, a window can be added later as a cap on that lookup.
+A fixed window would let an adapter stop reading history early after a restart. Without one, the adapter can read the session once to map keys to message IDs. This costs about as much as replay.
 
 ### Why a field in `params` and not `_meta`, an HTTP header, or the JSON-RPC `id`?
 
@@ -320,7 +331,9 @@ A window would do one thing: an adapter could stop reading a session's history e
 
 ### Why not accept a key on every request?
 
-Stripe accepts a key on every `POST`. ACP could do the same and skip the audit. It would make Agents record an outcome for requests that are already safe to repeat, and for those requests the right answer to a retry is current state, not the first response. A field on one method also shows in the schema which request needs a key.
+For an idempotent request, the receiver can use the current state to handle a retry without storing the first response. For example, once a tool call ends, the Agent rejects a retry of `tool_call/cancel` with `-32602` even if it accepted the first request.
+
+A user can submit the same prompt twice on purpose. The `idempotencyKey` on `session/prompt` lets the Agent distinguish a retry from a new submission. While the Agent recognizes the key for an inserted message, it returns the original `messageId` without inserting another message.
 
 ### Does a key make the work run exactly once?
 
@@ -345,12 +358,13 @@ This RFD doesn't change v1. A v1 `session/prompt` response arrives at the end of
 ### What alternative approaches did you consider, and why did you settle on this one?
 
 * **Document retry classes only.** This is the smallest change and still worth doing, but it leaves `session/prompt` unsafe to retry, which is the case that costs users the most.
-* **Stricter rules.** Agents would compare a retry's prompt with the original, return a dedicated error for a reused key, keep keys for a fixed window, and write the key and the message in one transaction. Adapters have no stored prompt to compare with and no storage of their own for keys (see [Adapter validation](#adapter-validation)). See also [Why is there no error for a reused key?](#why-is-there-no-error-for-a-reused-key) and [Why is there no time window?](#why-is-there-no-time-window).
-* **Let the Client choose the `messageId`.** A Client-chosen ID would deduplicate prompts. The [Message ID RFD](https://agentclientprotocol.com/rfds/message-id.md) rejected Client-generated message IDs. An Agent may still derive its `messageId` from the key, which keeps the ID Agent-owned.
+* **Stricter rules.** Agents would compare a retry's prompt with the original, return a dedicated error for a reused key, keep keys for a fixed window, and write the key and the message in one transaction. Adapters might lack the original prompt or storage of their own for keys (see [Adapter validation](#adapter-validation)). See also [Why is there no error for a reused key?](#why-is-there-no-error-for-a-reused-key) and [Why is there no time window?](#why-is-there-no-time-window).
+* **Let the Client choose the `messageId`.** The [Message ID RFD](https://agentclientprotocol.com/rfds/message-id.md) leaves ID generation to the Agent. The Agent can assign a new ID if a retry causes another insertion.
 * **Resolve by lookup instead of retry.** The Client could call `session/resume` with replay and look for its message. Replay may omit live-only or discarded messages, matching by content is unreliable, and the Client still couldn't tell "not inserted yet" from "never arrived".
 
 ## Revision history
 
+* 2026-12-24: Corrected the storage example. Each insertion needs its own message ID, even after the Agent forgets a key.
 * 2026-11-20: Moved to Preview with the other v2 RFDs.
 * 2026-11-20: The example of storing the key with the message now says to derive the message's ID from the key with a one-way function. "As part of the message's ID" could be read as putting the key in an ID that the Agent sends back.
 * 2026-11-20: Clarified that reconnecting does not guarantee a key survived. Clients should not automatically retry unanswered prompts when duplicate work would matter and cannot be ruled out.

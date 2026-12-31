@@ -198,7 +198,9 @@
   .fold-toggle .acp-icon { flex: none; color: var(--acp-text-2); }
   .fold-toggle[aria-expanded="true"] > .acp-icon { transform: rotate(90deg); }
   .fold-toggle-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
-  .fold-toggle > .chat-sidebar-fact { margin-inline-start: auto; padding-inline-start: var(--acp-2); flex: none; font-weight: 400; }
+  /* A heading without a body: the label stands where it does behind a chevron. */
+  .chat-sidebar-bare { display: flex; flex: 1 1 auto; align-items: center; min-width: 0; min-height: 28px; padding-inline-start: calc(14px + var(--acp-1)); }
+  :is(.fold-toggle, .chat-sidebar-bare) > .chat-sidebar-fact { margin-inline-start: auto; padding-inline-start: var(--acp-2); flex: none; font-weight: 400; }
   .fold-toggle > .chat-sidebar-warning { flex: none; }
   .chat-sidebar-heading .fold-toggle { flex: 1 1 auto; width: calc(100% + 2 * var(--acp-2)); margin-inline: calc(-1 * var(--acp-2)); }
   .fold-toggle[hidden] { display: none; }
@@ -228,6 +230,13 @@
   button.chat-sidebar-job { cursor: pointer; }
   button.chat-sidebar-job:hover { background: var(--acp-surface-2); }
   button.chat-sidebar-job:focus-visible { outline: 2px solid var(--acp-focus); outline-offset: -2px; }
+  .chat-sidebar-file { display: flex; flex: 1 1 auto; align-items: baseline; gap: var(--acp-2); min-width: 0; padding: var(--acp-1); margin-inline-start: calc(-1 * var(--acp-1));
+    border: 0; border-radius: var(--acp-radius-sm); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+  .chat-sidebar-file:hover { background: var(--acp-surface-2); }
+  .chat-sidebar-file:focus-visible { outline: 2px solid var(--acp-focus); outline-offset: -2px; }
+  .chat-sidebar-file > .chat-sidebar-glyph { width: 1ch; color: var(--acp-text-2); }
+  .chat-sidebar-file-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .chat-sidebar-file > .chat-sidebar-job-about { flex: 1 1 0; min-width: 0; }
   .chat-sidebar-job-name, .chat-sidebar-job-about { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .chat-sidebar-job-about { color: var(--acp-text-2); font-size: var(--acp-text-sm); }
   #files-region { display: flex; flex-direction: column; min-width: 0; min-height: 0;

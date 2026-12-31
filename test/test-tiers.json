@@ -7,8 +7,8 @@
     "R"
   ],
   "counts": {
-    "P": 2160,
-    "E": 6922,
+    "P": 2159,
+    "E": 7062,
     "R": 0
   },
   "defaulted": [],
@@ -538,7 +538,6 @@
     "test/agentsListing.test.ts": {
       "buildAgentsSnapshot (browser host projection, 57-05) > a consented cold agent shows the cold body and no session rows": "P",
       "buildAgentsSnapshot (browser host projection, 57-05) > a live listing shows agent-listed rows and one load-more leaf": "P",
-      "buildAgentsSnapshot (browser host projection, 57-05) > agent rows are chipped with the definition's scope, and unchipped without one": "E",
       "buildAgentsSnapshot (browser host projection, 57-05) > an advertised sign-in method feed keeps env names only and never a value": "E",
       "buildAgentsSnapshot (browser host projection, 57-05) > an expired-consent agent shows its local rows plus the consent leaf": "P",
       "buildAgentsSnapshot (browser host projection, 57-05) > the consent block carries both shipped warnings only for an npx agent definition": "E",
@@ -599,7 +598,7 @@
       "agentsViewContract > validateAgentsIntent > rejects unexpected extra fields (strict key allowlist)": "E"
     },
     "test/agentsViewProjection.test.ts": {
-      "agentsView projection: browser switch (57-02 Task 1) > agent rows: the executable path moves to the tooltip and the host's scope chip stands in": "E",
+      "agentsView projection: browser switch (57-02 Task 1) > agent rows: the executable path moves to the tooltip": "E",
       "agentsView projection: browser switch (57-02 Task 1) > annotations merge by row id over the projection, with no own-undefined keys": "P",
       "agentsView projection: browser switch (57-02 Task 1) > native mode (no browser switch) gains no browser-only field and keeps shortCwd": "P",
       "agentsView projection: browser switch (57-02 Task 1) > unsupported known-capability rows are openable:false; unknown-capability rows are not inert": "P",
@@ -1004,8 +1003,28 @@
       "available commands chain (G-05-4) > renderer fed the real host posts (empty list) shows the G-05-4 hint and no popup on '/'": "E"
     },
     "test/awaySummary.test.ts": {
-      "summary since the last view > counts answers, files, failures and questions from the marked row on": "E",
-      "summary since the last view > stays the plain sentence when there is nothing to count or the row is gone": "E"
+      "summary since the last view > adds no file part for a tool with a reported diff": "E",
+      "summary since the last view > counts failed tools": "E",
+      "summary since the last view > counts open questions and permission requests as they are now": "E",
+      "summary since the last view > does not count a turn that is still running": "E",
+      "summary since the last view > ignores streamed agent text and notices, but listens to tools, prompts and turn ends": "E",
+      "summary since the last view > stays the plain sentence when there is nothing to count or the row is gone": "E",
+      "summary since the last view > words the example line and leaves out zero counts": "E"
+    },
+    "test/backToLastSeen.test.ts": {
+      "the back-to-last-seen link > goes away when a message is sent, the chat is left or the row is gone": "E",
+      "the back-to-last-seen link > keeps the row when the marker is acknowledged and shows the line above it when still there": "E",
+      "the back-to-last-seen link > new output while present does not bring it back; a new first-unseen row after being away does": "E",
+      "the back-to-last-seen link > offers no link while the arrival still shows the place, then forgets it once reached": "E",
+      "the back-to-last-seen link > remembers the first unseen row on arrival and leads to it above the view": "E"
+    },
+    "test/backToLastSeenView.test.ts": {
+      "the back-to-last-seen link in the web view > a pointer activation does not move focus": "E",
+      "the back-to-last-seen link in the web view > appears above the view, returns to the row with the line above it, and focuses it from the keyboard": "E",
+      "the back-to-last-seen link in the web view > follows the nearest shown row when display modes hide the remembered row": "E",
+      "the back-to-last-seen link in the web view > goes when the place is scrolled into view, the user sends, leaves or the row is removed": "E",
+      "the back-to-last-seen link in the web view > keeps the link after the new-text line is acknowledged and scrolls the row itself to the top": "E",
+      "the back-to-last-seen link in the web view > stays off for output while present, returns after being away again, and keeps following off until Jump to latest": "E"
     },
     "test/backgroundVisibility.e2e.test.ts": {
       "background visibility > a crash while covered stays host-truthful: the card shows the crash and the agent record survives (BGND-02)": "E",
@@ -1398,6 +1417,9 @@
       "session survives refresh and new tabs, then logout revokes access": "E",
       "the terminal's link signs a new browser in and shows the named chat": "E"
     },
+    "test/browser/webapp/backToLastSeen.spec.ts": {
+      "returns to the first unseen row from the end and keeps both controls clear at phone width": "E"
+    },
     "test/browser/webapp/backgroundTasks.spec.ts": {
       "background tasks are listed, warned about on close, and stopped one by one": "E"
     },
@@ -1470,8 +1492,8 @@
       "every work-state discriminator is its own host label and root completion infers nothing": "E"
     },
     "test/browser/webapp/childNested.spec.ts": {
-      "Find reaches a child behind a collapsed branch and the host reveals the path": "E",
       "branch and idle-group disclosure, rollup-free nesting and keyboard navigation stay host-owned": "E",
+      "the filter reaches a child behind a collapsed branch and the host reveals the path": "E",
       "two pending children roll up exactly and Next presents each child owner": "E"
     },
     "test/browser/webapp/childRecovery.spec.ts": {
@@ -1543,6 +1565,11 @@
       "every visible shell button uses the body font, not the platform UI font": "E",
       "phase-sized image workload re-mounts within the load-tolerant p95 ceiling in both contrast modes": "E",
       "the delivered workflow discloses exact escaped argv under CSP with keyboard focus": "E"
+    },
+    "test/browser/webapp/continueWith.spec.ts": {
+      "Continue with puts the conversation in the new chat's message box and sends nothing": "E",
+      "at phone width the Continue with panel fits and its buttons can be reached": "E",
+      "declining consent returns to the source chat with its draft and no new chat": "E"
     },
     "test/browser/webapp/diagnostics.spec.ts": {
       "a crash is reported with its real context": "E",
@@ -1701,7 +1728,7 @@
       "gives every fold state its own geometry, hides the split, and lets the expanded pane take the freed height": "E",
       "ignores absent, unknown and corrupt stored fold ids": "E",
       "keeps the stored agentsHeight and restores the same split after folding and unfolding": "E",
-      "search and New work while Chats is folded, the saved fold stays chats, and closing search restores the fold": "E",
+      "the filter and New work while Chats is folded, and closing the filter restores the saved fold": "E",
       "two tabs folding different left panes merge into one stored set": "E"
     },
     "test/browser/webapp/lifecycle.spec.ts": {
@@ -1789,8 +1816,10 @@
       "saved projects list newest first and reopen one without spawning": "E"
     },
     "test/browser/webapp/projectsForget.spec.ts": {
-      "Forget on a selected row is refused as project-in-use and keeps the row": "E",
-      "a missing row offers Forget and disappears only after a successful write": "E"
+      "Forget on the current row is disabled with the in-use reason and the API refuses": "E",
+      "Forget refused by another live tab is shown on the message line and keeps the row": "E",
+      "a missing row still offers Forget and carries the missing badge": "E",
+      "an available row offers Forget, asks first, and disappears only after a successful write": "E"
     },
     "test/browser/webapp/projectsPreselect.spec.ts": {
       "a ?project= URL preselects a saved project with zero runtime": "E",
@@ -1955,9 +1984,9 @@
     "test/browser/webapp/roots.spec.ts": {
       "launcher projects the real catalog and cancels back to the prior selection": "E",
       "next-input reveals the pending owner, never answers, and reports a truthful no-target": "E",
+      "opening a chat from the filter switches with zero navigation, and the chat keeps its menu": "E",
       "rename under an active stream updates title without interrupting the turn": "E",
       "scoped stop succeeds to the next root, keeps retained work, and leaves another connection alone": "E",
-      "search activation switches with zero navigation; a gone card is inert with a truthful notice": "E",
       "stopping the only root returns to the launcher surface": "E",
       "switching roots sends only overview/activate and zero ACP navigation frames": "E",
       "two live roots share raw sessionId 'smoke-session' and stream independently": "E"
@@ -1998,8 +2027,8 @@
       "with no conversation the rail drops its duplicate start and count, and agent rows rest unhighlighted": "E"
     },
     "test/browser/webapp/round2RailData.spec.ts": {
-      "Agents precedes Chats in the rail and a project-scoped row keeps its badge": "E",
-      "browser agent rows hide the Global badge, show no scope chip without a project override, and keep the path in the tooltip": "E",
+      "Agents precedes Chats in the rail": "E",
+      "browser agent rows hide the description and keep the executable path in the tooltip": "E",
       "two conversations in one project omit the repeated project label and each card carries its relative activity time": "E"
     },
     "test/browser/webapp/round2Rows.spec.ts": {
@@ -2026,6 +2055,7 @@
       "Files and Projects carry different icons in the header and the narrow strip": "E"
     },
     "test/browser/webapp/runningGroups.spec.ts": {
+      "a chat of another project shows unread and clears when read there": "E",
       "a request in another project reaches the bell, the strip and one notification of two tabs": "E",
       "activity times stand in one column on every kind of card": "E",
       "other projects appear as groups, and a click switches to the chat": "E",
@@ -2183,6 +2213,11 @@
     },
     "test/browser/webapp/tuiSync.spec.ts": {
       "the terminal client and the browser stay in step on one server": "E"
+    },
+    "test/browser/webapp/uncommittedChanges.spec.ts": {
+      "a project without git shows neither counts nor the page": "E",
+      "shows the counts, the changes of the project and new ones after reading again": "E",
+      "the right column lists the changed files and leads to one of them": "E"
     },
     "test/browser/webapp/unreadAck.spec.ts": {
       "(a) a hidden tab keeps its dot and marker; becoming visible sends no ack; a timeline wheel acks the rendered revision": "E",
@@ -2929,7 +2964,8 @@
       "chat sidebar headings > gives plan the progress and running its count and a needs-input warning": "E",
       "chat sidebar headings > gives plan usage the highest known percentage and warns on any limit": "E",
       "chat sidebar headings > gives queued the total, or the waiting count when it is empty, and warns on a held message": "E",
-      "chat sidebar headings > keeps today's order and leaves out absent sections": "E"
+      "chat sidebar headings > keeps today's order and leaves out absent sections": "E",
+      "chat sidebar headings > lists the uncommitted changes of the project last, without asking for attention": "E"
     },
     "test/chatSidebarView.test.ts": {
       "chat sidebar view folds (fake DOM) > draws the present sections in order from the shared headings": "E",
@@ -2937,6 +2973,8 @@
       "chat sidebar view folds (fake DOM) > keeps the fact and shows the heading warning only while folded": "E",
       "chat sidebar view folds (fake DOM) > leaves every body out when all are folded, and draws absent sections not at all": "E",
       "chat sidebar view folds (fake DOM) > makes the whole heading row one quiet toggle with the label as its accessible name": "E",
+      "chat sidebar view folds (fake DOM) > opens a changed file, or all of them, and names the kind for a screen reader": "E",
+      "chat sidebar view folds (fake DOM) > says that nothing is uncommitted in one line, without a toggle": "E",
       "chat sidebar view folds (fake DOM) > toggles from the button, keeps focus on it across the full redraw, and opens the plan from its body only": "E"
     },
     "test/chatV2Delivery.test.ts": {
@@ -3033,7 +3071,7 @@
       "chat view comforts > review: a failed insert problem stays until the notes change, not on a streaming render": "E",
       "chat view comforts > review: an open file stays open when a sixth file is changed": "E",
       "chat view comforts > review: retrying the insert hides the old problem before trying again": "E",
-      "chat view comforts > says at the unread mark what came, and opens the changed files from it": "E",
+      "chat view comforts > says at the unread mark what came, with no file count and no link": "E",
       "chat view comforts > warns once about a full context window and runs the agent's command": "E"
     },
     "test/chatViewPresenter.test.ts": {
@@ -3112,6 +3150,13 @@
       "visibility toggles report every cycle to the host > selecting the modes in order posts collapsed, show, hide, auto": "E",
       "visibility toggles report every cycle to the host > the child strip's menu reports the child scope's resulting mode": "E",
       "visibility toggles report every cycle to the host > the tool group reports kind tool and leaves reasoning alone": "E"
+    },
+    "test/chatsFilter.test.ts": {
+      "chats filter > hides chats, subagents and projects in place, also in a folded project": "E",
+      "chats filter > keeps a chat for its own words, or above the subagents that have them": "E",
+      "chats filter > opens the first match with Enter, a subagent rather than the chat above it": "E",
+      "chats filter > starts with the words from before a switch of project, in an open box": "E",
+      "chats filter > the button and a typed letter show the box; Escape clears it, then takes it away": "E"
     },
     "test/childAckGate.test.ts": {
       "56-12 child ack gate — the pair identity and per-child floors > closes on an ineligible child observation and needs a new interaction": "E",
@@ -3253,7 +3298,6 @@
     },
     "test/childSearch.test.ts": {
       "search: searchOverview child hits > carries the owning card, the row and the host ancestor path": "P",
-      "search: searchOverview child hits > counts child hits in the same match total": "E",
       "search: searchOverview child hits > lists child hits after every root hit": "E",
       "search: searchOverview child hits > matches a child title, description or ancestor title case-insensitively": "P",
       "search: searchOverview child hits > matches a collapsed or grouped child and never an idle-group row": "E",
@@ -3945,6 +3989,59 @@
     "test/contextNotice.test.ts": {
       "context notice > comes at 80 percent, stays away once dismissed, and returns after the agent made room": "E",
       "context notice > says nothing without numbers and offers no command the agent lacks": "E"
+    },
+    "test/continueWith.test.ts": {
+      "Continue with another agent: choosing and planning > offers every other agent with its display name, never the source agent": "E",
+      "Continue with another agent: choosing and planning > plans the whole chat in the source project": "E",
+      "Continue with another agent: choosing and planning > refuses a missing agent, the same agent and an empty chat": "E",
+      "Continue with another agent: failures > keeps an over-long draft when it alone exceeds the cap": "E",
+      "Continue with another agent: failures > raises a chat-scoped warning through the center, with the tab when given": "E",
+      "Continue with another agent: joining the conversation with the user's draft > gives exactly one empty line also when the conversation has no trailing newline": "E",
+      "Continue with another agent: joining the conversation with the user's draft > joins exactly up to the draft cap": "E",
+      "Continue with another agent: joining the conversation with the user's draft > keeps the user's draft as it is when the two together exceed the draft cap": "E",
+      "Continue with another agent: joining the conversation with the user's draft > puts the conversation first, one empty line, then the draft and shifts a caret by the prefix": "E",
+      "Continue with another agent: joining the conversation with the user's draft > uses the conversation alone when the user typed nothing, with the caret at the end": "E",
+      "Continue with another agent: the text > cuts an over-long text from the beginning, says so in the text and reports cut": "E",
+      "Continue with another agent: the text > formats the limit the same in the text and the notice": "E",
+      "Continue with another agent: the text > keeps the last 20 user/agent messages and says so in the text": "E",
+      "Continue with another agent: the text > keeps the whole chat without a marker when it is within 20 messages": "E",
+      "Continue with another agent: the text > never splits a surrogate pair when the beginning is left out": "E",
+      "Continue with another agent: the text > uses the Save as Markdown formatting, leaves tool output out and keeps one line per tool": "E"
+    },
+    "test/continueWithPanel.test.ts": {
+      "Continue with another agent panel > a restore tail still leaves newer typing alone": "E",
+      "Continue with another agent panel > asks for the agents, shows the warning for the chosen one and submits the chosen scope": "E",
+      "Continue with another agent panel > closes on Escape and returns focus to the message box": "E",
+      "Continue with another agent panel > joins the arriving conversation before typed text, keeps the caret in it and reports the joined draft": "E",
+      "Continue with another agent panel > keeps the user's draft and reports it when the two together exceed the cap": "E",
+      "Continue with another agent panel > offers only the chat's View menu action when there are messages": "E",
+      "Continue with another agent panel > puts only the conversation into an empty box, with the caret at its end": "E",
+      "Continue with another agent panel > says the connection is gone while waiting and asks again when it returns": "E",
+      "Continue with another agent panel > says when no other agent exists and keeps Continue disabled": "E"
+    },
+    "test/continueWithServer.test.ts": {
+      "Continue with another agent (server) > a failed start says so on the source chat and returns to it with nothing half done": "E",
+      "Continue with another agent (server) > asks for consent first; declining leaves the source chat open and unchanged": "E",
+      "Continue with another agent (server) > keeps the user's draft, reports why, and does not send the conversation over the cap": "E",
+      "Continue with another agent (server) > leaves the beginning out over the limit and says so in the text and the chat": "E",
+      "Continue with another agent (server) > offers the other agents of the project and launches a new chat with the conversation in its draft": "E",
+      "Continue with another agent (server) > puts the conversation before a draft the new chat already has and sends the conversation alone": "E",
+      "Continue with another agent (server) > starts the new chat after consent is accepted": "E"
+    },
+    "test/continueWithTui.test.ts": {
+      "Continue with another agent (terminal) > opens from the chat menu, loads the other agents and sends the chosen scope": "E",
+      "Continue with another agent (terminal) > says when no other agent exists and when the connection is gone": "E",
+      "Continue with another agent: terminal message box > keeps the user's draft, reports it and tells why when the two together exceed the cap": "E",
+      "Continue with another agent: terminal message box > puts only the conversation into an empty box, with the caret at its end": "E",
+      "Continue with another agent: terminal message box > puts the conversation before typed text and keeps the caret in the text": "E"
+    },
+    "test/continueWithVscode.test.ts": {
+      "Continue with another agent (VS Code) > a failed start raises the failure on the source chat and restores it": "E",
+      "Continue with another agent (VS Code) > answers the options with every other agent and its display name": "E",
+      "Continue with another agent (VS Code) > asks for consent first; declining leaves the source chat as it was": "E",
+      "Continue with another agent (VS Code) > opens a new chat with the other agent and puts the conversation into its draft": "E",
+      "Continue with another agent (VS Code) > reports a chat without messages and starts nothing": "E",
+      "Continue with another agent (VS Code) > starts the new chat after consent is accepted": "E"
     },
     "test/contrastTokens.test.ts": {
       "standalone design tokens meet WCAG AA (INV-6) > LATTE > accent-text on accent-soft reaches 4.5:1": "E",
@@ -4791,6 +4888,23 @@
       "git_patch parser edge cases (F13) > splits unquoted equal-name diff --git headers with spaces": "E",
       "git_patch parser edge cases (F13) > still rejects malformed patches instead of truncating them": "E"
     },
+    "test/gitView.test.ts": {
+      "the git view of a real repository > compares a long file with a small change, and leaves out what has no lines": "E",
+      "the git view of a real repository > counts the commits before and behind the upstream": "E",
+      "the git view of a real repository > does not start the repository's fsmonitor": "E",
+      "the git view of a real repository > does not write to the repository, also when only a file's time changed": "E",
+      "the git view of a real repository > ends a git that takes too long": "E",
+      "the git view of a real repository > follows a repository that is made later": "E",
+      "the git view of a real repository > lists every kind of change with its lines": "E",
+      "the git view of a real repository > offers nothing outside of a repository or without git": "E",
+      "the git view of a real repository > reads a repository without a commit, a linked worktree and a conflict": "E",
+      "the git view of a real repository > shows a project in a subdirectory only its own files": "E",
+      "when the server asks git > asks a git that fails less and less often, until the user asks": "E",
+      "when the server asks git > names a repository of another user, and hides what an old git cannot do": "E",
+      "when the server asks git > reads a removed file that is still there once, and paths with spaces": "E",
+      "when the server asks git > runs only with an approved agent, and answers many clients with one status": "E",
+      "when the server asks git > takes nothing unchecked from the wire": "E"
+    },
     "test/guards.test.ts": {
       "errorMessage > Error subclass": "P",
       "errorMessage > object": "P",
@@ -5296,8 +5410,8 @@
       "jump to latest (UXR-03) > leaves a detached reader's scrollTop unchanged when content lands below": "E",
       "jump to latest (UXR-03) > leaves exactly one control after switching child → chat": "E",
       "jump to latest (UXR-03) > leaves no control after switching to the add form": "E",
-      "jump to latest (UXR-03) > mounts one hidden control inside .middle after [data-role='timeline']": "P",
       "jump to latest (UXR-03) > mounts the same control inside the child transcript": "E",
+      "jump to latest (UXR-03) > mounts the transcript controls inside .middle after [data-role='timeline']": "E",
       "jump to latest (UXR-03) > performs no DOM write for a repeated identical update": "E",
       "jump to latest (UXR-03) > pointer activation on an already keyboard-focused pill hands focus to the content": "E",
       "jump to latest (UXR-03) > pointerdown prevents the focus transfer and pointer activation never focuses": "E",
@@ -5378,10 +5492,10 @@
       "leaf helpers (P02b domain) > viewport helpers expose the 600px breakpoint and a 1440 fallback without a window": "P"
     },
     "test/leftPaneFolds.test.ts": {
+      "left pane folds (fake DOM shell) > an open filter shows a folded pane without changing the saved fold": "E",
       "left pane folds (fake DOM shell) > has one row template per fold state and hides the split when either pane folds": "E",
       "left pane folds (fake DOM shell) > never changes the stored agentsHeight while folding and restores it on unfold": "E",
-      "left pane folds (fake DOM shell) > puts quiet disclosure toggles inside both h2 headings, with exact accessible names": "E",
-      "left pane folds (fake DOM shell) > search expands Chats and shows its results without changing the saved fold": "E"
+      "left pane folds (fake DOM shell) > puts quiet disclosure toggles inside both h2 headings, with exact accessible names": "E"
     },
     "test/legacyMessages.test.ts": {
       "legacy messages (2C adapter) > timeline records > a child row scopes the entry to the child and keys it apart from the root row": "P",
@@ -6824,9 +6938,11 @@
       "projects feature (compiled module via shared fakeDom) > does nothing at startup without a hint or a fresh bootstrap": "E",
       "projects feature (compiled module via shared fakeDom) > forget asks first, says what stays, and sends nothing on Cancel": "E",
       "projects feature (compiled module via shared fakeDom) > forget shows one sentence on other statuses and network failures and keeps the row": "E",
+      "projects feature (compiled module via shared fakeDom) > forget shows the project-in-use refusal where the other failures go and keeps the row": "E",
       "projects feature (compiled module via shared fakeDom) > hides the drawer outside the authorized state": "E",
       "projects feature (compiled module via shared fakeDom) > keeps the project and says why when the switch is refused": "E",
       "projects feature (compiled module via shared fakeDom) > leaves the project of a live chat from a row and from the form": "E",
+      "projects feature (compiled module via shared fakeDom) > offers Forget for an available non-current row too": "E",
       "projects feature (compiled module via shared fakeDom) > projects the effective agent catalog and the launcher options": "P",
       "projects feature (compiled module via shared fakeDom) > refuses a directory submit while the connection is not live and never opens the launcher": "P",
       "projects feature (compiled module via shared fakeDom) > renders the current row and the per-row open/new-tab/forget actions": "P",
@@ -7101,9 +7217,16 @@
       "the table of keys > every listed key is the one its handler matches": "E",
       "the table of keys > other modifiers make another key, and a letter with Alt goes by its position": "E",
       "the terminal's line after a finished turn > stands below the last row": "E",
+      "the transcript with finished turns > appends without geometry reads when no marker shows or the summary stays the same": "E",
       "the transcript with finished turns > does not keep tools that arrive later from folding with the ones before": "E",
+      "the transcript with finished turns > follows the end after appended rows when the marker above goes in the same tick": "E",
+      "the transcript with finished turns > follows the end after appended rows when the summary shrinks above the view in the same tick": "E",
       "the transcript with finished turns > goes to a row and puts the focus on it": "E",
+      "the transcript with finished turns > keeps a detached reader's place after appended rows and a summary change in the same tick": "E",
+      "the transcript with finished turns > keeps a detached reader's place when the summary gains a line": "E",
+      "the transcript with finished turns > keeps a reader at the end at the end when the summary gains a line": "E",
       "the transcript with finished turns > puts it before the mark of new text, and again after a snapshot": "E",
+      "the transcript with finished turns > settles one burst of appends once without geometry reads inside it": "E",
       "the transcript with finished turns > shows the line below its turn, once the turn has ended": "E",
       "your messages in this chat > lists them newest first, with the first line, the position, or the names of the files": "E"
     },
@@ -7576,12 +7699,6 @@
       "usage limit (v2) > offers again when the limit still holds, and keeps the queue waiting": "P",
       "usage limit (v2) > offers to go on after the reset, and does so before the queued messages": "P",
       "usage limit (v2) > sends the same message again when the agent never began": "P"
-    },
-    "test/searchFeature.test.ts": {
-      "search feature (compiled module via shared fakeDom) > keeps the focus in the results when a snapshot draws them again": "E",
-      "search feature (compiled module via shared fakeDom) > search badges render N queued from the host count and omit the badge at 0": "E",
-      "search feature (compiled module via shared fakeDom) > the rail toggle opens and closes the search row through the escape stack": "E",
-      "search feature (compiled module via shared fakeDom) > typing renders the empty-result block and the cleared status": "E"
     },
     "test/sendGate.test.ts": {
       "send gate (S09-F1) > busy rules count connecting and any active turn, but not initial, crashed or binding": "P",
@@ -8151,7 +8268,8 @@
       "project feed over a real server > follows chats of every project without binding, starting or opening anything": "E",
       "project feed over a real server > names a subagent while it runs": "E",
       "project feed over a real server > refuses a project claim": "E",
-      "project feed over a real server > sends nothing while text streams, and nothing after the unsubscribe": "E"
+      "project feed over a real server > sends nothing while text streams, and nothing after the unsubscribe": "E",
+      "project feed over a real server > shows a chat of another project unread in the feed and clears it when read there": "E"
     },
     "test/serverProjectFiles.test.ts": {
       "server files/read > answers a malformed line with a typed files/refused instead of dropping it (53-CR-03)": "E",
@@ -8173,8 +8291,8 @@
       "server tool/open-location resolution > resolves a stored root location to files/open with a project-relative path and its line": "E"
     },
     "test/serverProjectForgetHistory.test.ts": {
+      "serverProjectForgetHistory: forget drops the history namespace (57-09 Task 3) > a forgotten folder added again while it still exists starts fresh with a new project id": "E",
       "serverProjectForgetHistory: forget drops the history namespace (57-09 Task 3) > a refused or failed forget leaves every document byte-identical": "E",
-      "serverProjectForgetHistory: forget drops the history namespace (57-09 Task 3) > a removed and re-added folder starts fresh with a new project id": "E",
       "serverProjectForgetHistory: forget drops the history namespace (57-09 Task 3) > a successful forget drops only that project's slice from every document": "E",
       "serverProjectForgetHistory: forget drops the history namespace (57-09 Task 3) > shutdown retires every project's discovery owners and keeps both histories durable": "E"
     },
@@ -8198,10 +8316,10 @@
       "project catalog HTTP surface > an unknown catalog version is reported as a catalog error and never rewritten": "E",
       "project catalog HTTP surface > coalesces concurrent opens and selects to one persisted project id": "E",
       "project catalog HTTP surface > forgets a missing row durably": "E",
+      "project catalog HTTP surface > forgets an available row durably when no runtime uses it": "E",
       "project catalog HTTP surface > persists a selection and a second server process lists the same identity": "E",
       "project catalog HTTP surface > refuses a selection the catalog cannot persist and reports no project": "E",
       "project catalog HTTP surface > refuses to follow a retargeted alias and keeps the saved canonical path": "E",
-      "project catalog HTTP surface > refuses to forget an available directory even without a runtime": "E",
       "project catalog HTTP surface > refuses to reopen a saved project whose directory is gone and retains the row": "E",
       "project catalog HTTP surface > rejects an unknown forget id and a body with extra keys": "E",
       "project catalog HTTP surface > rejects unknown ids and non-projectId bodies without creating a runtime": "E",
@@ -8939,6 +9057,14 @@
       "settings drawer (item 12, compiled feature via shared fakeDom) > reopening the drawer keeps a still-dirty draft": "E",
       "settings drawer (item 12, compiled feature via shared fakeDom) > reopening the drawer while reconnecting shows server facts for a lost edit": "E"
     },
+    "test/settingsEdits.test.ts": {
+      "shared settings frames > handles management, effective, saved, removed and rejected like the web app": "E",
+      "shared settings session > keeps a dirty draft across a broadcast, reports it once, and treats our own echo as ours": "E",
+      "shared settings session > refuses invalid values, absent removals and offline writes without posting": "E",
+      "shared settings session > saves and removes with the stored revision and the parsed value": "E",
+      "shared settings session > sends logLevel to the global scope even when the project scope is the default": "E",
+      "shared settings session > takes over the current value and revision of a rejected write": "E"
+    },
     "test/settingsRemoval.test.ts": {
       "logLevel removal and hand-written project cleanup > removes a hand-written project logLevel and never lets it win over global": "P",
       "settings removal restores inheritance (SET-01/SET-04) > a removal revealing an invalid global value falls back with its diagnostic": "E",
@@ -8991,13 +9117,27 @@
       "global settings raw preservation > preserves an unknown key verbatim across a known-key save and diagnoses it": "E",
       "global settings raw preservation > re-reads the file inside the mutation FIFO so a hand edit survives a save": "P"
     },
+    "test/settingsViewList.test.ts": {
+      "shared setting list > has every catalog key exactly once, ordered by section": "E",
+      "shared setting list > the terminal page chooses the editor from metadata, not from the key": "E",
+      "shared setting list > the terminal page lists one row per listed setting and skips missing facts": "E",
+      "shared setting list > the web app renders one row per listed setting in the shared order and skips missing facts": "E"
+    },
     "test/settledProjectionAliasing.test.ts": {
       "settled interaction projections keep their no-alias invariant (S13-F11) > settled elicitations copy the child record after projection": "E",
       "settled interaction projections keep their no-alias invariant (S13-F11) > settled permissions copy options, locations and child after projection": "E"
     },
     "test/sharedComponentParity.test.ts": {
-      "shared component host parity > agents: the browser-only source-scope chip renders identically in both mounts": "E",
+      "shared component host parity > agents: the native entry and the host adapter render byte-identical trees": "E",
       "shared component host parity > overview: the native entry and the host adapter render byte-identical trees": "E"
+    },
+    "test/sharedReadStates.test.ts": {
+      "project feed with unread > carries the flag for active subagents and keeps drafts and scheduled counts out": "E",
+      "project feed with unread > publishes on a flag flip and on a read, not for each streamed chunk": "E",
+      "shared read state > announces only a flag flip, not every append or ack": "E",
+      "shared read state > clears only up to the acked revision and keeps a mark until opened or read with all": "E",
+      "shared read state > mirrors the per-tab read operations of a roots presentation": "E",
+      "shared read state > tracks child unread per chat and child and forgets chats that left the membership": "E"
     },
     "test/shellDuplicateTab.test.ts": {
       "duplicate tab action > is hidden without a project or conversation, and while the launcher is shown": "E"
@@ -10440,6 +10580,9 @@
       "terminal client > signs in by password without showing it, and opens a chat that is also open in the browser": "E",
       "terminal client > stays usable from 40 to 200 columns, and says so when it is too small": "E"
     },
+    "test/tuiBackToLastSeen.test.ts": {
+      "terminal client: back to last seen > goes back to the first unseen row from the line, and offers it in the chat menu while it would be shown": "E"
+    },
     "test/tuiBox.test.ts": {
       "keeps the frame at exactly the requested width for a cut wide title": "E",
       "keeps the frame at exactly the requested width for a plain title": "E"
@@ -10516,6 +10659,9 @@
       "terminal composer: settling a send of a chat left behind > keeps an unconfirmed text when the connection was lost while away": "E",
       "terminal composer: settling a send of a chat left behind > removes the stored text when it was accepted while away and does not bring it back": "E",
       "terminal composer: settling a send of a chat left behind > shows the server's draft on return instead of the stored text": "E"
+    },
+    "test/tuiContinueWith.test.ts": {
+      "terminal client: Continue with another agent > puts the conversation in the new chat's message box from the chat menu and sends nothing": "E"
     },
     "test/tuiDense.test.ts": {
       "terminal client: dense chat > copies, folds and unfolds where the words stand": "P",
@@ -10679,13 +10825,16 @@
       "terminal client: several projects > comes back to the same chat with its draft, and keeps no second copy of the draft": "E",
       "terminal client: several projects > counts the subagents of another project, or lists them all": "E",
       "terminal client: several projects > does not start the agent chosen for a project that was left before it was there": "E",
+      "terminal client: several projects > forgets another saved project after asking, and refuses the open one as in use": "E",
       "terminal client: several projects > goes back with Esc at once and finds the draft": "E",
       "terminal client: several projects > keeps the whole of a text that is too long for the server, also in the editor": "E",
       "terminal client: several projects > lists the agents and saved sessions of the other project, and opens one there": "E",
       "terminal client: several projects > lists the chats of the other project, folds it, and opens one from there": "E",
+      "terminal client: several projects > marks an unread chat of another project with * and clears it when read there": "E",
       "terminal client: several projects > names the project, its directory and its branch at the top, and offers the others from there": "E",
       "terminal client: several projects > offers a new chat in the other project from its header": "E",
       "terminal client: several projects > says that a chat elsewhere waits, and goes there from the menu": "E",
+      "terminal client: several projects > shows the project-in-use refusal in the question for a project another chat uses": "E",
       "terminal client: several projects > works in a narrow terminal": "E"
     },
     "test/tuiPrompts.test.ts": {
@@ -10738,6 +10887,18 @@
       "terminal leaf renderers clean remote text > cleans a problem shown above a prompt field": "E",
       "terminal leaf renderers clean remote text > cleans a project problem in the saved sessions menu": "E"
     },
+    "test/tuiServerSettings.test.ts": {
+      "terminal client: server settings > Cancel and Escape drop typed dialog text, even after a broadcast, and leave no notice": "E",
+      "terminal client: server settings > changes a setting through settings/save in the selected scope and removes the stored value": "E",
+      "terminal client: server settings > does not overwrite a change made while the connection was lost with the dialog open": "E",
+      "terminal client: server settings > lists every setting with its effective value and layer, and switches the scope": "E",
+      "terminal client: server settings > reports a change by another client and applies mine only after the conflict is shown": "E",
+      "terminal client: server settings > says on the Saved messages and Unsent messages pages that they can contain secrets": "E",
+      "terminal client: server settings > shows an invalid inactivity value in the dialog, and Cancel drops it": "E",
+      "terminal client: server settings > uses the other client's value on Use current without writing it again": "E",
+      "terminal client: server settings > writes nothing when saving the unchanged dialog value after a broadcast": "E",
+      "terminal server settings page: dropping a kept draft > offers Discard unsaved value after a refusal that is no conflict": "E"
+    },
     "test/tuiSettings.test.ts": {
       "terminal client: own keys and colours > gives a usual key of another action away, and says when none is left": "E",
       "terminal client: own keys and colours > keeps the folded sections in the view file and leaves them out when empty": "E",
@@ -10778,13 +10939,16 @@
       "terminal client: this chat > comes by itself with background work, and stops it": "E",
       "terminal client: this chat > folds from the keyboard in the narrow window, keeping the selection on the heading": "E",
       "terminal client: this chat > folds with the mouse, keeps all folded across a restart, and ignores absent sections": "E",
+      "terminal client: this chat > lists the uncommitted changes and opens the diff of one over the list": "E",
       "terminal client: this chat > opens and closes with Alt+I, keeps the choice and the width": "E",
       "terminal client: this chat > opens over the conversation in a narrow terminal, and Enter opens a subagent": "E",
       "terminal client: this chat > shows a held message once above the message box while Queued is folded, with working buttons": "E",
       "terminal client: this chat > shows the chat rows in the narrow Chats window even when the chats are folded in the wide layout": "E"
     },
     "test/tuiSidebarView.test.ts": {
+      "terminal sidebar headings > lists changed files, cleaned and cut, and opens one or all": "E",
       "terminal sidebar headings > reaches headings with Up/Down; Enter toggles and keeps the selection on the heading": "E",
+      "terminal sidebar headings > says that nothing is uncommitted in one line that cannot be chosen": "E",
       "terminal sidebar headings > selects the clicked heading explicitly, never another section's entry": "E",
       "terminal sidebar headings > toggles from a click on the heading; body lines still open the plan": "E",
       "terminal sidebar headings > uses the shared headings and facts, with only folded warnings beside the heading": "E",
@@ -10891,15 +11055,26 @@
       "shared ui tokens > names are unique and both host maps define exactly them": "P",
       "shared ui tokens > the browser sheet defines the block once, from the browser map, and every used name": "P"
     },
+    "test/uncommittedChanges.test.ts": {
+      "the git state in a client > loads the changes when asked, says a failure, and never shows those of another project": "E",
+      "the git state in a client > offers the page only when git works, and an older server is not asked again": "E",
+      "uncommitted changes in the terminal > draws a file cleaned, without counting edits, and goes to its neighbour": "E",
+      "uncommitted changes in the terminal > reads them on opening, lists the files and reads again on request": "E",
+      "uncommitted changes in words > counts what is known and never shows a guess": "E",
+      "uncommitted changes in words > gives the review page its files, and says what is missing": "E",
+      "uncommitted changes in words > leaves the common ends out of a comparison without changing the numbers": "E"
+    },
     "test/unseenMarker.test.ts": {
       "first-unseen transcript marker (48-14) > 3d.6: never places the marker before the transcript's first row": "P",
       "first-unseen transcript marker (48-14) > a hidden first-unseen row puts the marker and the scroll at the next shown row": "E",
       "first-unseen transcript marker (48-14) > first-unseen still wins over the anchor when the marker is rendered": "E",
       "first-unseen transcript marker (48-14) > keeps the marker before the same item across a snapshot re-render": "E",
+      "first-unseen transcript marker (48-14) > keeps the reading place when the marker appears or goes above it": "E",
       "first-unseen transcript marker (48-14) > moves on an unseen frame, removes on null, and ignores unknown ids and foreign chats": "E",
       "first-unseen transcript marker (48-14) > native (flag-less) snapshot renders no marker and its tree ignores firstUnseenItemId": "E",
       "first-unseen transcript marker (48-14) > re-anchors the marker when the unseen frame arrives before its live append": "E",
-      "first-unseen transcript marker (48-14) > renders exactly one separator immediately before the first-unseen row inside the timeline": "E"
+      "first-unseen transcript marker (48-14) > renders exactly one separator immediately before the first-unseen row inside the timeline": "E",
+      "first-unseen transcript marker (48-14) > says at the mark what came, counts open requests as they are now, claims no file count, and is never a live region": "E"
     },
     "test/unsentStore.test.ts": {
       "unsent messages: the live chats > a chat that did not come up gives everything back; a closed one only what nobody saw": "P",

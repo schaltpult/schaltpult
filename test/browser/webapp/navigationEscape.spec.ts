@@ -38,14 +38,18 @@ test("Escape dismisses a picker surface without cancelling an unrelated running 
     await expect(page.locator("#running-region [data-role='running-card'] [data-role='card-state']")).toHaveText("Working");
 
     const from = frames.length;
-    await page.locator("#running-search").click();
-    await expect(page.locator("#running-search-row")).toBeVisible();
-    await page.locator("#running-search-input").fill("Chat");
-    await expect(page.locator("#running-search-results")).toBeVisible();
+    await page.locator("#running-filter").click();
+    const filter = page.locator("#running-region [data-role='pane-filter-input']");
+    await expect(filter).toBeFocused();
+    await filter.fill("Chat");
+    await expect(page.locator("#running-region [data-role='running-card']")).toBeVisible();
 
     await page.keyboard.press("Escape");
-    await expect(page.locator("#running-search-row")).toBeHidden();
-    await expect(page.locator("#running-search-results")).toBeHidden();
+    await expect(filter).toHaveValue("");
+    await expect(filter).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(filter).toBeHidden();
+    await expect(page.locator("#running-filter")).toBeFocused();
 
     // The dismissed picker emitted no navigation or cancellation intent.
     // 48-16 may add a read receipt for an already-open, live ack gate.

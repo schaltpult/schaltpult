@@ -44,7 +44,7 @@ A user renames a session in their editor's session list, and the new title shows
 
 ### Protocol
 
-The method is added to both ACP v1 and v2. The request, response, and resulting `session_info_update` are identical in both versions. Only where the capability is advertised differs.
+Both versions use the same `session/set_title` request, successful response, and `session_info_update` notification.
 
 #### Capability
 
@@ -77,6 +77,11 @@ In v2, an Agent advertises support through `capabilities.session.title` in the `
       "session": {
         "title": {}
       }
+    },
+    "info": {
+      "name": "my-agent",
+      "title": "My Agent",
+      "version": "1.0.0"
     }
   }
 }
@@ -102,16 +107,18 @@ The request is the same in v1 and v2:
 
 **sessionId** `SessionId` *required*
 
-The session to rename. The session does not need to be loaded on the current
-connection. Clients can rename any session the Agent would return from
-`session/list`.
+The ID of the session to rename. The Client can use an ID from `session/list`
+without opening the session first. The [v1
+guide](https://agentclientprotocol.com/protocol/v1/session-titles.md#errors) and [v2
+guide](https://agentclientprotocol.com/protocol/v2/session-titles.md#errors) explain when the Agent can refuse a
+rename.
 
 **title** `string` *required*
 
 The new title for the session. Required, and it can't be `null`. This method
 can't clear a title or switch back to a title the Agent generates.
 
-The response contains the title the Agent persisted:
+The response contains the title the Agent stored. The [v1 guide](https://agentclientprotocol.com/protocol/v1/session-titles.md#setting-a-title) and [v2 guide](https://agentclientprotocol.com/protocol/v2/session-titles.md#setting-a-title) describe the response and error rules.
 
 ```json theme={null}
 {
@@ -133,7 +140,7 @@ the one they sent.
 
 * The Agent **MAY** normalize the title before persisting it, for example by trimming surrounding whitespace, collapsing line breaks and repeated whitespace, or truncating it to a maximum length. The response reports the normalized title.
 
-* Other validation rules are defined by the Agent. If a title fails validation, including a title that is empty after normalization, the Agent returns `-32602` (Invalid params) with a message that explains why. For example:
+* A title that is empty after normalization is invalid. The Agent can apply additional validation rules. If the title fails validation, the Agent returns `-32602` (Invalid params) with a message that explains why.
 
   ```json theme={null}
   {
@@ -146,11 +153,11 @@ the one they sent.
   }
   ```
 
-* The Agent returns success only after persisting the title. If it cannot do so, it returns an error.
+* The Agent returns success only after storing the title. If it cannot store the title, it returns an error.
 
 #### Errors
 
-* If `sessionId` does not identify a session the Agent knows about, the Agent returns `-32002` (Resource not found).
+* If the session does not exist, the [v1 error rules](https://agentclientprotocol.com/protocol/v1/error.md#unknown-sessions) recommend that the Agent return `-32002` (Resource not found) and copy `params.sessionId` to `data.sessionId`. The [v2 error rules](https://agentclientprotocol.com/protocol/v2/error.md#unknown-sessions) require this response.
 * An Agent **MAY** refuse to rename a session it cannot safely update, such as an archived session, a session that isn't saved, or a session that another process holds and would overwrite. In that case it returns an error with a message that explains why.
 
 #### Notifications and `session/list`

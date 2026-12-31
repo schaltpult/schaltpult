@@ -8,7 +8,7 @@ import shellComponents from "./components.css";
 /** The shell's button selector inventory, as `:where()` lists (see buttonRules). */
 const BUTTON_SELECTORS = `:where(
     #select-project, #files-toggle, #projects-toggle, #stop-chat, #new-conversation, #duplicate-tab, #attention,
-    #shell-drawer-close, #catalog-retry, #running-search,
+    #shell-drawer-close, #catalog-retry, #agents-filter, #running-filter,
     [data-role="traffic-toggle"], [data-role="traffic-clear"],
     [data-role="traffic-confirm"] button, [data-role="report-read"], [data-role="report-copy"],
     [data-role="launcher-actions"] button,

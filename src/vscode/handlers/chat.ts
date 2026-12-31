@@ -1,13 +1,13 @@
 // The chat family: turn, queue, close, anchor, auth, interaction answers, options and reconnect, mirroring `server/handlers/chatInteractions.ts` and its neighbours.
 // The moved bodies are the pre-extraction text; only closure access became `ctx.*`.
 
-import type { CatalogEntry } from "../../discovery/catalog.js";
+import { agentDisplayName, type CatalogEntry } from "../../discovery/catalog.js";
 import type { ChatAggregate } from "../../chat/chatTypes.js";
 import type { ChatDisplayStore } from "../../wire/panelState.js";
 import type { ChatOpRouter } from "../../chat/chatRegistry.js";
 import type { FamilyHandlers } from "./types.js";
 import type { MessageCenter } from "../../messages/messageCenter.js";
-import type { PanelHost } from "../panelTypes.js";
+import type { ContinueContinuation, PanelHost } from "../panelTypes.js";
 import { CHAT_COMMANDS } from "./families.js";
 import { reconnectWithConsent } from "../../application/chatService.js";
 import { answerUsageLimit, setChatAutoContinue, answerElicitation, answerPermission, saveAnsweredRule, cancelCapturedTurn, clearQueuedPrompts, earlierPromptsFrame, dismissTurnHealth, forkChat, readQueuedPromptText, reconnectFailedNotice, removeQueuedPrompt, resolveUrlCard, resumeQueuedPrompts, sendWaitingPrompt, updateScheduledPrompt, rewindChat, selectSessionOption, signOutChat, setChatAutoApprove } from "../../application/chatCommands.js";
@@ -17,6 +17,7 @@ import { chatFilesFrame } from "../../files/chatFiles.js";
 import { queuedPromptTextFrame } from "../../presentation/queueText.js";
 import type { PartialFormValues } from "../../application/partialForms.js";
 import { panelLogLine } from "../panelLog.js";
+import { otherAgents, planContinueWith, raiseContinueProblem } from "../../application/continueWith.js";
 
 export type ChatHandlerCtx = Pick<PanelHost, "deps" | "post" | "focusedChatId" | "focusChat"> & {
   answerOwner(): { childId: string | undefined };
@@ -32,6 +33,7 @@ export type ChatHandlerCtx = Pick<PanelHost, "deps" | "post" | "focusedChatId" |
   postTurnHealth(chatId: string): void;
   repostFocusedInteractions(chatId: string): void;
   requestReconnectConsent(entry: CatalogEntry): Promise<boolean>;
+  continueWith(entry: CatalogEntry, continuation: ContinueContinuation): Promise<void>;
   setPopupKey(on: boolean): void;
   setPartialForm(owner: { chatId: string; childId?: string; interactionId: string; values: PartialFormValues }): void;
   titleOf(chatId: string, agentName: string): string;
@@ -50,6 +52,48 @@ export function createChatHandlers(ctx: ChatHandlerCtx): FamilyHandlers<typeof C
       "chat/saved-prompts": answerSavedPrompts,
       "chat/saved-prompt-set": answerSavedPrompts,
       "chat/saved-prompt-remove": answerSavedPrompts,
+      "chat/continue-options": (intent) => {
+        const entry = ctx.deps.registry.get(intent.chatId);
+        if (entry === undefined) return;
+        ctx.post({
+          t: "continue-options",
+          chatId: intent.chatId,
+          agents: otherAgents(ctx.deps.catalog(), entry.agentName),
+        });
+        return;
+      },
+      "chat/continue-with": async (intent) => {
+        const entry = ctx.deps.registry.get(intent.chatId);
+        if (entry === undefined) return;
+        const catalog = ctx.deps.catalog();
+        const plan = planContinueWith({
+          catalog,
+          source: {
+            chatId: intent.chatId,
+            agentName: entry.agentName,
+            cwd: entry.cwd,
+            title: ctx.titleOf(intent.chatId, entry.agentName),
+            agentDisplayName: agentDisplayName(catalog, entry.agentName),
+            items: entry.chat.snapshot().items,
+          },
+          targetAgentName: intent.agent,
+          scope: intent.scope,
+        });
+        if (!plan.ok) {
+          raiseContinueProblem(ctx.messageCenter, intent.chatId, plan.problem, {
+            log: line => ctx.deps.log.warn(`panel: ${line}`),
+          });
+          return;
+        }
+        await ctx.continueWith(plan.entry, {
+          kind: "continue",
+          cwdDir: plan.cwd,
+          sourceChatId: intent.chatId,
+          text: plan.text,
+          cut: plan.cut,
+        });
+        return;
+      },
       "chat/cancel-turn": async (intent) => {
         // Only a captured identity may cancel — the renderer
         // captured it at action construction; no unguarded path remains.

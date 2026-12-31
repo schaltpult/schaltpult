@@ -135,6 +135,8 @@ const chatPanelIntent = projectBound<
   | "chat/saved-prompts"
   | "chat/saved-prompt-set"
   | "chat/saved-prompt-remove"
+  | "chat/continue-options"
+  | "chat/continue-with"
   | "chat/option-select"
   | "chat/option-favorite"
   | "chat/anchor"
@@ -315,6 +317,8 @@ export const PANEL_INTENT_AUTHORIZERS = {
   "chat/saved-prompts": chatPanelIntent,
   "chat/saved-prompt-set": chatPanelIntent,
   "chat/saved-prompt-remove": chatPanelIntent,
+  "chat/continue-options": chatPanelIntent,
+  "chat/continue-with": chatPanelIntent,
   "chat/option-select": chatPanelIntent,
   "chat/option-favorite": chatPanelIntent,
   "chat/anchor": chatPanelIntent,

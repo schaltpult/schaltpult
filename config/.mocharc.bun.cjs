@@ -6,7 +6,7 @@ const base = require('./mochaBase.cjs');
 
 const NAMES = [
   'server*', 'tui*', 'client*', 'ws*',
-  'authController', 'authFile', 'authFlow.e2e', 'httpProbe', 'passwordLogin',
+  'authController', 'authFile', 'authFlow.e2e', 'gitView', 'httpProbe', 'passwordLogin',
   'localServer', 'restartWrapper', 'runtimeLabel', 'stateDirLock',
   'echoAgent', 'launchStartId', 'pids', 'process*', 'spawn*', 'stderrLifecycle',
 ];

@@ -145,4 +145,23 @@ describe("terminal sidebar headings", () => {
     assert.deepEqual(t.toggles, ["running", "running"], "Enter acts on the heading, not the fallback index");
     assert.deepEqual(t.actions, [], "the plan body was not opened");
   });
+
+  it("lists changed files, cleaned and cut, and opens one or all", () => {
+    const changes = { fact: "3 changed", more: 2, files: [{ path: "src/a\x1b[2J.ts", name: "a\x1b[2J.ts", about: "src/a/very/long/folder/name", letter: "M", kind: "Modified" }] };
+    const t = setup({ title: "Fix it", facts: [], running: [], changes });
+    t.view.focused = true;
+    const lines = t.draw(34);
+    assert.match(lineWith(lines, "▾ Uncommitted changes"), /3 changed$/);
+    assert.ok(lines.every(line => visibleWidth(line) <= 34));
+    assert.ok(!t.view.render(34).join("").includes("\x1b[2J"));
+    for (const key of [DOWN, DOWN, ENTER, DOWN, ENTER]) t.view.handleInput(key);
+    assert.deepEqual(t.actions, [{ kind: "changes", path: changes.files[0]!.path }, { kind: "changes" }]);
+  });
+
+  it("says that nothing is uncommitted in one line that cannot be chosen", () => {
+    const t = setup({ title: "Fix it", facts: [], running: [], changes: { fact: "none", more: 0, files: [] } });
+    assert.match(lineWith(t.draw(34), "Uncommitted changes"), /^ {2}Uncommitted changes +none$/);
+    for (const key of [DOWN, ENTER]) t.view.handleInput(key);
+    assert.deepEqual([t.toggles, t.actions], [[], []]);
+  });
 });

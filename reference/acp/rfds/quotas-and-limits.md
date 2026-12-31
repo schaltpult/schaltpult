@@ -260,8 +260,8 @@ The Agent sends `quota/status_update` to the Client when the quota changes. The 
 * Each `quota/status_update` carries a **full snapshot** that replaces the one the Client holds. A pool or meter that is
   missing from the new snapshot no longer applies. There is no way to send only what changed.
 * The Agent SHOULD send `quota/status_update` when the quota data it holds changes. Examples are an API response with
-  new rate-limit data, a poll, and an account change through `auth/login` or `auth/logout`. The Agent SHOULD NOT send a
-  snapshot that is the same as the last one it sent on the connection.
+  new rate-limit data, a poll, and an account change through `auth/login` or `auth/logout`.
+* A `quota/status_update` can repeat the data the Client already holds.
 * The notification belongs to the connection, not to a session. The snapshot lists every pool the Agent knows about for
   the accounts it uses. See [Can quota differ per session?](#can-quota-differ-per-session).
 * `quota/status_update` is not a session update. It is not part of any session's history, and the Agent never replays
@@ -832,7 +832,7 @@ point at an account, because an account has no stable identifier that a pool cou
 
 ### How does a Client know which model a pool applies to?
 
-It can't, except from the pool's `label`. This is an open question that this proposal does not answer.
+It can't, except from the pool's `label`.
 
 Limits per model are common. Claude Code has weekly windows per model, and Codex and Gemini CLI report buckets per
 model. A Client does not interpret a `poolId`. A Client that wants to pick a model by its remaining quota therefore
@@ -891,6 +891,8 @@ duration also goes with the RFC 3339 timestamps that ACP uses.
 
 ## Revision history
 
+* 2026-12-26: Closed the open question about which model a pool applies to. A Client can only tell from the pool's
+  `label`. Added draft Quotas pages for [v1](https://agentclientprotocol.com/protocol/v1/draft/quotas.md) and [v2](https://agentclientprotocol.com/protocol/v2/draft/quotas.md).
 * 2026-12-09: Say which meter the `Quota exceeded` error reports when more than one meter has reached its limit.
 * 2026-12-07: Steps 1 and 2 of the plan landed. The v1 and v2 unstable schemas have `quota/status`,
   `quota/status_update`, the `quota` capability, the quota types and the `-32003` (Quota exceeded) error code, behind

@@ -5,7 +5,7 @@
 // history. Real servers, real HTTP and a real stdio agent; every pid is
 // confirmed gone and every root removed in finally.
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -148,12 +148,11 @@ describe("serverProjectForgetHistory: forget drops the history namespace (57-09 
         commands: projectsOf(before.commands)[first.b.project.projectId],
       };
       assert.ok(sliceB.history !== undefined, "B has a history slice");
-      await rm(first.dirA, { recursive: true, force: true });
-
       restarted = await restartOver(root, first.dirB);
       const reply = await forget(restarted, first.a.project.projectId);
       assert.equal(reply.status, 200);
       assert.equal(reply.body.ok, true);
+      assert.equal((await stat(first.dirA)).isDirectory(), true, "the folder stays after forget");
 
       const after = await readDocs(root);
       for (const [name, document] of Object.entries(after)) {
@@ -178,8 +177,9 @@ describe("serverProjectForgetHistory: forget drops the history namespace (57-09 
     try {
       first = await twoProjectServer(root);
       await first.server.dispose();
-      await rm(first.dirA, { recursive: true, force: true });
       restarted = await restartOver(root, first.dirB);
+      const holder = await restarted.connect();
+      await restarted.bindFresh(holder, first.b.project);
       const stateDir = join(root, "state");
       const bytes = async (): Promise<string> => (
         await Promise.all(["history.json", "session-capabilities.json", "session-options.json", "session-commands.json"]
@@ -214,7 +214,7 @@ describe("serverProjectForgetHistory: forget drops the history namespace (57-09 
     }
   });
 
-  it("a removed and re-added folder starts fresh with a new project id", async () => {
+  it("a forgotten folder added again while it still exists starts fresh with a new project id", async () => {
     const root = await mkdtemp(join(tmpdir(), "acp-forget-again-"));
     let first: TwoProjectServer | undefined;
     let restarted: UploadServer | undefined;
@@ -222,11 +222,9 @@ describe("serverProjectForgetHistory: forget drops the history namespace (57-09 
       first = await twoProjectServer(root);
       const oldId = first.a.project.projectId;
       await first.server.dispose();
-      await rm(first.dirA, { recursive: true, force: true });
       restarted = await restartOver(root, first.dirB);
       assert.equal((await forget(restarted, oldId)).status, 200);
 
-      await mkdir(first.dirA);
       const readded = await restarted.selectProject(first.dirA);
       assert.notEqual(readded.projectId, oldId, "a re-added folder is a new project identity");
       const stores = restarted.runtime.server.historyDocuments.forProject(readded.projectId);

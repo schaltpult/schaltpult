@@ -4,6 +4,9 @@
 
 import type { EmitChatCommand } from "../../wire/clientCommands.js";
 import { SEND_LATER_COPY } from "../../presentation/sendLater.js";
+import { joinContinueDraft } from "../../domain/continueWith.js";
+import { messageText } from "../../messages/catalog.js";
+import { placeEditorCursor } from "../editorCursor.js";
 import { Editor, matchesKey, truncateToWidth, type Component, type Focusable, type TUI, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { ChatFeed } from "../../client/chatFeed.js";
 import { acceptsInput, alternateMode, createSubmissions, draftOf, enterMode, MESSAGE_CAP, tooLongText, wholeText } from "../../client/composerSubmission.js";
@@ -127,6 +130,34 @@ export class ComposerView implements Component, Focusable, ComposerPort {
     this.filling = false;
   }
 
+  /** The caret's offset in `text`; at the end when paste markers make the
+   * stored lines differ from the expanded text. */
+  private caretOffset(text: string): number {
+    const lines = this.editor.getLines();
+    if (lines.join("\n") !== text) return text.length;
+    const { line, col } = this.editor.getCursor();
+    let offset = 0;
+    for (let i = 0; i < line && i < lines.length; i++) offset += (lines[i]?.length ?? 0) + 1;
+    return Math.min(text.length, offset + col);
+  }
+
+  /** The conversation arrives alone; join it before the typed text and keep
+   * the caret in that text. Over the cap the text stays and says why. */
+  private applyContinueDraft(conversation: string): void {
+    const draft = this.text();
+    const joined = joinContinueDraft(cleanText(conversation), draft);
+    if (!joined.joined) {
+      this.sendDraft();
+      this.options.tell(cleanLine(messageText("continue.draft-exists", { limit: joined.limit })));
+      return;
+    }
+    const caret = draft === "" ? joined.text.length : joined.prefix + this.caretOffset(draft);
+    this.setText(joined.text);
+    placeEditorCursor(this.editor, caret);
+    this.edited = true;
+    this.sendDraft();
+  }
+
   remember(text: string): void {
     this.kept.push(text);
     this.editor.addToHistory(text);
@@ -236,6 +267,10 @@ export class ComposerView implements Component, Focusable, ComposerPort {
         if (this.text() === "") this.setText(frame.draft);
         return;
       case "draft-recovered":
+        if (frame.source === "continue") {
+          this.applyContinueDraft(frame.text);
+          return;
+        }
         // The text here is newer than the copy a reconnect carries.
         if (frame.source !== "recovery" && this.text() !== "") return;
         this.setText(frame.text);

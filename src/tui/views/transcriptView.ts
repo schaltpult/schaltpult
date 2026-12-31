@@ -217,14 +217,43 @@ export class TranscriptView extends Container {
     return undefined;
   }
 
+  /** The row is in the transcript, even while hidden or folded. */
+  hasRow(id: string): boolean {
+    return this.rows.has(id);
+  }
+
+  /** The first shown row at or after `id`; hidden and folded rows are skipped. */
+  shownFrom(id: string): string | undefined {
+    let found = false;
+    for (const [rid, row] of this.rows) {
+      if (!found) {
+        if (rid !== id) continue;
+        found = true;
+      }
+      if (row.height > row.markHeight) return rid;
+    }
+    return undefined;
+  }
+
+  /** The row's place in lines, including a mark above it. */
+  placeOf(id: string): { readonly top: number; readonly height: number; readonly markHeight: number } | undefined {
+    let top = 0;
+    for (const [rid, row] of this.rows) {
+      if (rid === id) return { top, height: row.height, markHeight: row.markHeight };
+      top += row.height;
+    }
+    return undefined;
+  }
+
   /** Mark the row where unseen text begins, and say what came since. */
-  setUnread(id: string | undefined, about = ""): void {
-    if (id === this.unread && about === this.unreadAbout) return;
+  setUnread(id: string | undefined, about = ""): boolean {
+    if (id === this.unread && about === this.unreadAbout) return false;
     if (this.unread !== undefined && id !== this.unread) this.rows.get(this.unread)?.setUnread(undefined);
     this.unread = id;
     this.unreadAbout = about;
     this.regroups = true;
     if (id !== undefined) this.rows.get(id)?.setUnread(about);
+    return true;
   }
 
   /** The next line up or down from `line` with a message of the user, or with

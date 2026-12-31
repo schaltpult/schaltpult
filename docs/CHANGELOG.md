@@ -7,6 +7,122 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-31
+
+### Added
+
+- Web app and terminal client: the header shows commits ahead and behind and the
+  number of changed files behind the git branch (`main ↑2 ↓1 · 5 changed`), and
+  **Uncommitted changes** lists every file of the project that differs from the
+  last commit, with its lines, whoever changed it. Comments on lines go into
+  the message as in **Review changes**. The web app's Files tree marks these
+  files, and "This chat" lists the first ten, or says "none"; choosing one opens its lines. Read only. It needs git and an approved agent in the project; without
+  them everything looks as before.
+- Web app, VS Code and terminal client: **Continue with…** in a chat's View
+  menu (the chat menu in the terminal) opens a new chat with another agent of
+  the project and puts the conversation into its message box, whole or only the
+  last 20 messages. The panel or dialog names the chosen agent and says that
+  sending gives the conversation to it and its provider, that tool input and
+  output are left out (each tool is one line), that nothing is sent by itself,
+  and that the text is capped at 90,000 characters (leaving room to write in
+  the 100,000-character message box). The text uses the **Save as Markdown**
+  formatting; when it is cut from the beginning, the text and a warning row in
+  the new chat say so. Text already typed in the new chat is kept: the
+  conversation goes before it, one empty line apart, with the cursor kept in
+  the typed text and attachments kept; when together they would exceed the
+  100,000-character limit, the typed text stays unchanged and the new chat says
+  why. The source chat stays open and unchanged. Starting the new chat uses the
+  normal consent card; declining or a failed start returns to the source chat,
+  and a failed start reports why there.
+- Web app and terminal client: chats and listed active subagents of other
+  projects show the unread mark (`*` in the terminal, a semibold title and
+  **New activity** in the web app) when unseen output arrives. It goes away
+  when the chat is read in any tab or client of its project. The project feed
+  carries only that flag, still no transcript, prompt, draft or message
+  content, and updates only when the flag changes.
+- Web app, VS Code and terminal client: the line where new text begins says
+  what happened since you left — turns finished (a finished turn whose unseen
+  part has only tool rows counts too), failed tools, open questions and
+  permission requests. Zero counts are left out, answered requests no longer
+  count, the line keeps the reading place when it changes and is not a live
+  region, and it is worded once in the shared summary module.
+- Web app, VS Code and terminal client: while the first unseen place is above
+  the view — also at the end after long unseen output — a quiet **Back to last
+  seen** link returns to the first row unseen when you came to the chat, with
+  the `Since you left` line above it while that marker is still there. It
+  remembers only the row in the open client per chat, nothing is stored or
+  sent, and the link outlives the new-text line being acknowledged. It goes
+  away when the place comes into view, a message is sent, the chat is left or
+  the row disappears; output while present does not bring it back. After using
+  the link, Jump to latest leads back to the end and following new output stays
+  off until then. The terminal also lists it in the chat menu beside previous
+  message, only while the line would be shown. Both controls never overlap
+  each other, the composer or text at phone width and in dense display modes.
+- Terminal client: **Server settings** in the menu shows and changes the shared
+  server settings — send while busy, permission approval, inactivity warning,
+  saved messages, unsent messages and log level — one row per setting with its
+  effective value and layer, a **Global** / **This project** scope switch, and
+  change or removal of the selected scope's value. Saves and removals use the
+  web app's keys, frames and stored revision; a change by another client is
+  reported and never overwritten. The value dialog writes nothing until Save,
+  so Cancel or Escape drops typed text, invalid or offline input stays in the
+  dialog, a server-refused save keeps its draft with **Discard unsaved value**
+  when no conflict is shown, and a broadcast or reconnect while the dialog is
+  open ends in a stale conflict. The Saved messages and Unsent messages pages
+  say saved texts can contain secrets. The two old message-saving toggles are
+  replaced by the shared page.
+
+### Changed
+
+- One download for the web app and the terminal client:
+  `schaltpult-standalone-<version>.tar.gz` replaces `schaltpult-webapp-…` and
+  `schaltpult-tui-…`. It unpacks into a folder of its own, with
+  `bin/schaltpult-web` and `bin/schaltpult-tui`. **Update links and scripts.**
+- The options `--node` and `--bun` of both commands replace the commands ending
+  in `-node` and `-bun`. Without either, it is still Node, or Bun when Node is
+  not installed.
+- From a checkout, `npm run build:standalone` builds the server, the web app and
+  the terminal client; it replaces `build:tui`, which left an old web app in
+  place. `package:standalone` replaces `package:webapp` and `package:tui`.
+- Web app, VS Code and terminal client: the new-text line's `1 file changed`
+  is removed. Tool calls do not report file changes reliably — commands and
+  subagents change files too, and without git nobody knows — so a count would
+  claim more than is known; it is not replaced by another claim about files.
+- Web app and terminal client: **Mark as unread** and **Mark all read** of a
+  project also update the unread marks its chats show in other projects' chat
+  lists. **Mark all read** still covers only the open project and never clears
+  another project's chats.
+- Web app and terminal client: the server settings edit state, validation,
+  save/remove commands, revision compare-and-set, conflict handling and
+  settings frames live once in `src/client/settingsEdits.ts`, shared by the
+  web app's Settings drawer and the terminal client's **Server settings** page.
+  The web app's behaviour is unchanged.
+- Web app and terminal client: a saved project can be forgotten also while its
+  folder exists; before, **Forget** was offered only for a project whose folder
+  was gone. The terminal client has **Forget project** on the start page, by
+  right click and in the `F3` menu. Both ask first and say that the folder and
+  the agents' own sessions stay, as do the project's agent definitions (with
+  their environment values), its settings, consents, favourites and permission
+  rules, and that adding the folder again starts a fresh entry without the
+  forgotten history, sessions and saved messages. A project used by a live
+  runtime, tab, chat or agent listing answers "Project in use — stop its work
+  first"; the project open in the client is shown as in use.
+- Web app: **Agents** and **Chats** share one filter, shown by the funnel
+  button in a heading or opened by typing in a row. Rows that do not match are
+  hidden in place; a matching chat keeps its menu and subagents, and other
+  projects are filtered in their groups. The chat search with its own result
+  rows and its count is gone. While a filter is open, a folded pane shows its
+  rows without changing the saved fold, and the fold returns when the filter
+  closes.
+- Web app: the group of the open project is marked **Current** instead of
+  **Open** in **Agents** and **Chats**, and an agent row no longer shows
+  whether it is Global or of this project.
+
+### Fixed
+
+- Terminal client: the chat scrollbar stays thin under the pointer, like the
+  other bars.
+
 ## [0.17.0] - 2026-12-30
 
 ### Added
@@ -754,7 +870,8 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 - VS Code: chat in the sidebar or an editor tab, display modes, traffic log, and
   inactivity warning settings.
 
-[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.17.0...main
+[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.18.0...main
+[0.18.0]: https://github.com/schaltpult/schaltpult/compare/0.17.0...0.18.0
 [0.17.0]: https://github.com/schaltpult/schaltpult/compare/0.16.0...0.17.0
 [0.16.0]: https://github.com/schaltpult/schaltpult/compare/0.15.0...0.16.0
 [0.15.0]: https://github.com/schaltpult/schaltpult/compare/0.14.0...0.15.0

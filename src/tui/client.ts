@@ -24,6 +24,7 @@ import { createReceiptsFeature, type RejectedRow } from "../client/receipts.js";
 import type { ConnectionState } from "../client/reconnect.js";
 import { createAgentProjects, type AgentProjects, type AgentsMemory } from "../client/agentProjects.js";
 import { createProjectBranch } from "../client/projectBranch.js";
+import { createProjectGit, type ProjectGit } from "../client/projectGit.js";
 import { createProjectFeed, type ProjectFeedState } from "../client/projectFeed.js";
 import type { SwitchTarget } from "../client/switchTarget.js";
 import { createLocalDraft, createRevisionTracker } from "../client/resumeInstall.js";
@@ -43,14 +44,15 @@ import { messageText } from "../messages/catalog.js";
 import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import { createFailedWork, type FailedWork } from "./failedWork.js";
 import { createFileRequests, type ProjectFile } from "./fileRequests.js";
-import { createMessageSettings, type MessageSetting } from "./messageSettings.js";
+import { createServerSettings, type ServerSettingsView } from "./serverSettings.js";
 import { createAnswerQueue } from "./request.js";
 import { createStopDecision } from "./stopDecision.js";
 import type { ServerLink } from "./nodePorts.js";
 import type { EarlierPrompts } from "./promptList.js";
 import type { SavedPromptsRequest } from "../chat/savedPrompts.js";
-import type { PermissionRulesAnswer, SavedPromptsAnswer } from "../wire/protocol.js";
+import type { ContinueOptionsAnswer, PermissionRulesAnswer, SavedPromptsAnswer } from "../wire/protocol.js";
 import { createUnreadLine } from "./unreadLine.js";
+import { createBackToLastSeen, type BackToLastSeen } from "../presentation/backToLastSeen.js";
 import { createAgentDefinitions, type AgentDefinitions } from "./agentDefinitions.js";
 import { OFFLINE_COMMAND_NOTICE } from "./offlineNotice.js";
 
@@ -138,25 +140,31 @@ export type TuiClient = {
   earlierPrompts(): Promise<EarlierPrompts | undefined>;
   /** Read or change the saved prompts; undefined when the connection is lost. */
   savedPrompts(request: SavedPromptsRequest): Promise<SavedPromptsAnswer | undefined>;
+  /** The other agents of the displayed chat's project; undefined when the connection is lost. */
+  continueOptions(): Promise<ContinueOptionsAnswer | undefined>;
   readonly agentDefinitions: AgentDefinitions;
   /** Read this project's "always allow" rules, or remove one; undefined when the connection is lost. */
   permissionRules(removeId?: string): Promise<PermissionRulesAnswer | undefined>;
-  /** Let the server save sent or unsent messages, or remove the saved ones and stop. */
-  saveMessages(setting: MessageSetting, on: boolean): void;
   /** Does the server save drafts and queues? False until it said so. */
   keepsUnsent(): boolean;
+  /** The shared server settings, as the settings menu reads and changes them. */
+  readonly serverSettings: ServerSettingsView;
   /** The whole text of a waiting message; undefined when it is gone. */
   queuedText(id: string): Promise<string | undefined>;
   /** The first row that arrived while the user did not look. */
   unreadRow(): string | undefined;
+  /** The "Back to last seen" rule and remembered place of the open chat. */
+  readonly lastSeen: BackToLastSeen;
   /** False when the connection could not carry the activation. */
   openChild(chatId: string, childId: string): boolean;
   /** Saved sessions of the project's agents, once the server listed them. */
   history(): AgentsSnapshot | undefined;
   /** The agents and saved sessions of the other projects. */
-  readonly agentProjects: Pick<AgentProjects, "list" | "own" | "foldOwn" | "saved" | "setExpanded" | "send">;
+  readonly agentProjects: Pick<AgentProjects, "list" | "own" | "foldOwn" | "saved" | "refresh" | "setExpanded" | "send">;
   /** The git branch of the project, when it has one. */
   branch(): string | undefined;
+  /** Its counts and its uncommitted changes. */
+  readonly git: Pick<ProjectGit, "status" | "offered" | "changes" | "loading" | "load">;
   /** A command about the project or this connection, not the displayed chat. */
   projectCommand(message: ClientCommand): boolean;
   markAllRead(): void;
@@ -219,11 +227,37 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
   const localDraft = createLocalDraft();
   const navigation = createNavigation();
   const unread = createUnreadLine();
+  const lastSeen = createBackToLastSeen();
+  let lastSeenChat: string | undefined;
+  function trackLastSeen(frame: HostMessage, beforeRow: string | undefined, change: TranscriptChange): void {
+    if (frame.t === "view") {
+      const next = frame.view === "show-chat" ? frame.chatId : undefined;
+      if (next !== lastSeenChat) {
+        if (lastSeenChat !== undefined) lastSeen.leave(lastSeenChat);
+        if (next !== undefined) lastSeen.arrive(next);
+        lastSeenChat = next;
+      }
+    }
+    if (lastSeenChat !== undefined && "chatId" in frame && frame.chatId === lastSeenChat) {
+      if (frame.t === "snapshot" && frame.childId === undefined) {
+        lastSeen.firstUnseen(lastSeenChat, frame.firstUnseenItemId ?? undefined, options.away());
+      } else if (frame.t === "op" && unread.row() !== undefined && unread.row() !== beforeRow) {
+        lastSeen.firstUnseen(lastSeenChat, unread.row(), true);
+      } else if (frame.t === "submission-state" && frame.state === "accepted") {
+        lastSeen.sent(lastSeenChat);
+      }
+    }
+    if (lastSeenChat !== undefined && change.kind === "remove" && (frame.t !== "op" || frame.childId === undefined)) {
+      lastSeen.removed(lastSeenChat, change.id);
+    }
+  }
   const bridge = createEmitter<[unknown]>({ snapshot: false });
   bridge.on(raw => {
     const frame = raw as HostMessage;
+    const beforeRow = unread.row();
     const change = feed.apply(frame);
     unread.onFrame(frame, options.away());
+    trackLastSeen(frame, beforeRow, change);
     options.composer.onFrame(frame);
     changed(change);
   });
@@ -241,6 +275,10 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     mounted = false;
     session.currentChatId = undefined;
     session.currentChildId = undefined;
+    if (lastSeenChat !== undefined) {
+      lastSeen.leave(lastSeenChat);
+      lastSeenChat = undefined;
+    }
     stop.closed();
     options.composer.chatClosed();
     changed(feed.close());
@@ -350,9 +388,11 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     isOwnReady: () => attached && connectionState() === "live",
     sendOwn: message => commands.postToHost(message),
   });
-  const branch = createProjectBranch({
+  const watchedProject = {
     http: link.http, timers, projectId: () => connectionState() === "live" ? project.projectId : undefined, changed: () => changed(),
-  });
+  };
+  const branch = createProjectBranch(watchedProject);
+  const git = createProjectGit(watchedProject);
   const projectFeed = createProjectFeed(() => {
     const { groups } = projectFeed.state();
     options.agentsMemory.groups = groups;
@@ -367,6 +407,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       else {
         agentProjects.ownReady();
         branch.refresh();
+        git.refresh();
       }
       changed();
     },
@@ -377,6 +418,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       projectFeed.connected(ws, features);
       agentProjects.connected(features);
       branch.refresh();
+      git.refresh();
     },
     onAttached: () => { attached = true; agentProjects.ownReady(); },
     lastChatKey: "chat", lastProjectKey: "project",
@@ -474,6 +516,18 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     return saved.ask({ request, chatId });
   }
 
+  const continueOptionsQueue = createAnswerQueue<{ chatId: string }, ContinueOptionsAnswer, Extract<HostMessage, { t: "continue-options" }>>({
+    keyOf: ({ chatId }) => chatId,
+    send: ({ chatId }) => commands.postToHost({ command: "chat/continue-options", chatId }),
+    answerOf: frame => ({ where: () => true, value: frame }),
+  });
+  const continueOptionsFrames = framesOf("late", continueOptionsQueue.settle, ["continue-options"]);
+  function continueOptions(): Promise<ContinueOptionsAnswer | undefined> {
+    const { currentChatId: chatId } = session;
+    if (chatId === undefined || feed.surface() !== "chat" || connectionState() !== "live") return Promise.resolve(undefined);
+    return continueOptionsQueue.ask({ chatId });
+  }
+
   const rules = createAnswerQueue<{ id: string | undefined }, PermissionRulesAnswer, Extract<HostMessage, { t: "permission-rules" }>>({
     keyOf: ({ id }) => id ?? "",
     send: ({ id }) => commands.postToHost(id === undefined ? { command: "settings/permission-rules" } : { command: "settings/permission-rule-remove", id }),
@@ -485,10 +539,12 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     return rules.ask({ id: removeId });
   }
 
-  const settings = createMessageSettings({
-    post: commands.postToHost,
-    tell: options.tell,
+  const serverSettings = createServerSettings({
+    post: message => commands.postToHost(message),
     live: () => connectionState() === "live",
+    projectId: () => project.projectId,
+    tell: options.tell,
+    changed: () => changed(),
   });
 
   const agentDefinitions = createAgentDefinitions({
@@ -528,13 +584,14 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       files.close();
       prompts.close();
       saved.close();
+      continueOptionsQueue.close();
       rules.close();
       agentDefinitions.disconnected();
       textQueue.close();
-      settings.disconnected();
+      serverSettings.disconnected();
       if (starting) startFailed(messageText("launch.connection-lost"));
     },
-    SHELL_FRAME_HANDLERS: new Map([...tab.frames, ...projectFeed.frames, ...receipts.frames, ...stop.frames, ...files.frames, ...failed.frames, ...resetFrames, ...promptFrames, ...savedFrames, ...rulesFrames, ...textFrames, ...settings.frames, ...agentDefinitions.frames, ...missingFrames]),
+    SHELL_FRAME_HANDLERS: new Map([...tab.frames, ...projectFeed.frames, ...receipts.frames, ...stop.frames, ...files.frames, ...failed.frames, ...resetFrames, ...promptFrames, ...savedFrames, ...continueOptionsFrames, ...rulesFrames, ...textFrames, ...serverSettings.frames, ...agentDefinitions.frames, ...missingFrames]),
     agentsListeners: { emit: snapshot => agentProjects.receiveOwn(snapshot) },
     overviewListeners: {
       emit: () => {
@@ -542,7 +599,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
         // list is the whole screen, so it completes the connection through the
         // one base-install step; without this a later loss would not be retried.
         if (!mounted) client.noteBaseInstalled();
-        settings.overviewSeen();
+        serverSettings.overviewSeen();
         changed();
       },
     },
@@ -625,6 +682,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     projects: projectFeed.state,
     agentProjects,
     branch: branch.text,
+    git,
     cards: () => connection.lastOverviewSnapshot?.cards ?? [],
     messages: messages.entries,
     emptyText: () => emptyText,
@@ -654,12 +712,14 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     readFile: files.readFile,
     earlierPrompts,
     savedPrompts,
+    continueOptions,
     permissionRules,
     agentDefinitions,
-    keepsUnsent: settings.keepsUnsent,
+    keepsUnsent: serverSettings.keepsUnsent,
+    serverSettings,
     queuedText,
-    saveMessages: settings.saveMessages,
     unreadRow: unread.row,
+    lastSeen,
     openChild(chatId, childId) {
       if (!client.connectionIsUsable()) {
         options.tell(OFFLINE_COMMAND_NOTICE);
@@ -703,6 +763,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
       disposed = true;
       agentProjects.dispose();
       branch.dispose();
+      git.dispose();
       return client.release(project.projectId);
     },
   };

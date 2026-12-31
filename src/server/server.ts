@@ -48,6 +48,7 @@ import { errorMessage } from "../util/errorMessage.js";
 import { isAuthIntent } from "../util/errors.js";
 import { agentProtocolFingerprint } from "../protocol/negotiate.js";
 import { createProjectRoutes, type RouteHandler } from "./projectRoutes.js";
+import { createGitView } from "./gitView.js";
 import { createStaticRoutes } from "./staticRoutes.js";
 import { createAuthRoutes } from "./authRoutes.js";
 import { createLevelledLog } from "../util/log.js";
@@ -287,7 +288,11 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
   // Exact routes by `METHOD pathname`; each row carries its required access
   // and handler together. The regex project reads stay explicit in
   // handleRequest, in their original order.
-  const projectRoutes = createProjectRoutes({ catalog, projects, historyDocuments, agentDefinitions });
+  const gitView = createGitView({
+    approved: projectId => consent.store(projectId).grants().length > 0,
+    note: (projectId, text) => { ports.diagnostics.record(projectId, { kind: "lifecycle", outcome: text }); },
+  });
+  const projectRoutes = createProjectRoutes({ catalog, projects, historyDocuments, agentDefinitions, gitView });
   const staticRoutes = createStaticRoutes({
     webappDir,
     ...(options.webappMainPath === undefined ? {} : { webappMainPath: options.webappMainPath }),

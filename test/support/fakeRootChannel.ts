@@ -21,6 +21,7 @@ import type {
   StopRequest,
 } from "../../src/server/projectTypes.js";
 import { createTabContextStore } from "../../src/server/tabContext.js";
+import { createSharedReadStates } from "../../src/server/sharedReadStates.js";
 import { createProjectMessageCenters, type ProjectMessageCenters } from "../../src/server/messageCenters.js";
 import { createMemoryDismissalStore } from "./memoryDismissals.js";
 import { createByteOwnership } from "../../src/application/byteOwnership.js";
@@ -180,10 +181,16 @@ export type FakeProject = {
   emitStateChange(chatId: string): boolean;
   /** 8C: fire the runtime store-change seam every bound connection subscribed. */
   emitStoresChange(): void;
+  /** Emit one root timeline append fact; the shared read state marks it unseen. */
+  emitAppend(chatId: string, revision: number, itemId: string): void;
+  /** Emit one child timeline append fact; the shared child read state marks it unseen. */
+  emitChildAppend(chatId: string, childId: string, revision: number, itemId: string): void;
   /** 8C: the outcome of the next startConversation (undefined = not configured). */
   setLaunchOutcome(outcome: FakeLaunchOutcome | undefined): void;
   /** 8C: replace the runtime history store rows (read by the agents snapshot). */
   setHistory(entries: readonly HistoryEntry[]): void;
+  /** Timeline notices appended to a root's aggregate. */
+  notices(chatId: string): readonly { readonly text: string; readonly tone?: "error" | "warning" }[];
 };
 
 /** 8C: channel-level seams the 47-05 fixture cannot express (they live in the
@@ -209,6 +216,7 @@ function entryOf(
   cancelItem: (toolRowId: string) => Promise<void> = async () => {},
   dismissHealth: (chatId: string) => void = () => {},
   cancelChildWork?: (chatId: string, childId: string) => CancelActivation,
+  onNotice?: (text: string, tone?: "error" | "warning") => void,
 ) {
   const requestIds = root.requests ?? (root.pending === true ? [`req-${root.chatId}`] : []);
   const derivedCards = requestIds.map(requestId => ({
@@ -257,6 +265,7 @@ function entryOf(
         ? { found: true as const, text: `queued-${id}` }
         : { found: false as const }),
       snapshot: () => ({ rev: 0, items: [...(root.items ?? [])] }),
+      appendNotice: (text: string, tone?: "error" | "warning") => { onNotice?.(text, tone); },
       childNodes: () => [],
       cancelItem: async (toolRowId: string) => {
         await cancelItem(toolRowId);
@@ -330,11 +339,18 @@ export function createFakeProject(
     resolve(outcome: StopOutcome): void;
   };
   const pendingCloses: PendingClose[] = [];
+  const noticesByChat = new Map<string, { text: string; tone?: "error" | "warning" }[]>();
+  const recordNotice = (chatId: string) => (text: string, tone?: "error" | "warning"): void => {
+    const list = noticesByChat.get(chatId) ?? [];
+    list.push({ text, ...(tone !== undefined ? { tone } : {}) });
+    noticesByChat.set(chatId, list);
+  };
   const entries = () => new Map(roots.map(root => [root.chatId, entryOf(
     root,
     async (toolRowId: string) => { effects.cancels.push(toolRowId); },
     (chatId: string) => { effects.healthDismissals.push(chatId); },
     options.cancelChildWork,
+    recordNotice(root.chatId),
   )]));
   // 49-07: one tab-context store per fake runtime, exactly like the real one.
   const tabContexts = createTabContextStore({ projectId });
@@ -344,7 +360,11 @@ export function createFakeProject(
     : { ...tabContexts, get: token => { beforeGet(); return tabContexts.get(token); } };
   // 55-07: the channel subscribes its context to the runtime byte store.
   const bytes = createByteOwnership({ runtimeTag: "fa4e0000" });
-  const emit = (event: unknown): void => { for (const listener of factSubscribers) listener(event); };
+  const sharedReadStates = createSharedReadStates();
+  const emit = (event: unknown): void => {
+    sharedReadStates.noteEvent(event as Parameters<typeof sharedReadStates.noteEvent>[0]);
+    for (const listener of factSubscribers) listener(event);
+  };
   const factsOf = (root: FakeRoot) => ({
     chatId: root.chatId,
     agentName: root.agentName ?? "agent",
@@ -590,6 +610,7 @@ export function createFakeProject(
     idle: () => false,
     tabContexts: () => tabContextsForChannel,
     bytes: () => bytes,
+    sharedReadStates: () => sharedReadStates,
     application: () => chatApplication,
     activate: () => ({ application: chatApplication, created: false }),
     beginLaunch: (agentName: string) => {
@@ -721,11 +742,25 @@ export function createFakeProject(
     emitStoresChange() {
       for (const listener of [...storeListeners]) listener();
     },
+    emitAppend(chatId, revision, itemId) {
+      emit({ type: "aggregate", chatId, seam: "emit", args: [{ rev: revision, op: { kind: "append", item: { id: itemId } } }] });
+    },
+    emitChildAppend(chatId, childId, revision, itemId) {
+      emit({
+        type: "aggregate",
+        chatId,
+        seam: "onChildOp",
+        args: [{ rootChatId: chatId, childId, rev: revision, op: { kind: "append", item: { id: itemId } } }],
+      });
+    },
     setLaunchOutcome(outcome) {
       launchOutcome = outcome;
     },
     setHistory(entries) {
       historyEntries = entries;
+    },
+    notices(chatId) {
+      return noticesByChat.get(chatId) ?? [];
     },
   };
 }

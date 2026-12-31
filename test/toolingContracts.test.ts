@@ -35,10 +35,7 @@ interface PackageVersionApi {
   nextBuildVersion(manifest: string, last: string): string;
   readBuildVersion(root?: string): string;
   vsixArtifactPath(root: string, version: string): string;
-  webappTarballName(version: string): string;
-  webappTarballPath(root: string, version: string): string;
-  tuiTarballName(version: string): string;
-  tuiTarballPath(root: string, version: string): string;
+  standaloneTarballPath(root: string, version: string): string;
   vscePackageArgs(options: { version?: string; out: string }): string[];
   PACKAGING_INPUTS: readonly string[];
 }
@@ -149,8 +146,7 @@ describe("tooling contracts", () => {
       ["0.5.1", "0.5.2", "5.5.10"],
     );
     assert.equal(versions.vsixArtifactPath(root, "1.2.3"), join(root, "artifacts", "schaltpult-1.2.3.vsix"));
-    assert.equal(versions.webappTarballPath(root, "1.2.3"), join(root, "artifacts", "schaltpult-webapp-1.2.3.tar.gz"));
-    assert.equal(versions.tuiTarballPath(root, "1.2.3"), join(root, "artifacts", "schaltpult-tui-1.2.3.tar.gz"));
+    assert.equal(versions.standaloneTarballPath(root, "1.2.3"), join(root, "artifacts", "schaltpult-standalone-1.2.3.tar.gz"));
     assert.deepEqual(versions.vscePackageArgs({ version: "1.2.3", out: "/tmp/out.vsix" }), [
       "vsce", "package", "1.2.3", "--no-dependencies", "--no-update-package-json",
       "--readme-path", "MARKETPLACE.md", "--changelog-path", "docs/CHANGELOG.md", "--out", "/tmp/out.vsix",
@@ -195,7 +191,7 @@ describe("tooling contracts", () => {
         generatesTutorials: false,
       }],
     });
-    assert.deepEqual(site.sitePlan("videos", ["tour"]).builds, ["webapp", "tui"]);
+    assert.deepEqual(site.sitePlan("videos", ["tour"]).builds, ["standalone"]);
     assert.deepEqual(site.sitePlan("videos", []).steps[0]!.files, [
       "tour.video.ts", "webapp.video.ts", "mobile.video.ts", "vscode.video.ts", "tui.video.ts",
     ]);
@@ -203,7 +199,9 @@ describe("tooling contracts", () => {
     assert.equal(tutorials.steps[0]!.generatesTutorials, true);
     assert.deepEqual(tutorials.steps[0]!.tutorials, ["webapp"]);
     const all = site.sitePlan("all", []);
-    assert.deepEqual(all.builds, ["vscode", "webapp", "tui"]);
+    assert.deepEqual(all.builds, ["vscode", "standalone"]);
+    const { scripts } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { scripts: Record<string, string> };
+    for (const build of [...all.builds, "webapp"]) assert.ok(scripts[`build:${build}`], `package.json has build:${build}`);
     assert.deepEqual(all.steps.map(step => step.kind), ["screenshots", "videos", "tutorials"]);
     assert.throws(() => site.sitePlan("nope", []), /unknown site kind/);
     assert.throws(() => site.sitePlan("videos", ["tour", "nope"]), /unknown videos surface/);

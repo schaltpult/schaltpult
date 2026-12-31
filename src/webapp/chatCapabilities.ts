@@ -6,7 +6,7 @@ type CopyText = (text: string) => Promise<"copied" | "copy-failed">;
  * 54 Phase Nyquist: the browser shell's renderer capabilities are a pure,
  * testable seam.
  */
-export function createWebappChatCapabilities(copyText: CopyText, saveText?: InteractionCapabilities["saveText"], newChat?: InteractionCapabilities["newChat"]): InteractionCapabilities {
+export function createWebappChatCapabilities(copyText: CopyText, saveText?: InteractionCapabilities["saveText"], newChat?: InteractionCapabilities["newChat"], uncommitted?: InteractionCapabilities["uncommitted"]): InteractionCapabilities {
   return {
     autoApprove: true,
     openLocation: true,
@@ -19,6 +19,7 @@ export function createWebappChatCapabilities(copyText: CopyText, saveText?: Inte
     copyText,
     ...(saveText === undefined ? {} : { saveText }),
     ...(newChat === undefined ? {} : { newChat }),
+    ...(uncommitted === undefined ? {} : { uncommitted }),
     promptSearchKey: true,
   };
 }

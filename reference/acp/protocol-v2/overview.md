@@ -17,14 +17,19 @@ The protocol follows the [JSON-RPC 2.0](https://www.jsonrpc.org/specification) s
 * Methods are request-response pairs that expect a result or error.
 * Notifications are one-way messages that don't expect a response.
 
-Unlike base JSON-RPC, request IDs **MUST** be a string or an integer, never
-`null`. An error response has `id: null` only when the request ID could not be
-determined.
-A receiver rejects a message that has a `method` and an `id` of `null` with `-32600` (Invalid request) and `id: null`. It does not treat the message as a notification.
+ACP does not use [JSON-RPC batches](https://agentclientprotocol.com/protocol/v2/transports.md#no-batches).
 
-Both sides send requests, and each side chooses IDs for its own requests independently, so the same ID can be in use in both directions. A sender **MUST NOT** reuse an ID while a request with that ID is still awaiting a response.
+### Request IDs
 
-Unlike base JSON-RPC, ACP does not use batches. See [Transports](https://agentclientprotocol.com/protocol/v2/transports.md#no-batches).
+For each request, the sender **MUST** set `id` to a string or an integer from `-9007199254740991` to `9007199254740991` inclusive.
+
+Use a string such as `"9007199254740993"` for values outside the [integer range in RFC 8259 §6](https://www.rfc-editor.org/rfc/rfc8259#section-6). Some JSON parsers read `9007199254740992` and `9007199254740993` as the same number.
+
+Each side chooses IDs independently, so the same ID can be in use in both directions. A sender **MUST NOT** reuse an ID while waiting for the response.
+
+The receiver **MUST** preserve the value and type of a valid ID in its response. The number `1` and the string `"1"` identify different requests. This distinction also applies to `requestId` in [cancellation notifications](https://agentclientprotocol.com/protocol/v2/cancellation.md) and [request-scoped elicitations](https://agentclientprotocol.com/protocol/v2/elicitation.md).
+
+Notifications omit `id`. If a message has a `method` and an invalid `id`, including `null`, the receiver **MUST** return `-32600` (Invalid request) with `id: null`. An error response uses `id: null` only when the receiver cannot determine a valid request ID.
 
 ## Message flow
 
@@ -192,33 +197,40 @@ Either side can send [`$/cancel_request`](https://agentclientprotocol.com/protoc
 
 ## Retrying requests
 
-When a response is lost, for example because the connection ended, the sender cannot tell whether the request took effect. Each method has one of four retry classes:
+A request can take effect even if the sender never receives a response. The method's retry class tells the sender whether and how to retry.
 
 | Class | Meaning | Retry rule |
 | - | - | - |
-| Idempotent | Sending the request again with the same parameters has no effect beyond the first. This includes read-only requests. | The sender **MAY** send it again as is. The response reports current state. |
+| Idempotent | The receiver **MUST** ensure that repeating a request has the same intended effect on protocol state as sending it once. | The sender **MAY** retry with the same parameters. |
 | Keyed | The request accepts an `idempotencyKey`. The Agent recognizes retries while it retains the key. | The Client **MAY** retry with the same key. A missing or forgotten key makes the retry a new operation. |
 | Duplicating | Each request creates something new, and an extra one does little harm. | The Client **MAY** send it again. If the first request also took effect, what it created is left unused. |
-| Not retried | Notifications, which have no response to lose, and messages that only have meaning on one connection or for one pending request. | The sender doesn't send it again. It recovers through `session/resume` or a new connection. |
+| Not retried | Notifications have no response. Separate rules apply to [repeating `initialize`](https://agentclientprotocol.com/protocol/v2/initialization#repeating-initialization). | The sender **MUST NOT** retry a notification in this class, even after reconnecting. |
+
+The method's requirements apply to every attempt. For example, the Client **MUST NOT** retry `tool_call/cancel` unless the tool call still advertises `capabilities.cancel`.
+
+The receiver handles an idempotent retry using the current state. Even if the first attempt succeeded, a retry can prompt the user again, return a different result, or fail.
+
+Read-only requests are idempotent even when their results change. For example, a second `session/list` can include sessions created since the first request.
 
 Requests the Client sends:
 
 | Method | Class | Sending it again with the same parameters |
 | - | - | - |
 | `initialize` | Not retried | The Client can repeat it before its first other request, and the latest successful one applies. It is not sent again after that. See [Version negotiation](https://agentclientprotocol.com/protocol/v2/initialization.md#version-negotiation). |
-| `auth/login` | Idempotent | Leads to the same authenticated state. The Agent may show the user a second login flow. |
-| `auth/logout` | Idempotent | Succeeds when the authenticated state has already ended. |
+| `auth/login` | Idempotent | The Agent **MAY** ask the user to sign in again. A successful retry leaves the user signed in. |
+| `auth/logout` | Idempotent | If the user is already signed out, the Agent **SHOULD** return an empty result. |
 | `auth/status` | Idempotent | Read-only. |
 | `session/new` | Duplicating | Creates a second session. If the first response was lost, the Client never learned that session's ID. The Agent [can discard](https://agentclientprotocol.com/protocol/v2/session-setup.md#session-lifecycle) a session that was never prompted. |
 | `session/resume` | Idempotent | Synchronizes the session again. The request's MCP servers and workspace roots replace the previous ones, which are the same on a retry. |
 | `session/prompt` | Keyed | A missing or forgotten key can mean a second insertion, even immediately after reconnecting. See [Retrying a prompt](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#retrying-a-prompt). |
-| `session/set_config_option` | Idempotent | Sets the same value and returns the complete current options. A retry sent after a later change to the same option overwrites that change, so Clients retry before sending further changes. |
+| `session/set_config_option` | Idempotent | A retry can overwrite a newer value for the same option. On success, the Agent **MUST** return the complete list of options and their current values. |
 | `session/list` | Idempotent | Read-only. |
-| `session/close` | Idempotent | Succeeds. |
-| `session/delete` | Idempotent | Succeeds. A Client treats `-32002` as a successful delete. |
-| `session/set_title` | Idempotent | Sets the same value again. |
+| `session/close` | Idempotent | If the session is already closed, the Agent **SHOULD** return an empty result. Clients **SHOULD** treat `-32002` as success. |
+| `session/delete` | Idempotent | If the session no longer exists, the Agent **SHOULD** return an empty result. Clients **SHOULD** treat `-32002` as success. |
+| `session/set_title` | Idempotent | A retry can overwrite a newer title. On success, the Agent returns the title it stored. |
 | `session/options` | Idempotent | Read-only. |
-| `tool_call/cancel`, `terminal/cancel` | Idempotent | Has no second effect. Once the tool call is final or the terminal has exited, the retry gets `-32602`, and the `tool_call_update` or `terminal_update` reports what happened. |
+| `tool_call/cancel` | Idempotent | If the tool call ends before the retry arrives, the Agent returns `-32602`. The Client can read the final status in [`tool_call_update`](https://agentclientprotocol.com/protocol/v2/tool-calls#cancelling-tool-calls). |
+| `terminal/cancel` | Idempotent | If the terminal exits before the retry arrives, the Agent returns `-32602`. The Client can read `exitStatus` in [`terminal_update`](https://agentclientprotocol.com/protocol/v2/tool-calls#cancelling-terminals). |
 
 Requests the Agent sends:
 
@@ -227,15 +239,19 @@ Requests the Agent sends:
 | `session/request_permission` | Idempotent | The Client shows the request again. The response is the user's decision, and the action it allows stays with the Agent. After the connection is lost, the Agent [reestablishes or resolves](https://agentclientprotocol.com/protocol/v2/session-setup.md#current-state-synchronization) pending requests. |
 | `elicitation/create` | Idempotent | The same as `session/request_permission`. A URL-mode request carries an `elicitationId` that links the completion notification. |
 
-Notifications:
+## Notifications and replay
 
-| Method | Class | Sending it again with the same parameters |
+Retrying a notification means sending it again because delivery is uncertain. Separate events can produce identical notifications. For example, an Agent can send two consecutive line breaks as two identical [`agent_message_chunk` updates](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle#message-ids). The Client appends both line breaks.
+
+To recover missed updates, the Client can [request a full replay](https://agentclientprotocol.com/protocol/v2/session-setup.md#resuming-sessions) by setting `replayFrom` to `{ "type": "start" }` in `session/resume`. The Agent sends new `session/update` notifications for the retained history. These can include content the Client already received.
+
+| Notification | Class | Effect of a duplicate |
 | - | - | - |
-| `session/cancel` | Not retried | A later copy can cancel newer foreground work or a newly held prompt. The Client does not resend it. |
-| `$/cancel_request` | Not retried | Receivers ignore a request ID that is unknown or already answered. |
-| `session/update` | Not retried | Upserts replace state by entity ID, but chunks append, so a resent chunk duplicates content. A Client that missed updates requests replay with [`session/resume`](https://agentclientprotocol.com/protocol/v2/session-setup#resuming-sessions). |
-| `elicitation/complete` | Not retried | Reports the same state again. |
-| `auth/status_update` | Not retried | Reports the same state again. |
+| `session/cancel` | Not retried | A late copy can cancel new foreground work or a newly held prompt. |
+| `$/cancel_request` | Not retried | The receiver [ignores cancellations](https://agentclientprotocol.com/protocol/v2/cancellation.md) for unknown or already answered requests. |
+| `session/update` | Not retried | A late update can overwrite newer state. A duplicate chunk can appear twice in the message. |
+| `elicitation/complete` | Not retried | The Client [ignores the notification](https://agentclientprotocol.com/protocol/v2/elicitation.md#url-completion) if it already handled that `elicitationId`. |
+| `auth/status_update` | Not retried | An older [authentication status](https://agentclientprotocol.com/protocol/v2/authentication.md#status-updates) can replace a newer one. |
 
 ## Argument requirements
 

@@ -13,7 +13,7 @@ import { PANEL_COMMAND_SPECS, type IntentCommand, type OwnedChatId, type PanelIn
 export type { IntentCommand, PanelIntent, PanelIntentOf } from "./panelIntents.js";
 import { welcomeClick, welcomeChangeFolder, welcomeLauncherCancel, welcomeRemoveChoice } from "./intentRules/welcome.js";
 import { uiComposerHeight, uiDisplayMode, childCancelWork, childSelect, messageDismiss, messageAction, directedOpen } from "./intentRules/misc.js";
-import { chatSend, chatCancelTurn, chatStop, chatDismissHealth, chatListFiles, chatLimitAuto, chatLimitContinue, chatQueuedItem, chatQueueClear, chatQueueUpdate, chatSavedPromptRemove, chatSavedPromptSet, chatCancelLoad, chatReconnect, chatFork, chatRewind, chatCloseChoice, chatDraft, chatAttachPasteImage, chatAttachPasteUri, chatAttachClientFile, chatAttachRemove, chatAnchor, chatAuthPick, chatAuthReturn, chatAuthCancel, chatPermissionAnswer, chatElicitationAnswer, chatPartialForm, chatAutoApproveToggle, chatUrlOpen, chatOptionSelect, chatOptionFavorite, chatPopupState } from "./intentRules/chat.js";
+import { chatSend, chatCancelTurn, chatStop, chatDismissHealth, chatListFiles, chatLimitAuto, chatLimitContinue, chatQueuedItem, chatQueueClear, chatQueueUpdate, chatSavedPromptRemove, chatSavedPromptSet, chatCancelLoad, chatReconnect, chatFork, chatContinueWith, chatRewind, chatCloseChoice, chatDraft, chatAttachPasteImage, chatAttachPasteUri, chatAttachClientFile, chatAttachRemove, chatAnchor, chatAuthPick, chatAuthReturn, chatAuthCancel, chatPermissionAnswer, chatElicitationAnswer, chatPartialForm, chatAutoApproveToggle, chatUrlOpen, chatOptionSelect, chatOptionFavorite, chatPopupState } from "./intentRules/chat.js";
 import { toolOpenLocation, toolReviewDiff, toolCopyRaw, toolCancelItem } from "./intentRules/tool.js";
 import { recoveryRetry, recoveryNewSession, recoveryNewSessionChoice, recoveryRestartRequest, recoveryRestartChoice } from "./intentRules/recovery.js";
 import { agentFormSubmitArgv, agentFormOverrideAccept } from "./intentRules/agentForm.js";
@@ -150,6 +150,8 @@ const INTENT_RULES: IntentRuleTable = {
   "chat/draft": chatDraft,
   "chat/save-markdown": chatOnly,
   "chat/new-chat": chatOnly,
+  "chat/continue-options": chatOnly,
+  "chat/continue-with": chatContinueWith,
   "chat/edit-message": chatDraft,
   "chat/attach-paste-image": chatAttachPasteImage,
   "chat/attach-paste-uri": chatAttachPasteUri,

@@ -300,11 +300,21 @@ export type PanelCommands = {
   setAgentModel(): Promise<void>;
 };
 
-/** What a granted consent resumes: a new chat, a session reopen, or a same-chat reconnect. */
+/** Continue with another agent: the text waits here while the new chat starts or consent is asked. */
+export type ContinueContinuation = {
+  kind: "continue";
+  cwdDir: string | undefined;
+  sourceChatId: string;
+  text: string;
+  cut: boolean;
+};
+
+/** What a granted consent resumes: a new chat, a session reopen, a same-chat reconnect, or Continue with another agent. */
 export type ConsentContinuation =
   | { kind: "start"; cwdDir: string | undefined }
   | { kind: "reopen"; ref: SessionRef }
-  | { kind: "reconnect"; coveredChatId: string; answer(granted: boolean): void };
+  | { kind: "reconnect"; coveredChatId: string; answer(granted: boolean): void }
+  | ContinueContinuation;
 
 /** The launcher/consent slots of the welcome flow. */
 export type LaunchState = {

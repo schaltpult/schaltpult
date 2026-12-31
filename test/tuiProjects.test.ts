@@ -1,7 +1,7 @@
 // The terminal client in more than one project: leaving one and coming back.
 
 import assert from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { launchViaConsent, selectProjectId } from "./support/standaloneApi.js";
 import { HISTORY_AGENT_DEF, joinTui, pastGuard, startTuiServer, type RunningTui, type TuiServer, CONNECTED, MENU_FILTER, READY, disposeTui, replaceTuiServer } from "./support/tuiHarness.js";
@@ -140,6 +140,38 @@ describe("terminal client: several projects", function () {
       await terminal.waitForText("Start a new chat with");
       terminal.press(KEYS.escape);
       await terminal.waitForText("Ready | Smoke | other-place");
+    } finally {
+      tab.ws.terminate();
+    }
+  });
+
+  it("marks an unread chat of another project with * and clears it when read there", async () => {
+    const { tab, chatId, projectId } = await chatElsewhere();
+    try {
+      tab.send({ command: "overview/rename", projectId, chatId, title: "Far away" });
+      tui = joinTui(server, { rows: 30 });
+      const { terminal } = tui;
+      await terminal.waitForText(CONNECTED);
+      await terminal.waitForText("Far away");
+      const latestRevision = (): number => Math.max(0, ...tab.frames.flatMap(frame =>
+        (frame.t === "op" || frame.t === "snapshot") && frame.chatId === chatId && typeof frame.rev === "number" ? [frame.rev] : []));
+      // The launch itself appended the agent's stderr row, which is unseen output.
+      tab.send({ command: "roots/ack", projectId, chatId, revision: latestRevision() });
+      await waitForAsync(async () => !/\* .*Far away/.test(await terminal.text()), "the launch mark clears", 10_000);
+      assert.doesNotMatch(await terminal.text(), /\* .*Far away/);
+
+      const sendFrom = tab.frames.length;
+      tab.send({ command: "chat/send", projectId, chatId, text: "hello" });
+      await terminal.waitForText(/\* .*Far away/, 20_000);
+      await tab.waitFor(
+        frame => frame.t === "turn" && frame.chatId === chatId && frame.phase === "idle",
+        "the other chat settled",
+        sendFrom,
+        20_000,
+      );
+      assert.ok(latestRevision() > 0, "the answer appended items");
+      tab.send({ command: "roots/ack", projectId, chatId, revision: latestRevision() });
+      await waitForAsync(async () => !/\* .*Far away/.test(await terminal.text()), "the unread mark goes away", 20_000);
     } finally {
       tab.ws.terminate();
     }
@@ -402,6 +434,67 @@ describe("terminal client: several projects", function () {
     await go(terminal, other);
     await go(terminal, server.projectDir);
     await terminal.waitForText("1 unsent text of ended chats is kept");
+  });
+
+  it("forgets another saved project after asking, and refuses the open one as in use", async () => {
+    tui = joinTui(server, { rows: 40, columns: 120 });
+    const { terminal } = tui;
+    await terminal.waitForText(CONNECTED);
+    await terminal.waitForText("▸ other-place");
+    const listed = async (): Promise<Array<{ id: string; canonicalDir: string }>> => {
+      const response = await fetch(`${server.origin}/api/projects`, { headers: { cookie: server.cookie } });
+      assert.equal(response.status, 200);
+      return ((await response.json()) as { projects: Array<{ id: string; canonicalDir: string }> }).projects;
+    };
+    const otherId = (await listed()).find(project => project.canonicalDir === other)!.id;
+    terminal.press(KEYS.f3);
+    await terminal.waitForText("Forget project…");
+    await terminal.click("Forget project…");
+    await terminal.waitForText(/Forget project(?!…)/);
+    await terminal.waitForText(/Project in use — stop its work first/);
+    await terminal.waitForText("other-place");
+
+    await terminal.click("other-place");
+    await terminal.waitForText("Forget other-place?");
+    for (const shown of ["agent definitions", "settings", "consents", "favourites", "permission rules", "fresh entry", "history, sessions and", "saved messages", "agents' own sessions stay as they are", "project folder"]) {
+      await terminal.waitForText(shown);
+    }
+    // Leaving the question sends nothing; the project stays.
+    terminal.press(KEYS.escape);
+    await terminal.waitForText(/Forget project(?!…)/);
+    assert.ok((await listed()).some(project => project.id === otherId), "a cancelled forget keeps the project");
+
+    await terminal.click("other-place");
+    await terminal.waitForText("Forget other-place?");
+    await pastGuard();
+    await terminal.click("Forget project");
+    await terminal.waitForText(/other-place was forgotten\./);
+    assert.equal((await listed()).some(project => project.id === otherId), false, "the project is gone from the catalog");
+    assert.equal((await stat(other)).isDirectory(), true, "the folder itself stays");
+  });
+
+  it("shows the project-in-use refusal in the question for a project another chat uses", async () => {
+    const { tab } = await chatElsewhere();
+    try {
+      tui = joinTui(server, { rows: 40, columns: 120 });
+      const { terminal } = tui;
+      await terminal.waitForText(CONNECTED);
+      await terminal.waitForText("▸ other-place");
+      terminal.press(KEYS.f3);
+      await terminal.waitForText("Forget project…");
+      await terminal.click("Forget project…");
+      await terminal.waitForText(/Forget project(?!…)/);
+      await terminal.click("other-place");
+      await terminal.waitForText("Forget other-place?");
+      await pastGuard();
+      await terminal.click("Forget project");
+      await terminal.waitForText("Project in use — stop its work first");
+      const response = await fetch(`${server.origin}/api/projects`, { headers: { cookie: server.cookie } });
+      const projects = ((await response.json()) as { projects: Array<{ canonicalDir: string }> }).projects;
+      assert.ok(projects.some(project => project.canonicalDir === other), "the project stays listed");
+    } finally {
+      tab.ws.terminate();
+    }
   });
 
   it("works in a narrow terminal", async () => {

@@ -15,7 +15,7 @@ const KINDS = {
   screenshots: {
     config: "config/playwright.screenshots.config.ts",
     file: (surface) => `${surface}.shot.ts`,
-    builds: { webapp: ["webapp"], mobile: ["webapp"], vscode: ["vscode"], tui: ["tui"] },
+    builds: { webapp: ["webapp"], mobile: ["webapp"], vscode: ["vscode"], tui: ["standalone"] },
     defaultSurfaces: SURFACES,
     generateTutorials: false,
   },
@@ -23,11 +23,11 @@ const KINDS = {
     config: "config/playwright.videos.config.ts",
     file: (surface) => `${surface}.video.ts`,
     builds: {
-      tour: ["webapp", "tui"],
+      tour: ["standalone"],
       webapp: ["webapp"],
       mobile: ["webapp"],
       vscode: ["vscode"],
-      tui: ["tui"],
+      tui: ["standalone"],
     },
     defaultSurfaces: VIDEO_SURFACES,
     generateTutorials: false,
@@ -35,13 +35,14 @@ const KINDS = {
   tutorials: {
     config: "config/playwright.tutorials.config.ts",
     file: (surface) => `${surface}.tutorial.ts`,
-    builds: { webapp: ["webapp"], vscode: ["vscode"], tui: ["tui"] },
+    builds: { webapp: ["webapp"], vscode: ["vscode"], tui: ["standalone"] },
     defaultSurfaces: ["webapp", "vscode", "tui"],
     generateTutorials: true,
   },
 };
 
-const BUILD_ORDER = ["vscode", "webapp", "tui"];
+/** The npm scripts `build:<name>`. */
+const BUILD_ORDER = ["vscode", "webapp", "standalone"];
 
 /**
  * @param {string} kind
@@ -85,6 +86,8 @@ export function sitePlan(kind, surfaces) {
       generatesTutorials: definition.generateTutorials,
     });
   }
+  // It holds the web app too.
+  if (buildSet.has("standalone")) buildSet.delete("webapp");
   return {
     builds: BUILD_ORDER.filter((name) => buildSet.has(name)),
     steps,

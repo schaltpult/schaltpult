@@ -47,6 +47,14 @@ function iconButton(id: string, label: string, name: IconName, size: 14 | 16 = 1
   return node;
 }
 
+/** Shows and hides the filter box of a left pane. */
+function filterButton(id: string, name: "agents.filter" | "chat.filter"): HTMLButtonElement {
+  const node = iconButton(id, COMMAND_COPY[name].label, "funnel");
+  node.title = COMMAND_COPY[name].tooltip;
+  node.setAttribute("aria-expanded", "false");
+  return node;
+}
+
 /** The header: brand, project switcher and the header actions (palette, bell, More menu). */
 export function buildHeader() {
   const header = el("header", "shell-header");
@@ -140,7 +148,8 @@ export function buildRail(on: ShellHandlers) {
   const agentsPlain = el("span", undefined, "region-heading-text");
   agentsPlain.textContent = agentsLabel;
   agentsHeading.append(agentsToggle, agentsPlain);
-  agentsHead.appendChild(agentsHeading);
+  const agentsFilter = filterButton("agents-filter", "agents.filter");
+  agentsHead.append(agentsHeading, agentsFilter);
   const agentsMount = el("div", undefined, "region-body");
   agentsMount.id = "agents-body";
   agentsMount.dataset.role = "agents-mount";
@@ -166,33 +175,15 @@ export function buildRail(on: ShellHandlers) {
   const runningPlain = el("span", undefined, "region-heading-text");
   runningPlain.textContent = runningLabel;
   runningHeading.append(runningToggle, runningPlain);
-  const runningSearch = iconButton("running-search", COMMAND_COPY["command.findChat"].searchAria, "search");
-  runningSearch.setAttribute("aria-expanded", "false");
-  runningSearch.setAttribute("aria-controls", "running-search-row");
-  // The launcher gets a rail entry point beside search.
+  const runningFilter = filterButton("running-filter", "chat.filter");
+  // The launcher gets a rail entry point beside the filter.
   const runningNew = iconButton("running-new", `${COMMAND_COPY["chat.new"].label} in rail`, "plus");
   runningNew.addEventListener("click", () => on.onNewConversation?.());
-  runningHead.append(runningHeading, runningSearch, runningNew);
-  const searchRow = el("div", "running-search-row");
-  searchRow.id = "running-search-row";
-  searchRow.hidden = true;
-  const searchInput = el("input", "running-search-input");
-  searchInput.type = "search";
-  searchInput.placeholder = COMMAND_COPY["command.findChat"].placeholder;
-  searchInput.setAttribute("aria-label", COMMAND_COPY["command.findChat"].searchAria);
-  const searchClose = button("running-search-close", "Close search");
-  searchRow.append(searchInput, searchClose);
-  const searchStatus = el("p", "running-search-status");
-  searchStatus.setAttribute("role", "status");
-  searchStatus.setAttribute("aria-live", "polite");
-  const searchResults = el("section", "running-search-results");
-  searchResults.setAttribute("role", "list");
-  searchResults.setAttribute("aria-label", "Search results");
-  searchResults.hidden = true;
+  runningHead.append(runningHeading, runningFilter, runningNew);
   const runningMount = el("div", undefined, "region-body");
   runningMount.id = "running-body";
   runningMount.dataset.role = "running-mount";
-  running.append(runningHead, searchRow, searchStatus, searchResults, runningMount);
+  running.append(runningHead, runningMount);
 
   rail.append(stripNav, agents, split, running);
 
@@ -204,8 +195,7 @@ export function buildRail(on: ShellHandlers) {
   railResize.tabIndex = 0;
   return {
     rail, stripNav, stripAgents, stripRunning, stripFiles, stripProjects, stripSettings, stripAgentManagement,
-    stripDiagnostics, stripMore, agents, agentsMount, split, running, runningSearch, searchRow, searchInput, searchClose,
-    searchStatus, searchResults, runningMount, railResize,
+    stripDiagnostics, stripMore, agents, agentsFilter, agentsMount, split, running, runningFilter, runningMount, railResize,
     agentsHeading, agentsToggle, agentsPlain, runningHeading, runningToggle, runningPlain,
   };
 }

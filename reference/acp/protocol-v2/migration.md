@@ -32,7 +32,7 @@ A legacy v1-only Agent can return `"protocolVersion": 1` to a Client requesting 
 
 Treat v2 support as additive. Keep serving `protocolVersion: 1` peers when you add v2: an Agent that drops v1 cuts itself off from existing Clients, and a Client that drops v1 loses access to existing Agents. Each side picks its v1 or v2 handlers per connection based on the negotiated version.
 
-v2 keeps the underlying JSON-RPC framing, except that request IDs can no longer be `null` and JSON-RPC batches are not used (see [Transports](https://agentclientprotocol.com/protocol/v2/transports.md#no-batches)), so a single connection always speaks exactly one negotiated version after `initialize`.
+After `initialize`, the connection uses a single negotiated version. In v2, send each request separately and give it a [request ID](https://agentclientprotocol.com/protocol/v2/overview.md#request-ids). Use strings for integers outside the inclusive range `-9007199254740991` to `9007199254740991`. Neither `null` request IDs nor [JSON-RPC batches](https://agentclientprotocol.com/protocol/v2/transports.md#no-batches) are valid.
 
 ## At a glance
 
@@ -253,6 +253,7 @@ Convert a boolean support marker from `true` to `{}` and from `false` to an omit
 | `session.promptSuggestions` | **Draft only.** `session.promptSuggestions`. Object markers unchanged. |
 | - | **Draft only.** `session.commands.skill`. Object marker. An empty `session.commands` object advertises no additional command types. |
 | `session.cursors` | **Draft only.** Marker removed. v2 cursor updates require no Client capability. |
+| - | **Draft only.** `session.rewind`. The Client handles `session_rewound` updates. See [Session rewind](#session-rewind-draft-only). |
 | `session.tokenUsage` | **Draft only.** Marker removed. v2 `token_usage` updates require no Client capability. |
 | `session` | No stable children in v2. Its v1 children have the behavior described above. The draft schema keeps the group for its **Draft only** children. |
 | `plan` | Marker removed. V2 requires no Client capability for `plan_update` or `plan_removed`. |
@@ -406,7 +407,9 @@ Clients reconcile their submitted input with the response's `(sessionId, message
 
 An Agent may know it is idle without knowing why the work stopped. Clients **MUST** recognize idle even when the stop reason is omitted, `null`, or unknown. They cannot infer success or failure without a recognized stop reason.
 
-User messages, including [locally handled commands](https://agentclientprotocol.com/protocol/v2/slash-commands.md#running-commands), **MUST** be reported live but need not be retained. If an Agent retains and replays an inserted user message, it **MUST** reuse the response's ID. A lost prompt response is ambiguous. Neither replay omission nor an identical message proves which submission was inserted. v2 adds an optional `idempotencyKey` to `session/prompt`. If the Agent still recognizes the key for an inserted message, a retry returns the original `messageId`. Without a key, or after the Agent forgets it, a retry can insert another message and run the work again. See [Retrying a prompt](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#retrying-a-prompt).
+Agents **MUST** report each inserted user message live, including [locally handled commands](https://agentclientprotocol.com/protocol/v2/slash-commands.md#running-commands). Agents need not retain these messages. If an Agent replays a message, it **MUST** use the original `messageId`.
+
+If a prompt response is lost, replay alone cannot tell the Client whether the Agent inserted that submission. Replay can omit the message or contain identical input from another submission. In v2, the Client can send an `idempotencyKey` with `session/prompt`. While the Agent recognizes the key for an inserted message, a retry returns the original `messageId`. With a missing or forgotten key, a retry can insert a message with a new ID and run the work again. See [Retrying a prompt](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#retrying-a-prompt).
 
 Pre-insertion rejection receives a JSON-RPC error response with no user-message updates for that submission. State updates still describe actual foreground work, independently of the request outcome. See [Prompts that are never inserted](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#prompts-that-are-never-inserted).
 
@@ -790,14 +793,25 @@ v1 had two ways to reattach to a session: `session/load` (replays full history, 
 }
 ```
 
-* Omit `replayFrom` (or send `null`) for v1 `resume` behavior: reattach without replay. The Agent sends the current `state_update` and a current update for each terminal, tool call, and child session in its `background` list. It does not resynchronize messages or foreground tool calls, so a Client that wants them resynchronized requests replay.
-* `"replayFrom": { "type": "start" }` for v1 `load` behavior: the Agent replays all retained conversation history as `session/update` notifications (using the same updates as live traffic) before responding. The Agent can send current state, such as a terminal `output` snapshot, instead of every historical update. See [Replay Contents](https://agentclientprotocol.com/protocol/v2/session-setup.md#replay-contents).
+* To reattach without replay as in v1 `session/resume`, omit `replayFrom` or send `null`. The Agent sends current updates for the terminals, tool calls, and child sessions in its `background` list, then a current `state_update`. Request replay to resynchronize messages and foreground tool calls.
+* To replace v1 `session/load`, set `"replayFrom": { "type": "start" }`. Before returning success, the Agent replays all [retained history](https://agentclientprotocol.com/protocol/v2/session-setup.md#replay-contents) as `session/update` notifications. It can send a snapshot, such as a terminal's current `output`, instead of every chunk.
 
-v1 had no signal for the end of a `session/load` replay other than the response. In v2 the Agent sends `replay_complete` after the last replayed update and before the response. If the session is already active on the connection, the Client can still receive an earlier live update after sending `session/resume`. The marker identifies the end of the requested replay, not its start. A replay that ends without the marker and without a successful response is truncated. See [Replay Complete](https://agentclientprotocol.com/protocol/v2/session-setup.md#replay-complete).
+In v1, the `session/load` response signaled the end of replay. In v2, the Agent sends [`replay_complete`](https://agentclientprotocol.com/protocol/v2/session-setup#replay-complete) after the last replayed update and before the response. On an active session, earlier live updates can still arrive while the Client waits for the marker. If the Client receives neither the marker nor a successful response, the replay is incomplete.
+
+[If resume fails](https://agentclientprotocol.com/protocol/v2/session-setup.md#when-resume-fails), an active session stays active. Its MCP servers, workspace roots, and configuration values might already have changed. An inactive session still needs a successful resume before the Client can prompt it.
 
 The cursor is a tagged union so future versions can add replay-from-a-point variants without new methods. The schema accepts custom and future cursor types for preservation by intermediaries, but Agents **MUST** reject unsupported types or malformed cursors with `-32602` (Invalid params), not silently fall back to another replay mode.
 
 Retained user messages **MUST** preserve the ID returned by `session/prompt`. Agents **SHOULD** preserve Agent and thought message IDs when possible, but Clients cannot assume those IDs remain stable across reconnects or restarts. The same applies to `toolCallId`, `terminalId`, and `planId`. A Client attaching to a session can rebuild its transcript from a full replay of the retained history. If you replay messages as chunks, as many v1 Agents do, start each one with a message update carrying `content: []` so the chunks don't append to content the Client already holds, or send the message as one whole-message update instead. The same applies if you replay session-directed messages, tool-call content, terminal output, or compaction summaries as chunks: first send the entity's update with that field emptied. This empty-content primer resets only the ID used in that replay. It cannot clear a message previously delivered under another ID. See [Resuming Sessions](https://agentclientprotocol.com/protocol/v2/session-setup.md#resuming-sessions).
+
+### Session rewind (draft only)
+
+Standard [session rewind](https://agentclientprotocol.com/rfds/session-rewind.md) is available only in the v2 draft. A v1 Agent can omit live user messages, so several prompts can share a cursor anchor. In v2, each accepted prompt has a [user message ID](#the-new-prompt-lifecycle). The Client can use the cursor's anchor to tell which messages to keep.
+
+* **On v1 connections**, remove `session/rewind`, `session_rewound`, `clientCapabilities.session.rewind`, and the standard `capabilities.rewind` field on cursors if you implemented the earlier draft. Keep `clientCapabilities.session.cursors`, `cursor_update`, and `session/fork` with its optional `cursorId`.
+* **On v2 connections**, Clients that handle rewinds advertise `capabilities.session.rewind`. They can request a rewind at a cursor that advertises `capabilities.rewind`. Apply `session_rewound` when it arrives, even if the Agent initiated the rewind.
+
+JetBrains Air's private `_session/rewind` extension on v1 connections has its own opt-in and reports the outcome in the response alone. See the [SDK and adapter migration notes](https://agentclientprotocol.com/rfds/session-rewind.md#migration-from-the-earlier-draft).
 
 ### Consistent lifecycle requests
 
@@ -867,8 +881,8 @@ MCP transport configuration is aligned with the current MCP transport model:
 * Every server config **MUST** carry a `type` discriminator. In v1, stdio configs had no `type` field. In v2 they are `"type": "stdio"`. Unknown transport types can then be carried as extension variants instead of failing to parse.
 * The deprecated HTTP+SSE transport (`"type": "sse"`) is **removed**.
 * Support is advertised per transport under `capabilities.session.mcp`: `stdio` is now an explicit capability (`session.mcp.stdio`), so Agents that cannot launch subprocesses can opt out, and `session.mcp.http` covers remote servers.
-* Each server `name` **MUST** be unique within `mcpServers`, and Agents reject duplicates with `-32602`.
-* A stdio `command` **MUST** be an absolute path, and Agents reject a relative one with `-32602`. v1 described the field as an absolute path but did not require it.
+* The Client **MUST** give each server in `mcpServers` a unique `name`. The Agent **MUST** reject duplicate names with `-32602` (Invalid params).
+* The Client **MUST** supply an absolute path for a stdio server's `command`. The Agent **MUST** reject a relative path with `-32602` (Invalid params). The [v1 field description](https://agentclientprotocol.com/protocol/v1/session-setup.md#stdio-transport) specified an absolute path but did not define an error for relative paths.
 * On `session/resume`, `mcpServers` is the complete set of Client-provided servers, like `additionalDirectories`. Servers from earlier requests are not restored.
 * Empty arrays are no longer required: `args` and `env` on stdio configs and `headers` on HTTP configs are optional in v2 (v1 required `args`, `env`, and `headers` even when empty).
 
@@ -902,7 +916,7 @@ Text content blocks can contain Markdown in both versions. For other display str
 
 ## Slash commands
 
-`session/new` and `session/resume` responses now carry `availableCommands` alongside `configOptions`. An Agent with commands **MUST** include them there. A setup response replaces the Client's command list, including a list from an `available_commands_update` that arrived before the response. The draft `session/fork` response also supports commands for the newly created session when forking is supported. Agents no longer need to send command notifications before the `session/new` response. See the [setup response example](https://agentclientprotocol.com/protocol/v2/session-setup.md#initial-session-state).
+`session/new` and `session/resume` responses now carry `availableCommands` alongside `configOptions`. An Agent with commands **MUST** include them there. A successful response replaces the Client's command list, even if an `available_commands_update` arrived during setup. The draft `session/fork` response also supports commands for the newly created session when forking is supported. Agents no longer need to send command notifications before the `session/new` response. See the [setup response example](https://agentclientprotocol.com/protocol/v2/session-setup.md#initial-session-state).
 
 In setup responses, `availableCommands` is an optional array: omission or `[]` means the session has no commands. Agents **MUST NOT** send `null`.
 
@@ -965,14 +979,15 @@ A standard remote transport (streamable HTTP with SSE streams, plus WebSocket) i
 
 ## Errors
 
-Several error rules that were SHOULD in v1 are MUST in v2, and v2 adds one.
+Several error rules that were SHOULD in v1 are MUST in v2.
 
 Agents and Clients **MUST** respond with `-32601` to a method they don't implement, or to a capability-gated method they didn't advertise.
 
 Agents **MUST**:
 
-* respond with `-32002`, with `data.sessionId`, to a session-scoped request for a session that doesn't exist or isn't active on the connection
+* return `-32002` for [unknown sessions](https://agentclientprotocol.com/protocol/v2/error.md#unknown-sessions) and copy `params.sessionId` to `data.sessionId`
 * reject a request other than `initialize` that arrives before initialization completes with `-32600`, and also an `initialize` repeated after another request
+* queue the second request or reject it with `-32600` if two otherwise valid [replay requests overlap](https://agentclientprotocol.com/protocol/v2/session-setup.md#replay-complete) for the same session on one connection
 * reject a `systemPrompt` with an unadvertised mode, an unsupported content block type, or content that exceeds the Agent's limits with `-32602`
 * return `-32602` for an invalid `session/list` cursor
 
@@ -989,24 +1004,47 @@ These rules are new or stricter than in v1:
 ## Migration checklist: Agents
 
 1. **Initialization.** Read `params.capabilities` / `params.info`. Return `capabilities` and a required `info`. Restructure your capability object: nest prompt and MCP capabilities under `session`, convert boolean markers to `{}` objects, drop `loadSession` and the `list`/`resume`/`close` markers. Select the highest version you support at or below the requested `protocolVersion`, and reject `initialize` with `-32022` when there is none.
+
 2. **Implement the baseline.** If you advertise `session`, implement `session/new`, `session/list`, `session/resume`, `session/close`, `session/prompt`, `session/cancel`, and `session/update`. On `session/close`, finish cancelled foreground work (final updates and the idle `cancelled` state) before responding.
+
 3. **Auth.** Rename `authenticate` → `auth/login` for method types that define protocol-driven login. If you return a non-empty `authMethods` list, implement both `auth/login` and `auth/logout`. If you omit the field or return an empty array, Clients **MUST NOT** call either method. Do not add a logout support marker: `capabilities.auth` is only for authentication-related extensions. Add `type` and `methodId` to your auth method descriptors, and send terminal method `env` as `{ "name", "value" }` entries.
+
 4. **Prompt lifecycle.** Respond to an accepted `session/prompt` with `{ "messageId": "…" }`, carrying the agent-generated ID of the inserted user message. Emit a `user_message` (or streamed `user_message_chunk`) acknowledgment with the same `messageId`, a `running` state update when foreground work starts (or `requires_action` if it starts blocked, then `running` when progress resumes), and an idle `state_update` carrying the stop reason when it ends, including `cancelled` after `session/cancel`. Don't reject a prompt only because work is active: insert or hold it, and answer prompts not yet inserted with `-32800` on `session/cancel` or `session/close`. Report a failure after insertion as an idle `state_update` with `stopReason: "error"` and the JSON-RPC error in `error`, never as an error response to the prompt. Background updates may continue while idle. Reject a prompt that contains a content type you did not advertise with `-32602`, without inserting it. Reject a malformed `idempotencyKey` with `-32602`. Recognize the key for as long as the message is retained, across restarts, or for a live-only message while the session stays active on a connection. Return the recorded `messageId` without another insertion.
+
 5. **Message IDs.** Generate and attach a `messageId` to every message chunk and update.
+
 6. **Tool calls.** Stop sending `tool_call`. Send `tool_call_update` for creation and patches. Use `tool_call_content_chunk` to stream content. Respect omit/`null`/value patch semantics, including key-level `_meta` patches.
+
 7. **Terminal output.** Add `terminal` content references for Agent-owned display terminals. Send `terminal_update` for command, absolute cwd, size, snapshots, and exit state. Send independently base64-encoded `terminal_output_chunk` values for live bytes. The Client's only control is `terminal/cancel`, which you opt into for each terminal with `capabilities.cancel`.
+
 8. **Diffs.** Replace `oldText`/`newText` with `changes` (+ `fileType`/`mimeType` where known) and provide `patch` in `git_patch` format whenever feasible. If a tool's input describes an edit only as a snippet, read the file somewhere the tool waits on, before it can run, or send no diff until the change is done (see [Edits known only as a snippet](#edits-known-only-as-a-snippet)).
+
 9. **Permissions.** Put prompt copy in required `title` (+ optional `description`). Use the `tool_call` subject for tool-call state and the `command` subject for a command, required absolute cwd, and optional tool-call/terminal associations. Check the selected option in this request. A rejection or `cancelled` outcome means "don't proceed with this operation", not that foreground work must end. On `session/cancel`, cancel the pending permission requests of the cancelled work with `$/cancel_request`. On `session/close`, cancel every pending permission request and elicitation of the session the same way. In v1 the Client answered them.
+
 10. **Plans.** Send `plan_update` with the complete `items` or `markdown` plan, and `plan_removed` to remove it. Neither requires a Client capability.
-11. **Modes and config options.** Drop `session/set_mode`, `modes`, and `current_mode_update`. Expose the same state as config options with `category: "mode"` and emit `config_option_update`. Return the session's `configOptions` in every `session/new` and `session/resume` response. Rename option `id` to `configId` and group `group` to `groupId`, and require the `type` discriminator (`"id"` or `"boolean"`) on `session/set_config_option`. List the values of a `select` `thought_level` option from lowest to highest.
-12. **Replay.** Handle `replayFrom` on `session/resume`, and send a current `state_update` before every resume response, with or without replay. Replay history as ordinary `session/update` notifications when asked, current-state snapshots such as terminal `output` are fine. When the Client may already hold an entity's `_meta`, remove stale keys explicitly, since an `_meta` object no longer replaces them. Start each entity that you replay as chunks with an update that empties the chunked field. Send `replay_complete` after the last replayed update, also for an empty history, and hold every other update for the session until after it. Remove `session/load`.
+
+11. **Modes and config options.** Replace `session/set_mode`, `modes`, and `current_mode_update` with options in the `"mode"` category and `config_option_update`. Return `configOptions` in successful `session/new` and `session/resume` responses. Rename option `id` to `configId` and group `group` to `groupId`. Require `type` (`"id"` or `"boolean"`) on `session/set_config_option`. List the values of a `select` option in the `thought_level` category from lowest to highest.
+
+12. **Replay.** Remove `session/load`. On `session/resume`, skip replay if `replayFrom` is omitted or `null`. With or without replay, send a current `state_update` before returning success.
+
+    * During replay, hold live updates and send [retained history](https://agentclientprotocol.com/protocol/v2/session-setup.md#replay-contents) as `session/update` notifications. A terminal `output` snapshot can replace its chunks. To replay an entity from the start in chunks, send its ID and clear the field first, for example with `content: []`. Remove stale [`_meta` keys](https://agentclientprotocol.com/protocol/v2/extensibility#metadata-patches) explicitly.
+    * Send [`replay_complete`](https://agentclientprotocol.com/protocol/v2/session-setup#replay-complete) after the last replayed update and before live updates, even for an empty replay.
+    * If replay stops early on an active session, keep the session active. Send held updates [after the error response](https://agentclientprotocol.com/protocol/v2/session-setup.md#when-resume-fails). Restore incomplete fields before sending chunks or patches that depend on them.
+
 13. **Client file and terminal methods.** Remove all `fs/*` and `terminal/*` calls. The new terminal content is Agent-owned display state, not a Client resource.
-14. **MCP config.** Require `type` discriminators. Reject SSE and unadvertised transports with `-32602`, and a relative stdio `command` too. Advertise `session.mcp.stdio` / `session.mcp.http` as appropriate.
-15. **Slash commands.** Add the `type: "command"` discriminator to each advertised command and the `type: "text"` discriminator to command `input` specifications. Return the session's commands in `availableCommands` in every `session/new` and `session/resume` response, and use complete-replacement `available_commands_update` notifications for later changes.
+
+14. **MCP configuration.** Advertise the transports you support with `session.mcp.stdio` and `session.mcp.http`. Require a `type` for each server. Follow the [MCP server validation rules](https://agentclientprotocol.com/protocol/v2/session-setup.md#mcp-servers) for unsupported transports (including `sse`), duplicate names, and relative paths in `command`.
+
+15. **Slash commands.** Add the `type: "command"` discriminator to each advertised command and the `type: "text"` discriminator to command `input` specifications. Return `availableCommands` in successful `session/new` and `session/resume` responses. Send the full list in each later `available_commands_update`.
+
 16. **Parsing.** Make enum handling open: preserve unknown variants where a safe fallback exists.
+
 17. **Errors.** Return the now-required [error codes](#errors): `-32601`, `-32002` with `data.sessionId`, and `-32600` before initialization or for a late `initialize`.
-18. **Subagents.** Exposing subagents is optional. If you do, announce each child with `subagent_update` on its parent before any update or request that carries the child's `sessionId`. Report the child's work on its own `sessionId`, mirror its `state_update` in the parent's `subagent_update.state`, and report messages from a parent to a child as `session_message`. Advertise `capabilities.cancel` only for a child whose work you can cancel on its own. Report `unknown` when you can no longer observe a session's foreground work.
+
+18. **Subagents.** If you expose subagents, [announce each child](https://agentclientprotocol.com/protocol/v2/subagents.md#announcing-a-child-session) with `subagent_update` on its parent before any other request or notification carries the child's `sessionId`. [Replayed `session_message` entries and tool calls](https://agentclientprotocol.com/protocol/v2/subagents#replayed-child-history) can still refer to unavailable children. Report the child's work on its own `sessionId`, mirror its `state_update` in the parent's `subagent_update.state`, and report messages from a parent to a child as `session_message`. Advertise `capabilities.cancel` only for a child whose work you can cancel on its own. Report `unknown` when you can no longer observe a session's foreground work.
+
 19. **Elicitation.** Stop sending `pattern` on string properties, and validate the submitted value yourself.
+
 20. **Background work.** If work outlives the foreground work that started it, list it in `background` on every `state_update`. Report suspended tool calls as `paused`. Advertise `capabilities.cancel` only on tool calls and terminals you can stop, and handle `tool_call/cancel` and `terminal/cancel` for them.
 
 ## Migration checklist: Clients
@@ -1022,10 +1060,10 @@ These rules are new or stricter than in v1:
 9. **Plans.** Track plans by `planId`. Replace the whole plan on `plan_update` and remove only the named plan on `plan_removed`.
 10. **Notices and compaction.** Handle `notice`, `compaction_update`, and `compaction_summary_chunk`, or ignore them. v2 sends them without a Client capability.
 11. **Modes and config options.** Drop `session/set_mode` and `current_mode_update` handling. Drive mode/model UI from `configOptions` (using `category`) via `session/set_config_option` and `config_option_update`. Read `configId` and `groupId`, render `boolean` options, and send `session/set_config_option` with a `type` of `"id"` or `"boolean"`.
-12. **Resume.** Replace `session/load` with `session/resume` + `replayFrom: { "type": "start" }`, and use `session/resume` without `replayFrom` to reattach when you still hold the session's entities and missed no updates. Request replay when you want them resynchronized, for example after a lost connection. Use `replay_complete` to find the end of the replayed history, and treat a replay that ends without it and without a successful response as truncated.
+12. **Resume.** Replace `session/load` with `session/resume` + `replayFrom: { "type": "start" }`, and use `session/resume` without `replayFrom` to reattach when you still hold the session's entities and missed no updates. Request replay when you want them resynchronized, for example after a lost connection. Use `replay_complete` to find the end of the replayed history, and treat a replay that ends without it and without a successful response as truncated. If the session was already active, it stays active after a failed resume, and you can send `session/resume` again to synchronize it.
 13. **Client file and terminal methods.** Remove `fs/*` and `terminal/*` implementations for v2 connections. Expose Client-side tools through MCP servers passed in `mcpServers`, using only transports the Agent advertises under `session.mcp`. Send a `type` on every server config and an absolute `command` for each stdio server. Do not treat display terminals as Client resources.
 14. **Cancellation.** After `session/cancel`, keep accepting updates. An idle `state_update` with `stopReason: "cancelled"` confirms that foreground work was cancelled. It does not end the session's update stream. The work can also end first with another stop reason. No additional idle update is required if no foreground work was active when cancellation took effect. Don't answer every pending permission request when you send it. Dismiss and answer a request when the Agent cancels it with `$/cancel_request`.
-15. **Parsing.** Preserve unknown enum variants, tolerate unknown `sessionUpdate` types, and read commands and their `input` as tagged unions. Replace the `configOptions` and `availableCommands` lists you hold with the lists in each setup response, including lists from updates that arrived before the response. An omitted list means none. Replace the command list on each `available_commands_update`, including `[]` to clear it.
+15. **Parsing.** Preserve unknown enum variants, tolerate unknown `sessionUpdate` types, and read commands and their `input` as tagged unions. Replace `configOptions` and `availableCommands` on each successful setup response, even if updates arrived during setup. An omitted list means none. Replace the command list on each `available_commands_update`, including `[]` to clear it.
 16. **Subagents.** Handle `subagent_update`, which needs no capability and cannot be ignored as an unknown update. Register each child session, attribute its updates and requests to it, and show `session_message` entries as messages between sessions. Send nothing for a child except responses to its requests, `session/cancel` while the child advertises `capabilities.cancel`, and `tool_call/cancel` or `terminal/cancel` for an item that advertises its own. Discard child state and capabilities when you resume the parent.
 17. **Elicitation.** Stop evaluating `pattern` on string properties. v2 forms don't carry it.
 18. **Background work.** Read the `background` list on `state_update`, and treat an omitted list as not reported. Show `paused` tool calls as paused. Offer to stop a tool call or terminal only while it advertises `capabilities.cancel`, with `tool_call/cancel` or `terminal/cancel`.
@@ -1039,7 +1077,7 @@ These rules are new or stricter than in v1:
 4. **Preserve what you don't understand.** Round-trip `_`-prefixed extension values, unknown future variants, and `_meta` when storing, replaying, proxying, or forwarding.
 5. **Fixtures.** Cover the full prompt lifecycle, resume replay, cancellation, permission flow, message replacement and clearing, tool-call content chunks, terminal snapshot replacement, split and invalid UTF-8 bytes, exit state, command subjects, structured diffs, and child session announcements, routing, and resume.
 6. **Stop reasons.** Don't remove or mark the user's message on `refusal`. Model the idle update's stop reason as a union tagged by `stopReason` and flattened into the update, so a stop reason can carry fields of its own, such as the `error` stop reason's `error`. Keep unknown stop reasons with their fields, and treat a missing or `null` `stopReason` as no stop reason.
-7. **JSON-RPC envelope.** Never send a request with `id: null` or a JSON array of messages. Reject a message that has a `method` and `id: null` with `-32600`, and a JSON array with `-32600` too.
+7. **JSON-RPC messages.** Use a string or an integer in the [request ID range](https://agentclientprotocol.com/protocol/v2/overview.md#request-ids), including for `initialize`. Preserve the ID's value and type in responses, cancellations and request-scoped elicitations. Omit `id` for notifications. For a [batch](https://agentclientprotocol.com/protocol/v2/transports.md#no-batches) or a request with an invalid ID, return `-32600` (Invalid request) with `id: null`.
 
 ## Supporting v1 and v2 side by side
 

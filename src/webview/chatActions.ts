@@ -9,6 +9,7 @@ import { COMMAND_COPY, surfaceLabel, withEllipsis } from "../presentation/comman
 import { OWN_PROMPTS_COPY } from "../presentation/ownPrompts.js";
 import { PROMPT_SEARCH_COPY } from "../presentation/promptSearch.js";
 import { SAVED_PROMPTS_COPY } from "../presentation/savedPromptsView.js";
+import { CONTINUE_WITH_COPY } from "../presentation/continueWith.js";
 import type { ViewMenuAction } from "./bannerControls.js";
 import type { ChatViewState } from "./chatViewState.js";
 import type { InteractionCapabilities } from "./capabilities.js";
@@ -18,8 +19,10 @@ import { keyText, onMac, pressed } from "./shortcuts.js";
 /** At most one panel covers the transcript, and none covers the find bar. */
 function closePanels(viewState: ChatViewState): void {
   viewState.handles.reviewPanel?.close();
+  viewState.handles.uncommitted?.close();
   viewState.handles.promptSearch?.close();
   viewState.handles.savedPrompts?.close();
+  viewState.handles.continueWith?.close();
   viewState.handles.ownPrompts?.close();
   viewState.handles.findBar?.close();
 }
@@ -34,6 +37,12 @@ export function openReview(viewState: ChatViewState): void {
   viewState.handles.reviewPanel?.open();
 }
 
+export function openUncommitted(viewState: ChatViewState, path?: string): void {
+  if (viewState.handles.uncommitted === null) return;
+  if (!viewState.handles.uncommitted.isOpen()) closePanels(viewState);
+  viewState.handles.uncommitted.open(path);
+}
+
 export function openPromptSearch(viewState: ChatViewState): void {
   if (viewState.handles.promptSearch === null) return;
   if (!viewState.handles.promptSearch.isOpen()) closePanels(viewState);
@@ -44,6 +53,12 @@ export function openSavedPrompts(viewState: ChatViewState): void {
   if (viewState.handles.savedPrompts === null) return;
   if (!viewState.handles.savedPrompts.isOpen()) closePanels(viewState);
   viewState.handles.savedPrompts.open();
+}
+
+export function openContinueWith(viewState: ChatViewState): void {
+  if (viewState.handles.continueWith === null) return;
+  if (!viewState.handles.continueWith.isOpen()) closePanels(viewState);
+  viewState.handles.continueWith.open();
 }
 
 export function openOwnPrompts(viewState: ChatViewState): void {
@@ -79,6 +94,11 @@ export function chatMenuActions(ctx: {
   return [
     findAction(viewState),
     reviewAction(viewState),
+    ...(capabilities.uncommitted === undefined ? [] : [{
+      role: "uncommitted-changes", label: COMMAND_COPY["transcript.uncommittedChanges"].label, help: COMMAND_COPY["transcript.uncommittedChanges"].help,
+      opens: true, offer: { now: capabilities.uncommitted.offered, subscribe: capabilities.uncommitted.subscribe },
+      run: () => openUncommitted(viewState),
+    }]),
     { role: "previous-message", label: COMMAND_COPY["transcript.previousMessage"].label, help: keyText("previousMessage"), run: () => jumpToMessage(viewState, "previous") },
     { role: "next-message", label: COMMAND_COPY["transcript.nextMessage"].label, help: keyText("nextMessage"), run: () => jumpToMessage(viewState, "next") },
     { role: "own-prompts", label: OWN_PROMPTS_COPY.action, help: COMMAND_COPY["transcript.ownMessages"].help({ key: keyText("ownPrompts") }), opens: true, run: () => openOwnPrompts(viewState) },
@@ -89,6 +109,10 @@ export function chatMenuActions(ctx: {
         : COMMAND_COPY["transcript.searchEarlier"].help({}),
     },
     { role: "saved-prompts", label: SAVED_PROMPTS_COPY.action, help: SAVED_PROMPTS_COPY.help, opens: true, run: () => openSavedPrompts(viewState) },
+    {
+      role: "continue-with", label: CONTINUE_WITH_COPY.action, help: CONTINUE_WITH_COPY.help, opens: true,
+      run: () => { if (hasMessages(items())) openContinueWith(viewState); },
+    },
     {
       role: "save-markdown", label: withEllipsis(SAVE_MARKDOWN_COPY.action), help: SAVE_MARKDOWN_COPY.help,
       run: () => {

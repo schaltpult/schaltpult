@@ -2,7 +2,7 @@
 // no section. The stored form is an array of ids; anything else is corrupt and
 // means nothing is folded.
 
-export const FOLD_IDS = ["context", "quota", "queue", "plan", "running", "agents", "chats"] as const;
+export const FOLD_IDS = ["context", "quota", "queue", "plan", "running", "changes", "agents", "chats"] as const;
 export type FoldId = (typeof FOLD_IDS)[number];
 
 /** One stored set, from an already parsed JSON value. Never throws. */

@@ -16,9 +16,8 @@ npm run build:vscode
 npm run test:unit:all      # full suite, natural exit — never use mocha --exit
 npm run test:soak          # soak gate (serial)
 npm run package            # builds, then packages artifacts/schaltpult-<build>.vsix (version from .vsix-version)
-npm run package:webapp     # builds, then packages artifacts/schaltpult-webapp-<build>.tar.gz (version from .vsix-version)
-npm run package:tui        # builds, then packages artifacts/schaltpult-tui-<build>.tar.gz (version from .vsix-version)
-npm run package:all        # all three artifacts (VSIX, web app and terminal client tarballs)
+npm run package:standalone # builds, then packages artifacts/schaltpult-standalone-<build>.tar.gz (version from .vsix-version)
+npm run package:all        # both artifacts (VSIX and standalone package)
 ACP_VERIFY_PACKAGE=1 npm run test:unit:all                  # gated: packaged bytes fresh
 npm run test:unit:all -- --grep "installer"                 # installer preservation suite
 bun --bun run test:unit:bun                                 # server and terminal client unit tests under Bun
@@ -94,7 +93,7 @@ they are the documented release procedure, not executed CI evidence.
 
 Pushing an annotated `X.Y.Z` tag to the public repository starts
 `.github/workflows/publish-extension.yml`. It checks that the tag equals the
-`package.json` version, builds the VSIX and both tarballs with
+`package.json` version, builds the VSIX and the standalone package with
 `npm run package:release` (exactly that version, no build counter), creates the
 GitHub release and publishes the VSIX to the VS Code Marketplace and Open VSX.
 The first line of the tag message is the release title, the rest its notes.

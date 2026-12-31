@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import type { CardSummary, ChildRowSummary } from "../src/agentOverview/contract.js";
 import { createChatFeed, type ChatFeed } from "../src/client/chatFeed.js";
 import { chatSidebar, sidebarIsBusy, sidebarSections, type ChatSidebar } from "../src/client/chatSidebar.js";
+import type { GitStatus } from "../src/wire/gitView.js";
 import type { BackgroundItemView, HostMessage } from "../src/wire/protocol.js";
 
 const entry = (content: string, status: string) => ({ content, status, priority: "medium", glyph: "○", statusLabel: status, priorityLabel: "Medium" });
@@ -27,14 +28,14 @@ function feedOf(items: object[] = [], more: { usage?: object; background?: Backg
 
 describe("chat sidebar content", () => {
   it("names the chat and leaves out what the agent did not report", () => {
-    const sidebar = chatSidebar(feedOf(), card([]), "main")!;
+    const sidebar = chatSidebar(feedOf(), card([]), "main", undefined)!;
     assert.deepEqual(sidebar, { title: "Fix it", facts: ["Agent", "main", "Working"], running: [] });
     assert.equal(sidebarIsBusy(sidebar), false);
-    assert.equal(chatSidebar(createChatFeed(), undefined, "main"), undefined, "no chat is shown");
+    assert.equal(chatSidebar(createChatFeed(), undefined, "main", undefined), undefined, "no chat is shown");
   });
 
   it("gives the context use, with a warning from 80 percent on", () => {
-    const context = (usage: object) => chatSidebar(feedOf([], { usage }), undefined, undefined)!.context;
+    const context = (usage: object) => chatSidebar(feedOf([], { usage }), undefined, undefined, undefined)!.context;
     assert.deepEqual(context({ used: 50_000, size: 200_000, cost: { amount: 1.5, currency: "USD" } }), { tokens: "50k/200k", share: 0.25, cost: "$1.5", full: false });
     assert.equal(context({ used: 160_000, size: 200_000 })!.full, true);
     assert.deepEqual(context({ used: 900 }), { tokens: "900 tokens", cost: "", full: false }, "no share without a window size");
@@ -46,7 +47,7 @@ describe("chat sidebar content", () => {
     const feed = feedOf();
     const quota = (pools: object[] | null) => {
       feed.apply({ t: "turn", chatId: "c1", phase: "idle", ready: true, stateWord: null, quota: pools === null ? null : { pools } } as unknown as HostMessage);
-      return chatSidebar(feed, undefined, undefined, now)!.quota;
+      return chatSidebar(feed, undefined, undefined, undefined, now)!.quota;
     };
     const plan = { label: "Plan", meters: [
       { label: "5-hour limit", percent: 85, resetsAt: now + 3_600_000, level: "warning" },
@@ -62,7 +63,7 @@ describe("chat sidebar content", () => {
   });
 
   it("shows the last plan and its progress", () => {
-    const plan = (...items: object[]) => chatSidebar(feedOf(items), undefined, undefined)!.plan;
+    const plan = (...items: object[]) => chatSidebar(feedOf(items), undefined, undefined, undefined)!.plan;
     const found = plan(planRow("p1", [entry("old", "completed")]), planRow("p2", [entry("a", "completed"), entry("b", "in_progress"), entry("c", "pending")]), { type: "agent", id: "a1", text: "x" })!;
     assert.equal(found.rowId, "p2");
     assert.equal(found.progress, "1 of 3");
@@ -80,7 +81,7 @@ describe("chat sidebar content", () => {
     const sidebar = chatSidebar(feedOf([], { background }), card([
       child("one"), child("two", { depth: 2, ancestorIds: ["one"], needsInput: true, workStateTag: "needs-input" }),
       child("done", { workStateTag: "idle", stateLabel: "Idle · finished" }), child("old", { historical: true }),
-    ]), undefined)!;
+    ]), undefined, undefined)!;
     assert.deepEqual(sidebar.running.map(({ label, about, depth, needsInput }) => [label, about, depth, needsInput]), [
       ["one", "Subagent · Running", 0, false], ["two", "Subagent · Needs input", 1, true],
       ["npm run dev", "Terminal · Running · /p", 0, false], ["something", "Task · Unknown", 0, false],
@@ -94,20 +95,20 @@ describe("chat sidebar content", () => {
 
   it("lists the messages that wait, the held one first, and not those on their way", () => {
     const feed = feedOf([]);
-    assert.equal(chatSidebar(feed, undefined, undefined)!.queue, undefined);
+    assert.equal(chatSidebar(feed, undefined, undefined, undefined)!.queue, undefined);
     const row = (id: string, more = {}) => ({ id, preview: `text ${id}`, truncated: false, attachments: 0, ...more });
     const show = (items: unknown[], more = {}) => { feed.apply({ t: "queued-prompts", chatId: "c1", count: 3, items, ...more } as unknown as HostMessage); };
     show([row("sent", { state: "sent" })]);
-    assert.equal(chatSidebar(feed, undefined, undefined)!.queue, undefined);
+    assert.equal(chatSidebar(feed, undefined, undefined, undefined)!.queue, undefined);
     show([row("sent", { state: "sent" }), row("a"), row("b", { preview: "", attachments: 1 }), row("c"), row("late", { state: "scheduled", sendAt: 0, held: "late" })], { paused: true });
-    const { total, rows, actions } = chatSidebar(feed, undefined, undefined)!.queue!;
+    const { total, rows, actions } = chatSidebar(feed, undefined, undefined, undefined)!.queue!;
     assert.equal(total, "3 queued, paused, 1 scheduled");
     assert.deepEqual(rows.map(({ text, held }) => [text, held]), [["text late", true], ["text a", false], ["1 file", false], ["text c", false]]);
     assert.match(rows[0]!.state, /^Not sent\./);
     assert.deepEqual(actions.map(({ label }) => label), ["Send queued", "Discard"]);
     assert.deepEqual(rows.slice(0, 2).map(row => row.actions.map(({ label }) => label)), [["Send now", "Edit", "Remove"], ["Remove"]]);
     show([row("a")], { sendNowOffered: true });
-    const running = chatSidebar(feed, undefined, undefined)!.queue!;
+    const running = chatSidebar(feed, undefined, undefined, undefined)!.queue!;
     assert.deepEqual(running.actions.map(({ run }) => run), [{ command: "chat/queue-clear" }]);
     assert.deepEqual(running.rows[0]!.actions.map(({ run }) => run), [{ command: "chat/queue-send", id: "a" }, { command: "chat/queue-remove", id: "a" }]);
   });
@@ -165,5 +166,24 @@ describe("chat sidebar headings", () => {
       [{ id: "running", label: "Running", fact: "2" }]);
     assert.deepEqual(sidebarSections(base({ running: [work(false), work(true)] })),
       [{ id: "running", label: "Running", fact: "2", warning: "Needs input" }]);
+  });
+
+  it("lists the uncommitted changes of the project last, without asking for attention", () => {
+    const files = Array.from({ length: 11 }, (_none, at) => ({ path: `src/f${at}.ts`, kind: "modified" as const }));
+    const git = { state: "ready", changed: 14, files: [{ path: "tools/other/", kind: "untracked" }, { path: "b.ts", oldPath: "a.ts", kind: "moved" }, ...files] } as const;
+    const sidebar = chatSidebar(feedOf(), card([]), "main", git)!;
+    assert.deepEqual(sidebar.changes!.files.slice(0, 3), [
+      { path: "tools/other/", name: "other/", about: "tools", letter: "?", kind: "New, not in git" },
+      { path: "b.ts", name: "b.ts", about: "from a.ts", letter: "R", kind: "Moved" },
+      { path: "src/f0.ts", name: "f0.ts", about: "src", letter: "M", kind: "Modified" },
+    ]);
+    assert.deepEqual([sidebar.changes!.files.length, sidebar.changes!.more], [10, 4]);
+    assert.deepEqual(sidebarSections(sidebar).at(-1), { id: "changes", label: "Uncommitted changes", fact: "14 changed" });
+    assert.equal(sidebarIsBusy(sidebar), false);
+    const last = (git: GitStatus | undefined) => sidebarSections(chatSidebar(feedOf(), card([]), "main", git)!).at(-1);
+    const bare = (fact: string) => ({ id: "changes", label: "Uncommitted changes", fact, bare: true });
+    assert.deepEqual(last({ state: "ready", changed: 0, files: [] }), bare("none"));
+    for (const state of ["failed", "refused"] as const) assert.deepEqual(last({ state }), bare("not available"), "never said as none");
+    for (const nothing of [undefined, { state: "unavailable" }] as const) assert.equal(last(nothing), undefined);
   });
 });

@@ -41,6 +41,7 @@ const EXCEPTIONS: readonly LiteralException[] = [
   { file: "src/tui/chatMenu.ts", text: "Dismiss", reason: "dismisses a message-center message" },
   { file: "src/tui/keysPage.ts", text: "Cancel", reason: "cancels changing a key" },
   { file: "src/tui/prompts.ts", text: "Cancel", reason: "declines or cancels an agent question" },
+  { file: "src/tui/projectForget.ts", text: "Cancel", reason: "closes the forget-project question without forgetting" },
   { file: "src/tui/questions.ts", text: "Cancel", reason: "cancels a text question" },
   { file: "src/tui/queuePages.ts", text: "Cancel", reason: "cancels editing a scheduled message" },
   { file: "src/tui/queuePages.ts", text: "Close", reason: "closes a scheduled-message problem dialog" },

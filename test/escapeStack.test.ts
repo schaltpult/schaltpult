@@ -8,7 +8,7 @@ import { createEscapeStack, type LocalSurface } from "../src/webapp/escapeStack.
 describe("escape stack", () => {
 
   it("uses the full precedence table regardless of open order", () => {
-    const order: LocalSurface[] = ["palette", "menu", "rename", "confirm", "search", "drawer", "launcher"];
+    const order: LocalSurface[] = ["palette", "menu", "rename", "confirm", "drawer", "launcher"];
     const expected: LocalSurface[] = [...order];
     const stack = createEscapeStack();
     for (const surface of [...order].reverse()) stack.open(surface);

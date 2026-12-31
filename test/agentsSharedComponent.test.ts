@@ -202,7 +202,7 @@ describe("agents shared component", () => {
     const h = harness();
     const root = h.ctx.mountPoint("agents-mount");
     const mounted = mountModule(h.ctx).mountAgentsView({ root, bridge: h.bridge });
-    const box = root.querySelector(".agents-filter")!;
+    const box = root.querySelector(".pane-filter")!;
     assert.equal(box.hasAttribute("hidden"), true, "nothing to filter yet");
     const agent = (name: string, expanded: boolean): AgentsRowView => ({ ...agentRow, id: `agent:${name}`, label: name, agentName: name, expanded });
     const session = (name: string, label: string): AgentsRowView => ({ ...localSessionRow, id: `s:${name}:${label}`, label, agentName: name, sessionId: label });
@@ -212,7 +212,7 @@ describe("agents shared component", () => {
       agent("codex", true), session("codex", "Login page"), agent("folded", false), session("folded", "Login too"),
     ];
     h.emit(snapshotOf(1, rows));
-    const input = root.querySelector(".agents-filter-input")!;
+    const input = root.querySelector(".pane-filter-input")!;
     const shown = (): string[] => root.querySelector(".agents-list")!.children.filter((el: Element) => !el.hasAttribute("hidden")).map((el: Element) => el.dataset.rowId!);
     const type = (text: string): void => { input.value = text; input.dispatch("input"); };
     assert.equal(box.hasAttribute("hidden"), false);

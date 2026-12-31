@@ -58,9 +58,10 @@ export function createProjectFeedSource(deps: ProjectFeedSourceDeps): ProjectFee
   function groupOf(runtime: ProjectRuntime): ProjectGroup | undefined {
     const chats = sharedRootFacts(runtime, agentName => deps.displayNameFor(runtime.projectId, agentName));
     if (chats.length === 0) return undefined;
+    const shared = runtime.sharedReadStates();
     const trees = new Map(chats.map(({ entry }) => [entry.chatId, entry.chat.subagentTree()]));
     const { cards } = buildRootSnapshot({
-      roots: chats.map(({ facts }) => ({ ...facts, stopping: false, unread: false, hasDraft: false })),
+      roots: chats.map(({ entry, facts }) => ({ ...facts, stopping: false, unread: shared.unread(entry.chatId), hasDraft: false })),
       selection: { t: "none" },
       detailFor: browserDetailFor,
     });
@@ -70,7 +71,11 @@ export function createProjectFeedSource(deps: ProjectFeedSourceDeps): ProjectFee
       directory: runtime.canonicalDir,
       cards: cards.map(card => {
         const tree = trees.get(card.chatId);
-        return projectCardOf(card, tree === undefined ? [] : activeChildRows(flattenSubagentRows(tree)));
+        const children = activeChildRows(
+          tree === undefined ? [] : flattenSubagentRows(tree),
+          childId => shared.childUnread(card.chatId, childId),
+        );
+        return projectCardOf(card, children);
       }),
     };
   }
@@ -115,6 +120,8 @@ export function createProjectFeedSource(deps: ProjectFeedSourceDeps): ProjectFee
       application.facts.subscribe(event => { if (mayChangeCards(event)) schedule(); }),
       runtime.onTitleChange(schedule),
       runtime.stores().onChange(schedule), // a chat was pinned
+      // Only an unread flag flip, never every streamed append.
+      runtime.sharedReadStates().onChange(schedule),
     ];
     attached.set(runtime, () => { for (const off of offs) off(); });
   }

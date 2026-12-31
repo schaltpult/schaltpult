@@ -312,7 +312,7 @@ interface AuthStatusUpdateNotification {
 
 8. **Agent-owned credentials only**: `accounts` lists credentials the agent itself holds, not provider configuration the client supplied. How client-supplied providers affect the top-level `state` is left open; see the FAQ.
 
-9. **Change notifications**: Agents that advertise `auth.status` MAY send `auth/status_update` at any time after `initialize`, and SHOULD send it when their status changes, including after `authenticate` or `logout`. Agents SHOULD only send it when the reported status differs from the last one sent on the connection. The notification is connection-scoped, never per session.
+9. **Change notifications**: Agents that advertise `auth.status` MAY send `auth/status_update` at any time after `initialize`. They SHOULD send it when their status changes, including after `authenticate` or `logout`. The notification applies to the whole connection. The [v2 authentication rules](https://agentclientprotocol.com/protocol/v2/authentication.md#authentication-status) prohibit sending it without the capability. An update can repeat the status the Client already holds.
 
 10. **Re-checking cached outcomes**: A Client MAY treat a change between two snapshots as a reason to re-check an outcome it cached for the earlier snapshot, such as an `auth_required` error. A change does not identify an account or prove that the credentials are valid. An unchanged snapshot does not prove that the credentials are unchanged.
 

@@ -145,6 +145,51 @@ describe("first-unseen transcript marker (48-14)", () => {
     assert.equal(timeline(dom).scrollTop, 3 * ROW);
   });
 
+  it("says at the mark what came, counts open requests as they are now, claims no file count, and is never a live region", () => {
+    const dom = renderer(false);
+    browserView(dom);
+    dom.receive({
+      t: "snapshot", chatId: "c", rev: 1, firstUnseenItemId: "a1",
+      items: [
+        { type: "user", id: "u0", text: "go" },
+        { type: "agent", id: "a1", text: "done", html: "done" },
+        { type: "tool", id: "t1", toolCallId: "t1", title: "Edit", kind: "edit", status: "done", content: "", html: "", diffs: [{ path: "/w/a.ts", oldText: "x\n", newText: "y\n", oldTruncated: false, newTruncated: false, oldHtml: "", newHtml: "", previewHtml: "" }], blocks: [{ kind: "diff", index: 0 }] },
+      ],
+    });
+    const m = marker(dom)!;
+    assert.equal(m.getAttribute("aria-label"), "Since you left: 1 turn finished");
+    assert.equal(textOf(m), "Since you left: 1 turn finished");
+    assert.equal(m.getAttribute("aria-live"), null, "not a live region");
+    const permission = { kind: "permission", interactionId: "p1", title: "Run", toolKind: "execute", rawInput: "", locations: [], options: [] };
+    const question = { kind: "elicitation", interactionId: "q1", mode: "form", message: "Which?", fields: [] };
+    dom.receive({ t: "interactions", chatId: "c", interactions: [permission, question], autoApprove: false });
+    assert.equal(marker(dom)!.getAttribute("aria-label"), "Since you left: 1 turn finished, 1 question open, 1 permission request open");
+    assert.equal(marker(dom)!.querySelectorAll(".marker-link").length, 2, "the question and the permission request lead somewhere");
+    // The same total with one kind answered: the wording still follows the kinds.
+    dom.receive({ t: "interactions", chatId: "c", interactions: [permission], autoApprove: false });
+    assert.equal(marker(dom)!.getAttribute("aria-label"), "Since you left: 1 turn finished, 1 permission request open");
+    dom.receive({ t: "interactions", chatId: "c", interactions: [], autoApprove: false });
+    assert.equal(marker(dom)!.getAttribute("aria-label"), "Since you left: 1 turn finished");
+    // Repeating the same state writes nothing new and announces nothing.
+    const text = marker(dom)!.querySelector(".marker-text")!;
+    dom.receive({ t: "interactions", chatId: "c", interactions: [], autoApprove: false });
+    assert.equal(marker(dom)!.querySelector(".marker-text"), text);
+  });
+
+  it("keeps the reading place when the marker appears or goes above it", () => {
+    const dom = renderer(false);
+    browserView(dom);
+    const many = Array.from({ length: 8 }, (_, index) => ({ type: "notice", id: `j${index + 1}`, text: `j${index + 1}` }));
+    dom.receive({ t: "snapshot", chatId: "c", rev: 1, items: many });
+    const tl = timeline(dom);
+    tl.clientHeight = ROW;
+    tl.scrollTop = 3 * ROW;
+    dom.receive({ t: "unseen", chatId: "c", firstUnseen: { itemId: "j2", revision: 2 } });
+    assert.equal(tl.scrollTop, 4 * ROW, "the marker inserted above the reader moved the scroll with the text");
+    dom.receive({ t: "unseen", chatId: "c", firstUnseen: null });
+    assert.equal(tl.scrollTop, 3 * ROW, "removing the marker restored the reading place");
+  });
+
   it("a hidden first-unseen row puts the marker and the scroll at the next shown row", () => {
     const dom = renderer(false);
     const mixed = [

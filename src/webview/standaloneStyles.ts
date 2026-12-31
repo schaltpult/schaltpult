@@ -6,7 +6,7 @@
 
 import { PANEL_RULES } from "./styles.js";
 import { OVERVIEW_RULES } from "./overviewStyles.js";
-import { AGENTS_FILTER_RULES, AGENTS_RULES } from "./agentsStyles.js";
+import { PANE_FILTER_RULES, AGENTS_RULES } from "./agentsStyles.js";
 import { BROWSER_UI_TOKENS, uiTokenBlock } from "./uiTokens.js";
 import { STANDALONE_DESIGN_TOKENS } from "./standalone/tokens.js";
 import { STANDALONE_TOKENS } from "./standalone/vscodeTokens.js";
@@ -20,4 +20,4 @@ import { STANDALONE_DENSITY } from "./standalone/density.js";
 
 const scoped = (root: string, css: string): string => `@scope (${root}) { ${css} }`;
 
-export const STANDALONE_STYLESHEET = `${STANDALONE_DESIGN_TOKENS}${STANDALONE_TOKENS}${uiTokenBlock(BROWSER_UI_TOKENS)}${PANEL_RULES}${STANDALONE_MESSAGE_BAR}${scoped(".overview", OVERVIEW_RULES)}${scoped(".agents", AGENTS_RULES)}${AGENTS_FILTER_RULES}${STANDALONE_SHELL_STYLES}${SHELL_STYLES}${STANDALONE_COMPONENTS}${REFRESH_SHELL}${REFRESH_SURFACES}${REFRESH_POLISH}${STANDALONE_DENSITY}`;
+export const STANDALONE_STYLESHEET = `${STANDALONE_DESIGN_TOKENS}${STANDALONE_TOKENS}${uiTokenBlock(BROWSER_UI_TOKENS)}${PANEL_RULES}${STANDALONE_MESSAGE_BAR}${scoped(".overview", OVERVIEW_RULES)}${scoped(".agents", AGENTS_RULES)}${PANE_FILTER_RULES}${STANDALONE_SHELL_STYLES}${SHELL_STYLES}${STANDALONE_COMPONENTS}${REFRESH_SHELL}${REFRESH_SURFACES}${REFRESH_POLISH}${STANDALONE_DENSITY}`;

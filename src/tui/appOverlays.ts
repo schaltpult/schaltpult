@@ -5,7 +5,7 @@ import { wrapTextWithAnsi, type Component, type Focusable, type OverlayHandle, t
 import { COMMAND_COPY } from "../presentation/commandCopy.js";
 import type { ReviewNotes } from "../presentation/reviewNotes.js";
 import type { Dialog, MenuEntry, MenuPage, ScreenPlace } from "./chatMenu.js";
-import { noteLines, shownFile, type ShownFile } from "./changesPage.js";
+import { noteLines, shownFile, type ChangesSource, type ShownFile } from "./changesPage.js";
 import type { TuiClient } from "./client.js";
 import type { Keymap } from "./keymap.js";
 import { nodeTimers } from "./nodePorts.js";
@@ -255,13 +255,13 @@ export function createAppOverlays(ctx: OverlayContext) {
   }
 
   /** All edits of one changed file; n and p go to its neighbours. */
-  function openChanges(client: TuiClient, path: string, pages: readonly MenuPage[], step = 0): void {
+  function openChanges(client: TuiClient, path: string, pages: readonly MenuPage[], step = 0, source: ChangesSource = "chat"): void {
     const notes = ctx.notesOf(client);
-    const file = shownFile(client, ctx.theme, path, notes, step);
+    const file = shownFile(client, ctx.theme, path, notes, step, source);
     if (file === undefined) return ctx.tell(step > 0 ? "This is the last file." : step < 0 ? "This is the first file." : "This file has no changes any more.");
     closeOverlay();
     let picks: readonly Pickable[] = [];
-    const now = (): ShownFile => shownFile(client, ctx.theme, file.path, notes) ?? file;
+    const now = (): ShownFile => shownFile(client, ctx.theme, file.path, notes, 0, source) ?? file;
     const view = new LinesView({
       theme: ctx.theme, scrollbars: ctx.scrollbars, height: () => overlayHeight(ctx.terminal.rows),
       lines: width => { const drawn = now().draw(width); ({ picks } = drawn); return drawn.lines; },
@@ -269,7 +269,7 @@ export function createAppOverlays(ctx: OverlayContext) {
         picks: () => picks,
         onPick: (first, last) => { ctx.askComment(client, now(), first, last, notes, pages); ctx.render(); },
       },
-      onKey: data => { if (data === "n") openChanges(client, file.path, pages, 1); else if (data === "p") openChanges(client, file.path, pages, -1); },
+      onKey: data => { if (data === "n") openChanges(client, file.path, pages, 1, source); else if (data === "p") openChanges(client, file.path, pages, -1, source); },
     });
     showBox("file", `${file.title}  Up/Down, Enter: comment on a line  Shift+Up/Down: on several  n/p: next, previous file  Esc: back`, view, { width: "95%", maxHeight: "95%", under: pages });
     ctx.render();

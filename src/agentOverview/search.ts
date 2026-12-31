@@ -10,7 +10,7 @@
 import type { CardSummary, ChildRowSummary } from "./contract.js";
 import { rankByAttention } from "./projection.js";
 import type { ProjectCard, ProjectChildRow, ProjectGroup } from "./projectFeed.js";
-import { SHARED_TERMS } from "../presentation/commandCopy.js";
+import { matchesTokens } from "../presentation/textFilter.js";
 
 /** The fields a search is allowed to read. */
 type SearchableCard = Pick<CardSummary, "title" | "agentDisplayName" | "directoryLabel">;
@@ -33,11 +33,6 @@ export function searchRoots(cards: readonly CardSummary[], query: string): CardS
   const needle = normalizeQuery(query);
   if (needle === "") return [...cards];
   return rankByAttention(cards.filter(card => matchesRoot(card, query)));
-}
-
-/** UI-SPEC §12 match-count copy. Zero is reported by the no-results block. */
-export function matchSummary(count: number): string {
-  return SHARED_TERMS.counts.searchMatches({ count });
 }
 
 /** A Find result — a root card or one known child of a card. */
@@ -97,4 +92,20 @@ export function searchOtherProjects(groups: readonly { projectId: string; name: 
     .filter(child => child.title.toLowerCase().includes(needle))
     .map(child => ({ group, card, child })));
   return [...roots, ...children];
+}
+
+/** What the filter of the Chats pane keeps of a chat: nothing (undefined), the
+ * chat as it is, or the chat above only those of its subagents. A subagent is
+ * found by its own words together with those of its chat and project. */
+export function filterChat(
+  card: Pick<CardSummary, "title" | "agentDisplayName">,
+  children: readonly (Pick<ChildRowSummary, "childId" | "title"> & Partial<Pick<ChildRowSummary, "description" | "ancestorTitles" | "idleGroup">>)[],
+  around: readonly string[],
+  tokens: readonly string[],
+): "whole" | ReadonlySet<string> | undefined {
+  const words = [card.title, card.agentDisplayName, ...around];
+  if (matchesTokens(words, tokens)) return "whole";
+  const found = children.filter(child => child.idleGroup === undefined
+    && matchesTokens([...words, child.title, child.description ?? "", ...child.ancestorTitles ?? []], tokens));
+  return found.length === 0 ? undefined : new Set(found.map(child => child.childId));
 }

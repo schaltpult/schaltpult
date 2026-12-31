@@ -7,27 +7,38 @@
 import type { PanelHost } from "./panelTypes.js";
 import { entryFor, type CatalogEntry } from "../discovery/catalog.js";
 import type { OpenSessionOutcome } from "../application/chatService.js";
-import type { ConsentContinuation, LaunchState } from "./panelTypes.js";
+import type { ConsentContinuation, ContinueContinuation, LaunchState } from "./panelTypes.js";
 import type { OverviewCoordinator } from "../agentOverview/coordinator.js";
 import type { PanelNoticePort } from "./panelNotices.js";
 import { consentViewFrame } from "../host/consentView.js";
 import { decideLaunch, missingAgentDefinitionNotice, reconnectConsentDecision } from "../application/chatCommands.js";
+import {
+  continueStartFailure,
+  raiseContinueProblem,
+} from "../application/continueWith.js";
+import { CONTINUE_TEXT_LIMIT, joinContinueDraft } from "../domain/continueWith.js";
+import { messageText } from "../messages/catalog.js";
+import type { MessageCenter } from "../messages/messageCenter.js";
+import type { ChatDisplayStore } from "../wire/panelState.js";
 import { openSessionOutcomeEffects } from "../sessionTree/openSession.js";
 import { errorMessage } from "../util/errorMessage.js";
 import { secretRedactor } from "../util/secretRedactor.js";
 
 type PanelChatStartCtx = Pick<
   PanelHost,
-  "deps" | "flow" | "applyFlow" | "post" | "ui" | "focusedChatId" | "showWelcome"
+  "deps" | "flow" | "applyFlow" | "post" | "ui" | "focusedChatId" | "focusChat" | "showWelcome"
 > & {
   readonly launch: LaunchState;
   readonly coordinator: OverviewCoordinator;
   readonly notices: PanelNoticePort;
+  readonly messageCenter: MessageCenter;
+  readonly display: ChatDisplayStore;
 };
 
 export function createPanelChatStart(ctx: PanelChatStartCtx) {
   const {
-    deps, launch, coordinator, notices, flow, applyFlow, post, ui, focusedChatId, showWelcome,
+    deps, launch, coordinator, notices, flow, applyFlow, post, ui, focusedChatId, focusChat, showWelcome,
+    messageCenter, display,
   } = ctx;
 
   let chatCounter = 0;
@@ -74,6 +85,26 @@ export function createPanelChatStart(ctx: PanelChatStartCtx) {
     await startChat(entry, cwdDir);
   }
 
+  /** Continue with another agent: consent first when the other definition is not granted. */
+  async function continueWith(entry: CatalogEntry, continuation: ContinueContinuation): Promise<void> {
+    const decision = decideLaunch(deps.catalog(), deps.consent, entry.name);
+    if (decision.kind === "unknown-agent") {
+      const notice = missingAgentDefinitionNotice(entry.name);
+      raiseContinueProblem(messageCenter, continuation.sourceChatId, {
+        code: notice.code,
+        params: notice.params,
+        text: messageText("configuration.missing-agent-definition", notice.params),
+      }, { log: line => deps.log.warn(`panel: ${line}`) });
+      restoreSource(continuation.sourceChatId);
+      return;
+    }
+    if (decision.kind === "consent-required") {
+      showConsent(decision.entry, continuation);
+      return;
+    }
+    await startChat(decision.entry, continuation.cwdDir, continuation);
+  }
+
   /** The consent request a same-chat reconnect hands to the shared hook:
    * shows the consent card for the current definition and resolves true only
    * after a durable grant. Nothing to consent to resolves true so the retry
@@ -93,7 +124,7 @@ export function createPanelChatStart(ctx: PanelChatStartCtx) {
     });
   }
 
-  async function startChat(entry: CatalogEntry, cwdDir?: string): Promise<void> {
+  async function startChat(entry: CatalogEntry, cwdDir?: string, continuation?: ContinueContinuation): Promise<void> {
     applyFlow({ t: "transitioning" });
     const e0 = flow().epoch;
     const outcome = await deps.chatService.startConversation(
@@ -105,21 +136,77 @@ export function createPanelChatStart(ctx: PanelChatStartCtx) {
     );
     switch (outcome.status) {
       case "started":
+        if (continuation !== undefined) applyContinueDraft(outcome.chatId, continuation);
         return; // chatRegistered already focused synchronously
       case "consent-required":
-        if (flow().epoch === e0) await beginChat(outcome.entry, cwdDir);
+        if (flow().epoch === e0) {
+          if (continuation !== undefined) showConsent(outcome.entry, continuation);
+          else await beginChat(outcome.entry, cwdDir);
+        }
         return;
       case "cancelled": // Dialog cancel aborts chat creation
+        if (flow().epoch === e0) {
+          if (continuation !== undefined) restoreSource(continuation.sourceChatId);
+          else showWelcome();
+        }
+        return;
       case "unknown-agent":
-        if (flow().epoch === e0) showWelcome();
+        if (flow().epoch === e0) {
+          if (continuation !== undefined) {
+            const notice = missingAgentDefinitionNotice(entry.name);
+            raiseContinueProblem(messageCenter, continuation.sourceChatId, {
+              code: notice.code,
+              params: notice.params,
+              text: messageText("configuration.missing-agent-definition", notice.params),
+            }, { log: line => deps.log.warn(`panel: ${line}`) });
+            restoreSource(continuation.sourceChatId);
+          } else {
+            showWelcome();
+          }
+        }
         return;
       case "stale":
         return;
       case "failed":
-        deps.log.debug(`panel: chat start failed: ${secretRedactor(entry.agentDefinition)(errorMessage(outcome.error))}`);
-        presentFailedChat(outcome.chatId);
+        {
+          const reason = secretRedactor(entry.agentDefinition)(errorMessage(outcome.error));
+          deps.log.debug(`panel: chat start failed: ${reason}`);
+          if (continuation !== undefined) {
+            raiseContinueProblem(messageCenter, continuation.sourceChatId, continueStartFailure(reason), {
+              log: line => deps.log.warn(`panel: ${line}`),
+            });
+            if (ownedByAttempt(outcome.chatId)) restoreSource(continuation.sourceChatId);
+          } else {
+            presentFailedChat(outcome.chatId);
+          }
+        }
         return;
     }
+  }
+
+  /** The failed new chat still owns the view (the user did not move on). */
+  function ownedByAttempt(failedChatId: string | undefined): boolean {
+    return ui().view === "transitioning"
+      || (failedChatId !== undefined && ui().view === "show-chat" && ui().chatId === failedChatId);
+  }
+
+  /** Join the continue text before the new chat's draft. */
+  function applyContinueDraft(chatId: string, continuation: ContinueContinuation): void {
+    const entry = deps.registry.get(chatId);
+    if (entry === undefined) return;
+    const joined = joinContinueDraft(continuation.text, display.draftOf(chatId));
+    if (!joined.joined) {
+      entry.chat.appendNotice(messageText("continue.draft-exists", { limit: joined.limit }), "warning");
+      return;
+    }
+    display.setDraft(chatId, joined.text);
+    if (continuation.cut) entry.chat.appendNotice(messageText("continue.cut", { limit: CONTINUE_TEXT_LIMIT }), "warning");
+    if (focusedChatId() === chatId) post({ t: "draft-recovered", chatId, text: continuation.text, source: "continue" });
+  }
+
+  function restoreSource(chatId: string): void {
+    if (deps.registry.get(chatId) !== undefined) focusChat(chatId);
+    else showWelcome();
   }
 
   /** A start/open failure cleaned the chat up service-side; leave the view
@@ -216,5 +303,5 @@ export function createPanelChatStart(ctx: PanelChatStartCtx) {
   }
 
 
-  return { beginChat, requestReconnectConsent, startChat, openExistingSession, presentOpenSessionOutcome };
+  return { beginChat, continueWith, requestReconnectConsent, startChat, openExistingSession, presentOpenSessionOutcome };
 }

@@ -9,7 +9,7 @@ import type { UploadIngress } from "../uploadIngress.js";
 export type ChatComposerHandlersCtx = {
   readonly deps: Pick<
     ViewChannelDeps,
-    "projects" | "modelFavorites" | "projectEvents" | "filesIo" | "savedPrompts" | "maxPromptFrameBytes"
+    "projects" | "modelFavorites" | "projectEvents" | "filesIo" | "savedPrompts" | "maxPromptFrameBytes" | "catalogFor"
   >;
   readonly ingress: UploadIngress;
   readonly state: Pick<ViewPort["state"], "viewContext" | "context" | "lease" | "focusedChatId" | "rootsPresentation">;
@@ -20,4 +20,5 @@ export type ChatComposerHandlersCtx = {
   | "send" | "post" | "log" | "publishRoots" | "favoritesFor" | "tabId"
   | "postAttachments" | "descriptorOf" | "deliverSettledReceipt" | "receiptOf" | "submissionIdentity"
   | "runSafely" | "authorizedRuntime" | "centerOf" | "entryOf"
+  | "showConsentCard" | "startGranted" | "consentIsDurable"
 >;

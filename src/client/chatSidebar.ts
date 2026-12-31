@@ -1,17 +1,19 @@
 // What stands beside the displayed chat in the terminal and the web app: how
-// full the context is, the usage limits of the account, the agent's plan, what runs, and what waits to be sent. Each client only draws
-// it. Empty sections are left out.
+// full the context is, the usage limits of the account, the agent's plan, what
+// runs, what waits to be sent, and what git sees changed. Each client only draws it. Empty sections are left out.
 
 import { activeChildRows } from "../agentOverview/projectFeed.js";
 import type { CardSummary } from "../agentOverview/contract.js";
 import { BACKGROUND_KIND_LABELS } from "../presentation/backgroundText.js";
-import { SHARED_TERMS } from "../presentation/commandCopy.js";
+import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import { contextIsFull } from "../presentation/contextNotice.js";
 import { queueActions, queueRowActions, type QueueAction } from "../presentation/queueActions.js";
 import { queuedOnItsWay, queuedStateText, queuedText, queueSummary } from "../presentation/queueText.js";
 import { missingAttachmentsText, momentText } from "../presentation/sendLater.js";
+import { uncommittedList, type UncommittedList } from "../presentation/uncommittedChanges.js";
 import { usageParts } from "../presentation/usageText.js";
 import type { PlanEntryView, PlanItem, TimelineItem } from "../timeline/types.js";
+import type { GitStatus } from "../wire/gitView.js";
 import type { BackgroundItemView, QuotaView, UsageView } from "../wire/protocol.js";
 import type { ChatFeed } from "./chatFeed.js";
 import type { ChatModel } from "./chatModel.js";
@@ -48,10 +50,11 @@ type SidebarPlan = {
   readonly text?: string;
 };
 
-/** Where a click on running work leads. */
+/** Where a click leads: running work, the plan, or the uncommitted changes, at one file or at all of them. */
 export type SidebarTarget =
   | { readonly kind: "child"; readonly childId: string }
-  | { readonly kind: "row"; readonly rowId: string; readonly terminalId?: string };
+  | { readonly kind: "row"; readonly rowId: string; readonly terminalId?: string }
+  | { readonly kind: "changes"; readonly path?: string };
 
 type SidebarWork = {
   readonly key: string;
@@ -96,9 +99,11 @@ export type ChatSidebar = {
   readonly plan?: SidebarPlan;
   readonly running: readonly SidebarWork[];
   readonly queue?: SidebarQueue;
+  /** Of the whole project, not only of this chat. */
+  readonly changes?: UncommittedList;
 };
 
-export type SidebarSectionId = "context" | "quota" | "queue" | "plan" | "running";
+export type SidebarSectionId = "context" | "quota" | "queue" | "plan" | "running" | "changes";
 
 /** One heading of "This chat": what is present, in the order it is drawn. */
 export type SidebarSection = {
@@ -108,6 +113,8 @@ export type SidebarSection = {
   readonly fact: string;
   /** Shown with the heading only while the section is folded; the body shows it otherwise. */
   readonly warning?: string;
+  /** The fact says it all: there is no body, and nothing to fold. */
+  readonly bare?: true;
 };
 
 /** The headings of the sections that are present, in order. */
@@ -153,10 +160,15 @@ export function sidebarSections(sidebar: ChatSidebar): readonly SidebarSection[]
       ...(sidebar.running.some(({ needsInput }) => needsInput) ? { warning: SHARED_TERMS.needsInput } : {}),
     });
   }
+  if (sidebar.changes !== undefined) {
+    const { fact, files, more } = sidebar.changes;
+    sections.push({ id: "changes", label: COMMAND_COPY["transcript.uncommittedChanges"].label, fact, ...(files.length + more === 0 ? { bare: true } : {}) });
+  }
   return sections;
 }
 
-/** There is something to follow, not only numbers. */
+/** There is something to follow, not only numbers. Uncommitted changes do not
+ * count: most projects have some nearly always. */
 export const sidebarIsBusy = ({ plan, running }: ChatSidebar): boolean => plan !== undefined || running.length > 0;
 
 function contextOf(usage: UsageView | null): SidebarContext | undefined {
@@ -237,8 +249,9 @@ function queueOf({ compose: { queuedPrompts }, session }: ChatModel, now: number
 
 /** Undefined while no chat or subagent is shown. In a subagent's view context
  * and plan are its own, and the running work is the subagents of the chat: the
- * server does not report the rest there, and the queue belongs to the chat. */
-export function chatSidebar(feed: Pick<ChatFeed, "model" | "transcript" | "surface" | "header" | "child">, card: CardSummary | undefined, branch: string | undefined, now = Date.now()): ChatSidebar | undefined {
+ * server does not report the rest there, and the queue belongs to the chat. The
+ * page of uncommitted changes opens in a chat only, so they are listed there. */
+export function chatSidebar(feed: Pick<ChatFeed, "model" | "transcript" | "surface" | "header" | "child">, card: CardSummary | undefined, branch: string | undefined, git: GitStatus | undefined, now = Date.now()): ChatSidebar | undefined {
   const surface = feed.surface();
   if (surface !== "chat" && surface !== "child") return undefined;
   const child = surface === "child" ? feed.child() : undefined;
@@ -248,6 +261,7 @@ export function chatSidebar(feed: Pick<ChatFeed, "model" | "transcript" | "surfa
   const quota = quotaOf(header?.quota, now);
   const plan = planOf(feed.transcript.items());
   const queue = child === undefined && surface === "chat" ? queueOf(feed.model, now) : undefined;
+  const changes = surface === "chat" ? uncommittedList(git) : undefined;
   return {
     title: child?.designation ?? header?.title ?? card?.title ?? "",
     facts: [header?.agent ?? card?.agentDisplayName, branch, state].filter((fact): fact is string => fact !== undefined && fact !== ""),
@@ -256,5 +270,6 @@ export function chatSidebar(feed: Pick<ChatFeed, "model" | "transcript" | "surfa
     ...(plan === undefined ? {} : { plan }),
     running: runningOf(card, header?.backgroundItems ?? []),
     ...(queue === undefined ? {} : { queue }),
+    ...(changes === undefined ? {} : { changes }),
   };
 }

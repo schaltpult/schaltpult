@@ -13,6 +13,8 @@ export type ProjectChildRow = {
   title: string;
   stateLabel?: string;
   needsInput: boolean;
+  /** Unread in the shared read state of its project; absent = read. */
+  unread?: true;
   /** A question or permission request of it is open; `needsInput` can also be
    * the agent's word for its state alone. */
   asks?: true;
@@ -30,6 +32,8 @@ export type ProjectCard = {
   queued?: number;
   background?: number;
   pinned?: true;
+  /** Unread in the shared read state of its project; absent = read. */
+  unread?: true;
   /** "Possibly stalled", without the identity of the turn. */
   stalled?: true;
   /** Requests waiting in the root chat; kinds only. */
@@ -54,7 +58,10 @@ const ACTIVE_WORK: ReadonlySet<string> = new Set(["running", "needs-input", "can
 
 /** Idle and historical subagents are left out, and an ancestor that is left out
  * does not count for the depth. */
-export function activeChildRows(rows: readonly Pick<SubagentTreeRow, "childId" | "title" | "stateLabel" | "workStateTag" | "needsInput" | "asks" | "historical" | "ancestorIds">[]): ProjectChildRow[] {
+export function activeChildRows(
+  rows: readonly Pick<SubagentTreeRow, "childId" | "title" | "stateLabel" | "workStateTag" | "needsInput" | "asks" | "historical" | "ancestorIds">[],
+  unreadOf?: (childId: string) => boolean,
+): ProjectChildRow[] {
   const active = rows.filter(row => row.historical !== true && (row.needsInput || ACTIVE_WORK.has(row.workStateTag)));
   const listed = new Set(active.map(row => row.childId));
   return active.map(row => ({
@@ -62,15 +69,19 @@ export function activeChildRows(rows: readonly Pick<SubagentTreeRow, "childId" |
     title: row.title,
     ...(row.stateLabel !== undefined ? { stateLabel: row.stateLabel } : {}),
     needsInput: row.needsInput,
+    ...(unreadOf?.(row.childId) === true ? { unread: true as const } : {}),
     ...(row.asks === true ? { asks: true as const } : {}),
     depth: 1 + (row.ancestorIds ?? []).filter(id => listed.has(id)).length,
   }));
 }
 
-/** Only what another project may show: no directory, action, session id, draft
- * or read state. */
-export function projectCardOf(card: Omit<CardSummary, "unread" | "draft">, children: readonly ProjectChildRow[]): ProjectCard {
-  const { chatId, title, agentDisplayName, primary, detail, lastActivityAt, queued, background, pinned, health, pendingRequests } = card;
+/** Only what another project may show: the read state is one flag, with no
+ * directory, action, session id, draft or message content. */
+export function projectCardOf(
+  card: Omit<CardSummary, "unread" | "draft"> & { unread?: boolean },
+  children: readonly ProjectChildRow[],
+): ProjectCard {
+  const { chatId, title, agentDisplayName, primary, detail, lastActivityAt, queued, background, pinned, unread, health, pendingRequests } = card;
   return {
     chatId, title, agentDisplayName, primary,
     ...(detail !== undefined ? { detail } : {}),
@@ -78,6 +89,7 @@ export function projectCardOf(card: Omit<CardSummary, "unread" | "draft">, child
     ...(queued !== undefined && queued > 0 ? { queued } : {}),
     ...(background !== undefined ? { background } : {}),
     ...(pinned !== undefined ? { pinned } : {}),
+    ...(unread === true ? { unread: true as const } : {}),
     ...(health !== undefined && !health.dismissed ? { stalled: true as const } : {}),
     ...(pendingRequests !== undefined ? { pendingRequests } : {}),
     ...(children.length > 0 ? { activeChildren: children } : {}),

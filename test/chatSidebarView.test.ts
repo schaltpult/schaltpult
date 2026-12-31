@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import type { ChatSidebar } from "../src/client/chatSidebar.js";
 import { toggleFold } from "../src/client/folds.js";
-import { asHTMLElement, loadSourceModule, minimalContext, textOf, type Element } from "./support/fakeDom.js";
+import { asHTMLElement, findAll, loadSourceModule, minimalContext, textOf, type Element } from "./support/fakeDom.js";
 
 type View = { update(content: ChatSidebar | undefined): void; note(text: string): void };
 type Handlers = {
@@ -193,5 +193,23 @@ describe("chat sidebar view folds (fake DOM)", () => {
     assert.equal(root.find(el => el.dataset.key === "queued:q1:Remove"), undefined);
     foldButton(root, "queue").click();
     assert.ok(root.find(el => el.dataset.key === "queued:q1:Remove"), "the buttons come back with the body");
+  });
+
+  it("opens a changed file, or all of them, and names the kind for a screen reader", () => {
+    const changes = { fact: "3 changed", more: 2, files: [{ path: "src/a.ts", name: "a.ts", about: "src", letter: "M", kind: "Modified" }] };
+    const { root, calls } = setup(content({ changes }));
+    const buttons = findAll(bodyOf(root, "changes"), "chat-sidebar-file");
+    assert.match(textOf(buttons[0]!), /a\.ts.*src.*\(Modified\)/);
+    assert.equal(textOf(buttons[1]!), "2 more files");
+    assert.match(textOf(bodyOf(root, "changes")), /whole project/);
+    for (const button of buttons) button.click();
+    assert.deepEqual(calls, ['open:{"kind":"changes","path":"src/a.ts"}', 'open:{"kind":"changes"}']);
+  });
+
+  it("says that nothing is uncommitted in one line, without a toggle", () => {
+    const { root } = setup(content({ changes: { fact: "none", more: 0, files: [] } }), ["changes"]);
+    const section = sectionOf(root, "changes")!;
+    assert.match(textOf(section), /Uncommitted changes\s*none/);
+    assert.equal(section.find(el => el.tag === "button"), undefined);
   });
 });

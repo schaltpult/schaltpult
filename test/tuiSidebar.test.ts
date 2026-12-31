@@ -1,7 +1,8 @@
 // "This chat" in the terminal client: beside the conversation, or in a window.
 
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { joinTui, openTui, pastGuard, startChatFromMenu, startTuiServer, typeAndSend, type RunningTui, type TuiServer, disposeTui, replaceTuiServer, READY } from "./support/tuiHarness.js";
@@ -270,5 +271,26 @@ describe("terminal client: this chat", function () {
     terminal.press(KEYS.enter);
     await terminal.waitForText("child working");
     await terminal.waitForNoText("Subagent · Running");
+  });
+
+  it("lists the uncommitted changes and opens the diff of one over the list", async () => {
+    server = await startTuiServer();
+    const git = (...args: string[]): void => { execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", server.projectDir, ...args], { stdio: "ignore" }); };
+    git("init", "-q", "-b", "trunk");
+    await writeFile(join(server.projectDir, "a.txt"), "one\ntwo\n");
+    git("add", ".");
+    git("commit", "-qm", "first");
+    await writeFile(join(server.projectDir, "a.txt"), "one\nchanged line\n");
+    tui = await openTui(server, { rows: 30, columns: 160 });
+    const { terminal } = tui;
+    await startChatFromMenu(terminal, "Scripted", { consent: "click" });
+    await terminal.waitForText("trunk · 1 changed", 15_000);
+    assert.doesNotMatch(await terminal.text(), /▾ Uncommitted changes/, "changes alone do not open it");
+    terminal.press(ALT_I);
+    await terminal.waitForText(/▾ Uncommitted changes +1 changed/);
+    await terminal.click("M a.txt");
+    await terminal.waitForText("+ changed line");
+    terminal.press(KEYS.escape);
+    await terminal.waitForText("a.txt  (Modified)");
   });
 });

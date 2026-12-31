@@ -7,6 +7,8 @@ import { COMMAND_COPY, SHARED_TERMS } from "../presentation/commandCopy.js";
 import type { AgentGroup, AgentGroupsModel, OtherRow } from "../agentOverview/agentGroups.js";
 import type { ProjectChildRow } from "../agentOverview/projectFeed.js";
 import { isWaitingState, PRIMARY_STATE_LABELS } from "../agentOverview/projection.js";
+import { filterChat } from "../agentOverview/search.js";
+import { matchesTokens } from "../presentation/textFilter.js";
 import { backgroundTaskText } from "../presentation/backgroundText.js";
 import { queuedBadgeLabel } from "../presentation/queueText.js";
 import { h, setText, setTitle, toggleHidden } from "./dom.js";
@@ -32,13 +34,15 @@ type RowEls = {
   title: HTMLElement;
   agent: HTMLElement;
   state: HTMLElement;
+  unreadDot: HTMLElement;
+  unreadText: HTMLElement;
   badges: HTMLElement;
   detail: HTMLElement;
   more: HTMLElement;
   children: HTMLElement;
   childRows: Map<string, ChildEls>;
 };
-type ChildEls = { item: HTMLElement; main: HTMLAnchorElement; dot: HTMLElement; title: HTMLElement; state: HTMLElement };
+type ChildEls = { item: HTMLElement; main: HTMLAnchorElement; unreadDot: HTMLElement; inputDot: HTMLElement; title: HTMLElement; state: HTMLElement };
 type GroupEls = {
   section: HTMLElement;
   head: HTMLElement;
@@ -55,6 +59,10 @@ type GroupEls = {
 
 type OverviewGroups = {
   readonly root: HTMLElement;
+  /** The words to filter by from the next `update` on. */
+  setFilter(tokens: readonly string[]): void;
+  /** What else the chats of the open project are found by. */
+  wordsAroundOwn(): readonly string[];
   update(): void;
   /** Every element the arrow keys reach, with those of the open project between. */
   chain(own: readonly HTMLElement[]): HTMLElement[];
@@ -65,6 +73,8 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
   readonly own: readonly HTMLElement[];
   walkKeys(event: KeyboardEvent, element: HTMLElement): boolean;
   announce(text: string): void;
+  /** Has the filter found a chat of the open project? */
+  ownFound(): boolean;
   timeOf(at: number): { label: string; title: string; iso: string } | undefined;
 }): OverviewGroups {
   const root = h("div", "overview-groups");
@@ -72,6 +82,7 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
   const groups = new Map<string, GroupEls>();
   /** Requests waiting per chat and subagent, to announce a new one once. */
   let waiting: ReadonlySet<string> | undefined;
+  let tokens: readonly string[] = [];
 
   // One section for the open project, whichever that is: its list never moves.
   const openGroup = buildGroup(() => options.model().groups.find(group => group.open)?.projectId);
@@ -95,7 +106,7 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     hint.dataset.role = "agent-group-hint";
     const mark = h("span", "agent-group-mark");
     mark.dataset.role = "agent-group-mark";
-    mark.textContent = "Open";
+    mark.textContent = "Current";
     const state = h("span", "card-state agent-group-state");
     state.dataset.role = "card-state";
     state.dataset.groupState = "true";
@@ -104,7 +115,8 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     toggle.append(chevron, name, hint, mark, state, count);
     const collapse = (collapsed: boolean): void => {
       const id = projectId();
-      if (id !== undefined) options.setCollapsed(id, collapsed);
+      // While filtering, a group shows what was found in it.
+      if (id !== undefined && tokens.length === 0) options.setCollapsed(id, collapsed);
     };
     const expanded = (): boolean => toggle.getAttribute("aria-expanded") === "true";
     toggle.addEventListener("click", () => collapse(expanded()));
@@ -163,11 +175,16 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     agent.dataset.role = "card-agent";
     const status = h("span", "card-status");
     status.dataset.role = "card-status";
+    const unreadDot = h("span", "unread-dot");
+    unreadDot.dataset.role = "unread-dot";
+    unreadDot.setAttribute("aria-hidden", "true");
+    const unreadText = h("span", "sr-only");
+    unreadText.textContent = "";
     const state = h("span", "card-state");
     state.dataset.role = "card-state";
     const badges = h("span", "other-badges");
     badges.dataset.role = "other-badges";
-    status.append(state, badges);
+    status.append(unreadDot, unreadText, state, badges);
     const detail = h("span", "card-detail");
     detail.dataset.role = "card-detail";
     const more = h("span", "card-descendant");
@@ -179,7 +196,7 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     children.dataset.role = "card-children";
     children.setAttribute("role", "list");
     item.append(head, children);
-    return { item, main, title, agent, state, badges, detail, more, children, childRows: new Map() };
+    return { item, main, title, agent, state, unreadDot, unreadText, badges, detail, more, children, childRows: new Map() };
   }
 
   function buildChild(target: OtherTarget): ChildEls {
@@ -189,15 +206,18 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     item.dataset.otherChildId = target.childId;
     const main = buildLink("child-row-main", target);
     main.dataset.role = "child-row-main";
-    const dot = h("span", "child-input-dot");
-    dot.setAttribute("aria-hidden", "true");
+    const unreadDot = h("span", "unread-dot");
+    unreadDot.dataset.role = "unread-dot";
+    unreadDot.setAttribute("aria-hidden", "true");
+    const inputDot = h("span", "child-input-dot");
+    inputDot.setAttribute("aria-hidden", "true");
     const title = h("span", "child-title");
     title.dataset.role = "child-title";
     const state = h("span", "child-state");
     state.dataset.role = "child-state";
-    main.append(dot, title, state);
+    main.append(unreadDot, inputDot, title, state);
     item.append(main);
-    return { item, main, dot, title, state };
+    return { item, main, unreadDot, inputDot, title, state };
   }
 
   const childWord = (child: ProjectChildRow): string => child.needsInput ? SHARED_TERMS.needsInput : child.stateLabel ?? "";
@@ -213,6 +233,8 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     setText(els.agent, card.agentDisplayName);
     setText(els.state, word);
     els.state.dataset.primary = card.primary;
+    toggleHidden(els.unreadDot, card.unread !== true);
+    setText(els.unreadText, card.unread === true ? "New activity" : "");
     setText(els.detail, card.detail ?? "");
     toggleHidden(els.detail, card.detail === undefined);
     // While an agent works its last activity is now.
@@ -242,7 +264,7 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     const count = row.hiddenChildren;
     setText(els.more, count === 0 ? "" : count === 1 ? "1 active subagent" : `${count} active subagents`);
     toggleHidden(els.more, count === 0);
-    const facts = [card.title, word, ...badges, ...(count === 0 ? [] : [els.more.textContent ?? ""]), `project ${group.name}`];
+    const facts = [card.title, word, ...(card.unread === true ? ["new activity"] : []), ...badges, ...(count === 0 ? [] : [els.more.textContent ?? ""]), `project ${group.name}`];
     els.main.setAttribute("aria-label", `${facts.join(", ")}. Opens the project.`);
     setCurrent(els.main, current);
 
@@ -260,18 +282,39 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
       setText(childEls.title, child.title);
       setTitle(childEls.item, child.title);
       setText(childEls.state, state);
-      toggleHidden(childEls.dot, !child.needsInput);
-      childEls.main.setAttribute("aria-label", `${[card.title, child.title, state].filter(text => text !== "").join(", ")}, project ${group.name}. Opens the project.`);
+      toggleHidden(childEls.unreadDot, child.unread !== true);
+      toggleHidden(childEls.inputDot, !child.needsInput);
+      childEls.main.setAttribute("aria-label", `${[card.title, child.title, state, child.unread === true ? "new activity" : ""].filter(text => text !== "").join(", ")}, project ${group.name}. Opens the project.`);
       setCurrent(childEls.main, current);
       return childEls.item;
     }));
   }
 
+  const labelOf = (group: AgentGroup): string => group.directoryHint === undefined ? group.name : `${group.name}, ${group.directoryHint}`;
+
+  /** The rows that the filter leaves of another project's group. */
+  function filterRows(rows: readonly OtherRow[], around: readonly string[]): { rows: OtherRow[]; forChildren: Set<OtherRow> } {
+    const forChildren = new Set<OtherRow>();
+    const kept = rows.flatMap((row): OtherRow[] => {
+      const active = row.card.activeChildren ?? [];
+      const found = filterChat(row.card, active, around, tokens);
+      if (found === undefined) return [];
+      if (found === "whole") return [row];
+      const children = active.filter(child => found.has(child.childId));
+      const kept = { ...row, children, hiddenChildren: active.length - children.length };
+      forChildren.add(kept);
+      return [kept];
+    });
+    return { rows: kept, forChildren };
+  }
+
   function patchGroup(els: GroupEls, group: AgentGroup, model: AgentGroupsModel): void {
-    const { summary, collapsed } = group;
+    const { summary } = group;
+    const filtering = tokens.length > 0;
+    const collapsed = group.collapsed && !filtering;
     els.section.dataset.projectId = group.projectId;
     els.section.dataset.open = String(group.open);
-    const label = group.directoryHint === undefined ? group.name : `${group.name}, ${group.directoryHint}`;
+    const label = labelOf(group);
     if (model.showHeaders) {
       els.section.setAttribute("role", "group");
       els.section.setAttribute("aria-label", `Project ${label}`);
@@ -293,7 +336,7 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     toggleHidden(els.state, state === undefined);
     els.toggle.setAttribute("aria-expanded", String(!collapsed));
     els.toggle.setAttribute("aria-label", [
-      `Project ${label}`, ...(group.open ? ["open"] : []), summary.chats === 1 ? "1 chat" : `${summary.chats} chats`,
+      `Project ${label}`, ...(group.open ? ["current"] : []), summary.chats === 1 ? "1 chat" : `${summary.chats} chats`,
       ...(state === undefined ? [] : [PRIMARY_STATE_LABELS[state]]), ...(group.open || model.current ? [] : ["not current"]),
     ].join(", "));
     const addLabel = COMMAND_COPY["chat.new"].withTarget({ target: label });
@@ -302,15 +345,22 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
     setCurrent(els.add, group.open || model.current);
     els.section.classList.toggle("agent-group-stale", !group.open && !model.current);
     toggleHidden(els.body, collapsed);
-    if (group.open) return;
-    dropMissing(els.rows, new Set(group.rows.map(row => row.card.chatId)), row => row.item.remove());
-    placeInOrder(els.body, group.rows.map(row => {
+    const named = filtering && model.showHeaders && matchesTokens([label], tokens);
+    if (group.open) {
+      toggleHidden(els.section, filtering && !named && !port.ownFound());
+      return;
+    }
+    const { rows, forChildren } = filtering ? filterRows(group.rows, [label]) : { rows: group.rows, forChildren: undefined };
+    toggleHidden(els.section, filtering && !named && rows.length === 0);
+    dropMissing(els.rows, new Set(rows.map(row => row.card.chatId)), row => row.item.remove());
+    placeInOrder(els.body, rows.map(row => {
       let rowEls = els.rows.get(row.card.chatId);
       if (rowEls === undefined) {
         rowEls = buildRow({ projectId: group.projectId, chatId: row.card.chatId });
         els.rows.set(row.card.chatId, rowEls);
       }
       patchRow(rowEls, row, group, model.current);
+      rowEls.main.dataset.around = String(forChildren?.has(row) === true);
       return rowEls.item;
     }));
   }
@@ -358,13 +408,19 @@ export function createOverviewGroups(options: OverviewGroupsOptions, port: {
       toggleHidden(openGroup.head, true);
       if (openGroup.section.parentElement !== root) root.append(openGroup.section);
     }
-    toggleHidden(openGroup.section, !openShown && model.groups.length > 0);
+    if (!openShown) toggleHidden(openGroup.section, model.groups.length > 0);
     if (model.current) announceNew(model);
   }
 
   return {
     root,
     update,
+    setFilter(next) { tokens = next; },
+    wordsAroundOwn() {
+      const model = options.model();
+      const own = model.groups.find(group => group.open);
+      return own === undefined || !model.showHeaders ? [] : [labelOf(own)];
+    },
     chain(own) {
       const out: HTMLElement[] = [];
       for (const section of Array.from(root.children) as HTMLElement[]) {

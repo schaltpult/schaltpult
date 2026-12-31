@@ -89,7 +89,6 @@ describe("no status adapter outside the message view (5A)", () => {
     "src/webapp/features/settingsFeature.ts#settingsStatus": "settings form result (saved/stale)",
     "src/webapp/features/settingsFeature.ts#settingsNotice": "settings form advisory (scope/source note)",
     "src/webapp/filesView.ts#announcer": "files drawer announcement (entry/read result)",
-    "src/webapp/shellRegions.ts#searchStatus": "Running search result count, a filter widget",
     "src/webapp/shellRegions.ts#pendingRequestsStatus": "pending-request strip membership announcement",
     "src/webapp/shellRegions.ts#failedWorkStatus": "failed-work section membership announcement",
     "src/webview/authCard.ts#status": "auth card copy result, local to the card",

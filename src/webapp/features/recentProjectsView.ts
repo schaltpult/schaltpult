@@ -7,7 +7,7 @@ import { webAppPath } from "../../wire/sessionLink.js";
 import type { ClientHttp } from "../../client/ports.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
 import { confirmDialog } from "../confirmDialog.js";
-import { forgetProjectCopy } from "../../presentation/forgetProjectCopy.js";
+import { FORGET_PROJECT_IN_USE, forgetProjectCopy } from "../../presentation/forgetProjectCopy.js";
 import { compareRecents } from "../recentOrder.js";
 import { icon } from "../../webview/icons.js";
 import type { RecentRecord } from "../featurePorts.js";
@@ -142,17 +142,21 @@ export function createRecentProjectsView(ctx: RecentProjectsViewCtx): RecentProj
         window.open(webAppPath(record.id), "_blank", "noopener");
       });
       row.append(openTab);
-      // Forget is offered only for rows whose directory is gone; the server
-      // still refuses any row with a live runtime.
-      if (record.directory !== "available") {
-        const forget = document.createElement("button");
-        forget.type = "button";
-        forget.className = "forget-project";
-        forget.dataset.role = "forget-project";
-        forget.textContent = "Forget";
+      // Every saved row can be forgotten; the server refuses a row whose
+      // runtime, tab or chat still uses it. The current row is in use here.
+      const forget = document.createElement("button");
+      forget.type = "button";
+      forget.className = "forget-project";
+      forget.dataset.role = "forget-project";
+      forget.textContent = "Forget";
+      if (current) {
+        forget.disabled = true;
+        forget.title = FORGET_PROJECT_IN_USE;
+        forget.setAttribute("aria-label", `Forget ${record.displayName} — ${FORGET_PROJECT_IN_USE}`);
+      } else {
         forget.addEventListener("click", () => { void forgetRecent(record, row); });
-        row.append(forget);
       }
+      row.append(forget);
       return row;
     });
     recentsList.replaceChildren(...rows);
@@ -178,7 +182,7 @@ export function createRecentProjectsView(ctx: RecentProjectsViewCtx): RecentProj
       }
       if (response.status === 409) {
         message.dataset.result = "project-in-use";
-        message.textContent = "Project in use — stop its work first";
+        message.textContent = FORGET_PROJECT_IN_USE;
         return;
       }
       if (response.status === 404) {

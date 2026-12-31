@@ -412,7 +412,7 @@ Display name of the organization, team, or workspace the account is using.
 
 ### Status updates
 
-The Agent sends `auth/status_update` to report a new status. The status can change without the Client doing anything, for example when the user signs in or out in another terminal, or when a token expires.
+The Agent sends `auth/status_update` when its authentication status changes. For example, a token can expire or the user can sign in or out in another terminal.
 
 ```json theme={null}
 {
@@ -424,9 +424,9 @@ The Agent sends `auth/status_update` to report a new status. The status can chan
 }
 ```
 
-The notification carries the same fields as the `auth/status` response. Each notification is a complete snapshot, not a diff. It replaces the status the Client holds. It applies to the whole connection, not to one session.
+Each notification has the same fields as an `auth/status` result. It is a complete snapshot that replaces the status the Client holds for the whole connection.
 
-Agents that advertise `agentCapabilities.auth.status` **MAY** send `auth/status_update` at any time after `initialize`. They **SHOULD** send it when their status changes, including after `authenticate` or `logout`, and **SHOULD** only send it when the reported status differs from the last one sent on the connection.
+Agents that advertise `agentCapabilities.auth.status` **MAY** send `auth/status_update` at any time after `initialize`. They **SHOULD** send it when their status changes, including after `authenticate` or `logout`. An update can repeat the status the Client already holds.
 
 A Client that remembered an outcome under an earlier snapshot, such as a `-32000` (Authentication required) error, **MAY** check it again when a new snapshot differs. A change does not identify an account or prove that the credentials are valid. An unchanged snapshot does not prove that the credentials are unchanged.
 

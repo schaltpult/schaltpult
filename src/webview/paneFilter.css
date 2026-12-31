@@ -1,0 +1,6 @@
+.pane-filter { flex: none; padding: var(--ui-space-xs) var(--ui-space-sm); }
+.pane-filter[hidden], .pane-filter-none[hidden] { display: none; }
+.pane-filter-input { box-sizing: border-box; width: 100%; min-height: var(--ui-control-height); padding: 0 var(--ui-space-sm); font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--ui-border)); border-radius: var(--ui-radius-sm); }
+.pane-filter-input::placeholder { color: var(--ui-text-muted); }
+.pane-filter-input:focus { outline: 1px solid var(--ui-focus); outline-offset: -1px; }
+.pane-filter-none { margin: var(--ui-space-xs) 0 0; color: var(--ui-text-muted); }

@@ -233,6 +233,19 @@ The Chat view hosts the shared chat renderer:
   Markdown** (VS Code's save dialog), **Write in an editor tab** (saving the tab
   puts the text into the message box; nothing goes to disk), **Saved prompts**, **Fork chat** while the agent offers one, and the **Agent
   account** section when the agent reports status or accepts sign-out.
+- **Continue with…** in the View options menu opens a new chat with another
+  agent of the workspace and puts the chat, whole or only its last 20 messages,
+  into that chat's message box. The page names the agent and says that sending
+  gives the conversation to it and its provider, that tool input and output are
+  left out, and that the text is capped at 90,000 characters (leaving room in
+  the 100,000-character message box to write; the beginning is left out and
+  both the text and the new chat say so). The conversation is put before any
+  text already typed in the new chat, one empty line apart, with the cursor
+  kept in that text and attachments kept; when the two together exceed the
+  100,000-character limit, the typed text stays unchanged and the new chat says
+  why. Starting the new chat asks the normal consent card; declining or a
+  failed start returns to the source chat, which stays open and unchanged.
+  Nothing is sent by itself. See `docs/WEBAPP.md`.
 - **After a finished turn** one line gives its time and tool calls. See
   `docs/WEBAPP.md`.
 - **Add to chat.** The context menu of the editor adds the selection with its
@@ -319,6 +332,12 @@ configuration layering (user/profile, workspace, workspace folder).
 | `schaltpult.responseReasoningDisplay` | `auto` | Starting reasoning display mode in each chat: `auto`, `collapsed`, `show` or `hide`. The banner toggle wins for that chat and the last toggle is remembered. Malformed values fall back to `auto`. |
 | `schaltpult.responseToolCallDisplay` | `auto` | Same modes for tool calls. With `hide`, a failed call keeps its failure notice. |
 | `schaltpult.logLevel` | `info` | Least severe level written to the **Schaltpult** output channel: `error`, `warn`, `info` or `debug`. Window scope. **Schaltpult Traffic** is controlled separately by `logTraffic`. Malformed values fall back to `info` with a diagnostic. |
+
+The standalone server's shared settings (`settings.json` beside the global
+`agents.json`, and the `settings` section of a project's `configuration.json`,
+which the web app and the terminal client's **Server settings** page edit with
+one shared controller) are separate from these: the extension neither reads
+nor synchronises them, and they never change the VS Code settings below.
 
 Effective values are read through the merged `getConfiguration("schaltpult")`
 value at use time; `inspect` is used only to name the defining layer. Agent
@@ -913,9 +932,22 @@ process and no child chat.
   when content or a request arrives while it is not displayed in a visible
   Chat, also when it is the selected chat and the panel is hidden; the
   overview card shows an unread dot, and the first display replays the
-  first-unseen marker position for the transcript scroll. Displaying a root
-  never clears a child's unread; a displayed child clears only its own. Because
-  there is one chat surface per window, read state is not split across tabs.
+  first-unseen marker position for the transcript scroll. That line carries the
+  same "Since you left: …" summary as the web app and the terminal client when
+  there is something to count (turns finished, failed tools, open questions and
+  permission requests, also when a finished turn's unseen part has only tool
+  rows), worded once in the shared module; it gives no count of changed files
+  (D-100); changing it keeps the reader's scroll position and it is never a
+  live region. While the first unseen place is above the view, the transcript's
+  quiet **Back to last seen** control sits beside **Jump to latest** and
+  follows the same shared rule: it returns to the marker and first unseen row
+  (focusing the row from the keyboard), remembers the row only in the webview
+  per chat without storing or sending it, and disappears when the place is
+  reached, a message is sent, the chat is left or the row is gone; both
+  controls are suppressed together and never overlap. No new key is added.
+  Displaying a root never clears a child's unread; a displayed child clears only
+  its own. Because there is one chat surface per window, read state is not split
+  across tabs.
 - **Attention ranking** orders overview cards and the Switch/Stop Quick Picks:
   needs-input / sign-in > crash / recovery > unread > other, creation order
   within a group. The root's own unresolved requests and descendants' requests

@@ -384,7 +384,7 @@ describe("project catalog HTTP surface", () => {
     }
   });
 
-  it("refuses to forget an available directory even without a runtime", async () => {
+  it("forgets an available row durably when no runtime uses it", async () => {
     const stateDir = await dirs.dir("acp-projects-api-state-");
     const chosen = await dirs.dir("acp-projects-api-dir-");
     const first = await boot(stateDir);
@@ -394,10 +394,13 @@ describe("project catalog HTTP surface", () => {
     const second = await boot(stateDir);
     try {
       const forgotten = await second.call<ForgetBody>("/api/projects/forget", { method: "POST", body: { projectId } });
-      assert.equal(forgotten.status, 409);
-      assert.equal(forgotten.body.error, "project-in-use");
+      assert.equal(forgotten.status, 200);
+      assert.equal(forgotten.body.ok, true);
       const listing = await second.call<Listing>("/api/projects");
-      assert.equal(listing.body.projects.length, 1);
+      assert.deepEqual(listing.body.projects, []);
+      const stored = JSON.parse(await readFile(join(stateDir, "projects.json"), "utf8")) as { projects: unknown[] };
+      assert.deepEqual(stored.projects, []);
+      assert.equal((await stat(chosen)).isDirectory(), true, "the folder itself stays");
     } finally {
       await second.runtime.dispose();
       await rm(stateDir, { recursive: true, force: true });

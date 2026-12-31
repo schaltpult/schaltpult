@@ -31,6 +31,7 @@ import type { DiscoveryOperations } from "./discoveryOperations.js";
 import type { ProjectHistoryStores } from "./historyDocuments.js";
 import type { StandaloneAuthFlow } from "./standaloneAuth.js";
 import type { TabContextStore } from "./tabContext.js";
+import type { SharedReadStates } from "./sharedReadStates.js";
 import type { OpenSessionRef } from "../sessionTree/model.js";
 
 export type StopOutcome =
@@ -165,7 +166,7 @@ export type OpenResult =
   | { ok: true; record: ProjectRecord; persisted: boolean; diagnostic?: string }
   | { ok: false; reason: "unknown-project" | "project-missing" | "catalog-error" };
 
-/** Only a missing/unreachable row whose runtime, if any, is idle may be forgotten. */
+/** A row whose runtime is idle may be forgotten; anything in use refuses. */
 export type ForgetOutcome =
   | { ok: true }
   | { ok: false; reason: "unknown-project" | "project-in-use" | "catalog-error" | "write-failed" };
@@ -227,6 +228,9 @@ export type ProjectRuntime = {
    * once; browser drafts/unread stay per connection. Runtime-local — titles do
    * not survive a runtime restart. */
   titles(): Pick<ChatDisplayStore, "titleOf" | "setTitle">;
+  /** The read state shared by every connection of this project and shown in
+   * the project feed of the other projects. Runtime-local. */
+  sharedReadStates(): SharedReadStates;
   /** Notified after a changed title write so every bound connection can
    * re-project its own roots snapshot. */
   onTitleChange(listener: (chatId: string) => void): () => void;

@@ -3,6 +3,7 @@
 // cycle. No behaviour lives here.
 
 import type { EmitCommand } from "../wire/clientCommands.js";
+import type { BackToLastSeen } from "../presentation/backToLastSeen.js";
 import type { UnseenLinks } from "./unseenMarker.js";
 import type { ViewPreferences } from "./viewPreferences.js";
 import type { VisibilityReader } from "./chatVisibility.js";
@@ -27,6 +28,8 @@ export interface ViewportState {
   /** One-shot: content landed below the viewport during this emission only.
    * Never latched here — the control owns the cue latch. */
   grewBelow: boolean;
+  /** Whether the back-to-last-seen link is offered. */
+  backToLastSeen?: boolean;
 }
 
 export interface TimelineEnv {
@@ -42,6 +45,8 @@ export interface TimelineEnv {
   hostConfirmedCopy?: boolean;
   /** Forward the host native diff review capability to tool rows. */
   hostDiffReview?: boolean;
+  /** The client-local remembered place and link rule. */
+  lastSeen?: BackToLastSeen;
   /** Where the counts on the first-unseen marker lead. */
   unseenLinks?: UnseenLinks;
   /** A line after each finished turn; absent in a subagent's transcript. */
@@ -118,8 +123,8 @@ export interface TimelineView {
   /** The browser-only first-unseen marker, placed before the
    * named row (re-applied on every re-render) or removed on null. */
   setUnseenMarker(itemId: string | null): void;
-  /** How many questions wait now, for that marker. */
-  setQuestionsWaiting(count: number): void;
+  /** Open requests now: questions and permission requests, for that marker. */
+  setQuestionsWaiting(questions: number, permissions?: number): void;
   /** Every tool row's data in transcript order, whatever is displayed. */
   toolItems(): readonly Item[];
   /** Every row's data in transcript order, whatever is displayed. */
@@ -139,6 +144,10 @@ export interface TimelineView {
   nearBottom(): boolean;
   /** One-shot bottom assignment for the host visibility reveal. */
   scrollToBottom(): void;
+  /** Scroll to the remembered first-unseen place; true when there was one. */
+  goToLastSeen(focus: boolean): boolean;
+  /** The user sent a message in this chat: forget the remembered place. */
+  messageSent(): void;
   /** Re-derive the viewport state from live geometry and emit it. */
   refreshViewport(): void;
   /** Programmatic reading target — newest row, else the

@@ -10,7 +10,7 @@ import type { SessionRef } from "../../application/chatService.js";
 import { errorSummary } from "../../messages/boundary.js";
 import { WELCOME_COMMANDS } from "./families.js";
 import type { FamilyHandlers } from "./types.js";
-import type { ConsentContinuation, LaunchState, PanelHost } from "../panelTypes.js";
+import type { ConsentContinuation, ContinueContinuation, LaunchState, PanelHost } from "../panelTypes.js";
 import { entryFor, type CatalogEntry } from "../../discovery/catalog.js";
 import type { createAgentManagementController } from "../agentManagementController.js";
 
@@ -22,7 +22,7 @@ export type WelcomeHandlerCtx = Pick<
   readonly launch: LaunchState;
   readonly mgmt: ReturnType<typeof createAgentManagementController>;
   beginChat(entry: CatalogEntry, cwdDir?: string): Promise<void>;
-  startChat(entry: CatalogEntry, cwdDir?: string): Promise<void>;
+  startChat(entry: CatalogEntry, cwdDir?: string, continuation?: ContinueContinuation): Promise<void>;
   reopenSession(ref: SessionRef): Promise<void>;
   showAddForm(): void;
 };
@@ -119,6 +119,9 @@ export function createWelcomeHandlers(ctx: WelcomeHandlerCtx): FamilyHandlers<ty
           case "reconnect":
             restoreCovered(continuation.coveredChatId);
             continuation.answer(true);
+            return;
+          case "continue":
+            await ctx.startChat(granted.entry, continuation.cwdDir, continuation);
             return;
         }
         return;

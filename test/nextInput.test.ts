@@ -16,10 +16,13 @@ const waits = { childId: "kid", title: "Kid", needsInput: true, asks: true as co
 
 /** Three projects; `states` by "project/chat". The open one has its own cards. */
 function modelOf(open: string, states: Record<string, CardPrimaryState>, kids: readonly string[] = []) {
-  const cards = (projectId: string) => Object.entries(states).filter(([key]) => key.startsWith(`${projectId}/`)).map(([key, primary]) => ({
-    ...card({ chatId: key.slice(2), title: key, agentDisplayName: "Echo", primary }),
-    ...(kids.includes(key) ? { activeChildren: [waits], children: [waits] } : {}),
-  }));
+  const cards = (projectId: string) => Object.entries(states).filter(([key]) => key.startsWith(`${projectId}/`)).map(([key, primary]) => {
+    const { unread: _unread, draft: _draft, ...feedCard } = card({ chatId: key.slice(2), title: key, agentDisplayName: "Echo", primary });
+    return {
+      ...feedCard,
+      ...(kids.includes(key) ? { activeChildren: [waits], children: [waits] } : {}),
+    };
+  });
   const feed: ProjectGroup[] = PROJECTS.map(projectId => ({ projectId, name: projectId, directory: `/${projectId}`, cards: cards(projectId) })).filter(group => group.cards.length > 0);
   return buildAgentGroups({
     open: { projectId: open, name: open, directory: `/${open}`, cards: cards(open) as unknown as CardSummary[] },

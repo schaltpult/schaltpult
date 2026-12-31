@@ -2,9 +2,15 @@
 // row lookup and focus preservation. DOM only; the feature passes state and
 // mutations through the row port.
 
-import type { SettingsFacts, SettingsScope, SettingsValue, SettingsValueFacts, StoredLayer } from "../../client/settingsEdits.js";
+import type { SettingsFacts, SettingsScope, StoredLayer } from "../../client/settingsEdits.js";
 import { SCOPE_LABELS } from "../../presentation/scopeLabels.js";
-import { SETTINGS_META } from "../../presentation/settingsView.js";
+import {
+  inheritedSettingsText,
+  SETTINGS_META,
+  settingsEffectiveText,
+  settingsKeyLabel,
+  settingsLayersText,
+} from "../../presentation/settingsView.js";
 import { isSettingsKey, type SettingsKey } from "../../domain/settingsCatalog.js";
 import { icon } from "../../webview/icons.js";
 
@@ -51,37 +57,6 @@ export type SettingsRows = {
   captureFocus(): SettingsFocus | null;
   restoreFocus(snapshot: SettingsFocus | null): void;
 };
-
-export function settingsKeyLabel(key: SettingsKey): string {
-  return SETTINGS_META[key].label;
-}
-
-export function formatSettingsValue(key: SettingsKey, value: SettingsValue): string {
-  return SETTINGS_META[key].format(value);
-}
-
-function shippedDefaultLayer(key: SettingsKey): { value: SettingsValue; revision: string } {
-  return { value: SETTINGS_META[key].default, revision: "" };
-}
-
-function layerValue(key: SettingsKey, layer: SettingsValueFacts["layers"]["global"] | undefined): string {
-  return layer === undefined ? "not set" : formatSettingsValue(key, layer.value);
-}
-
-/** The full Default / Global / This project list for the info button. */
-function layersText(key: SettingsKey, projection: SettingsValueFacts): string {
-  return [
-    `${SCOPE_LABELS.default}: ${layerValue(key, shippedDefaultLayer(key))} (shipped)`,
-    `${SCOPE_LABELS.global}: ${layerValue(key, projection.layers.global)}`,
-    `${SCOPE_LABELS.project}: ${layerValue(key, projection.layers.project)}`,
-  ].join("\n");
-}
-
-/** For a scope that stores no value of its own. */
-function inheritedText(key: SettingsKey, scope: SettingsScope, projection: SettingsValueFacts): string {
-  const from = (scope === "project" ? projection.layers.global : undefined) ?? shippedDefaultLayer(key);
-  return `Not set, inherits ${formatSettingsValue(key, from.value)}`;
-}
 
 export function createSettingsRows(port: SettingsRowPort): SettingsRows {
   function rowElement(key: SettingsKey): HTMLElement | undefined {
@@ -140,7 +115,7 @@ export function createSettingsRows(port: SettingsRowPort): SettingsRows {
     const projection = facts.settings[key];
     const scope = port.activeScope(key);
     const draft = port.draftOf(key, scope);
-    const inherited = inheritedText(key, scope, projection);
+    const inherited = inheritedSettingsText(key, scope, projection);
     const row = document.createElement("li");
     row.className = "settings-row";
     row.dataset.key = key;
@@ -158,7 +133,7 @@ export function createSettingsRows(port: SettingsRowPort): SettingsRows {
     heading.className = "settings-key";
     heading.textContent = settingsKeyLabel(key);
 
-    const infoLayersText = layersText(key, projection);
+    const infoLayersText = settingsLayersText(key, projection);
     const layersDesc = document.createElement("span");
     layersDesc.className = "sr-only";
     layersDesc.id = `settings-layers-${key}`;
@@ -287,7 +262,7 @@ export function createSettingsRows(port: SettingsRowPort): SettingsRows {
       const effective = document.createElement("p");
       effective.className = "settings-effective";
       effective.dataset.role = "settings-effective";
-      effective.textContent = `Effective: ${formatSettingsValue(key, projection.value)} (from ${SCOPE_LABELS[projection.scope]})`;
+      effective.textContent = settingsEffectiveText(key, projection);
       row.append(effective);
     }
     row.append(invalid);

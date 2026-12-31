@@ -148,7 +148,7 @@ function mountOptionsPanel(): void {
   view.root.focus();
   // A burst under display:none must not snap or cue a
   // detached reader — the control ignores updates until the panel closes.
-  viewState.handles.jumpToLatest?.setSuppressed(true);
+  viewState.handles.transcriptControls?.setSuppressed(true);
 }
 
 function unmountOptionsPanel(): void {
@@ -156,7 +156,7 @@ function unmountOptionsPanel(): void {
   if (timeline && timeline.style) timeline.style.display = "";
   viewState.session.optionsView?.close();
   // Re-derive from live geometry once the timeline is laid out again.
-  viewState.handles.jumpToLatest?.setSuppressed(false);
+  viewState.handles.transcriptControls?.setSuppressed(false);
   viewState.handles.timelineView?.refreshViewport();
 }
 

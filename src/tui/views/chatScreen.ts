@@ -1,10 +1,12 @@
 // The screen for one project: chat list, transcript, messages, status.
 
+import { gitLine } from "../../presentation/uncommittedChanges.js";
 import type { ChatRowTarget } from "../chatRowMenu.js";
 import type { ScreenPlace } from "../chatMenu.js";
 import { clickOf } from "./quickClick.js";
 import { changesReceipts, turnReceipts, type TurnReceipt } from "../../presentation/turnReceipt.js";
-import { awayParts, awaySummary } from "../../presentation/awaySummary.js";
+import { awaySummary, awayText, changesAwaySummary } from "../../presentation/awaySummary.js";
+import type { LastSeenLink } from "../../presentation/backToLastSeen.js";
 import { basename } from "node:path";
 import { HStack, ScrollView, type StackEntry, truncateToWidth, visibleWidth, VStack, type Component, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import type { CardSummary } from "../../agentOverview/contract.js";
@@ -31,10 +33,12 @@ import type { KeyAction, Keymap } from "../keymap.js";
 import { cleanLine } from "../sanitize.js";
 import type { Theme } from "../theme.js";
 import { ListView, type ListRow } from "./listView.js";
+import { THUMB } from "./scrollbar.js";
 import { SidebarView, type SidebarAction } from "./sidebarView.js";
 import { QueueView, type QueueLine, type QueueLines } from "./queueView.js";
 import { TextBlock } from "./textBlock.js";
 import { TranscriptView, type TranscriptAnchor } from "./transcriptView.js";
+import { BackLinkView } from "./backLink.js";
 
 const LIST_WIDTH = 32;
 const MIN_LIST_WIDTH = 18;
@@ -138,6 +142,10 @@ export type ChatScreen = {
   toggleDetails(): boolean;
   /** Scroll to the user's message before or after; false when there is none. */
   jump(step: 1 | -1): boolean;
+  /** Whether the back-to-last-seen link is offered. */
+  backToLastSeen(): boolean;
+  /** Go to the remembered place; false when there is none. */
+  goToLastSeen(): boolean;
   /** Scroll to a row and stay there; false when it is gone. */
   goTo(id: string): boolean;
   /** Another display mode was chosen. */
@@ -170,7 +178,11 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
       if (!scroll.isFollowingEnd) scroll.returnTo({ ready: () => true, line: () => top, done: () => {} });
     },
   });
-  const scroll: ReturningScroll = new ReturningScroll(transcript, { follow: "end", primary: true, scrollbar: "auto", scrollbarTrackStyle: () => " ", scrollbarThumbStyle: theme.accent });
+  // Always the thin thumb: pi-tui passes a thick one under the pointer, which the other bars do not have.
+  const scroll: ReturningScroll = new ReturningScroll(transcript, { follow: "end", primary: true, scrollbar: "auto", scrollbarTrackStyle: () => " ", scrollbarThumbStyle: () => theme.accent(THUMB) }, () => {
+    const chatId = client.feed.model.session.currentChatId;
+    if (chatId !== "" && client.lastSeen.remembered(chatId) !== undefined) options.requestRender();
+  });
   let agentRows: readonly ListRow[] = [];
   const agentsVisible = (): boolean => options.listDocked() && options.agentsShown();
   const agentsFolded = (): boolean => options.listDocked() && options.folded().has("agents");
@@ -311,7 +323,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
     const { projectId, canonicalDir } = client.project;
     const name = client.agentProjects.saved().find(saved => saved.projectId === projectId)?.name ?? basename(canonicalDir);
     const branch = client.branch();
-    return `${theme.bold(cleanLine(name))} ${theme.accent("▾")}  ${branch === undefined ? "" : `${theme.accent(cleanLine(branch))}  `}${theme.dim(cleanLine(canonicalDir))}`;
+    return `${theme.bold(cleanLine(name))} ${theme.accent("▾")}  ${branch === undefined ? "" : `${theme.accent(cleanLine(gitLine(branch, client.git.status())))}  `}${theme.dim(cleanLine(canonicalDir))}`;
   }
 
   function title(): string[] {
@@ -430,18 +442,50 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
 
   let counted: { key: string; about: string } | undefined;
   /** Counted again when rows, questions or the turn change, not for each streamed word. */
-  function unreadAbout(): string {
+  function unreadAbout(change: TranscriptChange): string {
     const row = client.unreadRow();
-    if (row === undefined) return "";
+    if (row === undefined) { counted = undefined; return ""; }
     const items = client.feed.transcript.items();
     const { session, interactions } = client.feed.model;
-    const questions = interactions.permissionPending.length + interactions.pendingElicitations.length;
-    const key = [session.currentChatId, row, items.length, questions, session.turnPhase].join(SEPARATOR);
-    if (counted?.key !== key) {
-      const summary = awaySummary(items, row, questions);
-      counted = { key, about: summary === undefined ? "" : awayParts(summary).map(part => part.text).join(", ") };
+    const questions = interactions.pendingElicitations.length;
+    const permissions = interactions.permissionPending.length;
+    const key = [session.currentChatId, row, items.length, questions, permissions, session.turnPhase].join(SEPARATOR);
+    const touched = change.kind === "reset" || change.kind === "append" || change.kind === "remove"
+      || (change.kind === "patch" && changesAwaySummary(client.feed.transcript.get(change.id)));
+    if (touched || counted?.key !== key) {
+      const summary = awaySummary(items, row, { questions, permissions }, session.turnPhase !== "idle");
+      counted = { key, about: awayText(summary) };
     }
     return counted.about;
+  }
+
+  /** The link the client's rule offers with this transcript's geometry. */
+  function lastSeenLink(): LastSeenLink | undefined {
+    if (client.feed.surface() !== "chat") return undefined;
+    const chatId = client.feed.model.session.currentChatId;
+    if (chatId === "") return undefined;
+    return client.lastSeen.evaluate(chatId, {
+      viewportHeight: scroll.viewportHeight,
+      exists: id => transcript.hasRow(id),
+      shownFrom: id => transcript.shownFrom(id),
+      place: id => {
+        const place = transcript.placeOf(id);
+        if (place === undefined || place.height <= 0) return undefined;
+        const top = place.top - scroll.scrollTop;
+        return { top, bottom: top + place.height, includeMarker: place.markHeight > 0 };
+      },
+    });
+  }
+
+  function goToLastSeen(): boolean {
+    const link = lastSeenLink();
+    if (link === undefined) return false;
+    const place = transcript.placeOf(link.targetId);
+    if (place === undefined) return false;
+    client.lastSeen.used(client.feed.model.session.currentChatId);
+    scroll.scrollTo(place.top, { disableFollow: true });
+    options.requestRender();
+    return true;
   }
 
   function status(): string {
@@ -460,6 +504,14 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
 
   const queueView = new QueueView({ theme, content: queue, onAction: run => options.onSidebar({ kind: "queue", run }) });
   const hasTranscript = (): boolean => client.feed.surface() === "chat" || client.feed.surface() === "child";
+  const backLink: BackLinkView = new BackLinkView({
+    theme,
+    label: () => lastSeenLink()?.label,
+    // With the line hidden the region needs two rows; once shown, one row for
+    // the transcript keeps it from flickering at the boundary.
+    room: shown => scroll.viewportHeight >= (shown ? 1 : 2),
+    onActivate: () => { goToLastSeen(); },
+  });
   const root = new VStack([
     { component: new ProjectLine(projectLine, options.onProjects), shrink: 0 },
     {
@@ -492,6 +544,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
             { component: new TextBlock(notices), shrink: 0 },
             { component: scroll, basis: 0, grow: 1, minSize: 1, visible: hasTranscript },
             { component: new TextBlock(placeholder), basis: 0, grow: 1, visible: () => !hasTranscript() },
+            { component: backLink, shrink: 0 },
             { component: options.panel, shrink: 0 },
             { component: queueView, shrink: 0 },
             { component: options.composer, shrink: 0, visible: () => client.feed.surface() === "chat" },
@@ -532,6 +585,8 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
       else if (step === 1) scroll.scrollToEnd();
       return line !== undefined;
     },
+    backToLastSeen: () => lastSeenLink() !== undefined,
+    goToLastSeen,
     goTo(id) {
       const lineNow = (): number | undefined => transcript.lineOf({ id, offset: 0 });
       const line = hasTranscript() ? lineNow() : undefined;
@@ -553,7 +608,11 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
       transcript.apply(change);
       transcript.setNotes(answers());
       transcript.setReceipts(turnLines(change));
-      transcript.setUnread(client.unreadRow(), unreadAbout());
+      const unreadPlace = !leaves && hasTranscript() && !scroll.isFollowingEnd && !scroll.returning
+        ? transcript.anchorAt(scroll.scrollTop) : undefined;
+      if (transcript.setUnread(client.unreadRow(), unreadAbout(change)) && unreadPlace !== undefined) {
+        scroll.returnTo({ ready: () => true, line: () => transcript.lineOf(unreadPlace), done: () => { timers.schedule(0, options.requestRender); } });
+      }
       if (leaves) {
         shownChat = shown;
         scroll.scrollToEnd();
@@ -566,7 +625,7 @@ export function createChatScreen(options: ChatScreenOptions): ChatScreen {
       const { childSelection } = client.feed.model.session;
       const current = childSelection !== null ? rowId(childSelection.chatId, childSelection.childId) : currentChatId === "" ? undefined : currentChatId;
       list.setRows(listRows(), current);
-      sidebarContent = chatSidebar(client.feed, client.cards().find(card => card.chatId === currentChatId), client.branch());
+      sidebarContent = chatSidebar(client.feed, client.cards().find(card => card.chatId === currentChatId), client.branch(), client.git.status());
     },
     dispose() {
       if (expiry !== undefined) timers.cancel(expiry);
@@ -584,6 +643,9 @@ type Return = { ready(): boolean; line(): number | undefined; done(): void };
 class ReturningScroll extends ScrollView {
   private target: Return | undefined;
   private overflows = false;
+  constructor(component: ConstructorParameters<typeof ScrollView>[0], options: ConstructorParameters<typeof ScrollView>[1], private readonly onLayout?: () => void) {
+    super(component, options);
+  }
   /** The column stays reserved, so the text never wraps anew for the bar. */
   override get isScrollbarVisible(): boolean { return this.overflows && super.isScrollbarVisible; }
   get returning(): boolean { return this.target !== undefined; }
@@ -595,8 +657,11 @@ class ReturningScroll extends ScrollView {
   }
 
   override updateLayout(contentHeight: number, viewportHeight: number, requestRender: () => void): void {
+    const beforeViewport = this.viewportHeight;
+    const beforeTop = this.scrollTop;
     this.overflows = contentHeight > viewportHeight;
     super.updateLayout(contentHeight, viewportHeight, requestRender);
+    if (this.viewportHeight !== beforeViewport || this.scrollTop !== beforeTop) this.onLayout?.();
     if (this.target?.ready() !== true) return;
     const { target } = this;
     const line = target.line();

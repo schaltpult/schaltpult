@@ -2,7 +2,7 @@ import { commandOf } from "../wire/clientCommands.js";
 import type { ClientCommand, EmitCommand } from "../wire/clientCommands.js";
 import { createChatMemory, type ChatMemory } from "../presentation/chatMemory.js";
 import type { HostMessage } from "../wire/protocol.js";
-import { openSavedPrompts, handleChatKey } from "./chatActions.js";
+import { openSavedPrompts, openUncommitted, handleChatKey } from "./chatActions.js";
 import {
   applyAttachments,
   applyAttachmentsUnavailable,
@@ -47,12 +47,15 @@ import { createChatOptionsController } from "./chatOptionsController.js";
 import { createChatCards } from "./chatCards.js";
 import { createChatHeader } from "./chatHeader.js";
 import { createChatReadingPosition } from "./chatReadingPosition.js";
+import { createBackToLastSeen } from "../presentation/backToLastSeen.js";
 import { disposeAnchorReporter, tearDownChatView } from "./chatSurface.js";
 import { El } from "./chatElements.js";
 import { cssEscape } from "./cssEscape.js";
 import type { MessageBarHandle } from "./messageView.js";
 import type { FieldRef } from "../messages/model.js";
 import { noticeMessage } from "../messages/noticeFrames.js";
+import { messageText } from "../messages/catalog.js";
+import { MAX_DRAFT_TEXT_LENGTH } from "../domain/wireLimits.js";
 import { fieldsOf, isPlainObject } from "../util/guards.js";
 
 // --- Wire shapes: type-imported from the browser-safe protocol;
@@ -102,6 +105,7 @@ export const CHAT_MOUNT_TAGS = [
   "queued-prompt-text",
   "chat-prompts",
   "saved-prompts",
+  "continue-options",
   "chat-files",
   "submission-state",
   "attachments-unavailable",
@@ -179,10 +183,12 @@ void everyHostTagClassified;
 void noUnknownTag;
 void noOverlap;
 
-export function mountChatView({ root, bridge, capabilities = {}, memory = createChatMemory(), pendingBodies: injectedPendingBodies, messages: injectedMessages, now }: { root: HTMLElement; bridge: ChatBridge; capabilities?: InteractionCapabilities; /** Outlives this mount where the shell mounts one per chat. */ memory?: ChatMemory; /** Observation seam for the lifecycle rows; every production call site passes none. */ pendingBodies?: PendingCapturedBodies; /** The surface's message bar, when the shell owns one. Absent: the mount creates its own as the last child of `root` (the VS Code panel). */ messages?: MessageBarHandle; /** Wall clock; production uses Date.now. */ now?: () => number }): { update(message: unknown): void; refreshMarkers(): void; openSavedPrompts(): void; goToRow(rowId: string, terminalId?: string): boolean; flushAnchor(): void; retire(): void; setConnectionLive(live: boolean): void; dispose(): void } {
+export function mountChatView({ root, bridge, capabilities = {}, memory = createChatMemory(), pendingBodies: injectedPendingBodies, messages: injectedMessages, now }: { root: HTMLElement; bridge: ChatBridge; capabilities?: InteractionCapabilities; /** Outlives this mount where the shell mounts one per chat. */ memory?: ChatMemory; /** Observation seam for the lifecycle rows; every production call site passes none. */ pendingBodies?: PendingCapturedBodies; /** The surface's message bar, when the shell owns one. Absent: the mount creates its own as the last child of `root` (the VS Code panel). */ messages?: MessageBarHandle; /** Wall clock; production uses Date.now. */ now?: () => number }): { update(message: unknown): void; refreshMarkers(): void; openSavedPrompts(): void; openUncommitted(path?: string): void; goToRow(rowId: string, terminalId?: string): boolean; flushAnchor(): void; retire(): void; setConnectionLive(live: boolean): void; dispose(): void } {
   let disposed = false;
   let connectionLive = true;
   const viewState = createChatViewState();
+  const lastSeen = createBackToLastSeen();
+  let shownRootChat: string | undefined;
   root.classList.add("chat-mount");
   /** Bounded per-mount pending store, pruned on every terminal
    * outcome, every view render and disposal. */
@@ -391,10 +397,14 @@ function renderSettledCards(): void {
 function formsUpdate(): void {
   const waiting = viewState.interactions.permissionPending.length + viewState.interactions.pendingElicitations.length > 0;
   viewState.handles.reviewPanel?.setWaiting(waiting);
+  viewState.handles.uncommitted?.setWaiting(waiting);
   viewState.handles.promptSearch?.setWaiting(waiting);
   viewState.handles.savedPrompts?.setWaiting(waiting);
   viewState.handles.ownPrompts?.setWaiting(waiting);
-  viewState.handles.timelineView?.setQuestionsWaiting(viewState.interactions.permissionPending.length + viewState.interactions.pendingElicitations.length);
+  viewState.handles.timelineView?.setQuestionsWaiting(
+    viewState.interactions.pendingElicitations.length,
+    viewState.interactions.permissionPending.length,
+  );
   viewState.interactions.forms?.update({ permissionPending: viewState.interactions.permissionPending, pendingElicitations: viewState.interactions.pendingElicitations, urlOpenFailures: viewState.interactions.urlOpenFailures, autoApprove: viewState.interactions.autoApprove, partialForms: viewState.interactions.partialForms });
 }
 
@@ -452,6 +462,10 @@ const UPDATE_HANDLERS = {
     "message/clear": (msg) => { messageRecords.hostMessages.apply(msg); refreshFieldMarkers(); return; },
     "messages": (msg) => { messageRecords.hostMessages.apply(msg); refreshFieldMarkers(); return; },
     "view": (msg) => {
+      const nextRootChat = msg.view === "show-chat" ? msg.chatId : undefined;
+      if (shownRootChat !== undefined && nextRootChat !== shownRootChat) lastSeen.leave(shownRootChat);
+      if (nextRootChat !== undefined && nextRootChat !== shownRootChat) lastSeen.arrive(nextRootChat);
+      shownRootChat = nextRootChat;
       // The defaults are global: adopted before the view mounts, so every
       // scope it reads a mode for already resolves under them.
       if ("displayDefaults" in msg) adoptDisplayDefaults(msg.displayDefaults);
@@ -590,7 +604,13 @@ const UPDATE_HANDLERS = {
       // The current root's marker only — a child transcript
       // and a foreign chat never see this connection's read position.
       if (msg.chatId !== viewState.session.currentChatId || viewState.session.childSelection !== null) return;
-      viewState.handles.timelineView?.setUnseenMarker(reading.showUnseenMarker ? msg.firstUnseen?.itemId ?? null : null);
+      const itemId = reading.showUnseenMarker ? msg.firstUnseen?.itemId ?? null : null;
+      const timeline = viewState.handles.timelineView;
+      timeline?.setUnseenMarker(itemId);
+      if (reading.showUnseenMarker) {
+        const away = document.visibilityState === "hidden" || (timeline !== null && timeline.el.clientHeight === 0);
+        lastSeen.firstUnseen(msg.chatId, itemId ?? undefined, away);
+      }
       return;
     },
     "reveal": (msg) => {
@@ -708,6 +728,10 @@ const UPDATE_HANDLERS = {
       if (msg.chatId === viewState.session.currentChatId) viewState.handles.savedPrompts?.show(msg);
       return;
     },
+    "continue-options": (msg) => {
+      if (msg.chatId === viewState.session.currentChatId) viewState.handles.continueWith?.show(msg);
+      return;
+    },
     "chat-files": (msg) => {
       if (msg.chatId === viewState.session.currentChatId) viewState.compose.handle?.files.listing(msg.path, msg.entries);
       return;
@@ -715,6 +739,7 @@ const UPDATE_HANDLERS = {
     "submission-state": (msg) => {
       // Shell-owned acceptance answer for this connection.
       if (msg.chatId !== viewState.session.currentChatId) return;
+      if (msg.state === "accepted") viewState.handles.timelineView?.messageSent();
       viewState.compose.handle?.acceptance(msg.state);
       return;
     },
@@ -729,9 +754,19 @@ const UPDATE_HANDLERS = {
       // The host already committed this tab's draft; the
       // renderer only mirrors it and never posts `chat/draft`.
       if (msg.chatId !== viewState.session.currentChatId) return;
+      const handle = viewState.compose.handle;
+      if (handle === null || handle === undefined) return;
+      if (msg.source === "continue") {
+        // The frame carries the conversation alone; the renderer joins it
+        // with its own text and reports the joined draft like any edit.
+        if (!handle.applyContinueDraft(msg.text)) {
+          messageRecords.appendNoticeRow(msg.chatId, undefined, "warning", messageText("continue.draft-exists", { limit: MAX_DRAFT_TEXT_LENGTH }));
+        }
+        return;
+      }
       // A restore-tail mirror must not overwrite a newer local edit;
       // a failed-work recovery is the host-authoritative merged draft.
-      viewState.compose.handle?.setRecoveredDraft(msg.text, msg.source === "recovery");
+      handle.setRecoveredDraft(msg.text, msg.source === "recovery");
       return;
     },
     "close/confirm": (msg) => {
@@ -951,6 +986,7 @@ const chatShell = createChatShell({
   capabilities,
   chatVisibility,
   viewPrefs,
+  lastSeen,
   childStrip,
   byId,
   emit,
@@ -991,6 +1027,7 @@ const reading = createChatReadingPosition({
   viewState,
   capabilities,
   emit,
+  lastSeen,
   pruneRecords: (chatId, childId) => messageRecords.pruneRecords(chatId, childId),
   renderSettledCards,
   formsUpdate,
@@ -1005,6 +1042,8 @@ return { update,
   refreshMarkers(): void { refreshFieldMarkers(); },
   /** The displayed chat's "Saved prompts" (the web app's command palette). */
   openSavedPrompts(): void { openSavedPrompts(viewState); },
+  /** "Uncommitted changes", at one file (the web app's right column). */
+  openUncommitted(path?: string): void { openUncommitted(viewState, path); },
   /** From outside the view, as from the web app's right column. */
   goToRow: header.revealRow,
   /** The browser shell's connection changed; the VS Code webview has none. */
@@ -1013,6 +1052,7 @@ return { update,
     if (disposed) return;
     viewState.handles.promptSearch?.setConnectionLive(live);
     viewState.handles.savedPrompts?.setConnectionLive(live);
+    viewState.handles.continueWith?.setConnectionLive(live);
     if (live) {
       viewState.compose.handle?.files.connected();
     } else {
@@ -1036,6 +1076,7 @@ return { update,
   dispose() {
   if (disposed) return;
   disposed = true;
+  if (shownRootChat !== undefined) lastSeen.leave(shownRootChat);
   // Clear while the store is still reachable, before the root empties.
   pendingBodies.clear();
   reading.clearReadingPosition();

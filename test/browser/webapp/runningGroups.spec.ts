@@ -11,6 +11,7 @@ import { agentServer } from "./support/agentServer";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
 import { STANDARD } from "./support/timeouts";
 import { nextFrames } from "../support/waits.js";
+import { installVisibilityShim, setVisibility } from "./support/visibility";
 
 // File-level Playwright timeout budget; per-test outliers keep a named override.
 test.describe.configure({ timeout: STANDARD });
@@ -20,7 +21,7 @@ const projectOf = async (page: Page): Promise<string> => (await app(page).getAtt
 const group = (page: Page, projectId: string) => page.locator(`[data-role='agent-group'][data-project-id="${projectId}"]`);
 
 /** Two tabs of one browser, each with a chat in its own project. */
-async function twoChats(page: Page) {
+async function twoChats(page: Page, options: { prepareOther?: (other: Page) => Promise<void> } = {}) {
   const ctx = await agentServer({
     configPrefix: "acp-groups-",
     agents: [{ key: "smoke", displayName: SMOKE_AGENT_NAME, args: [SMOKE_AGENT] }],
@@ -32,6 +33,7 @@ async function twoChats(page: Page) {
   await expect(page.locator("[data-role='agent-group-head']:visible")).toHaveCount(0);
   await expect(page.locator(".overview-list [data-role='running-card']")).toHaveCount(1);
   const other = await page.context().newPage();
+  if (options.prepareOther !== undefined) await options.prepareOther(other);
   await openChat(other, new URL("/", ctx.server.url).href, two);
   const twoId = await projectOf(other);
   return { server: ctx.server, dispose: ctx.dispose, other, oneId, twoId };
@@ -123,6 +125,42 @@ test("other projects appear as groups, and a click switches to the chat", async 
   }
 });
 
+test("a chat of another project shows unread and clears when read there", async ({ page }) => {
+  const t = await twoChats(page, { prepareOther: installVisibilityShim });
+  try {
+    const row = group(page, t.twoId).locator(".other-card a[data-role='card-main']");
+    const weight = () => row.locator("[data-role='card-title']").evaluate(el => getComputedStyle(el).fontWeight);
+    await expect(row).toBeVisible();
+    await t.other.bringToFront();
+    await composer(t.other).click();
+    await expect(row).not.toHaveAccessibleName(/new activity/i, { timeout: 20_000 });
+
+    // The tab is hidden while the answer arrives: nothing there acknowledges it.
+    await setVisibility(t.other, "hidden");
+    await typePrompt(t.other, "unseen over there");
+    await expect(row).toHaveAccessibleName(/new activity/i, { timeout: 20_000 });
+    expect(await weight(), "the web app marks an unread title semibold").toBe("600");
+
+    // Reading in the chat's own tab clears the mark in the list of the other project.
+    await setVisibility(t.other, "visible");
+    await expect(t.other.locator("#app")).toContainText("Smoke stream 2.", { timeout: 20_000 });
+    await composer(t.other).click();
+    await expect(row).not.toHaveAccessibleName(/new activity/i, { timeout: 20_000 });
+    expect(await weight()).toBe("500");
+
+    // Mark as unread and Mark all read stay in step with what the list shows.
+    const card = t.other.locator("#running-region [data-role='running-card']:not(.other-card)").first();
+    await card.hover();
+    await card.locator("button[aria-haspopup='true']").first().click();
+    await t.other.getByRole("menuitem", { name: "Mark as unread" }).click();
+    await expect(row).toHaveAccessibleName(/new activity/i, { timeout: 20_000 });
+    await t.other.getByRole("button", { name: "Mark all read" }).click();
+    await expect(row).not.toHaveAccessibleName(/new activity/i, { timeout: 20_000 });
+  } finally {
+    await t.dispose();
+  }
+});
+
 test("search, a new tab and a new chat reach the other project", async ({ page }) => {
   const t = await twoChats(page);
   try {
@@ -136,12 +174,23 @@ test("search, a new tab and a new chat reach the other project", async ({ page }
     expect(await projectOf(page)).toBe(t.oneId);
     await tab.close();
 
-    await page.locator("#running-search").click();
-    await page.locator("#running-search-input").fill("acp-groups-b");
-    const hit = page.locator(".search-result-other");
-    await expect(hit).toHaveCount(1);
-    await expect(hit).toContainText("Project acp-groups-b-");
-    await page.keyboard.press("Escape");
+    // The filter hides rows and whole projects in place, also of a folded project.
+    await group(page, t.twoId).locator("[data-role='agent-group-toggle']").click();
+    await expect(row).toBeHidden();
+    await page.locator("#running-filter").click();
+    const filter = page.locator("#running-region [data-role='pane-filter-input']");
+    await filter.fill("acp-groups-b");
+    await expect(row).toBeVisible();
+    await expect(group(page, t.oneId)).toBeHidden();
+    await filter.fill("no such chat");
+    await expect(page.locator("#running-region [data-role='pane-filter-none']")).toBeVisible();
+    await filter.press("Escape");
+    await expect(group(page, t.oneId)).toBeVisible();
+    await expect(row).toBeHidden();
+    await filter.press("Escape");
+    await expect(filter).toBeHidden();
+    await group(page, t.twoId).locator("[data-role='agent-group-toggle']").click();
+    await expect(row).toBeVisible();
 
     await clickHeaderMenu(page, "Settings");
     await page.locator("#other-subagents").selectOption("all");

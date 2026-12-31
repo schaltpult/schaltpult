@@ -41,6 +41,9 @@ export const PANEL_COMMANDS = [
   // retained for the host-owned native-dialog path (see panel.ts handler).
   "chat/save-markdown",
   "chat/new-chat",
+  // Continue in a new chat with another agent; the text goes into its message box.
+  "chat/continue-options",
+  "chat/continue-with",
   "chat/edit-message",
   "chat/attach-paste-image",
   "chat/attach-paste-uri",

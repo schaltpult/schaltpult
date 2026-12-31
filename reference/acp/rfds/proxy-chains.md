@@ -270,7 +270,7 @@ A chain speaks one ACP protocol version. Each component selects it the way an Ag
 
 The client handles the version in the response as it would in a response from an Agent. See version negotiation ([v1](https://agentclientprotocol.com/protocol/v1/initialization.md#version-negotiation), [v2](https://agentclientprotocol.com/protocol/v2/initialization.md#version-negotiation)).
 
-The conductor and every proxy follow the rules of the chain's protocol version, even if they selected a higher one. On an ACP v2 chain, the rules of that version apply to every hop, including the wrapped messages: request IDs are never `null`, and JSON-RPC batches are not used.
+The conductor and every proxy follow the rules of the chain's protocol version, even if they selected a higher one. On an ACP v2 chain, the rules for [request IDs](https://agentclientprotocol.com/protocol/v2/overview.md#request-ids) and [JSON-RPC batches](https://agentclientprotocol.com/protocol/v2/transports.md#no-batches) apply at every hop, including inside wrapped messages.
 
 ### Forwarding
 

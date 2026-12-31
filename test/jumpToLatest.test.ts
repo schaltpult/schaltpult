@@ -63,15 +63,22 @@ const boot = (): Booted => {
 };
 
 describe("jump to latest (UXR-03)", () => {
-  it("mounts one hidden control inside .middle after [data-role='timeline']", () => {
+  it("mounts the transcript controls inside .middle after [data-role='timeline']", () => {
     const { pill } = boot();
     assert.equal(pill.tag, "button", "the root is the native button");
     assert.equal(pill.getAttribute("type"), "button");
     assert.ok(pill.hasAttribute("hidden"), "pinned at the bottom → hidden");
-    const middle = pill.parent!;
+    const controls = pill.parent!;
+    assert.equal(controls.className, "transcript-controls");
+    const middle = controls.parent!;
     assert.equal(middle.className, "middle");
-    assert.equal(middle.children[middle.children.length - 1], pill, "mounted after [data-role='timeline']");
+    assert.equal(middle.children[middle.children.length - 1], controls, "mounted after [data-role='timeline']");
     assert.equal(middle.children[0].dataset.role, "timeline");
+    const back = controls.find((el) => el.className === "back-to-last-seen");
+    assert.ok(back, "the Back to last seen link mounts beside Jump to latest");
+    assert.equal(controls.children[0], back, "the link comes first");
+    assert.ok(back!.hasAttribute("hidden"), "no last-seen place yet → hidden");
+    assert.ok(controls.hasAttribute("hidden"), "both controls hidden → the wrapper is hidden");
   });
 
   it("keeps the control hidden at exactly 40px and shows it at 41px", () => {

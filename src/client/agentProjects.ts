@@ -48,6 +48,8 @@ export type AgentProjects = {
   passesOwn(message: ClientCommand): boolean;
   /** All saved projects, the open one too. */
   saved(): readonly SavedProject[];
+  /** Read the saved projects again. */
+  refresh(): void;
   /** The main connection is authorized. */
   connected(features: readonly string[]): void;
   disconnected(): void;
@@ -73,6 +75,8 @@ export type AgentsMemory = {
   saved: readonly SavedProject[];
   /** What the user filters the pane by. */
   query?: string;
+  /** The same for the Chats pane. */
+  chatsQuery?: string;
   /** How tall the pane was before that, where a host keeps it so. */
   queryHeight?: number;
   /** By project; without an entry it was never unfolded. */
@@ -279,6 +283,7 @@ export function createAgentProjects(ctx: AgentProjectsCtx): AgentProjects {
       return passes;
     },
     saved: () => memory.saved,
+    refresh,
     list() {
       const open = ctx.openProjectId();
       if (open === undefined) return [];

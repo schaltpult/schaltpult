@@ -246,7 +246,7 @@ export type ConfigFrames =
   | { t: "attachments-unavailable"; chatId: string; ids: string[]; reason: "restart" | "snapshot" }
   /** The shell placed recovered failed text in
    * this tab's composer; no host round-trip and no `chat/draft`. */
-  | { t: "draft-recovered"; chatId: string; text: string; source?: "restore" | "recovery" }
+  | { t: "draft-recovered"; chatId: string; text: string; source?: "restore" | "recovery" | "continue" }
   /** The chat-owned failed rows, chat-scoped. A
    * snapshot tail omits `live`/`inserted`; a live push sets `live`, and a
    * direct-send settle names its one inserted row so the renderer announces

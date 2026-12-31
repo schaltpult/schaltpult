@@ -122,6 +122,11 @@ export function createReadStates(options?: { maxUnseenPerChat?: number }) {
       return states.get(chatId)?.ackedRevision ?? NEVER_ACKED;
     },
 
+    /** Every key with a state record. */
+    keys(): readonly string[] {
+      return [...states.keys()];
+    },
+
     prune(liveChatIds: Iterable<string>): void {
       const live = new Set(liveChatIds);
       for (const chatId of [...states.keys()]) if (!live.has(chatId)) states.delete(chatId);

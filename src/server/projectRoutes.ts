@@ -8,6 +8,7 @@ import { advertisedOptionsField } from "./advertisedOptions.js";
 import { toManagementSnapshot } from "./projectEvents.js";
 import { toCatalogEntry } from "../discovery/catalog.js";
 import { readGitHead } from "./gitBranch.js";
+import type { GitView } from "./gitView.js";
 import { isPlainObject } from "../util/guards.js";
 import { readJsonBody, sendInvalid } from "./requestBody.js";
 import { PROJECT_ID_SHAPE, TAB_ID_SHAPE, TAB_TOKEN_SHAPE } from "../wire/ids.js";
@@ -78,6 +79,7 @@ export function createProjectRoutes(deps: {
   historyDocuments: HistoryDocuments;
   agentDefinitions: Pick<AgentDefinitionResolver, "snapshot" | "diagnostics">;
   readGitHead?: typeof readGitHead;
+  gitView: GitView;
 }): { routes: Record<string, RouteHandler>; projectReads: ProjectReadRoute[] } {
   const { catalog, projects, historyDocuments, agentDefinitions } = deps;
   const readHead = deps.readGitHead ?? readGitHead;
@@ -197,6 +199,22 @@ export function createProjectRoutes(deps: {
         if (record === undefined) { send(404, '{"error":"unknown project"}'); return; }
         const head = await readHead(record.canonicalDir);
         send(200, JSON.stringify(head === undefined ? { branch: null } : { branch: head.name, detached: head.detached }));
+      },
+    },
+    {
+      pattern: /^\/api\/projects\/([A-Za-z0-9_-]+)\/git$/,
+      async handler({ send }, projectId) {
+        const record = await projectRecordOf(catalog, projectId);
+        if (record === undefined) { send(404, '{"error":"unknown project"}'); return; }
+        send(200, JSON.stringify(await deps.gitView.status(record.id, record.canonicalDir)));
+      },
+    },
+    {
+      pattern: /^\/api\/projects\/([A-Za-z0-9_-]+)\/changes$/,
+      async handler({ send }, projectId) {
+        const record = await projectRecordOf(catalog, projectId);
+        if (record === undefined) { send(404, '{"error":"unknown project"}'); return; }
+        send(200, JSON.stringify(await deps.gitView.changes(record.id, record.canonicalDir)));
       },
     },
     {

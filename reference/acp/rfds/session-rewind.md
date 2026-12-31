@@ -10,28 +10,25 @@ Author(s): [@benbrandt](https://github.com/benbrandt)
 
 > What are you proposing to change?
 
-Users often want to take back part of a conversation. They edit an earlier message, run a prompt again, or drop the last exchange. Today a Client can only offer that by [forking the session at a cursor](https://agentclientprotocol.com/rfds/session-fork.md#forking-at-a-cursor), which continues the conversation in a new session.
+Users often want to edit an earlier message, run a prompt again, or undo the last exchange. A rewind lets them continue in the same session. They can still [fork at a cursor](https://agentclientprotocol.com/rfds/session-fork.md#forking-at-a-cursor) to keep both versions of the conversation.
 
-This RFD adds `session/rewind` to ACP v1 and v2, with some [differences in v1](#differences-in-v1):
+This RFD adds [`session/rewind`](https://agentclientprotocol.com/protocol/v2/draft/session-rewind) to connections that negotiate `protocolVersion: 2`. [Each accepted prompt has a message ID](#why-only-v2), so the Client can tell which prompts to keep.
 
-* `session/rewind` removes a session's history after a [session cursor](https://agentclientprotocol.com/rfds/session-cursors.md). The session keeps its `sessionId`, and the next prompt continues from the history that remains.
-* The Agent says where it can rewind with a `rewind` capability on the cursor.
-* A new `session_rewound` session update tells the Client which history to remove. The Agent also sends it when it rewinds a session on its own, for example for an undo command.
-* A Client that handles the update advertises a `rewind` capability in `initialize`.
-* If the Agent is still working, the rewind cancels that work first, as `session/close` does.
-* A rewind does not restore files.
+* The Client advertises `capabilities.session.rewind` in `initialize`. The Agent advertises `capabilities.rewind` on each [cursor](https://agentclientprotocol.com/rfds/session-cursors.md) it accepts for `session/rewind`.
+* The Agent removes the history after the cursor and reports the change with `session_rewound`. It sends this update before responding to the Client and also when it initiates a rewind itself.
+* The Agent cancels foreground work and stops background work started by the removed messages or tool calls. A rewind leaves files unchanged.
 
 ## Status quo
 
 > How do things work today and what problems does this cause? Why would we change things?
 
-Agents can already rewind a conversation. Claude Code resumes a stored conversation at an earlier entry, and Codex reverts a thread to before a turn. ACP has no method for it:
+Claude Code can resume a conversation at an earlier entry. Codex can revert a thread to the start of a turn. Clients need a way to request these changes and to learn when an Agent makes one on its own.
 
-* **A fork is a second session.** `session/fork` at a cursor covers editing a message and running a prompt again, but the result has a new `sessionId`. The Client has to move its conversation to that session, and the title and the `session/list` entry stay with the old one.
-* **A command can't report it.** An Agent that removes history for a command the user ran has no update that tells the Client to remove it too. [Discussion #329](https://github.com/orgs/agentclientprotocol/discussions/329) raises this for undo and redo.
-* **The adapters ship an extension.** claude-agent-acp and codex-acp implement `_session/rewind` for one Client, and other Clients call it. It works only in v1, behind a vendor capability, and reports a refusal as a successful result. Other projects use the same method name with different parameters. See [What has shipped](#what-has-shipped).
+* **Forks create new sessions.** With `session/fork`, each edit gets a new `sessionId`. The original conversation still appears in `session/list`.
+* **Undo commands can leave the Client out of sync.** When a command removes history, the Client needs an update that identifies what to remove. [Discussion #329](https://github.com/orgs/agentclientprotocol/discussions/329) describes this problem.
+* **Private extensions differ.** Claude and Codex support [JetBrains Air's `_session/rewind` extension](#what-has-shipped) on v1 connections. It reports success or refusal in the response alone. Other projects use the same method name with different parameters.
 
-[Discussion #239](https://github.com/orgs/agentclientprotocol/discussions/239) asks for a way to go back to an earlier point in a conversation. Two earlier proposals, [PR #1214](https://github.com/agentclientprotocol/agent-client-protocol/pull/1214) and [PR #1321](https://github.com/agentclientprotocol/agent-client-protocol/pull/1321), named that point with a message ID and added a `session/edit_prompt` method. The [session cursors RFD](https://agentclientprotocol.com/rfds/session-cursors.md#status-quo) describes why a message ID does not name a position well enough, and it leaves the rewind method to its own RFD. This is that RFD.
+[Discussion #239](https://github.com/orgs/agentclientprotocol/discussions/239) asks for a way to return to an earlier point in a conversation. [PR #1214](https://github.com/agentclientprotocol/agent-client-protocol/pull/1214) and [PR #1321](https://github.com/agentclientprotocol/agent-client-protocol/pull/1321) proposed `session/edit_prompt` with a message ID. The [session cursors RFD](https://agentclientprotocol.com/rfds/session-cursors.md#status-quo) explains why a message ID alone cannot tell the Client where the Agent can rewind.
 
 ## What we propose to do about it
 
@@ -39,45 +36,11 @@ Agents can already rewind a conversation. Claude Code resumes a stored conversat
 
 ### The rewind point
 
-A rewind removes a session's history after one position, called the rewind point. The session keeps its `sessionId` and everything before the rewind point. The Client names the rewind point with a [session cursor](https://agentclientprotocol.com/rfds/session-cursors.md), an ID that the Agent announces for a position in the history.
-
-### The `session/rewind` method
-
-The Client sends `session/rewind` with the session and the cursor to rewind to:
-
-```json theme={null}
-{
-  "jsonrpc": "2.0",
-  "id": 12,
-  "method": "session/rewind",
-  "params": {
-    "sessionId": "sess_abc123def456",
-    "cursorId": "cur_9f2c41"
-  }
-}
-```
-
-| Field | Rules |
-| - | - |
-| `sessionId` | Required. A session that is active on the connection. |
-| `cursorId` | Required, non-null. A cursor of that session. See [Rewinding at a cursor](#rewinding-at-a-cursor). |
-| `_meta` | Optional. It follows the `_meta` rules of the protocol version. |
-
-The Agent responds when the rewind is done. The result has no fields of its own, and it can carry `_meta`.
-
-```json theme={null}
-{
-  "jsonrpc": "2.0",
-  "id": 12,
-  "result": {}
-}
-```
-
-A rewind does not start work. The Client sends `session/prompt` to continue from the history that remains.
+A [session cursor](https://agentclientprotocol.com/rfds/session-cursors.md) marks the rewind point. The session keeps its `sessionId` and everything before that point. Rewinding to a cursor anchored `before` a message removes the message. Rewinding to one anchored `after` it keeps the message.
 
 ### Rewinding at a cursor
 
-The Agent says which cursors it can rewind at with a `rewind` capability on the cursor:
+After the Client [advertises support](#client-and-agent-capabilities), the Agent can offer a rewind at a cursor. In this example the Client can either fork or rewind before `msg_user_2`.
 
 ```json theme={null}
 {
@@ -96,18 +59,42 @@ The Agent says which cursors it can rewind at with a `rewind` capability on the 
 ```
 
 * `rewind` is an optional, nullable capability object. Omitted or `null` means unsupported, and `{}` advertises support. It can carry `_meta`.
-* The Client **MUST NOT** send a `cursorId` unless that cursor currently advertises `capabilities.rewind`. The Agent rejects any other `cursorId` with `-32602`, as the [session cursors RFD](https://agentclientprotocol.com/rfds/session-cursors.md#passing-a-cursor-to-a-method) requires.
+* The Client **MUST** use a cursor that the Agent announced for this session and that currently advertises `capabilities.rewind`. An [invalid cursor](https://agentclientprotocol.com/rfds/session-cursors.md#passing-a-cursor-to-a-method) gets `-32602` (Invalid params).
 * An Agent can rewind at fewer positions than it can fork at, for example only before a user message, or not past its latest compaction.
 
-With a cursor that advertises `rewind`, a Client can build:
+Clients can use such a cursor in several ways.
 
 * **Edit a message.** Rewind at a cursor anchored `before` the user message. After the response, send the replacement with `session/prompt`.
-* **Run a prompt again.** Rewind at the same cursor and send the original prompt again.
+* **Run a prompt again.** Rewind to just before the original prompt and submit it again.
 * **Undo the last exchange.** Rewind at the cursor anchored `before` the last user message.
+
+### The `session/rewind` method
+
+The Client sends `session/rewind` with the session ID and the cursor ID.
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 12,
+  "method": "session/rewind",
+  "params": {
+    "sessionId": "sess_abc123def456",
+    "cursorId": "cur_9f2c41"
+  }
+}
+```
+
+| Field | Rules |
+| - | - |
+| `sessionId` | Required, non-null. The ID of a session active on the connection. |
+| `cursorId` | Required, non-null. The ID of a [cursor that supports rewind](#rewinding-at-a-cursor) in that session. |
+| `_meta` | Optional and nullable. Omitted and `null` both mean no metadata. |
+
+A rewind starts no new work. After the response, the Client can continue the conversation with `session/prompt`. Even if the text is unchanged, this is a [new submission](https://agentclientprotocol.com/protocol/v2/draft/prompt-lifecycle.md#retrying-a-prompt).
 
 ### The `session_rewound` update
 
-The Agent reports a rewind with a `session_rewound` session update:
+The Agent reports the rewind with a `session_rewound` session update.
 
 ```json theme={null}
 {
@@ -126,64 +113,88 @@ The Agent reports a rewind with a `session_rewound` session update:
 | Field | Rules |
 | - | - |
 | `cursorId` | Required, non-null. The cursor that names the rewind point. |
-| `_meta` | Optional. It follows the `_meta` rules of the protocol version. |
+| `_meta` | Optional and nullable. Omitted and `null` both mean no metadata. |
 
-* The Agent **MUST** send the update for every rewind, on each connection where the session is active and the Client [advertises the capability](#client-and-agent-capabilities). For a `session/rewind` request, it **MUST** send the update before the response, so the Client has applied the rewind when the response arrives.
-* When a Client receives the update, it removes every entity after the cursor's position from its copy of the session. That covers the messages, thoughts, tool calls, and compactions after the position, and anything the Client shows only through them, such as the terminal of a removed tool call.
-* After the update, the Agent **MUST NOT** send an update for a removed entity.
-* A rewind invalidates the cursor that the update names and every cursor that is anchored to an entity it removes. The Agent sends no `cursor_update` for them, and the Client discards them when it applies the update.
+* The Agent **MUST** send the update for every rewind on each connection where the session is active and the Client [advertised support](#client-and-agent-capabilities). For `session/rewind`, the Agent **MUST** send the update before the success response.
+* When the update arrives, the Client removes all messages, thoughts, tool calls, and compactions after the cursor. It also removes anything it shows only as part of a removed item, such as a tool call's terminal.
+* The Client also removes each [child session](https://agentclientprotocol.com/protocol/v2/draft/subagents.md) whose first `subagent_update` arrived after the cursor, together with its descendants. A child announced before the cursor stays, and its own history does not change, even if a removed message gave it more work. See [Why does a rewind remove child sessions?](#why-does-a-rewind-remove-child-sessions)
+* If the Client can't place the cursor, it **MUST NOT** guess which history to remove. It **SHOULD** [request a full replay](#replay).
+* The rewind invalidates the named cursor and every cursor anchored to a removed entity. The Client discards them immediately. The Agent sends no separate `cursor_update` for those cursors.
+* After `session_rewound`, the Agent **MUST NOT** send updates for removed entities. It can use a removed child session again, for example when the model gives that child more work. The [announcement rule](https://agentclientprotocol.com/protocol/v2/draft/subagents.md#announcing-a-child-session) then applies again.
 
-The Agent can also rewind a session without a request, for example for a command that the user ran. It sends the same update and names a cursor that it has announced. That cursor does not need the `rewind` capability. The Client applies the update as it does after its own request. The same [Client capability](#client-and-agent-capabilities) covers both.
+The response confirms that the rewind is complete. The result is an empty object unless the Agent includes `_meta`.
+
+```json theme={null}
+{
+  "jsonrpc": "2.0",
+  "id": 12,
+  "result": {}
+}
+```
+
+An Agent can also initiate a rewind, for example when the user runs an undo command. It sends `session_rewound` with a cursor it has already announced. That cursor does not need to advertise `capabilities.rewind`. The Client applies the update even when it has no request pending.
 
 ### Rewinding while work is running
 
 A Client does not need to stop a session's work before it sends `session/rewind`.
 
-* **Foreground work.** When [foreground work](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#foreground-and-background-work) is running on the session, the Agent **MUST** cancel it as if `session/cancel` had been called, and then rewind. The Client sees that work end with the `cancelled` stop reason before the `session_rewound` update arrives.
+* **Foreground work.** Before rewinding, the Agent **MUST** cancel any [foreground work](https://agentclientprotocol.com/protocol/v2/draft/prompt-lifecycle.md#foreground-and-background-work) as if the Client had sent `session/cancel`. The Client sees `idle` with `stopReason: "cancelled"` before `session_rewound`.
 * **Background work.** Work can keep running while a session is idle, such as a background terminal or a child session.
-  * The Agent **MUST** stop such work when the removed history started it. The Agent **MAY** also stop other background work when it can't keep that work running across the rewind.
-  * The Agent **MUST** report the end of the work it stops before it sends the `session_rewound` update. A child session whose work it stops goes `idle` with `stopReason: "cancelled"`.
-  * The Agent **SHOULD** respond only once that work has stopped, so that it no longer changes the workspace after the response.
+  * If a removed tool call or other entity started background work, the Agent **MUST** stop that work. It **MAY** also stop other background work if it cannot keep that work running across the rewind.
+  * The Agent **MUST** report the end of any work it stops before sending `session_rewound`. If the Agent stops work in a child session, that session goes `idle` with `stopReason: "cancelled"`.
+  * The Agent **SHOULD** wait for the work to stop before responding.
 
-A `session/rewind` request that fails can still have stopped work. The Agent can cancel the foreground work before it checks the cursor, because the cursor can be the one before the prompt that is running. The Client learns of each end from the usual updates, as after `session/cancel`.
+The session's [`background` list](https://agentclientprotocol.com/protocol/v2/draft/prompt-lifecycle#background-work) shows the Client which background work is running, so it can warn the user before it sends the request.
+
+The Agent can cancel work before it checks the cursor. Even if the request fails, the Client can receive updates reporting that work has stopped.
 
 ### What a rewind does not change
 
-* **Files.** A rewind does not restore files. Changes that the removed history made to the workspace stay. See [Why doesn't a rewind restore files?](#why-doesnt-a-rewind-restore-files)
+* **Files.** The workspace keeps any file changes the Agent made. See [Why does a rewind leave files unchanged?](#why-does-a-rewind-leave-files-unchanged)
 * **Session state outside the history.** Config options, the title, the plan, and usage are not part of the history, and a rewind does not reset them. When one of them changes with a rewind, the Agent reports it with the usual update, such as a `usage_update` for the smaller context.
 
 ### Replay
 
-A rewind is permanent. Once the Agent has responded, the removed history is not part of the session, and a restart of the Agent does not bring it back.
-
-A replay, with v1 `session/load` or v2 `session/resume` with `replayFrom`, sends the history that remains and the cursors for it. It contains no removed entity and no `session_rewound` update.
+A rewind is permanent. A [replay](https://agentclientprotocol.com/protocol/v2/draft/session-setup.md#replay-contents) with `session/resume` and `replayFrom` includes only the remaining history and its cursors, even after the Agent restarts. The Agent does not replay `session_rewound`.
 
 ### Client and Agent capabilities
 
-* **Agents.** `session/rewind` has no capability in `initialize`. An Agent that supports it advertises `rewind` on its cursors, and a Client needs such a cursor to send the request.
-* **Clients.** A Client that handles the `session_rewound` update advertises an optional `rewind` object in the `session` group of its capabilities. That is `capabilities.session.rewind` in v2 and `clientCapabilities.session.rewind` in v1. Supplying `{}` means the Client handles the update. Omitting it or setting it to `null` means it does not.
+* **Client.** In `initialize`, the Client advertises `capabilities.session.rewind` to indicate that it handles `session_rewound`. The field is optional and nullable. An object, including `{}`, advertises support. Omitting it or setting it to `null` means unsupported.
+* **Agent.** The Agent advertises `capabilities.rewind` on cursors the Client can use for `session/rewind`. There is no Agent capability for rewind in `initialize`.
 
-Agents **MUST** only send the `session_rewound` update to a Client that advertises the capability. They **MUST** also only advertise `capabilities.rewind` on a cursor to such a Client, so a Client that can't apply a rewind never holds a cursor to request one with.
+Unless the Client advertised `capabilities.session.rewind`, the Agent **MUST NOT** advertise `capabilities.rewind` on a cursor and **MUST NOT** send `session_rewound`.
 
-An Agent **SHOULD NOT** rewind a session on its own when the Client does not advertise the capability. Such a Client keeps showing the removed history until its next replay. See [Why does a Client need a capability?](#why-does-a-client-need-a-capability)
+The Agent **SHOULD NOT** initiate a rewind if the Client did not advertise support. Such a Client would keep showing the removed history until its next replay. See [Why does a Client need a capability?](#why-does-a-client-need-a-capability)
 
-### Differences in v1
+### Why only v2?
 
-`session/rewind` and the `session_rewound` update have the same shape in v1 and v2. v1 differs in three ways:
+On a `protocolVersion: 1` connection, the Agent can omit live user messages from `session/update`. Its `session/prompt` response carries no `messageId`. Consider a Client connected to an Agent that never echoes live prompts.
 
-1. **The Client also advertises cursors.** v1 Clients opt in to cursors with [`clientCapabilities.session.cursors`](./session-cursors.mdx#client-and-agent-capabilities). The `session_rewound` update names a cursor, so a Client that advertises `rewind` also advertises `cursors`.
-2. **Foreground work is a prompt turn.** Foreground work is running while a `session/prompt` request is pending.
-3. **Prompts the Agent does not report.** v1 does not require the Agent to report the user's prompt as a session update. The cursor before such a prompt is anchored `after` the entity that precedes it, as the [session cursors RFD](https://agentclientprotocol.com/rfds/session-cursors.md#differences-in-v1) describes. When a Client applies a rewind at that cursor, it also removes its own copy of that prompt and of every later one.
+1. The user sends A and the Agent replies.
+2. The user sends B and cancels it before the Agent produces any output.
+3. The user sends C.
+
+The [cursors before B and C](https://agentclientprotocol.com/rfds/session-cursors.md#differences-in-v1) can share an anchor even though they represent different positions.
+
+| Rewind point | Anchor the Client sees | Prompts to keep |
+| - | - | - |
+| Before B | `after` the reply to A | A |
+| Before C | `after` the reply to A | A and B |
+
+The Client cannot tell which cursor names which position. Cursor IDs are opaque, and the Agent can announce either cursor late. When the Agent initiates a rewind, the Client has no request to match the update to.
+
+With `protocolVersion: 2`, [accepting a prompt](https://agentclientprotocol.com/protocol/v2/draft/prompt-lifecycle.md#2-prompt-accepted) means inserting a user message. The Agent reports it with `user_message` or `user_message_chunk` and returns the same `messageId` in the prompt response. If the Agent accepted both prompts, B and C have distinct IDs even though B got no reply. Rewinding to a cursor anchored `before` C keeps B. If the Agent never accepted B, there is no B in the history to keep.
+
+[Forking at a cursor](https://agentclientprotocol.com/rfds/session-fork.md#forking-at-a-cursor) works in both versions. The Agent copies the history before the cursor into a new session. The Client keeps the original conversation intact and can inspect the copy when the Agent supports replay.
 
 ## Shiny future
 
 > How will things play out once this feature exists?
 
-A Client shows an edit action on each user message that has a cursor anchored `before` it with the `rewind` capability. The user edits the third message. The Client sends `session/rewind` with that cursor, removes the third message and everything after it when the `session_rewound` update arrives, and sends the new text with `session/prompt`. If the Agent was still working, the rewind stops that work first. The conversation continues in the same session, with the same title and the same entry in `session/list`.
+A Client offers an edit action on messages with a cursor anchored `before` them. When the user edits a message, the Client can [rewind and send the new text](https://agentclientprotocol.com/protocol/v2/draft/session-rewind.md#editing-an-earlier-message). The conversation keeps the same `sessionId` and entry in `session/list`.
 
-* **Rewind where possible, fork otherwise.** A cursor's `capabilities` say which method to use. A Client rewinds where the cursor advertises `rewind`, and forks where it advertises only `fork`.
-* **Agent commands.** An Agent with its own undo command reports the removal with the `session_rewound` update, and the Client's view of the conversation follows.
-* **One method for every Agent.** A Client does not need a vendor capability or a method per adapter.
+* If the cursor supports only `fork`, the Client can offer to continue in a new session.
+* If the user runs the Agent's undo command, the Client applies the same `session_rewound` update.
 
 ## Implementation details and plan
 
@@ -215,31 +226,53 @@ The table shows how the two adapters implement the extension. It comes from read
 | Session state | Model, mode, and effort are restored as the user left them. The task list stays. Token totals start again. | The reload sends the Client no update. |
 | Files | Not restored. Claude Code can restore the files its own file tools changed, at user messages (`rewindFiles`). The adapter does not call it for a rewind. | Not restored. `thread/revert` does not restore files. |
 
-What follows from that:
+The adapters illustrate how the standard method differs from the extension.
 
-* **A `cursorId` and a `rewind` capability on the cursor work for both runtimes.** One restarts a conversation at a transcript entry, and the other cuts whole turns. This RFD keeps that shape.
-* **Both adapters refuse while a turn is running.** This RFD has the Agent cancel the turn and then rewind. Both adapters have the parts for that. Their `session/cancel` handling ends the running turn, and they can wait for it to end before the cut. Their Client cancels and then rewinds today, so the runtimes already see that order.
-* **Neither runtime keeps background work running across a rewind.** The adapters refuse today. Under this RFD they stop that work with the rewind and report that it ended.
-* **A refusal the Agent knows in advance belongs on the cursor.** The adapters leave `rewind` off cursors before a compaction and on threads they can't revert, and a request that names such a cursor gets `-32602`.
-* **Some refusals only show at the cut.** `thread/revert` can fail, and Claude Code can fail to start at the rewind point. The adapters answer `providerRefused` today. Under this RFD that is `-32602` when a retry can't succeed, so the Client stops offering the cursor, and `-32603` otherwise. For the extension, claude-agent-acp also has Claude Code refuse a cut that would remove content the Client never saw. `session/rewind` removes everything after the cursor, so the adapter does not ask for that check there.
-* **The adapters drop more cursors than the rule names.** They stop accepting every cursor they announced after the rewind's cursor. In v1 a turn that reported nothing leaves a later cursor anchored `after` an entity that remains. Under this RFD the adapters clear the `capabilities` of such a cursor with a `cursor_update`, as the [lifetime rules](https://agentclientprotocol.com/rfds/session-cursors.md#lifetime) ask.
-* **Durability is the Agent's task.** Codex persists the cut, and the Claude adapter keeps its own record. The protocol only requires that a replay and a fork see the rewound history.
+* **Choosing a position.** Claude Code resumes at a transcript entry. Codex removes whole turns. Each adapter advertises `rewind` on the cursors its runtime accepts.
+* **Running work.** Both adapters refuse the private extension while a turn is running. For `session/rewind` they cancel foreground work first. Neither runtime keeps background work running across a rewind, so the adapters stop that work and report that it ended.
+* **Unsupported positions.** When an adapter knows it cannot rewind to a position, it omits `rewind` from that cursor's capabilities. A request to rewind there gets `-32602` (Invalid params).
+* **Runtime errors.** `thread/revert` can fail, and Claude Code can fail to resume at the requested entry. The extension reports `providerRefused`. For `session/rewind`, the adapters use `-32602` (Invalid params) when a retry cannot succeed and `-32603` (Internal error) otherwise. Claude also refuses a private rewind that would remove content the Client never saw. The standard method removes everything after the cursor.
+* **Other cursors.** If the Agent also stops accepting another cursor anchored to an entity that remains, the usual [lifetime rules](https://agentclientprotocol.com/rfds/session-cursors.md#lifetime) apply. The order of cursor announcements does not determine which cursors a rewind invalidates.
+* **Persistence.** Codex saves the shortened history. The Claude adapter records the rewind point separately. A replay or fork sees the same remaining history in either case.
 * **Neither adapter can rewind to before the first user message.** The protocol allows a cursor there. With these adapters, a Client starts a new session to change the first message.
-* **The `session_rewound` update is new for both.** So is `session/rewind` in v2.
-* **The adapters only rewind on request.** They have no path for a rewind that the Agent starts, so they don't validate that case. Codex's `thread/reverted` notification names only the thread, not the cut.
+* **Agent-initiated rewinds.** Both adapters rewind only on request, so neither exercises this case. Codex's `thread/reverted` notification identifies the thread but omits the rewind point.
 
-### Plan
+### Migration from the earlier draft
 
-1. **Schema.** Add the following to v1 and v2, behind an `unstable_session_rewind` feature:
-   * `RewindSessionRequest` with `sessionId`, `cursorId`, and `_meta`, and `RewindSessionResponse` with `_meta`, for the `session/rewind` method.
-   * `CursorRewindCapabilities`, and a `rewind` field on `CursorCapabilities` next to `fork`.
-   * `SessionRewound` with `cursorId` and `_meta`, as the `session_rewound` variant of `SessionUpdate`. In v2 it needs an `x-state` hint. The hint format has no rule yet for removing everything after a position, so this step adds one.
-   * `SessionRewindCapabilities`, and a `rewind` field on `ClientSessionCapabilities`. In v1 it sits next to `cursors`.
-2. **Docs.** Describe `session/rewind`, the cursor capability, and the `session_rewound` update on a draft Session Rewind page for each version, like the draft Session Fork pages. Add the replay rules to the draft session setup pages. In v2, list `session/rewind` with the idempotent methods in the [retry classes](https://agentclientprotocol.com/rfds/v2/idempotency-keys.md#give-every-method-a-retry-class): a retry after the rewind took effect names an invalidated cursor and gets `-32602`.
-3. **SDKs.** Expose the types. A Client SDK that tracks a session's cursors can apply the `session_rewound` update to them.
-4. **Adapters.** Add `session/rewind` to claude-agent-acp and codex-acp, with the `session_rewound` update, in v1 and v2. They cancel a running turn where `_session/rewind` answers `busy`, and stop background work where it answers `backgroundWork`. `_session/rewind` stays as it is for the Clients that call it.
-5. **Validation.** Implement it in at least one Client per protocol version before Preview. Cover an edit, a rewind followed by a replay, a fork after a rewind, a cursor after the rewind point, a rewind while foreground work is running, a rewind while background work is running, and a Client that does not advertise the capability. In v1, also cover a rewind at a cursor for a prompt the Agent did not report.
-6. **Stabilization.** `session/rewind` stabilizes with or after session cursors. Decide on the v1 part separately from the v2 part.
+The [1.38.0 release](https://github.com/agentclientprotocol/agent-client-protocol/releases/tag/schema-v1.38.0) included rewind in the unstable v1 schema. Removing it breaks code that uses those bindings. Update SDKs and their callers together.
+
+On v1 connections, stop calling `session/rewind` and advertising `clientCapabilities.session.rewind`. Agents stop sending `session_rewound` and offering standard rewind on cursors. Keep `clientCapabilities.session.cursors`, `cursor_update`, and [forking at a cursor](https://agentclientprotocol.com/rfds/session-fork.md#forking-at-a-cursor).
+
+An older Client that calls `session/rewind` can get `-32601` (Method not found). A Client built against the new draft can reject `session_rewound` because the v1 schema lists every allowed `SessionUpdate` variant.
+
+#### SDKs
+
+Regenerate the v1 bindings and remove the v1 request and response handlers, the `session_rewound` variant, and both `rewind` fields. Keep the v2 bindings, the `rewind` action in the `session_rewound` update's `x-state` hint, and the `Acp-Session-Id` HTTP header for `session/rewind`.
+
+* **Rust.** [SDK 5.9.0](https://github.com/agentclientprotocol/rust-sdk/blob/v5.9.0/src/agent-client-protocol/src/schema/client_to_agent/requests.rs#L24-L25) imports `RewindSessionRequest` and `RewindSessionResponse` from v1 when `unstable_session_rewind` is enabled. Remove those imports and the v1 request registration when updating the schema dependency. In the schema crate, enable `unstable_protocol_v2` and `unstable_session_rewind` for rewind. The latter enables `unstable_session_cursors`. For cursor-based forks alone, enable `unstable_session_cursors` and `unstable_session_fork`.
+* **TypeScript.** Remove `unstable_rewindSession` and `methods.agent.session.rewind` from the v1 bindings. The shared HTTP transport in SDK 2.15.0 uses the v1 constant for `session/rewind`. Switch it to the v2 constant so v2 requests still carry the session header.
+
+#### Claude and Codex
+
+* **[Claude](https://github.com/agentclientprotocol/claude-agent-acp/pull/1848).** Remove the standard v1 handler, capability check, and update. Keep the v2 handler and the shared code that resumes at the selected entry (`resumeSessionAt`) and applies the saved rewind point to replays and forks.
+* **[Codex](https://github.com/agentclientprotocol/codex-acp/pull/899).** Remove the standard v1 handler. Codex uses internal types based on v1 to build v2 updates. Keep the v2 capability check, `thread/revert` call, and `session_rewound` update independent of the removed v1 types.
+
+Both adapters also implement [JetBrains Air's private `_session/rewind` extension](#what-has-shipped). Keep its `sessionRewind` opt-in separate. The extension reports success or refusal in the result alone and sends no `session_rewound` update.
+
+Air's cursors use the same `capabilities.rewind` field. A regenerated v1 decoder can discard that field once it disappears from the schema. Check that Air still receives it after opting in and that other v1 Clients still receive `capabilities.fork` without `capabilities.rewind`. The field alone does not establish support for the extension.
+
+### Validation and stabilization
+
+Before Preview, exercise the [draft protocol](https://agentclientprotocol.com/protocol/v2/draft/session-rewind.md) in at least one Client.
+
+* Edit a message and check that `session_rewound` arrives before the response. Apply the same update when the Agent initiates a rewind.
+* Check which cursors remain valid. [Retrying the request](https://agentclientprotocol.com/protocol/v2/draft/overview.md#retrying-requests) with the invalidated cursor returns `-32602` (Invalid params).
+* Replay and fork the session after a rewind. Check that neither includes removed history.
+* Have a second Client resume without replay. Rewind to a cursor it missed and check that it recovers the remaining history with a full replay.
+* Rewind while foreground and background work are running. Check the order of the updates.
+* Connect a Client that does not advertise support. Check that it receives neither `session_rewound` nor `capabilities.rewind` on a cursor.
+
+`session/rewind` stabilizes with or after session cursors.
 
 ## Frequently asked questions
 
@@ -247,39 +280,35 @@ What follows from that:
 
 ### Why rewind when a Client can fork at a cursor?
 
-A fork answers the same request with a second session. The edited message then no longer runs in the conversation the user is looking at. Everything bound to the `sessionId` stays behind: the Client's own record of the conversation, the title, and the `session/list` entry. The old session also remains, so a Client that edits by forking leaves one more session behind with every edit.
-
-A fork is still the right method to keep both versions of a conversation, and the fallback where an Agent can't rewind.
+A fork creates a separate session for each edit. A rewind keeps the same `sessionId`, so the Client can continue in the same conversation. A fork is useful when the user wants to keep both versions or the Agent cannot rewind.
 
 ### Why a cursor and not a message ID?
 
-For the reasons the [session cursors RFD](https://agentclientprotocol.com/rfds/session-cursors.md#why-not-use-message-ids) gives. A message ID does not say whether the Agent can rewind there. Both adapters can rewind only before some user messages, and a Client that guessed would get an error for the rest.
+A [message ID](https://agentclientprotocol.com/rfds/session-cursors.md#why-not-use-message-ids) identifies a message. The cursor says which side of that message to rewind to and whether the Agent accepts a rewind there.
 
 ### Why is `cursorId` required when it is optional on `session/fork`?
 
-A fork without a position has a meaning, which is to copy the whole session. Agents and Clients also shipped that form before cursors existed. A rewind without a position would remove nothing, and no shipped implementation sends one.
+When a Client [forks without a cursor](https://agentclientprotocol.com/rfds/session-fork.md#forking-without-a-cursor), the Agent chooses where to end the copy. A rewind removes history from the existing session. The Client needs to specify exactly which history to keep.
 
 ### Why is there no `session/edit_prompt`?
 
-An edit is a rewind followed by a prompt. A second method would repeat every parameter and rule of `session/prompt`, such as its content rules and, in v2, its `idempotencyKey`.
+An edit is a rewind followed by a prompt. A second method would repeat every parameter and rule of `session/prompt`, such as its content rules and its `idempotencyKey`.
 
 A session that was rewound and not yet prompted is an ordinary idle session with a shorter history.
 
 ### Why a session update when the response already reports success?
 
-Not every rewind has a request. An Agent's own undo command rewinds the session too, and only an update can report that. With the update, a Client applies every rewind in one place. The update also reaches whatever else follows the session's updates, such as a proxy that keeps a copy of the history.
+An Agent can rewind the session on its own. There is then no request to respond to. Sending `session_rewound` for every rewind lets Clients and proxies apply the same change regardless of who initiated it.
 
 ### Why does a Client need a capability?
 
-A v1 Client can fail on a session update that it doesn't know, so v1 needs a capability for every new update.
+An Agent can send an [informational addition with a safe fallback](https://agentclientprotocol.com/protocol/v2/extensibility.md#when-a-capability-is-required) without a capability. A Client that ignored `session_rewound` would keep showing history that the Agent has removed and keep offering cursors that the Agent rejects.
 
-A v2 Client ignores an update that it doesn't know, and v2 lets an Agent send an [informational addition with a safe fallback](https://agentclientprotocol.com/protocol/v2/extensibility.md#when-a-capability-is-required) without a capability. The `session_rewound` update is not one. The Agent depends on the Client to act on it. A Client that ignored the update would keep showing history that the Agent has removed, and would keep offering cursors that the Agent rejects.
-
-With the capability, an Agent knows before it rewinds whether the Client can follow. It can leave out its own undo command for a Client that can't. Both adapters already offer their extension only to a Client that declares support for it.
+The capability tells the Agent whether the Client can apply a rewind. For example, an Agent can hide its undo command when the Client does not advertise support.
 
 ### Why does the update name a cursor and not the removed entities?
 
-A list of removed IDs would grow with the removed history, and it would leave out what the Client holds and the Agent never reported, such as a v1 prompt. A cursor names the position. The Client removes what it holds after that position.
+A list of removed IDs would grow with the removed history. A cursor names the position. The Client removes what it holds after that position.
 
 ### Why does a rewind invalidate its own cursor?
 
@@ -289,24 +318,35 @@ One rule for every cursor is simpler than an exception for those anchored `after
 
 ### Why does a rewind cancel running work, and not fail?
 
-* **The work can't continue.** Foreground work adds to the end of the history, and the rewind removes that part. In most cases it also removes the prompt that started the work.
-* **`session/close` already works this way.** It cancels ongoing work as if `session/cancel` had been called.
-* **A separate cancel leaves a gap.** A Client that had to cancel first would wait for the work to end before it sends `session/rewind`. The Agent can start foreground work on its own in that time, so the Agent would need an error for a rewind that arrives while work is running, and the Client would need to try again. With the cancel inside the rewind, that time shrinks to the moment between the cancel and the cut. Both adapters fail the request with `-32603` when the runtime starts work on its own in that moment, and the Client can send it again.
-* **The Agent has to stop work anyway.** A rewind stops the background work that the removed history started.
+Foreground work adds to the history a rewind can remove. A separate `session/cancel` would leave time for the Agent to start new work before `session/rewind` arrives. Like `session/close`, a rewind cancels foreground work as part of the operation. It also stops background work started by the removed entries.
 
-The `_session/rewind` extension of both adapters refuses, and its Client stops the turn first. An error for that refusal would need a new code. After `-32602` a Client stops offering the cursor, and no other code tells it to try again when the work has ended.
+An Agent does not refuse a rewind to protect background work that the remaining history started. Both runtimes end all background work on a rewind, so both adapters would refuse whenever any is running. The user would then have to stop the same work before trying again.
 
-### Why doesn't a rewind restore files?
+If the runtime still starts new work between cancellation and the rewind, both adapters return `-32603` (Internal error) and the Client can retry. Air's private `_session/rewind` extension refuses the request while work is running, so its Client stops the turn first.
+
+### Why does a rewind remove child sessions?
+
+A child session belongs to the message or tool call that started it. If the child stayed, the Client would show a session that nothing in the remaining history explains, and a replay would not include it.
+
+The child's first `subagent_update` already has a position in the parent's history, so the Client needs no list of removed children.
+
+The runtime can keep a removed child. In Codex, the model can still find it after the rewind and send it more work. The Agent then announces the child again.
+
+### Does `session/resume` report a rewind that the Client missed?
+
+No. A rewind is one of many updates that a disconnected Client can miss. A Client can keep the history it holds only if it missed no updates. Otherwise it [requests a replay](https://agentclientprotocol.com/protocol/v2/draft/session-setup.md#resuming-sessions), which includes only the remaining history. A cursor from the removed history fails with `-32602`.
+
+### Why does a rewind leave files unchanged?
 
 Neither adapter restores files in its rewind, and the runtimes differ. Codex's `thread/revert` does not restore files. Claude Code restores only the files its own file tools changed, only at user messages, and not changes made by shell commands.
 
 Restoring files also needs more than a flag. A user wants to see which files would change before agreeing, and a restore can fail for some files. The protocol of [Mistral Vibe](https://github.com/mistralai/mistral-vibe/blob/HEAD/vibe/app_server/protocol.py), which is not ACP, has a request that previews the affected paths and a response that lists the restored paths and the errors. [genie.el](https://github.com/bes-dev/genie.el/blob/HEAD/genie-chat.el) asks the user whether to restore the conversation, the files, or both.
 
-Clients that track file changes themselves, such as an editor with its own checkpoints, can restore files next to a rewind today. `capabilities.rewind` is an object so that a later RFD can add a file restore option to it. See [Open questions](#open-questions).
+Clients that track file changes themselves, such as an editor with its own checkpoints, can restore files next to a rewind today. `capabilities.rewind` is an object so that a later RFD can add a file restore option to it.
 
 ### Can a rewind be undone?
 
-No. The removed history is gone as far as the protocol is concerned, even where an Agent keeps it internally. A Client that wants to keep it forks the session first. The fork has the full history, and the rewind does not change it.
+No. The protocol has no way to recover removed history, even if the Agent retains it internally. To keep the original conversation, [fork at the edit point](https://agentclientprotocol.com/rfds/session-fork.md#forking-at-a-cursor) and send the edited prompt in the new session.
 
 ### What alternative approaches did you consider, and why did you settle on this one?
 
@@ -315,17 +355,13 @@ No. The removed history is gone as far as the protocol is concerned, even where 
 * **Failing while work is running.** See [Why does a rewind cancel running work, and not fail?](#why-does-a-rewind-cancel-running-work-and-not-fail)
 * **Forking only.** See [Why rewind when a Client can fork at a cursor?](#why-rewind-when-a-client-can-fork-at-a-cursor)
 
-### Open questions
-
-* **File restore.** Should a cursor's `rewind` capability advertise that the Agent can also restore files, with a request parameter to ask for it? That needs a preview of the affected paths and a way to report partial failure.
-* **Child sessions.** A rewind can remove the tool call that started a child session. Should the Client drop that child session from what it holds for the parent?
-* **Resume without replay.** A Client that resumes without a replay can't tell that the session was rewound while it was disconnected. Does `session/resume` need to say so?
-* **Other background work.** Both runtimes end all background work on a rewind, including work that the remaining history started. Should an Agent be able to refuse the rewind and leave that work running? That needs an error that a Client can tell from `-32602`.
-
 ## Revision history
 
 * 2026-12-11: Initial draft
 * 2026-12-11: v2 Clients advertise the `rewind` capability too. The initial draft left this open.
-* 2026-12-11: Step 1 of the plan landed. The v1 and v2 unstable schemas have `session/rewind`, the `session_rewound` update, the `rewind` cursor capability, and the `session.rewind` Client capability, behind the `unstable_session_rewind` feature. In v2, `session_rewound` has an `x-state` hint with a new `rewind` action.
-* 2026-12-15: Step 4 of the plan landed. [claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp/pull/1848) and [codex-acp](https://github.com/agentclientprotocol/codex-acp/pull/899) serve `session/rewind` in v1 and v2, and keep `_session/rewind`.
+* 2026-12-11: The initial implementation added rewind to both unstable schemas behind `unstable_session_rewind`. In v2, `session_rewound` gained an `x-state` hint with a new `rewind` action.
+* 2026-12-15: [claude-agent-acp](https://github.com/agentclientprotocol/claude-agent-acp/pull/1848) and [codex-acp](https://github.com/agentclientprotocol/codex-acp/pull/899) implemented the initial draft alongside `_session/rewind`.
 * 2026-12-15: Rules from the adapter implementation. The Agent **MUST** report the end of the background work it stops before the `session_rewound` update, and a stopped child session goes `idle` with `stopReason: "cancelled"`. The Agent **SHOULD** respond only once that work has stopped. A request that fails can still have stopped work.
+* 2026-12-16: Limited standard rewind to [v2](#why-only-v2). Removed the method, update and both capabilities from the v1 draft. Session cursors, cursor-based forks and the private `_session/rewind` extension are unchanged.
+* 2026-12-23: Clarified cursor validation and recovery when the Client can't place a rewind.
+* 2026-12-26: Settled the open questions. A rewind also removes the child sessions announced after the cursor, and the Agent can announce one of them again. File restore is left to a later RFD. `session/resume` does not report a missed rewind, and an Agent does not refuse a rewind because of other background work.

@@ -109,7 +109,7 @@
     .banner .banner-sub { display: none; color: var(--acp-text-3); font-size: var(--acp-text-xs); }
   }
 
-  #running-search { width: 32px; min-width: 32px; padding: 0; }
+  #agents-filter, #running-filter { width: 32px; min-width: 32px; padding: 0; }
   #running-new { color: var(--acp-text-2); }
   /* R2-7 (F8): while the consent card owns the chat, the rail's "no open
      conversations" copy and its count would contradict it. Cards for real
@@ -133,7 +133,7 @@
   .agent-group-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
   .agent-group-name { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .agent-group-hint { color: var(--acp-text-3); min-width: 0; flex-shrink: 2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .agent-group-mark { flex: none; font-size: var(--acp-text-xs); color: var(--acp-text-2); border: 1px solid var(--acp-border); border-radius: var(--acp-radius-sm); padding: 0 var(--acp-1); }
+  .agent-group-mark { flex: none; max-width: 48%; overflow: hidden; text-overflow: ellipsis; padding: 0 var(--acp-2); border: 1px solid var(--acp-border); border-radius: var(--acp-radius-pill); background: var(--acp-surface-2); color: var(--acp-text-2); font-size: var(--acp-text-xs); line-height: var(--acp-leading-tight); white-space: nowrap; }
   .agent-group-state { flex: none; margin-inline-start: auto; font-size: var(--acp-text-xs); }
   .agent-group-count { flex: none; color: var(--acp-text-2); font-size: var(--acp-text-xs); font-variant-numeric: tabular-nums; }
   .agent-group-state[hidden] + .agent-group-count { margin-inline-start: auto; }
@@ -278,14 +278,6 @@
   /* R2-6 (F17): the snapshot's focused row is the keyboard owner, not a
      selection — no resting fill; hover and the real focus ring remain. */
   @scope (.agents) {
-    /* E2 (F17/D6): the browser agent row's source-scope chip. */
-    .row-scope {
-      flex: none; max-width: 48%; overflow: hidden; text-overflow: ellipsis;
-      padding: 0 var(--acp-2); border: 1px solid var(--acp-border);
-      border-radius: var(--acp-radius-pill); background: var(--acp-surface-2);
-      color: var(--acp-text-2); font-size: var(--acp-text-xs);
-      line-height: var(--acp-leading-tight); white-space: nowrap;
-    }
     .agents-row.focused { background: transparent; color: inherit; }
     .agents-row.focused:hover { background: var(--acp-surface-2); }
     .agents-row.focused:focus-visible { outline: 2px solid var(--acp-focus); outline-offset: -2px; }
@@ -357,7 +349,7 @@
   }
   @media (forced-colors: active) {
     .connection-strip { border-color: CanvasText; background: Canvas; color: CanvasText; forced-color-adjust: auto; }
-    .row-scope { border: 1px solid CanvasText; background: Canvas; color: CanvasText; forced-color-adjust: auto; }
+    .agent-group-mark { border: 1px solid CanvasText; background: Canvas; color: CanvasText; forced-color-adjust: auto; }
     #chat-view-menu { border-color: CanvasText; forced-color-adjust: auto; }
     .header-more-menu { border-color: CanvasText; forced-color-adjust: auto; }
     #projects-toggle.project-switcher[aria-expanded="true"],

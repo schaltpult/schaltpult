@@ -97,12 +97,8 @@ type ShellRegions = {
   readonly agentsMount: HTMLElement;
   readonly running: HTMLElement;
   readonly runningMount: HTMLElement;
-  readonly runningSearch: HTMLButtonElement;
-  readonly searchRow: HTMLElement;
-  readonly searchInput: HTMLInputElement;
-  readonly searchClose: HTMLButtonElement;
-  readonly searchStatus: HTMLElement;
-  readonly searchResults: HTMLElement;
+  readonly agentsFilter: HTMLButtonElement;
+  readonly runningFilter: HTMLButtonElement;
   readonly chat: HTMLElement;
   /** The fourth column container, its separator and triggers. */
   readonly files: HTMLElement;
@@ -182,7 +178,8 @@ export type ShellController = {
   setConnection(state: ConnectionState): void;
   setProject(label: { name: string; path: string } | undefined): void;
   /** The git branch of the open project; undefined hides it. */
-  setBranch(branch: string | undefined): void;
+  /** The branch with its counts, and the same in words. */
+  setBranch(branch: { readonly line: string; readonly words: string } | undefined): void;
   /** The one message bar of the window. */
   readonly messages: MessageBarHandle;
   /** Exactly one of the four chat-body surfaces is visible at a time. */
@@ -229,8 +226,8 @@ export type ShellController = {
   rightCoversChat(): boolean;
   /** The saved folds; the left panes honor only `agents` and `chats`. */
   setFolds(folds: ReadonlySet<string>): void;
-  /** Search owns its row and results; open search gives Running its full height. */
-  setSearchOpen(open: boolean): void;
+  /** A pane with an open filter shows its rows; its saved fold stays. */
+  setFilterOpen(pane: "agents" | "chats", open: boolean): void;
   dispose(): void;
 };
 
@@ -292,8 +289,8 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   const body = el("div", "shell-body");
   const {
     rail, stripNav, stripAgents, stripRunning, stripFiles, stripProjects, stripSettings,
-    stripAgentManagement, stripDiagnostics, stripMore, agents, agentsMount, split, running, runningSearch, searchRow,
-    searchInput, searchClose, searchStatus, searchResults, runningMount, railResize,
+    stripAgentManagement, stripDiagnostics, stripMore, agents, agentsMount, split, running, runningFilter,
+    agentsFilter, runningMount, railResize,
     agentsHeading, agentsToggle, agentsPlain, runningHeading, runningToggle, runningPlain,
   } = buildRail(args.on);
 
@@ -321,7 +318,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
 
   const regions: ShellRegions = {
     header, headerActions, headerMore, rail, agents, agentsMount, running, runningMount,
-    runningSearch, searchRow, searchInput, searchClose, searchStatus, searchResults,
+    agentsFilter, runningFilter,
     chat, files: filesRegion, filesResize, filesToggle, sidebarToggle, stripFiles,
     chatBody, chatMount, scrim,
     chatEmpty, launcher, login,
@@ -350,7 +347,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   let currentSurface: "launcher" | "empty" | "chat" | "login" = "chat";
   let stopScopeAllows = true;
   let paneFolds: ReadonlySet<string> = new Set();
-  let searchOpen = false;
+  const openFilters = new Set<"agents" | "chats">();
 
   /** Duplicate and End belong to a shown conversation, never to the launcher
    * or a project without a selected chat. */
@@ -388,32 +385,31 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   }
 
   /** The left panes: folds apply only beside the chat (not the narrow drawer),
-   * and an open search gives Running its height without changing the saved fold. */
+   * and an open filter shows its pane without changing the saved fold. */
   function applyPaneLayout(): void {
     const inDrawer = isNarrow() || openKey === "agents" || openKey === "running";
-    const foldAgents = !inDrawer && paneFolds.has("agents");
-    const foldChatsSaved = !inDrawer && paneFolds.has("chats");
-    const foldChats = foldChatsSaved && !searchOpen;
+    const folded = (pane: "agents" | "chats"): boolean => paneFolds.has(pane) && !openFilters.has(pane);
+    const foldAgents = !inDrawer && folded("agents");
+    const foldChats = !inDrawer && folded("chats");
     agents.dataset.folded = String(foldAgents);
-    running.dataset.folded = String(foldChatsSaved);
+    running.dataset.folded = String(foldChats);
     agentsMount.hidden = foldAgents;
-    runningMount.hidden = foldChatsSaved;
-    split.hidden = foldAgents || foldChatsSaved;
+    runningMount.hidden = foldChats;
+    split.hidden = foldAgents || foldChats;
     agentsToggle.hidden = inDrawer;
     agentsPlain.hidden = !inDrawer;
     runningToggle.hidden = inDrawer;
     runningPlain.hidden = !inDrawer;
-    agentsToggle.setAttribute("aria-expanded", String(!paneFolds.has("agents")));
-    runningToggle.setAttribute("aria-expanded", String(!paneFolds.has("chats")));
-    let paneLayout: "split" | "agents-folded" | "chats-folded" | "both-folded" | "chats-wide";
+    agentsToggle.setAttribute("aria-expanded", String(!folded("agents")));
+    runningToggle.setAttribute("aria-expanded", String(!folded("chats")));
+    let paneLayout: "split" | "agents-folded" | "chats-folded" | "both-folded";
     if (foldAgents && foldChats) paneLayout = "both-folded";
     else if (foldAgents) paneLayout = "agents-folded";
     else if (foldChats) paneLayout = "chats-folded";
-    else if (foldChatsSaved) paneLayout = "chats-wide";
     else paneLayout = "split";
     rail.dataset.paneLayout = paneLayout;
     rail.dataset.agentsFolded = String(foldAgents);
-    rail.dataset.chatsFolded = String(foldChatsSaved);
+    rail.dataset.chatsFolded = String(foldChats);
   }
 
   function applySizes(): void {
@@ -822,8 +818,8 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
       root.dataset.connection = state;
     },
     setBranch(branch) {
-      projectBranchName.textContent = branch ?? "";
-      projectBranch.title = branch === undefined ? "" : `Git branch: ${branch}`;
+      projectBranchName.textContent = branch?.line ?? "";
+      projectBranch.title = branch === undefined ? "" : `Git branch: ${branch.words}`;
       projectBranch.hidden = branch === undefined;
     },
     setProject(label) {
@@ -937,9 +933,8 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
       paneFolds = folds;
       applyPaneLayout();
     },
-    setSearchOpen(open) {
-      if (searchOpen === open) return;
-      searchOpen = open;
+    setFilterOpen(pane, open) {
+      if (open) openFilters.add(pane); else openFilters.delete(pane);
       applyPaneLayout();
     },
     dispose() {

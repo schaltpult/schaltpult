@@ -20,11 +20,11 @@ import { filterTokens } from "../presentation/textFilter.js";
 import { filterTree } from "../presentation/treeFilter.js";
 import { createActionMenu, type ActionMenu } from "./actionMenu.js";
 import { h, toggleHidden } from "./dom.js";
-import { createAgentsFilter } from "./agentsFilter.js";
+import { createPaneFilter } from "./paneFilter.js";
 import { stepIndex } from "./keyNav.js";
 import { reconcileKeyed } from "./reconcile.js";
 import { createAgentsInline } from "./agentsInline.js";
-import { createAgentRows, type AgentsIntents, type RowEls, type ScopeBadges } from "./agentsRows.js";
+import { createAgentRows, type AgentsIntents, type RowEls } from "./agentsRows.js";
 import { COMMAND_COPY, withEllipsis } from "../presentation/commandCopy.js";
 import { SESSION_DELETION_COPY } from "../presentation/sessionDeletionCopy.js";
 
@@ -82,8 +82,6 @@ export function createAgentsView(opts: {
   intents: AgentsIntents;
   /** Adapter-level fallback when the snapshot does not carry the hint. */
   capabilities?: { permittedActions?: readonly AgentsPermittedAction[] };
-  /** Browser sets "non-global"; native keeps every scope label it is sent. */
-  scopeBadges?: ScopeBadges;
   /** Row menus stay inside it; the view's own list by default. */
   scrollHost?: HTMLElement;
   /** False: the host has a filter box of its own, for several of these. */
@@ -91,7 +89,7 @@ export function createAgentsView(opts: {
   /** The name of the tree. */
   label?: string;
 }): AgentsComponent {
-  const { intents, scopeBadges = "all" } = opts;
+  const { intents } = opts;
   let disposed = false;
   /** Omitted = native/full surface. */
   let permitted: readonly AgentsPermittedAction[] | undefined = opts.capabilities?.permittedActions;
@@ -111,11 +109,12 @@ export function createAgentsView(opts: {
   let tokens: readonly string[] = [];
   let wordsAround: readonly string[] = [];
   let firstFound: string | undefined;
-  const box = opts.filterBox === false ? undefined : createAgentsFilter({
+  const box = opts.filterBox === false ? undefined : createPaneFilter({
     filter: query => filter(query),
     focusFirst: () => { focusFirst(); },
     activateFirst: () => { activateFirst(); },
-  });
+    isRow: element => element.dataset.rowId !== undefined,
+  }, { name: "agents.filter" });
   if (box !== undefined) {
     root.append(box.root);
     toggleHidden(box.root, true);
@@ -170,7 +169,6 @@ export function createAgentsView(opts: {
 
   const agentRows = createAgentRows({
     intents,
-    scopeBadges,
     current,
     inline,
     permits,

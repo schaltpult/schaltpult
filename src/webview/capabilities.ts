@@ -1,5 +1,13 @@
 // What the host of a chat mount offers. Shared by every webview component.
 
+import type { ProjectGit } from "../client/projectGit.js";
+
+/** The uncommitted changes of the project, where the host can read them. */
+export type UncommittedChanges = Pick<ProjectGit, "offered" | "changes" | "loading" | "load"> & {
+  /** Runs after each change of any of these; returns how to end that. */
+  subscribe(run: () => void): () => void;
+};
+
 /** Host-advertised interaction affordances. Omitted = supported (native). */
 export interface InteractionCapabilities {
   autoApprove?: boolean;
@@ -40,6 +48,8 @@ export interface InteractionCapabilities {
   promptSearchKey?: boolean;
   /** Start a new chat, beside `chatId`. VS Code omits it: its host does (`chat/new-chat`). */
   newChat?: (chatId: string) => void;
+  /** VS Code omits it: it has a Source Control view of its own. */
+  uncommitted?: UncommittedChanges;
   /** The host can open the message in an editor tab (VS Code). */
   messageEditor?: boolean;
 }

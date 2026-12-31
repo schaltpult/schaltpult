@@ -24,6 +24,7 @@ import { ATTACHMENTS_CATALOG } from "./catalog/attachments.js";
 import { CARDS_CATALOG } from "./catalog/cards.js";
 import { CHILD_CATALOG } from "./catalog/child.js";
 import { CONNECTION_CATALOG } from "./catalog/connection.js";
+import { CONTINUE_WITH_CATALOG } from "./catalog/continueWith.js";
 import { CORE_CATALOG } from "./catalog/core.js";
 import { DELIVERY_CATALOG } from "./catalog/delivery.js";
 import { DUPLICATE_CATALOG } from "./catalog/duplicate.js";
@@ -60,6 +61,7 @@ const COMPOSED_CATALOG = {
   ...TABS_CATALOG,
   ...TURN_CATALOG,
   ...CONNECTION_CATALOG,
+  ...CONTINUE_WITH_CATALOG,
   ...DUPLICATE_CATALOG,
   ...DELIVERY_CATALOG,
   ...ATTACHMENTS_CATALOG,
@@ -84,6 +86,7 @@ type PartKeys =
   | keyof typeof TABS_CATALOG
   | keyof typeof TURN_CATALOG
   | keyof typeof CONNECTION_CATALOG
+  | keyof typeof CONTINUE_WITH_CATALOG
   | keyof typeof DUPLICATE_CATALOG
   | keyof typeof DELIVERY_CATALOG
   | keyof typeof ATTACHMENTS_CATALOG

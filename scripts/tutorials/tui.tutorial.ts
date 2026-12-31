@@ -1,7 +1,7 @@
 // Website tutorial: the terminal client step by step at 1920x1080, in
 // Catppuccin's terminal colours, Mocha (dark) and Latte (light). Real program
 // on a pseudo-terminal, scripted demo agent.
-// Run: npm run tutorials:tui (needs `npm run build:tui`).
+// Run: npm run tutorials:tui (needs `npm run build:standalone`).
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { COMMAND_COPY, SHARED_TERMS, surfaceLabel } from "../../src/presentation/commandCopy.js";

@@ -20,8 +20,9 @@ import { sameLaunchIdentity } from "../discovery/consent.js";
 import { consentViewFrame } from "../host/consentView.js";
 import { noticeFrame } from "../messages/noticeFrames.js";
 import { errorMessage } from "../util/errorMessage.js";
+import type { ContinuePayload } from "../application/continueWith.js";
 
-type StartGranted = (runtime: ProjectRuntime, entry: CatalogEntry, startId?: string) => Promise<void>;
+type StartGranted = (runtime: ProjectRuntime, entry: CatalogEntry, startId?: string, continuation?: ContinuePayload) => Promise<void>;
 
 type ConsentSurfaceCtx = {
   readonly conn: ConnectionState;
@@ -58,7 +59,14 @@ export function createConsentSurface(ctx: ConsentSurfaceCtx) {
       agentDefinition: launchTupleOf(surface.agentDefinition),
       purpose: surface.purpose.kind === "reconnect"
         ? { kind: "reconnect", chatId: surface.purpose.chatId }
-        : { kind: "launch", ...(surface.purpose.startId !== undefined ? { startId: surface.purpose.startId } : {}) },
+        : surface.purpose.kind === "continue"
+          ? {
+            kind: "continue",
+            sourceChatId: surface.purpose.sourceChatId,
+            text: surface.purpose.text,
+            cut: surface.purpose.cut,
+          }
+          : { kind: "launch", ...(surface.purpose.startId !== undefined ? { startId: surface.purpose.startId } : {}) },
     };
   }
 
@@ -162,9 +170,9 @@ export function createConsentSurface(ctx: ConsentSurfaceCtx) {
     return true;
   }
 
-  function startGranted(runtime: ProjectRuntime, entry: CatalogEntry, startId?: string): Promise<void> {
+  function startGranted(runtime: ProjectRuntime, entry: CatalogEntry, startId?: string, continuation?: ContinuePayload): Promise<void> {
     if (lateStartGranted === undefined) throw new Error("consent surface: startGranted was not attached");
-    return lateStartGranted(runtime, entry, startId);
+    return lateStartGranted(runtime, entry, startId, continuation);
   }
 
   function attachStartGranted(next: StartGranted): void {

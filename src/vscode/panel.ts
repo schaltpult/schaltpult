@@ -489,12 +489,14 @@ export function createPanel(
     retireChats: (chatIds) => retireChats(chatIds),
   });
 
-  const { beginChat, requestReconnectConsent, startChat, openExistingSession, presentOpenSessionOutcome } =
+  const { beginChat, continueWith, requestReconnectConsent, startChat, openExistingSession, presentOpenSessionOutcome } =
     createPanelChatStart({
       ...host,
       launch,
       coordinator,
       notices,
+      messageCenter,
+      display,
     });
 
   // The coordinator is the SINGLE chatService presentation
@@ -713,7 +715,7 @@ export function createPanel(
   const chatCtx: ChatHandlerCtx = {
     ...host, display, messageCenter, opRouter,
     answerOwner, closeChat, confirmStopAndClose, cancelCloseDecision,
-    liveChat, postTurnHealth, repostFocusedInteractions, requestReconnectConsent,
+    liveChat, postTurnHealth, repostFocusedInteractions, requestReconnectConsent, continueWith,
     setPopupKey,
     setPartialForm: owner => viewContext.setPartialForm({ kind: "present", ...owner }),
     completeActivation: chatId => coordinator.completeActivation(chatId),

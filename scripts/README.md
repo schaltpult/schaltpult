@@ -18,8 +18,7 @@ tables, hardcoded shot ids and generated tutorials without a browser.
 ## Packaging
 
 - `npm run package` — build the extension and package `artifacts/schaltpult-<version>.vsix`; prints the artifact path.
-- `npm run package:webapp` — build and package the standalone web app tarball.
-- `npm run package:tui` — build and package the terminal client tarball.
+- `npm run package:standalone` — build and package the server, the web app and the terminal client into `artifacts/schaltpult-standalone-<version>.tar.gz`.
 - `sh scripts/install-vsix.sh [vsix]` — install into a server-side VSCodium extension host (rebuilds a checkout's default VSIX when its inputs are newer).
 - `node scripts/verify-vsix.mjs readiness|final --route ROUTE` — installed-VSIX route checks.
 - `node scripts/package-version.mjs` exports the shared version/artifact helpers used by packaging, `verify-vsix.mjs` and tests.

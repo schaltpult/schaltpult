@@ -53,9 +53,14 @@ function planLines(entries: unknown): string {
   }).join("\n");
 }
 
+/** The heading of a chat's Markdown document. */
+export function markdownHeading(title: string): string {
+  return `# ${lineOf(title) || SHARED_TERMS.panels.chat}`;
+}
+
 /** Reasoning, stderr, tool output and the summary of a compaction are left out. */
-export function chatMarkdown(items: readonly object[], about: { title: string; agent: string }): string {
-  const parts: string[] = [`# ${lineOf(about.title) || SHARED_TERMS.panels.chat}`];
+export function chatMarkdownBody(items: readonly object[], about: { title: string; agent: string }): string {
+  const parts: string[] = [];
   let speaker = "";
   let lastWasTool = false;
   const say = (who: string, text: string, tool = false): void => {
@@ -87,7 +92,14 @@ export function chatMarkdown(items: readonly object[], about: { title: string; a
       case "crash": say(agent, quoted(textOf(row.text))); break;
     }
   }
-  return `${parts.join("\n\n")}\n`;
+  return parts.join("\n\n");
+}
+
+/** The whole chat as a Markdown document, for "Save as Markdown". */
+export function chatMarkdown(items: readonly object[], about: { title: string; agent: string }): string {
+  const heading = markdownHeading(about.title);
+  const body = chatMarkdownBody(items, about);
+  return body === "" ? `${heading}\n` : `${heading}\n\n${body}\n`;
 }
 
 /** Is there anything to save? */

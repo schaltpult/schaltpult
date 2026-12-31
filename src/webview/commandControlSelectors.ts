@@ -34,6 +34,11 @@ export const SAVED_PROMPT_COMMAND_CONTROL_SELECTORS: readonly string[] = [
   ".saved-prompt-remove",
 ];
 
+/** `continueWithPanel.ts`: Continue of the Continue with panel. */
+export const CONTINUE_COMMAND_CONTROL_SELECTORS: readonly string[] = [
+  "[data-role='continue-with-submit']",
+];
+
 /** `overviewCards.ts` / `overviewGroups.ts` / `overviewComponent.ts`: card,
  * child-row, agent group, start, next-input and mark-all-read controls of the running view. */
 export const OVERVIEW_COMMAND_CONTROL_SELECTORS: readonly string[] = [
@@ -52,5 +57,6 @@ export const RENDERER_COMMAND_CONTROL_SELECTORS: readonly string[] = [
   ...COMPOSER_COMMAND_CONTROL_SELECTORS,
   ...INTERACTION_COMMAND_CONTROL_SELECTORS,
   ...SAVED_PROMPT_COMMAND_CONTROL_SELECTORS,
+  ...CONTINUE_COMMAND_CONTROL_SELECTORS,
   ...OVERVIEW_COMMAND_CONTROL_SELECTORS,
 ];

@@ -28,6 +28,7 @@ export const SHARED_TERMS = {
     on: "On",
     off: "Off",
   },
+  cancel: "Cancel",
   closeLabel: ({ label }: { label: string }) => `Close ${label}`,
   moreActionsFor: ({ title }: { title: string }) => `More actions for ${title}`,
   subagentsOf: ({ title }: { title: string }) => `Subagents of ${title}`,
@@ -75,7 +76,6 @@ export const SHARED_TERMS = {
         return trimmed.length > 0 ? `Starting ${trimmed}…` : "Starting the agent…";
       },
     },
-    noChatsMatch: ({ query }: { query: string }) => `No chats match "${query}".`,
     chooseChatInList: ({ chatsKey, newChatKey }: { chatsKey: string; newChatKey: string }) =>
       `Choose a chat in the list (${chatsKey}), or start a new one (${newChatKey}).`,
     noChatsPressKey: ({ newChatKey }: { newChatKey: string }) => `This project has no chats. Press ${newChatKey} to start one.`,
@@ -118,13 +118,14 @@ export const SHARED_TERMS = {
     nearlyFull: "Nearly full",
     nearLimit: "Near limit",
     held: "Held",
+    changesScope: "In the whole project, whoever changed it",
+    moreFiles: ({ count }: { count: number }) => `${count} more file${count === 1 ? "" : "s"}`,
     gone: "This is not shown in the chat. Its display may be set to hidden.",
     showAll: "Show all",
     empty: "The agent has reported no context use, plan or running work yet, and no message waits.",
   },
   counts: {
     needsInput: ({ count }: { count: number }) => count === 1 ? "1 needs input" : `${count} need input`,
-    searchMatches: ({ count }: { count: number }) => count === 1 ? "1 chat matches" : `${count} chats match`,
     queuedBadge: ({ count }: { count: number }) => `${count} queued`,
     queuedChipAria: ({ count }: { count: number }) => count === 1 ? "1 message queued" : `${count} messages queued`,
     backgroundTasks: ({ count }: { count: number }) => count > 0 ? `${count} background task${count === 1 ? "" : "s"}` : "",
@@ -136,6 +137,15 @@ export const SHARED_TERMS = {
       if (next > 0) parts.push(`${next} prompt${next === 1 ? "" : "s"} about to send`);
       return parts.length > 0 ? `${parts.join(" and ")} will be lost.` : undefined;
     },
+  },
+  away: {
+    plain: "New since your last view",
+    prefix: "Since you left",
+    turns: ({ count }: { count: number }) => count === 1 ? "1 turn finished" : `${count} turns finished`,
+    failed: ({ count }: { count: number }) => count === 1 ? "1 tool failed" : `${count} tools failed`,
+    questions: ({ count }: { count: number }) => count === 1 ? "1 question open" : `${count} questions open`,
+    permissions: ({ count }: { count: number }) =>
+      count === 1 ? "1 permission request open" : `${count} permission requests open`,
   },
 } as const;
 
@@ -160,6 +170,12 @@ export const COMMAND_COPY = {
   "chat.newWithAgent": {
     label: "New chat with this agent",
     withAgent: ({ agent }: { agent: string }) => `New chat with ${agent}`,
+  },
+  "chat.continueWith": {
+    label: "Continue with",
+    title: "Continue with another agent",
+    withAgent: ({ agent }: { agent: string }) => `Continue with ${agent}`,
+    help: "Open a new chat with another agent and put this chat's messages into its message box",
   },
   "chat.rename": {
     label: "Rename chat",
@@ -251,9 +267,18 @@ export const COMMAND_COPY = {
     failedEdits: ({ count }: { count: number }) =>
       `${count} edit${count === 1 ? "" : "s"} of failed tools ${count === 1 ? "is" : "are"} left out.`,
   },
+  "transcript.uncommittedChanges": {
+    label: "Uncommitted changes",
+    help: "Every file of this project that differs from the last commit, whoever changed it",
+    refresh: "Read again",
+  },
   "transcript.previousMessage": {
     label: "Your previous message",
     help: "Go to your message before, or to the line where new text begins",
+  },
+  "transcript.backToLastSeen": {
+    label: "Back to last seen",
+    accessibleName: "Back to last seen",
   },
   "transcript.nextMessage": {
     label: "Your next message",
@@ -413,10 +438,16 @@ export const COMMAND_COPY = {
   // --- 5. Panels and administration ----------------------------------------
   "command.findChat": {
     label: "Find chat",
-    placeholder: "Search title, agent or directory",
-    searchAria: "Search chats",
     help: "Find a chat or subagent by its name, agent or directory",
     pickerTitle: "Find a chat: type a part of its name, agent or directory",
+  },
+  "chat.filter": {
+    label: "Filter chats",
+    tooltip: "Filter chats (or just type in the list)",
+  },
+  "agents.filter": {
+    label: "Filter agents and sessions",
+    tooltip: "Filter agents and sessions (or just type in the list)",
   },
   "command.switchChat": {
     label: "Switch chat",
@@ -479,9 +510,9 @@ export const COMMAND_COPY = {
     label: "Stop the server and quit",
     question: "Stop the server?",
   },
-  "panel.savingMessages": {
-    label: "Saving messages",
-    title: "Saving messages",
+  "panel.serverSettings": {
+    label: "Server settings",
+    title: "Server settings",
   },
   "panel.sidebar": {
     label: "Sidebar: context, plan, running and queued work",
@@ -515,6 +546,9 @@ export const COMMAND_COPY = {
   },
   "projects.openFolder": {
     label: "Open a folder",
+  },
+  "projects.forget": {
+    label: "Forget project",
   },
   "files.wrapLines": {
     label: "Wrap lines",

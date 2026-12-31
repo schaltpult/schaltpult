@@ -56,6 +56,7 @@
   .consent-argv-list { box-sizing: border-box; margin: 0 0 var(--ui-space-md); padding: var(--ui-space-md); max-height: 200px; overflow: auto; background: var(--vscode-textCodeBlock-background, #eee); border: 1px solid var(--ui-border); border-radius: var(--ui-radius-md); font-family: var(--ui-font-mono); font-size: var(--ui-text-sm); line-height: var(--ui-leading-relaxed); white-space: pre-wrap; overflow-wrap: anywhere; }
   .consent-argv-list:focus-visible,
   .jump-to-latest:focus-visible,
+  .back-to-last-seen:focus-visible,
   .card-message pre:focus-visible,
   .card-message table:focus-visible,
   .model-picker-input:focus-visible { outline: 1px solid var(--ui-focus);
@@ -350,6 +351,68 @@
   .jump-to-latest-icon { display: inline-flex; flex: none; }
   .jump-to-latest-label svg { display: block; flex: none; width: 16px; height: 16px; }
   .jump-to-latest-text { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  /* The transcript controls sit together at the bottom of the transcript. On
+   * narrow and dense layouts the link gets a strip of its own; Jump to latest
+   * alone stays an overlay. */
+  .transcript-controls {
+    position: absolute;
+    inset-block-end: -16px;
+    inset-inline-start: calc((100% - var(--chat-scrollbar-width, 0px) - var(--chat-inline-start, var(--ui-space-lg))) / 2);
+    transform: translateX(-50%);
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ui-space-sm);
+    max-width: calc(100% - var(--ui-space-md) * 2);
+  }
+  .transcript-controls[hidden] { display: none; }
+  .transcript-controls > .jump-to-latest { position: static; inset: auto; transform: none; z-index: auto; flex: none; }
+  .back-to-last-seen {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    min-height: 32px;
+    padding: 0 var(--ui-space-md);
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius-pill);
+    background: var(--ui-surface-widget);
+    color: var(--ui-text);
+    font: inherit;
+    font-size: var(--ui-text-sm);
+    line-height: var(--ui-leading-tight);
+    white-space: nowrap;
+    cursor: pointer;
+    box-shadow: var(--ui-elevation-raised);
+  }
+  .back-to-last-seen:hover, .back-to-last-seen:active { background: var(--ui-hover); }
+  .back-to-last-seen:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
+  .back-to-last-seen[hidden] { display: none; }
+  @media (max-width: 600px) {
+    .middle > .transcript-controls:has(> .back-to-last-seen:not([hidden])) {
+      position: static;
+      inset: auto;
+      transform: none;
+      z-index: auto;
+      align-self: stretch;
+      flex-wrap: wrap;
+      gap: var(--ui-space-xs);
+      padding-block: var(--ui-space-xxs) var(--ui-space-xs);
+      max-width: none;
+    }
+  }
+  :root:has(#app[data-density$="dense"]) .middle > .transcript-controls:has(> .back-to-last-seen:not([hidden])) {
+    position: static;
+    inset: auto;
+    transform: none;
+    z-index: auto;
+    align-self: stretch;
+    flex-wrap: wrap;
+    gap: var(--ui-space-xs);
+    padding-block: var(--ui-space-xxs) var(--ui-space-xs);
+    max-width: none;
+  }
   /* 05-03 interaction cards (UI-SPEC: 16px card padding, 24px option hit area, 2 weights) */
   .permission-card { border: 1px solid var(--ui-border); border-radius: var(--ui-radius-lg); padding: var(--ui-space-xl); margin: var(--ui-space-md) 0; }
   .permission-card .card-title { font-weight: 600; margin-bottom: var(--ui-space-md); }

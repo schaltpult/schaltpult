@@ -53,13 +53,13 @@ A `systemPrompt` the Agent cannot apply gets an error, and `-32602` is **RECOMME
 
 ### Unknown sessions
 
-If a session-scoped request names a session that does not exist or is not active on the connection, the Agent **SHOULD** respond with `-32002` and set `data.sessionId` to the requested ID. A session is active once it is created, loaded or resumed on the connection, until it is closed.
+If a session-scoped request names a session that does not exist or is not active on the connection, the Agent **SHOULD** respond with `-32002` and copy `params.sessionId` to `data.sessionId`. A session is active once it is created, loaded or resumed on the connection, until it is closed.
 
 This applies to `session/prompt`, `session/set_mode` and `session/set_config_option`, and to `session/load` or `session/resume` of a session that does not exist. Closing or deleting a session that does not exist still succeeds. See [Closing Active Sessions](https://agentclientprotocol.com/protocol/v1/session-setup.md#closing-active-sessions) and [Deleting Sessions](https://agentclientprotocol.com/protocol/v1/session-delete.md).
 
-`session/set_title` is an exception. The session has to exist, but it doesn't have to be active on the connection. A session that does not exist gets `-32002`. See [Session Titles](https://agentclientprotocol.com/protocol/v1/session-titles.md#errors).
+For [`session/set_title`](https://agentclientprotocol.com/protocol/v1/session-titles#errors), the `-32002` response with `data.sessionId` applies only when the session does not exist. The Agent doesn't require the session to be active on this connection.
 
-`session/options` with a `sessionId` is another exception. The session has to exist, but it doesn't have to be active on the connection. If it does not exist, the Agent **MUST** respond with `-32002`. See [Querying options](https://agentclientprotocol.com/protocol/v1/session-config-options.md#querying-options).
+For [`session/options`](https://agentclientprotocol.com/protocol/v1/session-config-options#querying-options) with a `sessionId`, the Agent doesn't require the session to be active on this connection. If the session does not exist, the Agent **MUST** respond with `-32002`.
 
 A [child session](https://agentclientprotocol.com/protocol/v1/subagents.md) that the Agent announced with `subagent_update` is not an unknown session, although the Client did not create, load, or resume it. `session/cancel` can name a child as [Restricted methods](https://agentclientprotocol.com/protocol/v1/subagents.md#restricted-methods) describes. Agents **SHOULD** reject any other request that names a child with `-32602`.
 

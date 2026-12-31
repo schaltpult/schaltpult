@@ -36,7 +36,7 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
 
   // --- Read-only connection gating -----------------
   // Every control that emits a host command; local-only surfaces (drawers, rail
-  // resize, search input typing, jump-to-latest, scrolling, selection) stay out.
+  // resize, filter typing, jump-to-latest, scrolling, selection) stay out.
   const GATED_CONTROL_SELECTOR = [
     ...RENDERER_COMMAND_CONTROL_SELECTORS,
     QUEUE_CONTROL_SELECTOR,
@@ -48,7 +48,6 @@ export function createConnectionFeature(ctx: ConnectionFeatureCtx): ConnectionFe
     "[data-role='chat-empty-start']",
     "#duplicate-tab",
     "#attention",
-    ".search-result",
     "#pending-requests .pending-request-open",
     // Restore is inert while the connection is not live.
     REJECTED_RESTORE_CONTROL_SELECTOR,

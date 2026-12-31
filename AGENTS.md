@@ -44,7 +44,7 @@ Every test is P (priority: fast, deterministic, core), E (exhaustive: slow, real
 | `npm run test:exhaustive` | `test:unit:exhaustive` (so also the TUI tests) + `test:webapp` | before commit/PR/release |
 | `npm run test:webapp` | Playwright web app suite | web app changes |
 | `npm run test:vscode` | Playwright renderer/webview suite | webview changes |
-| `npm run test:tui` | terminal client only (`test/tui*.test.ts`), a subset of `test:unit:exhaustive`; `npm run build:tui` builds `dist/tui` and its server | TUI changes |
+| `npm run test:tui` | terminal client only (`test/tui*.test.ts`), a subset of `test:unit:exhaustive`; `npm run build:standalone` builds `dist/tui`, its server and the web app | TUI changes |
 | `npm run test:unit:all` | all mocha including R | CI |
 | `bun --bun run test:unit:bun` | server, terminal client and process unit tests under Bun (`config/.mocharc.bun.cjs`) | runtime, process or transport changes |
 | `npm run test:unit:removable` | R mocha | reviewing R tests |

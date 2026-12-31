@@ -346,7 +346,7 @@ test("keeps the stored agentsHeight and restores the same split after folding an
   }
 });
 
-test("search and New work while Chats is folded, the saved fold stays chats, and closing search restores the fold", async ({ page }) => {
+test("the filter and New work while Chats is folded, and closing the filter restores the saved fold", async ({ page }) => {
   const ctx = await scripted();
   try {
     await page.setViewportSize({ width: 1280, height: 720 });
@@ -358,37 +358,25 @@ test("search and New work while Chats is folded, the saved fold stays chats, and
     const foldedY = (await regionBox(page, "#running-region")).y;
     expect(await page.evaluate(() => localStorage.getItem("schaltpult.folds"))).toBe(JSON.stringify(["chats"]));
 
-    // Search lives outside the hidden body; the Running region expands for it.
-    const searchButton = page.locator("#running-search");
-    await searchButton.click();
-    const searchRow = page.locator("#running-search-row");
-    const searchInput = page.locator("#running-search-input");
-    await expect(searchRow).toBeVisible();
-    await expect(searchInput).toBeVisible();
-    await expect(page.locator("#running-body")).toBeHidden();
+    // The filter shows the pane; the saved fold does not change.
+    await page.locator("#running-filter").click();
+    const filter = page.locator("#running-region [data-role='pane-filter-input']");
+    await expect(filter).toBeFocused();
+    await expect(page.locator("#running-body")).toBeVisible();
+    await expect(rail(page)).toHaveAttribute("data-pane-layout", "split");
     const openHeight = (await regionBox(page, "#running-region")).height;
-    const openY = (await regionBox(page, "#running-region")).y;
     expect(openHeight).toBeGreaterThan(foldedHeight);
-    expect(openY).toBeLessThanOrEqual(foldedY);
-    await searchInput.fill("V2");
-    const results = page.locator("#running-search-results");
-    await expect(results).toBeVisible();
-    await expect(results.locator(".search-result").first()).toBeVisible();
-    await expect(results).toBeInViewport();
-    await expect(page.locator("#running-search-status")).not.toHaveText("");
+    expect((await regionBox(page, "#running-region")).y).toBeLessThanOrEqual(foldedY);
+    await filter.fill("V2");
+    await expect(page.locator("#running-region [data-role='running-card']").first()).toBeInViewport();
     expect(await page.evaluate(() => localStorage.getItem("schaltpult.folds"))).toBe(JSON.stringify(["chats"]));
-    await expect(runningToggle(page)).toHaveAttribute("aria-expanded", "false");
-    await expect(page.locator("#running-body")).toBeHidden();
 
-    // Closing search puts the folded layout back without changing storage.
-    await page.locator("#running-search-close").click();
-    await expect(searchRow).toBeHidden();
-    await expect(results).toBeHidden();
+    // The heading folds the pane again, and the filter goes with it.
+    await runningToggle(page).click();
+    await expect(filter).toBeHidden();
     await expect(rail(page)).toHaveAttribute("data-pane-layout", "chats-folded");
     await expect(page.locator("#running-body")).toBeHidden();
-    const restoredHeight = (await regionBox(page, "#running-region")).height;
-    expect(restoredHeight).toBeLessThan(openHeight - 100);
-    expect(restoredHeight).toBeLessThan(foldedHeight + 40);
+    expect((await regionBox(page, "#running-region")).height).toBeLessThan(foldedHeight + 40);
     expect(await page.evaluate(() => localStorage.getItem("schaltpult.folds"))).toBe(JSON.stringify(["chats"]));
 
     // New still opens the launcher beside a folded Running pane.

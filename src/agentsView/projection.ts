@@ -53,7 +53,6 @@ function annotate(row: AgentsRowView, ann: AgentsRowAnnotation | undefined): Age
     ...(ann.confirm !== undefined ? { confirm: ann.confirm } : {}),
     ...(ann.description !== undefined ? { description: ann.description } : {}),
     ...(ann.tooltip !== undefined ? { tooltip: ann.tooltip } : {}),
-    ...(ann.scopeLabel !== undefined ? { scopeLabel: ann.scopeLabel } : {}),
   };
 }
 

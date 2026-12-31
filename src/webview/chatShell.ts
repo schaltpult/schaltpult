@@ -3,10 +3,11 @@
 // shared `ctx.viewState` record (N-2).
 
 import type { EmitCommand } from "../wire/clientCommands.js";
-import { chatMenuActions, openReview } from "./chatActions.js";
+import { chatMenuActions } from "./chatActions.js";
 import { createPromptSearchPanel } from "./promptSearchPanel.js";
 import { createOwnPromptsPanel } from "./ownPromptsPanel.js";
 import { createSavedPromptsPanel } from "./savedPromptsPanel.js";
+import { createContinueWithPanel } from "./continueWithPanel.js";
 import { createContextNoticeBar } from "./contextNoticeBar.js";
 import { createQuoteButton } from "./quoteButton.js";
 import { quoted } from "../presentation/messageParts.js";
@@ -31,7 +32,8 @@ import { basename } from "../util/format.js";
 import { messageText } from "../messages/catalog.js";
 import type { FieldRef } from "../messages/model.js";
 import type { ChatHeaderHandle } from "./chatHeader.js";
-import { captureComposerForRebuild, mountTranscriptSurface, tearDownChatView } from "./chatSurface.js";
+import { captureComposerForRebuild, mountTranscriptSurface, mountUncommitted, tearDownChatView } from "./chatSurface.js";
+import type { BackToLastSeen } from "../presentation/backToLastSeen.js";
 
 /** Mount-scope state and services the chat shell closes over. The per-chat
  * state is the one `ChatViewState` record `mountChatView` also reads and
@@ -43,6 +45,7 @@ type ChatShellCtx = {
   readonly memory: ChatMemory;
   chatVisibility: ChatVisibility;
   viewPrefs: ViewPreferences;
+  lastSeen: BackToLastSeen;
   childStrip: ReturnType<typeof createChildStrip>;
   byId(id: string): HTMLElement | null;
   readonly emit: EmitCommand;
@@ -197,6 +200,7 @@ function chatShell(
   // The timeline view owns keyed rows, the scroll burst and
   // the empty state for this chat's sole conversation scroll region.
   const restoreFocus = (): void => ctx.viewState.compose.handle?.focus();
+  const reviewComments = { notes: ctx.memory.reviewNotes(chatId), insert: (text: string) => ctx.viewState.compose.handle?.append(text) === true };
   mountTranscriptSurface(ctx, { app, middle, timeline }, {
     scope: "root",
     onCrashSeen: () => {
@@ -209,6 +213,7 @@ function chatShell(
       // A consent view (cwd null) has no session guidance.
       sessionState: () => ({ agentName: ctx.viewState.session.sessionAgentName, ready: ctx.viewState.session.sessionReady }),
       mountRootPanels: ({ middle, timeline, restoreFocus }) => {
+        mountUncommitted(ctx, { middle, timeline, restoreFocus, comments: reviewComments });
         ctx.viewState.handles.promptSearch = createPromptSearchPanel(middle, {
           request: () => {
             if (!ctx.chatConnectionLive()) return false;
@@ -232,6 +237,16 @@ function chatShell(
           transcript: timeline,
           restoreFocus,
         });
+        ctx.viewState.handles.continueWith = createContinueWithPanel(middle, {
+          request: () => {
+            if (!ctx.chatConnectionLive()) return false;
+            ctx.emit("chat/continue-options", { chatId });
+            return true;
+          },
+          submit: (agent, scope) => ctx.emit("chat/continue-with", { chatId, agent, scope }),
+          transcript: timeline,
+          restoreFocus,
+        });
         ctx.viewState.handles.ownPrompts = createOwnPromptsPanel(middle, {
           items: () => ctx.viewState.handles.timelineView?.items() ?? [],
           goTo: id => { ctx.viewState.handles.timelineView?.goTo(id); },
@@ -246,10 +261,11 @@ function chatShell(
           },
         });
       },
-      reviewComments: { notes: ctx.memory.reviewNotes(chatId), insert: text => ctx.viewState.compose.handle?.append(text) === true },
+      reviewComments,
       reviewDirectory: header?.directory ?? cwd,
     } : {}),
-    unseenLinks: { files: () => openReview(ctx.viewState), questions: () => ctx.viewState.interactions.forms?.revealActive() },
+    unseenLinks: { questions: () => ctx.viewState.interactions.forms?.revealActive() },
+    lastSeen: ctx.lastSeen,
     receipts: true,
     // The browser shell reports its reading position on a
     // trailing scroll idle; the native mount (no capability) never attaches it,
@@ -273,14 +289,16 @@ function chatShell(
     submission: ctx.memory.submissions.of(chatId),
     ...(ctx.now !== undefined ? { now: ctx.now } : {}),
     intents: {
-      send: (text, attachmentIds, mode, sendAt) =>
+      send: (text, attachmentIds, mode, sendAt) => {
+        ctx.viewState.handles.timelineView?.messageSent();
         ctx.emit("chat/send", {
           chatId,
           text,
           ...(attachmentIds !== undefined && attachmentIds.length > 0 ? { attachmentIds } : {}),
           ...(mode === "send-now" ? { mode: "send-now" as const } : {}),
           ...(sendAt !== undefined ? { sendAt } : {}),
-        }),
+        });
+      },
       draft: (text) => ctx.emit("chat/draft", { chatId, text }),
       attachClientFile: (p) =>
         ctx.emit("chat/attach-client-file", {

@@ -16,6 +16,7 @@ import {
   type ToolPathLocation,
 } from "../../files/toolPaths.js";
 import { createToolCallRecords } from "../toolCallRecords.js";
+import type { GitChange } from "../../wire/gitView.js";
 import { isPlainObject } from "../../util/guards.js";
 import { isNarrow, viewportWidth } from "../viewport.js";
 import type {
@@ -45,6 +46,8 @@ export type FilesFeature = {
   leaveTab(): void;
   /** Observe one forwarded host frame for tool items and card locations. */
   noteFrame(frame: Record<string, unknown>): void;
+  /** What differs from the last commit, for the marks in the tree. */
+  setGitChanges(changes: readonly GitChange[]): void;
   /** Drop all page-side records keyed by an ended chat. */
   forgetChat(chatId: string): void;
   /** Resolve a `tool/open-location` intent from page-held records and open
@@ -330,6 +333,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
       shell.setSizes(shell.sizes());
     },
     noteFrame,
+    setGitChanges: changes => filesView.setGitChanges(changes),
     forgetChat,
     openLocation,
     connectionLost: () => filesView.connectionLost(),

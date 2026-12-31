@@ -20,6 +20,7 @@ import { descendantAttentionFromRows, descendantSummaryOf } from "../agentOvervi
 import type { ProjectRuntime } from "./projectTypes.js";
 import { browserDetailFor, sharedRootFacts } from "./rootChatFacts.js";
 import { createReadStates, type FirstUnseenChange, type ReadStates } from "./readState.js";
+import type { SharedReadStates } from "./sharedReadStates.js";
 import { chatChildKey } from "../util/chatChildKey.js";
 
 type RootsPresentationDeps = {
@@ -40,6 +41,9 @@ type RootsPresentationDeps = {
   /** The tab context's read model. Absent = a fresh one, so
    * the native/default path is unchanged. */
   readStates?: ReadStates;
+  /** The project's shared read state; the project feed of the other projects
+   * reads the same flags. Absent = the presentation stands alone. */
+  sharedReadStates?: SharedReadStates;
   /** This connection's child rows for one root. Absent = the
    * card carries no `children` field (the pre-56 browser output). The presentation passes its own child unread predicate so the
    * rows and their rollups follow this connection's read model. */
@@ -92,6 +96,7 @@ export function createRootsPresentation(deps: RootsPresentationDeps): RootsPrese
   // The one per-(connection, root) read model. A
   // presentation is not an operation: only an authorized ack clears unread.
   const readStates = deps.readStates ?? createReadStates();
+  const sharedReadStates = deps.sharedReadStates;
   // The second per-connection read model, keyed by root and
   // child. Root and child slots are disjoint by construction.
   const childReadStates = createReadStates();
@@ -189,18 +194,33 @@ export function createRootsPresentation(deps: RootsPresentationDeps): RootsPrese
   return {
     snapshot,
     noteAppend: (chatId, revision, itemId) => readStates.noteAppend(chatId, revision, itemId),
-    ack: (chatId, revision) => readStates.ack(chatId, revision),
-    markUnread: (chatId) => readStates.markUnread(chatId),
-    opened: (chatId) => readStates.opened(chatId),
+    ack: (chatId, revision) => {
+      const change = readStates.ack(chatId, revision);
+      sharedReadStates?.ack(chatId, revision);
+      return change;
+    },
+    markUnread: (chatId) => {
+      readStates.markUnread(chatId);
+      sharedReadStates?.markUnread(chatId);
+    },
+    opened: (chatId) => {
+      readStates.opened(chatId);
+      sharedReadStates?.opened(chatId);
+    },
     markAllRead: () => {
       childReadStates.readAll();
-      return readStates.readAll();
+      const cleared = readStates.readAll();
+      sharedReadStates?.readAll();
+      return cleared;
     },
     firstUnseen: (chatId) => readStates.firstUnseen(chatId),
     noteChildAppend: (chatId, childId, revision, itemId) =>
       childReadStates.noteAppend(chatChildKey(chatId, childId), revision, itemId),
-    ackChild: (chatId, childId, revision) =>
-      childReadStates.ack(chatChildKey(chatId, childId), revision),
+    ackChild: (chatId, childId, revision) => {
+      const change = childReadStates.ack(chatChildKey(chatId, childId), revision);
+      sharedReadStates?.ackChild(chatId, childId, revision);
+      return change;
+    },
     childFirstUnseen: (chatId, childId) => childReadStates.firstUnseen(chatChildKey(chatId, childId)),
     markStopping: (chatId) => { stopping.add(chatId); },
     settleStopping: (chatId) => { stopping.delete(chatId); },

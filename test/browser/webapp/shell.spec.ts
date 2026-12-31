@@ -444,7 +444,7 @@ test("a keyboard walk from the header to the composer keeps a visible focus ring
     }
 
     const seen = new Set(stops.map(stop => stop.id));
-    for (const id of ["files-toggle", "running-search", "stop-chat", "new-conversation"]) {
+    for (const id of ["files-toggle", "agents-filter", "running-filter", "stop-chat", "new-conversation"]) {
       expect(seen.has(id), `the walk reached #${id}`).toBe(true);
     }
     expect(stops.at(-1)?.tag, "the walk ends in the composer").toBe("TEXTAREA");

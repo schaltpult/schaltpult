@@ -15,7 +15,7 @@ This tour walks through a conversation with an Agent Client Protocol (ACP) agent
 
 ## 1. Start the client and open a project
 
-From a checkout, run `npm run build:tui` once, then `npm run start:tui`. A downloaded tarball needs no build: extract it and run `bin/schaltpult-tui`. The client joins the Schaltpult server that already runs on this computer, or starts its own.
+From a checkout, run `npm run build:standalone` once, then `npm run start:tui`. A downloaded tarball needs no build: extract it and run `bin/schaltpult-tui`. The client joins the Schaltpult server that already runs on this computer, or starts its own.
 
 Choose a saved project, the current directory or another one with <Kbd>Up</Kbd>, <Kbd>Down</Kbd> and <Kbd>Enter</Kbd>, or click it. Everything in this tour works with the keyboard and with the mouse.
 
@@ -91,7 +91,7 @@ Press <Kbd>F4</Kbd> again to start another chat; the first one keeps running. <K
 
 Press <Kbd>Ctrl+R</Kbd> to search what you sent before, in any chat of the project. Type a part of it; <Kbd>Enter</Kbd> puts it into the message box without sending it. For a long message, <Kbd>Alt+E</Kbd> opens the box in your editor. <Kbd>Shift+Up</Kbd> and <Kbd>Shift+Down</Kbd> go through your messages in the transcript.
 
-The server saves sent messages for the search, and they can contain secrets. **Saving messages** in the menu turns that off and removes them. The menu also pins a chat to the top of the list and saves one as Markdown.
+The server saves sent messages for the search, and they can contain secrets. **Server settings** in the menu has **Saved messages** to turn that off and remove them. The menu also pins a chat to the top of the list and saves one as Markdown.
 
 <TutorialShot surface="tui" id="13-earlier" title={"Earlier messages"} />
 

@@ -13,6 +13,7 @@ import type { FindBar } from "./findBar.js";
 import type { OwnPromptsPanel } from "./ownPromptsPanel.js";
 import type { SavedPromptsPanel } from "./savedPromptsPanel.js";
 import type { ReviewPanel } from "./reviewPanel.js";
+import type { ContinueWithPanel } from "./continueWithPanel.js";
 import type { AuthAccountView } from "../wire/protocol.js";
 import {
   createChatModel,
@@ -31,7 +32,7 @@ import type { InteractionForms } from "./interactionForms.js";
 import type { createQuestionTimeline } from "./questionTimeline.js";
 import type { OptionsView } from "./optionsView.js";
 import type { TimelineView } from "./timelineTypes.js";
-import type { JumpToLatest } from "./jumpToLatest.js";
+import type { TranscriptControls } from "./jumpToLatest.js";
 import type { AnchorReporter, AnchorValue } from "./anchorReporter.js";
 
 type SessionState = ChatSessionFacts & {
@@ -69,14 +70,18 @@ export type ViewHandles = {
    * owns — both die with the timeline view. */
   anchorReporter: AnchorReporter | null;
   anchorScroll: { element: HTMLElement; listener: () => void } | null;
-  /** The return-to-latest control — dies with its timeline view. */
-  jumpToLatest: JumpToLatest | null;
+  /** The return-to-latest controls, with the back-to-last-seen link — die with their timeline view. */
+  transcriptControls: TranscriptControls | null;
   /** "Review changes" over the timeline; dies with its timeline view. */
   reviewPanel: ReviewPanel | null;
+  /** "Uncommitted changes" of the project, in a root chat; dies the same way. */
+  uncommitted: ReviewPanel | null;
   /** "Search earlier messages" of a root chat; dies the same way. */
   promptSearch: PromptSearchPanel | null;
   /** "Saved prompts" of a root chat; dies the same way. */
   savedPrompts: SavedPromptsPanel | null;
+  /** "Continue with another agent" of a root chat; dies the same way. */
+  continueWith: ContinueWithPanel | null;
   /** "Your messages in this chat"; dies the same way. */
   ownPrompts: OwnPromptsPanel | null;
   /** "Find in this chat", of a root chat or a subagent; dies the same way. */
@@ -127,10 +132,12 @@ export function createChatViewState(): ChatViewState {
       timelineView: null,
       anchorReporter: null,
       anchorScroll: null,
-      jumpToLatest: null,
+      transcriptControls: null,
       reviewPanel: null,
+      uncommitted: null,
       promptSearch: null,
       savedPrompts: null,
+      continueWith: null,
       ownPrompts: null,
       findBar: null,
       quoteButton: null,

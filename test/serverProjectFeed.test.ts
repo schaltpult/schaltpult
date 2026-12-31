@@ -35,8 +35,8 @@ describe("project feed over a real server", function () {
     await server?.dispose();
   });
 
-  const waitForFeed = async (test: (groups: readonly ProjectGroup[]) => boolean, label: string): Promise<readonly ProjectGroup[]> => {
-    const frame = await watcher.waitFor(candidate => isFeed(candidate) && test(candidate.groups), label);
+  const waitForFeed = async (test: (groups: readonly ProjectGroup[]) => boolean, label: string, from = 0): Promise<readonly ProjectGroup[]> => {
+    const frame = await watcher.waitFor(candidate => isFeed(candidate) && test(candidate.groups), label, from);
     if (!isFeed(frame)) throw new Error("expected a projects/feed frame");
     return frame.groups;
   };
@@ -112,5 +112,77 @@ describe("project feed over a real server", function () {
     watcher.send({ command: "projects/feed-subscribe", projectId: server.projectId });
     await watcher.sync();
     assert.equal(feeds(watcher).length, 0);
+  });
+
+  it("shows a chat of another project unread in the feed and clears it when read there", async () => {
+    const other = join(server.runtime.root, "unread-other");
+    await mkdir(other);
+    const otherId = await selectProjectId(server.origin, server.cookie, other);
+    const cardIn = (groups: readonly ProjectGroup[], projectId: string, chatId: string) =>
+      groups.find(group => group.projectId === projectId)?.cards.find(card => card.chatId === chatId);
+    watcher.send({ command: "projects/feed-subscribe" });
+    await waitForFeed(all => all.length === 0, "the first frame");
+    const mainChat = await server.startChat("main project prompt");
+    await waitForFeed(all => cardIn(all, server.projectId, mainChat)?.unread === true, "main project unread");
+
+    const reader = await connectClient(server.origin, server.cookie);
+    try {
+      const { chatId } = await launchViaConsent(reader, otherId, "smoke");
+      await server.runtime.waitForChatReady(chatId);
+      const latestRevision = (): number => Math.max(0, ...reader.frames.flatMap(frame =>
+        (frame.t === "op" || frame.t === "snapshot") && frame.chatId === chatId && typeof frame.rev === "number"
+          ? [frame.rev]
+          : []));
+      // The launch appends the agent's stderr row as unseen output.
+      await observationWindow(FEED_SETTLE_MS, "the launch output reached the feed");
+      const baseline = latestRevision();
+      const launchGroups = feeds(watcher).at(-1)?.groups ?? [];
+      if (cardIn(launchGroups, otherId, chatId)?.unread === true) {
+        const clearLaunch = watcher.frames.length;
+        reader.send({ command: "roots/ack", projectId: otherId, chatId, revision: baseline });
+        await waitForFeed(all => cardIn(all, otherId, chatId)?.unread !== true, "the launch output read", clearLaunch);
+      }
+      const sendFrom = reader.frames.length;
+      const from = watcher.frames.length;
+      reader.send({ command: "chat/send", projectId: otherId, chatId, text: "unseen elsewhere" });
+      await waitForFeed(all => cardIn(all, otherId, chatId)?.unread === true, "other project unread", from);
+      await reader.waitFor(
+        frame => frame.t === "op" && frame.chatId === chatId && typeof frame.rev === "number" && frame.rev > baseline,
+        "the answer appended",
+        sendFrom,
+        20_000,
+      );
+      await reader.waitFor(
+        frame => frame.t === "turn" && frame.chatId === chatId && frame.phase === "idle",
+        "the other chat settled",
+        sendFrom,
+        20_000,
+      );
+      const revisions = reader.frames.slice(sendFrom).flatMap(frame =>
+        frame.t === "op" && frame.chatId === chatId && typeof frame.rev === "number" ? [frame.rev] : []);
+      assert.ok(revisions.length > 0, "the answer appended items");
+      const latest = Math.max(...revisions);
+      assert.equal(
+        watcher.frames.some(frame => JSON.stringify(frame).includes("unseen elsewhere")),
+        false,
+        "no prompt text in the feed",
+      );
+
+      const ackFrom = watcher.frames.length;
+      reader.send({ command: "roots/ack", projectId: otherId, chatId, revision: latest });
+      const cleared = await waitForFeed(all => cardIn(all, otherId, chatId)?.unread !== true, "reading there clears the mark", ackFrom);
+      assert.equal(cardIn(cleared, server.projectId, mainChat)?.unread, true, "the other project's unread stays");
+
+      const markFrom = watcher.frames.length;
+      reader.send({ command: "overview/mark-unread", projectId: otherId, chatId });
+      await waitForFeed(all => cardIn(all, otherId, chatId)?.unread === true, "mark unread shows in the feed", markFrom);
+
+      const allFrom = watcher.frames.length;
+      reader.send({ command: "overview/mark-all-read", projectId: otherId });
+      const afterAll = await waitForFeed(all => cardIn(all, otherId, chatId)?.unread !== true, "mark all read clears the feed mark", allFrom);
+      assert.equal(cardIn(afterAll, server.projectId, mainChat)?.unread, true, "mark all read does not reach the other project");
+    } finally {
+      reader.ws.terminate();
+    }
   });
 });

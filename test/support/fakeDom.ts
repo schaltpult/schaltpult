@@ -11,6 +11,11 @@ import type { HostMessage } from "../../src/wire/protocol.js";
 
 type Listener = (event: { stopPropagation(): void; preventDefault(): void; key?: string; shiftKey?: boolean; altKey?: boolean; clientY?: number }) => void;
 
+/** Geometry reads through fake elements (`offsetHeight` and `getBoundingClientRect`). */
+let geometryReads = 0;
+export function resetGeometryReads(): void { geometryReads = 0; }
+export function geometryReadCount(): number { return geometryReads; }
+
 export class Element {
   children: Element[] = [];
   dataset: Record<string, string> = {};
@@ -42,7 +47,9 @@ export class Element {
   files?: { name: string; size: number; type?: string; arrayBuffer(): Promise<ArrayBuffer> }[];
   parent?: Element;
   /** Layout height used by scroll-metric math; tests grow rows by raising it. */
-  offsetHeight = 20;
+  private layoutHeight = 20;
+  get offsetHeight(): number { geometryReads++; return this.layoutHeight; }
+  set offsetHeight(value: number) { this.layoutHeight = value; }
   scrollTop = 0;
   clientHeight = 1000;
   clientWidth = 1000;
@@ -74,6 +81,7 @@ export class Element {
    * ancestor's scrollTop. `top` is the only field the renderer reads; the
    * rest keep the shape a superset so future callers never hit a TypeError. */
   getBoundingClientRect(): { top: number; bottom: number; left: number; right: number } {
+    geometryReads++;
     let top = 0;
     let node: Element | undefined = this;
     while (node !== undefined) {

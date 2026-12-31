@@ -47,7 +47,7 @@ The same agent chats in a browser instead of a webview panel: a local server
 serves the app over loopback HTTP + WebSocket and spawns the same agent child
 processes. Full specification: `docs/WEBAPP.md`.
 
-The same server also has a terminal client (`npm run build:tui`, then
+The same server also has a terminal client (`npm run build:standalone`, then
 `npm run start:tui`). Its menu gives a link that continues the chat in the
 browser, and can keep the server running after you quit. Full specification:
 `docs/TUI.md`.
@@ -65,7 +65,7 @@ cover all projects, so you see where an agent needs an answer.
 > when working on untrusted repositories or with untrusted agents.
 
 ```bash
-npm run build:webapp
+npm run build:standalone # server, web app and terminal client
 npm run set-webapp-auth # optional: prompts for a username/password, writes auth.json
 npm run start:web    # prints http://127.0.0.1:<port>/#<one-time-token>
 node dist/server/main.js    # same, without npm
@@ -74,11 +74,11 @@ node dist/server/main.js    # same, without npm
 Run `node dist/server/main.js --help` (or `-h`; with npm: `npm run start:web -- --help`)
 to list every server option and exit without starting the server.
 
-A packaged tarball (`npm run package:webapp`) already contains the build: extract
-it and run `bin/schaltpult-web`; no build step is needed. The launcher uses Node,
-or Bun when Node is not installed; `bin/schaltpult-web-node` and
-`bin/schaltpult-web-bun` use only that runtime. All three pass their options on
-to the server, for example `bin/schaltpult-web --port 8080`.
+The standalone package (`npm run package:standalone`) holds the server, the web
+app and the terminal client, already built: extract it and run
+`bin/schaltpult-web` or `bin/schaltpult-tui`. They use Node, or Bun when Node is
+not installed; `--node` or `--bun` chooses one. All other options go to the
+program, for example `bin/schaltpult-web --port 8080`.
 
 **Node ≥ 24** is the recommended runtime for the server and the terminal client.
 **Bun ≥ 1.5** is supported through the packaged launchers, which keep Bun from
@@ -307,7 +307,7 @@ checkout needs Node. Details: [docs/RUNTIME.md](docs/RUNTIME.md).
 - `npm install` · `npm run typecheck` · `npm run build:vscode` · `npm run test:unit:all` ·
   `npm run package` (VSIX) · `npm run test:vscode`
   (renderer/webview suite, run `npm run build:vscode` first).
-- Standalone web app: `npm run build:webapp` · `npm run start:web` ·
+- Standalone web app: `npm run build:standalone` · `npm run start:web` ·
   `npm run set-webapp-auth` (optional password sign-in) · `npm run test:webapp`
   (Playwright suite; its pre-step typechecks and
   builds the server + webapp).

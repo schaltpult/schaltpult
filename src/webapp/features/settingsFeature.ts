@@ -1,9 +1,8 @@
 // 8F4: the settings drawer out of main.ts. State, save/remove controller and
-// drawer hooks; the row DOM lives in settingsRow.ts and the frame table in
-// settingsFrames.ts. No module-scope mutable state.
+// drawer hooks; the row DOM lives in settingsRow.ts and the shared controller
+// in src/client/settingsEdits.ts. No module-scope mutable state.
 
 import type { ServerFrame, ServerFrameOf } from "../../wire/standaloneFrames.js";
-import { GLOBAL_FACTS_KEY } from "../globalFacts.js";
 import {
   frameTable,
   type ShellFrames,
@@ -11,33 +10,27 @@ import {
 import { COMMAND_COPY, SHARED_TERMS, withEllipsis } from "../../presentation/commandCopy.js";
 import { SCOPE_LABELS } from "../../presentation/scopeLabels.js";
 import { AGENT_MANAGEMENT_COPY } from "../../presentation/agentManagement.js";
-import { SETTINGS_META } from "../../presentation/settingsView.js";
+import { SETTINGS_META, SETTINGS_ORDER, SETTINGS_WRITE_COPY, settingsConflictCurrentText, type SettingSection } from "../../presentation/settingsView.js";
 import { renderStatusChip } from "../statusChip.js";
 import {
-  createSettingsEdits,
+  createSettingsFrames,
+  createSettingsSession,
   SETTINGS_SCOPES,
-  type SettingsFacts,
+  type SettingsConflict,
   type SettingsRequest,
   type SettingsScope,
-  type SettingsValue,
+  type SettingsWriteResult,
   type StoredLayer,
 } from "../../client/settingsEdits.js";
-import {
-  isSettingsKey,
-  settingAllowsScope,
-  type SettingsKey,
-} from "../../domain/settingsCatalog.js";
+import { settingAllowsScope, type SettingsKey } from "../../domain/settingsCatalog.js";
 import { createPermissionRulesList } from "./permissionRulesList.js";
 import { rovingGroup, syncRoving } from "../roving.js";
 import { settingsSection } from "../settingsSection.js";
 import {
   createSettingsRows,
-  formatSettingsValue,
-  settingsKeyLabel,
   type SettingsCommitOutcome,
   type SettingsRowNotice,
 } from "./settingsRow.js";
-import { createSettingsFrames, type SettingsConflict } from "./settingsFrames.js";
 import type {
   ShellSessionPort,
   HostPort,
@@ -100,19 +93,22 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   // text via textContent/createElement.
   // ---------------------------------------------------------------------------
 
-  const settingsFacts = new Map<string, SettingsFacts>();
-
-  const edits = createSettingsEdits(() => {
-    const { selection } = ctx.session;
-    return selection.kind === "present" ? selection.projectId : undefined;
-  });
-
   const rowNotices = new Map<SettingsKey, SettingsRowNotice>();
 
   /** The one layer every row writes to; reset on each drawer open. */
   let selectedScope: SettingsScope = "global";
   /** Bumped on every row rebuild; a blur from a replaced row is not a commit. */
   let rowGeneration = 0;
+
+  const session = createSettingsSession({
+    projectId: () => {
+      const { selection } = ctx.session;
+      return selection.kind === "present" ? selection.projectId : undefined;
+    },
+    defaultScope: key => activeScope(key),
+    usable: () => ctx.connectionIsUsable(),
+    post: message => ctx.postToHost(message),
+  });
 
   const settingsShell = document.createElement("section");
   settingsShell.id = "settings-shell";
@@ -199,6 +195,11 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     "settings-logging",
     "Logging",
   );
+  const settingsSections: Record<SettingSection, { readonly section: HTMLElement; readonly list: HTMLUListElement }> = {
+    permissions: { section: settingsPermissions, list: settingsPermissionsList },
+    conversation: { section: settingsConversation, list: settingsConversationList },
+    logging: { section: settingsLogging, list: settingsLoggingList },
+  };
 
   const permissionRules = createPermissionRulesList(ctx.postToHost);
   const readPermissionRules = (): void => {
@@ -248,12 +249,12 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     rowGeneration: () => rowGeneration,
     activeScope,
     draftOf: (key, scope) => {
-      const edit = edits.edit(key, scope);
+      const edit = session.edit(key, scope);
       return edit === undefined ? undefined : { value: edit.value, state: edit.state };
     },
     noticeOf: key => rowNotices.get(key),
     onDraftChange: (key, scope, value) => {
-      edits.change(key, scope, value);
+      session.change(key, scope, value);
       clearSettingsInvalid(key);
       clearRowNotice(key);
     },
@@ -261,8 +262,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     onRemove: key => { removeSetting(key); },
     onUndoNotice: key => undoNotice(key),
     takeBack: (key, scope, previousValue) => {
-      const edit = edits.edit(key, scope);
-      if (edit !== undefined) edits.takeBack(edit, previousValue);
+      session.takeBack(key, scope, previousValue);
     },
   });
 
@@ -284,15 +284,6 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
 
   function setSettingsStatus(text: string, result: string): void {
     renderStatusChip(settingsStatus, text, result);
-  }
-
-  function settingsFactsKeyOf(projectId: unknown): string {
-    return typeof projectId === "string" ? projectId : GLOBAL_FACTS_KEY;
-  }
-
-  function currentSettingsFacts(): SettingsFacts | undefined {
-    const selection = ctx.session.selection;
-    return settingsFacts.get(settingsFactsKeyOf(selection.kind === "present" ? selection.projectId : undefined));
   }
 
   function showSettingsInvalid(key: SettingsKey, message: string): void {
@@ -343,7 +334,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   function renderSettings(): void {
     const focus = rows.captureFocus();
     rowGeneration += 1;
-    const facts = currentSettingsFacts();
+    const facts = session.facts();
     syncScopeSwitch();
     settingsPermissionsList.replaceChildren();
     settingsConversationList.replaceChildren();
@@ -360,13 +351,13 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     settingsEmpty.hidden = true;
     settingsPermissions.hidden = false;
     settingsConversation.hidden = false;
-    const logLevelFacts = facts.settings.logLevel;
-    settingsLogging.hidden = logLevelFacts === undefined;
-    settingsPermissionsList.append(rows.buildRow("autoApprovePermissions", facts));
-    settingsConversationList.append(rows.buildRow("busySendMode", facts), rows.buildRow("inactivityWarningSeconds", facts));
-    if (facts.settings.promptHistory !== undefined) settingsConversationList.append(rows.buildRow("promptHistory", facts));
-    if (facts.settings.keepUnsent !== undefined) settingsConversationList.append(rows.buildRow("keepUnsent", facts));
-    if (logLevelFacts !== undefined) settingsLoggingList.append(rows.buildRow("logLevel", facts));
+    settingsLogging.hidden = true;
+    for (const key of SETTINGS_ORDER) {
+      if (facts.settings[key] === undefined) continue;
+      const target = settingsSections[SETTINGS_META[key].section];
+      target.list.append(rows.buildRow(key, facts));
+      target.section.hidden = false;
+    }
     rows.restoreFocus(focus);
   }
 
@@ -400,10 +391,6 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     settingsConflict.hidden = true;
   }
 
-  function parseSettingDraft(key: SettingsKey, raw: string): { ok: true; value: SettingsValue } | { ok: false; message: string } {
-    return SETTINGS_META[key].parseDraft(raw);
-  }
-
   type SubmitOptions = {
     scope?: SettingsScope;
     expectedRevision?: string | null;
@@ -413,84 +400,47 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
 
   type CommitOutcome = SettingsCommitOutcome;
 
-  /** Give up the changes of `keys` and show what is stored. Other changes stay. */
-  function useStored(keys: readonly SettingsKey[]): void {
-    edits.discard(keys);
-    const facts = currentSettingsFacts();
-    if (facts !== undefined) edits.sync(facts);
+  function applyOutcome(key: SettingsKey, outcome: SettingsWriteResult): CommitOutcome {
+    switch (outcome.kind) {
+      case "sent":
+        setSettingsStatus(
+          outcome.operation === "remove" ? SETTINGS_WRITE_COPY.removing : SETTINGS_WRITE_COPY.saving,
+          "pending",
+        );
+        clearRowNotice(key);
+        return "sent";
+      case "offline":
+        setSettingsStatus(SETTINGS_WRITE_COPY.offline(outcome.operation), "refused");
+        return "refused-offline";
+      case "no-project":
+        setSettingsStatus(SETTINGS_WRITE_COPY.noProject(outcome.operation), "refused");
+        return "skipped";
+      case "invalid":
+        showSettingsInvalid(key, outcome.message);
+        setSettingsStatus(SETTINGS_WRITE_COPY.fixValue, "refused");
+        return "skipped";
+      case "nothing-to-remove":
+        setSettingsStatus(SETTINGS_WRITE_COPY.nothingToRemove, "refused");
+        return "skipped";
+      case "busy":
+      case "skipped":
+        return "skipped";
+    }
   }
 
-  function refuseOfflineText(operation: "save" | "remove"): string {
-    return operation === "remove"
-      ? "Refused: reconnecting — nothing was removed."
-      : "Refused: reconnecting — the change was not saved.";
+  /** Give up the changes of `keys` and show what is stored. Other changes stay. */
+  function useStored(keys: readonly SettingsKey[]): void {
+    session.useStored(keys);
   }
 
   function submitSetting(key: SettingsKey, opts: SubmitOptions = {}): CommitOutcome {
-    const scope: SettingsScope = opts.scope !== undefined && settingAllowsScope(key, opts.scope) ? opts.scope : activeScope(key);
-    const edit = edits.edit(key, scope);
-    if (edit === undefined) return "skipped";
-    if (edits.busy(key)) {
-      if (opts.origin === undefined && edit.state === "typed") edit.commitAfterSave = true;
-      return "skipped";
-    }
-    if (!ctx.connectionIsUsable()) {
-      setSettingsStatus(refuseOfflineText("save"), "refused");
-      return "refused-offline";
-    }
-    if (scope === "project" && ctx.session.selection.kind !== "present") {
-      setSettingsStatus("Refused: select a project before saving a project override.", "refused");
-      return "skipped";
-    }
-    const parsed = parseSettingDraft(key, opts.value ?? edit.value);
-    if (!parsed.ok) {
-      showSettingsInvalid(key, parsed.message);
-      setSettingsStatus("Refused: fix the highlighted value.", "refused");
-      return "skipped";
-    }
-    const value = parsed.value;
-    const expectedRevision = opts.expectedRevision !== undefined
-      ? opts.expectedRevision
-      : edit.revision;
-    const projection = currentSettingsFacts()?.settings[key];
-    const layer = scope === "project" ? projection?.layers.project : projection?.layers.global;
-    const previous: StoredLayer = layer === undefined ? { present: false } : { present: true, value: layer.value };
-    edits.begin(edit, { operation: "save", scope, previous, origin: opts.origin ?? "user" });
-    setSettingsStatus("Saving…", "pending");
-    ctx.postToHost({ command: "settings/save", scope, key, value, expectedRevision });
-    if (!edits.busy(key)) return "refused-offline";
-    clearRowNotice(key);
-    return "sent";
+    return applyOutcome(key, session.save(key, opts));
   }
 
   /** A removal deletes the layer entry (inherit/default). It is never a write
    * of 0 or of any other value — the clear-control cannot disable implicitly. */
   function removeSetting(key: SettingsKey, opts: Omit<SubmitOptions, "value"> = {}): CommitOutcome {
-    if (edits.busy(key)) return "skipped";
-    const scope: SettingsScope = opts.scope !== undefined && settingAllowsScope(key, opts.scope) ? opts.scope : activeScope(key);
-    const edit = edits.edit(key, scope);
-    if (edit === undefined) return "skipped";
-    if (!ctx.connectionIsUsable()) {
-      setSettingsStatus(refuseOfflineText("remove"), "refused");
-      return "refused-offline";
-    }
-    if (scope === "project" && ctx.session.selection.kind !== "present") {
-      setSettingsStatus("Refused: select a project before removing a project override.", "refused");
-      return "skipped";
-    }
-    const expectedRevision = opts.expectedRevision !== undefined
-      ? opts.expectedRevision
-      : edit.revision;
-    if (expectedRevision === null) {
-      setSettingsStatus("Nothing to remove — that scope has no stored value.", "refused");
-      return "skipped";
-    }
-    edits.begin(edit, { operation: "remove", scope, previous: { present: false }, origin: opts.origin ?? "user" });
-    setSettingsStatus("Removing…", "pending");
-    ctx.postToHost({ command: "settings/remove", scope, key, expectedRevision });
-    if (!edits.busy(key)) return "refused-offline";
-    clearRowNotice(key);
-    return "sent";
+    return applyOutcome(key, session.remove(key, opts));
   }
 
   function renderSettingsConflict(conflict: SettingsConflict): void {
@@ -503,10 +453,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     const detail = document.createElement("p");
     detail.dataset.role = "settings-current";
     const scopeLabel = SCOPE_LABELS[conflict.scope];
-    const current = conflict.current;
-    const currentText = current === null || current === undefined
-      ? "this setting no longer exists in that scope"
-      : formatSettingsValue(conflict.key, current as SettingsValue);
+    const currentText = settingsConflictCurrentText(conflict.key, conflict.current);
     detail.textContent = `Current in ${scopeLabel}: ${currentText}.`;
     const revision = document.createElement("details");
     const revisionSummary = document.createElement("summary");
@@ -534,48 +481,29 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     useCurrent.addEventListener("click", () => {
       // Sync from the facts first, then apply what the rejection told us — it
       // can be newer than the facts this page holds.
-      useStored([conflict.key]);
-      const edit = edits.edit(conflict.key, conflict.scope);
-      if (edit !== undefined) {
-        edit.value = conflict.current === null || conflict.current === undefined ? "" : String(conflict.current);
-        edit.revision = conflict.entryRevision;
-      }
+      session.useCurrent(conflict.key, conflict.scope, conflict.current, conflict.entryRevision);
       hideSettingsConflict();
       settingsNotice.hidden = true;
       renderSettings();
-      setSettingsStatus("Using the current value.", "current");
+      setSettingsStatus(SETTINGS_WRITE_COPY.usingCurrent, "current");
     });
     settingsConflict.append(heading, detail, revision, applyMine, useCurrent);
     settingsConflict.hidden = false;
   }
 
-  function rememberSettingsFacts({ projectId, revision, settings }: ServerFrameOf<"settings/management" | "settings/effective">): SettingsFacts {
-    const facts: SettingsFacts = { revision, settings };
-    settingsFacts.set(settingsFactsKeyOf(projectId), facts);
-    return facts;
-  }
-
   /** Frames by `t`; each frame type has exactly one handler. */
-  const frames = frameTable("early", createSettingsFrames({
-    selection: () => ctx.session.selection,
-    postToHost: message => ctx.postToHost(message),
-    permissionRules,
-    rememberFacts: rememberSettingsFacts,
-    factsKeyOf: settingsFactsKeyOf,
-    syncFacts: facts => edits.sync(facts),
-    renderSettings,
-    hasUnsaved: key => edits.hasUnsaved(key),
-    takeOwnEcho: (key, facts) => edits.takeOwnEcho(key, facts),
-    showChangedNotice: showSettingsChangedNotice,
-    showStatus: setSettingsStatus,
-    keyLabel: settingsKeyLabel,
-    confirmed: (key, revision) => edits.confirmed(key, revision),
-    refused: key => edits.refused(key),
-    showRowNotice,
-    hideConflict: hideSettingsConflict,
-    showConflict: renderSettingsConflict,
-    submit: (key, opts) => { submitSetting(key, { scope: opts.scope }); },
-  }));
+  const frames = frameTable("early", {
+    ...createSettingsFrames(session, {
+      render: renderSettings,
+      showChangedNotice: showSettingsChangedNotice,
+      showStatus: setSettingsStatus,
+      showRowNotice,
+      hideConflict: hideSettingsConflict,
+      showConflict: renderSettingsConflict,
+      submit: (key, scope) => { submitSetting(key, { scope }); },
+    }),
+    "permission-rules": (message: ServerFrameOf<"permission-rules">) => permissionRules.receive(message),
+  });
 
   function mount(): void {
     ctx.drawerHome.append(settingsShell);
@@ -588,10 +516,10 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     selectedScope = projectOpen() ? "project" : "global";
     hideSettingsConflict();
     settingsNotice.hidden = true;
-    const facts = currentSettingsFacts();
-    if (facts !== undefined) edits.sync(facts);
+    const facts = session.facts();
+    if (facts !== undefined) session.sync();
     renderSettings();
-    ctx.postToHost({ command: "settings/read" });
+    session.read();
     readPermissionRules();
   }
 
@@ -605,7 +533,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   }
 
   function requestRead(): void {
-    ctx.postToHost({ command: "settings/read" });
+    session.read();
     if (isOpen()) readPermissionRules();
   }
 
@@ -616,15 +544,14 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   function resetTransient(): void {
     // A reopened drawer must render server facts, not an edit whose save died
     // with the socket; a fresh edit marks it changed again.
-    edits.reset();
+    session.reset();
     if (settingsStatus.dataset.result === "pending") setSettingsStatus("", "");
   }
 
   function refuseOffline(message: Record<string, unknown>): void {
     const operation = message.command === "settings/remove" ? "remove" : "save";
-    const key = typeof message.key === "string" && isSettingsKey(message.key) ? message.key : undefined;
-    edits.unsent(operation, key, message.scope);
-    setSettingsStatus(refuseOfflineText(operation), "refused");
+    session.refuseOffline(message);
+    setSettingsStatus(SETTINGS_WRITE_COPY.offline(operation), "refused");
   }
 
   return {
@@ -634,7 +561,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     open,
     close,
     isOpen,
-    hasUnsavedEdits: () => edits.hasUnsaved(),
+    hasUnsavedEdits: () => session.hasUnsaved(),
     requestRead,
     setAuthorized,
     resetTransient,

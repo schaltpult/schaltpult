@@ -34,9 +34,6 @@ export interface AgentsIntents {
   chooseFolderHint(agentName: string): void;
 }
 
-/** Whether every labelled scope renders a row badge or Global is omitted. */
-export type ScopeBadges = "all" | "non-global";
-
 // --- Constant inline SVG templates: 16×16, currentColor, aria-hidden.
 const SVG_OPEN = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">';
 const CHEVRON_SVG = `${SVG_OPEN}<path d="M6 4l4 4-4 4"/></svg>`;
@@ -80,8 +77,6 @@ export type RowEls = {
   item: HTMLElement;
   label: HTMLElement;
   desc: HTMLElement;
-  /** Browser-only source-scope chip; absent on native rows. */
-  scope?: HTMLElement;
   /** Agent rows: chevron twistie. */
   chevron?: HTMLElement;
   /** Agent rows: robot glyph (hidden while spinner shows). */
@@ -128,7 +123,6 @@ function actionBtn(cls: string, label: string, svg: string, action: string): HTM
 
 type AgentsRowsPort = {
   readonly intents: AgentsIntents;
-  readonly scopeBadges: ScopeBadges;
   /** Latest applied row data and live row elements, shared by reference. */
   readonly current: Map<string, AgentsRowView>;
   readonly inline: AgentsInlineController;
@@ -141,7 +135,7 @@ type AgentsRowsPort = {
 
 export function createAgentRows(port: AgentsRowsPort) {
   const {
-    intents, scopeBadges, current, inline, permits, openMenu, closeMenuForRow, activateRow,
+    intents, current, inline, permits, openMenu, closeMenuForRow, activateRow,
     handleRowKey,
   } = port;
 
@@ -335,21 +329,6 @@ export function createAgentRows(port: AgentsRowsPort) {
     else els.label.removeAttribute("title"); // snapshot is the single source
     setText(els.desc, row.description ?? "");
     toggleHidden(els.desc, row.description === undefined);
-    // The chip exists only while the snapshot carries the
-    // browser-only scope fact, so native rows stay byte-identical.
-    const scope = row.scopeLabel !== undefined && (scopeBadges === "all" || row.scopeLabel !== "Global")
-      ? row.scopeLabel
-      : undefined;
-    if (scope !== undefined) {
-      if (els.scope === undefined) {
-        els.scope = h("span", "row-scope");
-        els.item.insertBefore(els.scope, els.desc);
-      }
-      setText(els.scope, scope);
-    } else if (els.scope !== undefined) {
-      els.scope.remove();
-      els.scope = undefined;
-    }
     if (row.openable === false) els.item.setAttribute("aria-disabled", "true");
     else els.item.removeAttribute("aria-disabled");
 

@@ -18,7 +18,7 @@ Run Schaltpult and the agents it spawns inside a sandbox, ideally a **dedicated 
 
 ## Running on Bun
 
-Start the server and the terminal client on Bun only with the launchers from the tarballs. Plain `bun` loads `bunfig.toml`, which can run code, and `.env` from the current directory before Schaltpult starts, and that directory may be an untrusted project. The launchers turn both off. Node does not load these files.
+Start the server and the terminal client on Bun only with the launchers of the package, `bin/schaltpult-web` and `bin/schaltpult-tui`. Plain `bun` loads `bunfig.toml`, which can run code, and `.env` from the current directory before Schaltpult starts, and that directory may be an untrusted project. The launchers turn both off. Node does not load these files.
 
 ## Web app access control
 
@@ -58,6 +58,8 @@ A phone browser on the same LAN without a VPN only reaches the server with a non
 ## Project files and containment
 
 The web app's project files region is read-only and re-checks containment on every list and read: traversal, absolute paths, escaping symlinks and swapped links are refused. This is path containment, **not an OS sandbox**. A hardlink inside the project to an outside file is indistinguishable from a project file.
+
+For the change counts and **Uncommitted changes**, the server runs your installed git, only with commands that do not write to the repository, and only in projects where you have approved an agent. As in your terminal, filters that the repository's git configuration defines can run then. Its fsmonitor is switched off, and git's refusal to read a folder of another user is respected.
 
 ## Privacy
 

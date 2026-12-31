@@ -17,12 +17,16 @@ import { getOwnValue } from "../storage/dictionary.js";
 import { isResetPhrase } from "../wire/resetPhrase.js";
 import { MODE_LABEL, MODE_SUBJECT } from "../presentation/displayModeCopy.js";
 import { DISPLAY_MODE_KINDS, MODE_CYCLE, type DisplayModeKind, type VisibilityMode } from "../wire/visibilityMode.js";
+import { gitCounts } from "../presentation/uncommittedChanges.js";
 import { reviewSummary } from "../presentation/changeReview.js";
-import { changesPage, chatReview } from "./changesPage.js";
+import { changesPage, chatReview, uncommittedPage, type ChangesSource } from "./changesPage.js";
 import { permissionRulesPage } from "./permissionRulesPage.js";
+import { serverSettingsPage } from "./serverSettingsPage.js";
 import { agentDefinitionsPage } from "./agentDefinitions.js";
 import { savedPromptsPage } from "./savedPromptsPage.js";
 import { SAVED_PROMPTS_COPY } from "../presentation/savedPromptsView.js";
+import { continueWithPage } from "./continueWithPage.js";
+import { CONTINUE_WITH_COPY } from "../presentation/continueWith.js";
 import { CONTEXT_NOTICE_COPY } from "../presentation/contextNotice.js";
 import { QUOTE_COPY, quoted } from "../presentation/messageParts.js";
 import type { ChatMemory } from "../presentation/chatMemory.js";
@@ -125,8 +129,8 @@ export type MenuHost = {
   sendLater(at: number): void;
   /** Offer the agents for a new chat. */
   newChat(): void;
-  /** All edits of a file the chat changed. */
-  viewChanges(path: string): void;
+  /** What changed in one file. */
+  viewChanges(path: string, source: ChangesSource): void;
   copy(text: string): void;
   tell(text: string): void;
   displayMode(kind: DisplayModeKind): VisibilityMode;
@@ -142,6 +146,9 @@ export type MenuHost = {
   /** Change a text in the user's editor; absent like the one above. */
   editText?(text: string, done: (text: string) => void): void;
   jump(step: 1 | -1): void;
+  /** Whether the current chat offers the back-to-last-seen link. */
+  backToLastSeen(): boolean;
+  goToLastSeen(): void;
   /** Open the search box over the transcript. */
   findInChat(): void;
   /** Show or hide the context use, plan, running work and queued messages. */
@@ -207,9 +214,12 @@ function searchEntry({ key, path, entry }: SearchLeaf): MenuEntry {
 }
 
 /** "Review changes" of the displayed chat. */
-const chatChanges = (client: TuiClient, theme: Theme, host: MenuHost): MenuPage => changesPage(client, theme, {
+const chatChanges = (client: TuiClient, theme: Theme, host: MenuHost, page = changesPage): MenuPage => page(client, theme, {
   notes: () => host.memory().reviewNotes(client.feed.model.session.currentChatId), view: host.viewChanges, add: host.append, tell: host.tell,
 });
+
+/** "Uncommitted changes" of its project. */
+export const uncommittedMenu = (client: TuiClient, theme: Theme, host: MenuHost): MenuPage => chatChanges(client, theme, host, uncommittedPage);
 
 /** One value of a session option, cleaned and without styling. */
 type OptionValueRow = {
@@ -622,19 +632,6 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     }];
   }
 
-  function sentMessagesPage(): MenuPage {
-    return {
-      title: COMMAND_COPY["panel.savingMessages"].title,
-      note: () => "The server keeps the last messages you sent in each project, so that every client can search them, and your drafts and queued messages, so that they survive a restart. They can contain secrets.",
-      entries: () => [
-        { id: "save", label: "Save sent messages", run: () => client.saveMessages("promptHistory", true) },
-        { id: "off", label: "Do not save sent messages, and remove the saved ones", run: () => client.saveMessages("promptHistory", false) },
-        { id: "save-unsent", label: "Save drafts and queued messages", run: () => client.saveMessages("keepUnsent", true) },
-        { id: "off-unsent", label: "Do not save drafts and queued messages, and remove the saved ones", run: () => client.saveMessages("keepUnsent", false) },
-      ],
-    };
-  }
-
   // --- The first page --------------------------------------------------------
 
   function childEntries(): MenuEntry[] {
@@ -848,17 +845,43 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     }];
   }
 
+  function uncommittedEntries(): MenuEntry[] {
+    if (!isChat() || !client.git.offered()) return [];
+    const mark = gitCounts(client.git.status());
+    return [{
+      id: "uncommitted", label: COMMAND_COPY["transcript.uncommittedChanges"].label, keywords: "git diff", ...(mark === "" ? {} : { mark }),
+      open: () => uncommittedMenu(client, theme, host),
+    }];
+  }
+
   const copyEntries = (): MenuEntry[] => feed.transcript.items().length === 0 ? [] : [{
     id: "copy", label: withEllipsis(COMMAND_COPY["transcript.copy"].label), open: () => copyPage(feed.transcript.items, host.copy),
   }];
 
-  const messageActionEntries = (): MenuEntry[] => !hasMessages(feed.transcript.items()) ? [] : [
-    { id: "save-markdown", label: withEllipsis(SAVE_MARKDOWN_COPY.action), ask: saveMarkdown },
-    { id: "find", label: withEllipsis(COMMAND_COPY["transcript.find"].label), mark: host.keys.name("findInChat"), run: host.findInChat },
-    { id: "previous", label: COMMAND_COPY["transcript.previousMessage"].label, mark: host.keys.name("previousMessage"), run: () => host.jump(-1) },
-    { id: "next", label: COMMAND_COPY["transcript.nextMessage"].label, mark: host.keys.name("nextMessage"), run: () => host.jump(1) },
-    { id: "own-messages", label: OWN_PROMPTS_COPY.action, mark: host.keys.name("ownMessages"), run: host.ownMessages },
-  ];
+  const messageActionEntries = (): MenuEntry[] => {
+    const back: MenuEntry[] = host.backToLastSeen()
+      ? [{ id: "back-to-last-seen", label: COMMAND_COPY["transcript.backToLastSeen"].label, run: host.goToLastSeen }]
+      : [];
+    if (!hasMessages(feed.transcript.items())) return back;
+    return [
+      { id: "save-markdown", label: withEllipsis(SAVE_MARKDOWN_COPY.action), ask: saveMarkdown },
+      {
+        id: "continue-with", label: CONTINUE_WITH_COPY.action,
+        open: () => continueWithPage({
+          ask: () => client.continueOptions(),
+          submit: (agent, scope) => { client.command("chat/continue-with", { agent, scope }); },
+          tell: host.tell,
+          refresh: client.refresh,
+          close: host.close,
+        }, theme),
+      },
+      { id: "find", label: withEllipsis(COMMAND_COPY["transcript.find"].label), mark: host.keys.name("findInChat"), run: host.findInChat },
+      { id: "previous", label: COMMAND_COPY["transcript.previousMessage"].label, mark: host.keys.name("previousMessage"), run: () => host.jump(-1) },
+      ...back,
+      { id: "next", label: COMMAND_COPY["transcript.nextMessage"].label, mark: host.keys.name("nextMessage"), run: () => host.jump(1) },
+      { id: "own-messages", label: OWN_PROMPTS_COPY.action, mark: host.keys.name("ownMessages"), run: host.ownMessages },
+    ];
+  };
 
   const displayEntries = (): MenuEntry[] => DISPLAY_MODE_KINDS.map(kind => ({
     id: `display:${kind}`, label: withEllipsis(COMMAND_COPY["panel.displayOf"].label({ subject: MODE_SUBJECT[kind].toLowerCase() })),
@@ -919,7 +942,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     id: "permission-rules", label: COMMAND_COPY["panel.alwaysAllowed"].label,
     open: () => permissionRulesPage({ ask: client.permissionRules, tell: host.tell, refresh: client.refresh, close: host.close }),
   }];
-  const sentMessagesEntries = (): MenuEntry[] => [{ id: "sent-messages", label: COMMAND_COPY["panel.savingMessages"].label, open: sentMessagesPage }];
+  const serverSettingsEntries = (): MenuEntry[] => [{ id: "server-settings", label: COMMAND_COPY["panel.serverSettings"].label, open: () => serverSettingsPage(client, theme, host) }];
   const resetEntries = (): MenuEntry[] => [{ id: "reset", label: withEllipsis(COMMAND_COPY["panel.resetSettings"].label), ask: reset }];
 
   function optionSearchLeaves(): SearchLeaf[] {
@@ -960,6 +983,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
   let promptsSearchPage: MenuPage | undefined;
   let permissionSearchPage: MenuPage | undefined;
   let agentSearchPage: MenuPage | undefined;
+  let serverSettingsSearchPage: MenuPage | undefined;
 
   const pageLeaves = (page: MenuPage, key: readonly string[], path: readonly string[]): SearchLeaf[] =>
     (page.all?.() ?? page.entries())
@@ -986,8 +1010,8 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
   const agentSearchLeaves = (): SearchLeaf[] =>
     pageLeaves(agentSearchPage ??= agentDefinitionsPage(client.agentDefinitions, theme, { close: host.close, newChat: host.newChat }),
       ["server", "agents"], [GROUP_LABEL.server, COMMAND_COPY["panel.agentDefinitions"].label]);
-  const sentMessagesSearchLeaves = (): SearchLeaf[] =>
-    pageLeaves(sentMessagesPage(), ["server", "sent-messages"], [GROUP_LABEL.server, COMMAND_COPY["panel.savingMessages"].label]);
+  const serverSettingsSearchLeaves = (): SearchLeaf[] =>
+    pageLeaves(serverSettingsSearchPage ??= serverSettingsPage(client, theme, host), ["server", "server-settings"], [GROUP_LABEL.server, COMMAND_COPY["panel.serverSettings"].label]);
 
   type MenuSource = {
     readonly id: string;
@@ -1037,6 +1061,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     { id: "saved-prompts", group: "write", build: savedPromptsEntries, deeper: promptsSearchLeaves },
     { id: "kept", group: "write", build: keptEntries, deeper: keptSearchLeaves },
     { id: "review", group: "project", build: reviewEntries },
+    { id: "uncommitted", group: "project", build: uncommittedEntries },
     { id: "history", group: "project", build: historyEntries },
     { id: "files", group: "project", build: filesEntries, deeper: filesSearchLeaves },
     { id: "next-input", group: "project", build: nextInputEntries },
@@ -1051,7 +1076,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     { id: "stop-server", group: "server", build: stopServerEntries },
     { id: "agent-definitions", group: "server", build: agentEntries, deeper: agentSearchLeaves },
     { id: "permission-rules", group: "server", build: permissionRuleEntries, deeper: permissionSearchLeaves },
-    { id: "sent-messages", group: "server", build: sentMessagesEntries, deeper: sentMessagesSearchLeaves },
+    { id: "server-settings", group: "server", build: serverSettingsEntries, deeper: serverSettingsSearchLeaves },
     { id: "reset", group: "server", build: resetEntries },
   ];
 

@@ -38,7 +38,7 @@ const FEATURE_MODULES = {
   launcher: ["launcherFeature.js", "createLauncherFeature"],
   palette: ["paletteFeature.js", "createPaletteFeature"],
   chatMount: ["chatMountFeature.js", "createChatMountFeature"],
-  search: ["searchFeature.js", "createSearchFeature"],
+  chatsFilter: ["chatsFilterFeature.js", "createChatsFilterFeature"],
 } as const;
 
 export type FeatureName = keyof typeof FEATURE_MODULES;

@@ -10,11 +10,11 @@ import { ChatRow } from "../src/tui/views/chatRow.js";
 import { isAuthRequired } from "../src/util/errors.js";
 import { keyText, pressed, shortcutGroups, SHORTCUTS, type ShortcutId } from "../src/webview/shortcuts.js";
 import { createMockAgent } from "./mocks/agent.js";
-import { Element, loadSourceModule, minimalContext, textOf } from "./support/fakeDom.js";
+import { Element, geometryReadCount, loadSourceModule, minimalContext, resetGeometryReads, textOf } from "./support/fakeDom.js";
 import { createRecordingLog } from "./support/recordingLog.js";
 import { aggregateFixture } from "./support/aggregateFixture.js";
 import { createManualClock } from "./support/manualClock.js";
-import { settle } from "./support/ticks.js";
+import { flushMicrotasks, settle } from "./support/ticks.js";
 
 const user = (id: string, text = id, more = {}) => ({ type: "user", id, text, ...more });
 const agent = (id: string, more = {}) => ({ type: "agent", id, text: id, html: id, ...more });
@@ -93,8 +93,9 @@ describe("the transcript with finished turns", () => {
     append(item: object): void; patch(id: string, item: object): void; apply(run: () => void): void;
     replaceSnapshot(items: object[], target: object): void; setTurnRunning(running: boolean): void; goTo(id: string): boolean; dispose(): void;
     setUnseenMarker(id: string | null): void;
+    setQuestionsWaiting(questions: number, permissions?: number): void;
   };
-  function mount(timers?: Record<string, unknown>) {
+  function mount(timers?: Record<string, unknown>, env: Record<string, unknown> = {}) {
     const dom = minimalContext({ timers });
     const load = <T>(name: string): T => loadSourceModule<T>(dom, `src/webview/${name}.js`);
     const { ViewPreferences } = load<{ ViewPreferences: new () => unknown }>("viewPreferences");
@@ -103,6 +104,7 @@ describe("the transcript with finished turns", () => {
     const view = createTimelineView(el, {
       chatId: () => "c1", scope: () => "root", prefs: new ViewPreferences(), emit: () => undefined, onCrashSeen: () => undefined,
       receipts: true,
+      ...env,
     });
     const order = (): string[] => el.children.map(child => child.dataset.id ?? child.dataset.role ?? child.className);
     return { dom, el, view, order };
@@ -146,6 +148,147 @@ describe("the transcript with finished turns", () => {
     clock.advance(1_000);
     await settle();
     assert.deepEqual(order(), ["u1", "row tool-run", "turn-receipt"]);
+    view.dispose();
+  });
+
+  it("appends without geometry reads when no marker shows or the summary stays the same", async () => {
+    const clock = createManualClock();
+    const { view } = mount({
+      setTimeout: (run: () => void, ms?: number) => clock.setTimer(run, ms ?? 0),
+      clearTimeout: (handle: unknown) => clock.clearTimer(handle),
+    });
+    view.replaceSnapshot([user("u1"), agent("a1")], { pinned: false });
+    resetGeometryReads();
+    for (let index = 0; index < 20; index++) view.append({ type: "notice", id: `n${index}`, text: `n${index}` });
+    assert.equal(geometryReadCount(), 0, "no marker: appending reads no geometry");
+    view.setUnseenMarker("a1");
+    resetGeometryReads();
+    view.setUnseenMarker("a1");
+    assert.equal(geometryReadCount(), 0, "repeating the same marker reads no geometry");
+    for (let index = 0; index < 20; index++) view.append({ type: "agent", id: `b${index}`, text: "more", html: "more" });
+    assert.equal(geometryReadCount(), 0, "a marker whose summary stays the same: appending reads no geometry");
+    clock.advance(1_000);
+    await flushMicrotasks();
+    assert.equal(geometryReadCount(), 0, "the summary timer reads no geometry while the text is unchanged");
+    view.dispose();
+  });
+
+  it("settles one burst of appends once without geometry reads inside it", async () => {
+    const reports: boolean[] = [];
+    const { el, view } = mount(undefined, {
+      onViewport: (state: { grewBelow: boolean }) => reports.push(state.grewBelow),
+    });
+    view.replaceSnapshot([user("u1"), { type: "notice", id: "n0", text: "n0" }], { pinned: false });
+    el.clientHeight = 60;
+    el.scrollTop = 0;
+    el.dispatch("scroll");
+    reports.length = 0;
+    resetGeometryReads();
+    view.apply(() => {
+      view.append({ type: "notice", id: "n1", text: "n1" });
+      view.append({ type: "notice", id: "n2", text: "n2" });
+    });
+    assert.equal(geometryReadCount(), 2, "only the burst's own start reads the two existing rows");
+    await flushMicrotasks();
+    assert.equal(reports.length, 1, "one burst settles once");
+    view.dispose();
+  });
+
+  it("keeps a detached reader's place when the summary gains a line", async () => {
+    const { el, view } = mount();
+    el.clientHeight = 60;
+    const items = [user("u1"), agent("a1"), ...Array.from({ length: 8 }, (_, index) => ({ type: "notice", id: `n${index}`, text: `n${index}` }))];
+    view.replaceSnapshot(items, { pinned: false });
+    view.setUnseenMarker("a1");
+    const marker = el.children.find(child => child.dataset.role === "unseen-marker")!;
+    Object.defineProperty(marker, "offsetHeight", {
+      configurable: true,
+      get: () => textOf(marker).includes("question") ? 40 : 20,
+    });
+    el.scrollTop = 60;
+    view.apply(() => view.setQuestionsWaiting(1, 0));
+    await flushMicrotasks();
+    assert.equal(el.scrollTop, 80, "the row at the viewport top keeps its place");
+    view.dispose();
+  });
+
+  it("keeps a reader at the end at the end when the summary gains a line", async () => {
+    const { el, view } = mount();
+    el.clientHeight = 60;
+    const items = [user("u1"), { type: "notice", id: "n1", text: "n1" }, { type: "notice", id: "n2", text: "n2" }, agent("a1"), { type: "notice", id: "n3", text: "n3" }];
+    view.replaceSnapshot(items, { pinned: false });
+    view.setUnseenMarker("a1");
+    const marker = el.children.find(child => child.dataset.role === "unseen-marker")!;
+    Object.defineProperty(marker, "offsetHeight", {
+      configurable: true,
+      get: () => textOf(marker).includes("question") ? 40 : 20,
+    });
+    el.scrollTop = el.scrollHeight - el.clientHeight;
+    view.apply(() => view.setQuestionsWaiting(1, 0));
+    await flushMicrotasks();
+    assert.equal(el.scrollTop, el.scrollHeight, "the reader follows the new end of the transcript");
+    view.dispose();
+  });
+
+  it("follows the end after appended rows when the marker above goes in the same tick", async () => {
+    const { el, view } = mount();
+    el.clientHeight = 60;
+    const items = [user("u1"), agent("a1"), ...Array.from({ length: 8 }, (_, index) => ({ type: "notice", id: `n${index}`, text: `n${index}` }))];
+    view.replaceSnapshot(items, { pinned: false });
+    view.setUnseenMarker("a1");
+    const marker = el.children.find(child => child.dataset.role === "unseen-marker")!;
+    marker.offsetHeight = 100;
+    el.scrollTop = el.scrollHeight - el.clientHeight;
+    view.apply(() => {
+      for (let index = 0; index < 6; index++) view.append({ type: "notice", id: `x${index}`, text: `x${index}` });
+    });
+    view.setUnseenMarker(null);
+    await flushMicrotasks();
+    assert.equal(el.scrollTop, el.scrollHeight, "the reader stays at the end");
+    view.dispose();
+  });
+
+  it("follows the end after appended rows when the summary shrinks above the view in the same tick", async () => {
+    const { el, view } = mount();
+    el.clientHeight = 60;
+    const items = [user("u1"), agent("a1"), ...Array.from({ length: 8 }, (_, index) => ({ type: "notice", id: `n${index}`, text: `n${index}` }))];
+    view.replaceSnapshot(items, { pinned: false });
+    view.setUnseenMarker("a1");
+    const marker = el.children.find(child => child.dataset.role === "unseen-marker")!;
+    Object.defineProperty(marker, "offsetHeight", {
+      configurable: true,
+      get: () => textOf(marker).includes("question") ? 100 : 20,
+    });
+    view.setQuestionsWaiting(1, 0);
+    el.scrollTop = el.scrollHeight - el.clientHeight;
+    view.apply(() => {
+      for (let index = 0; index < 6; index++) view.append({ type: "notice", id: `x${index}`, text: `x${index}` });
+    });
+    view.setQuestionsWaiting(0, 0);
+    await flushMicrotasks();
+    assert.equal(el.scrollTop, el.scrollHeight, "the reader stays at the end");
+    view.dispose();
+  });
+
+  it("keeps a detached reader's place after appended rows and a summary change in the same tick", async () => {
+    const { el, view } = mount();
+    el.clientHeight = 60;
+    const items = [user("u1"), agent("a1"), ...Array.from({ length: 8 }, (_, index) => ({ type: "notice", id: `n${index}`, text: `n${index}` }))];
+    view.replaceSnapshot(items, { pinned: false });
+    view.setUnseenMarker("a1");
+    const marker = el.children.find(child => child.dataset.role === "unseen-marker")!;
+    Object.defineProperty(marker, "offsetHeight", {
+      configurable: true,
+      get: () => textOf(marker).includes("question") ? 100 : 20,
+    });
+    view.setQuestionsWaiting(1, 0);
+    el.scrollTop = 160;
+    view.apply(() => {
+      for (let index = 0; index < 6; index++) view.append({ type: "notice", id: `x${index}`, text: `x${index}` });
+    });
+    view.setQuestionsWaiting(0, 0);
+    await flushMicrotasks();
+    assert.equal(el.scrollTop, 80, "the row at the viewport top keeps its place");
     view.dispose();
   });
 

@@ -33,6 +33,7 @@ import {
 import { createSendLaterForm, type SendLaterForm } from "./sendLaterForm.js";
 import { createComposerQueue, EMPTY_QUEUED_VIEW } from "./composerQueue.js";
 import { pressed } from "./shortcuts.js";
+import { joinContinueDraft } from "../domain/continueWith.js";
 
 export const COMPOSER_MIN_PX = 90;
 export const COMPOSER_MAX_PX = 400;
@@ -159,6 +160,9 @@ export interface Composer {
   queuedTextResult(id: string, result: { status: "present"; text: string } | { status: "absent" }): void;
   /** Place host-committed recovered text, caret at the end. */
   setRecoveredDraft(text: string, authoritative?: boolean): void;
+  /** Put the continuing conversation before the typed text and report the
+   * joined draft; false when together they exceed the cap (text stays). */
+  applyContinueDraft(conversation: string): boolean;
   /** Shell-supplied refusal copy for the existing polite note. */
   showPasteRefusal(text: string): void;
   /** Put text at the caret, as if the user had pasted it. */
@@ -1054,6 +1058,25 @@ export function createComposer(opts: {
     if (document.activeElement === input) input.setSelectionRange(input.value.length, input.value.length);
   }
 
+  function applyContinueDraft(conversation: string): boolean {
+    if (disposed) return true;
+    const draft = input.value;
+    const start = input.selectionStart ?? draft.length;
+    const end = input.selectionEnd ?? start;
+    const joined = joinContinueDraft(conversation, draft);
+    if (!joined.joined) {
+      reported = undefined;
+      reportDraft(draft);
+      return false;
+    }
+    input.value = joined.text;
+    const atStart = draft === "" ? joined.text.length : joined.prefix + Math.min(start, end);
+    const atEnd = draft === "" ? joined.text.length : joined.prefix + Math.max(start, end);
+    input.setSelectionRange(atStart, atEnd);
+    onInput();
+    return true;
+  }
+
   function insertText(text: string): void {
     if (disposed) return;
     if (!submissionPending() && !input.disabled) {
@@ -1137,6 +1160,7 @@ export function createComposer(opts: {
     acceptance,
     queuedTextResult: queue.queuedTextResult,
     setRecoveredDraft,
+    applyContinueDraft,
     /** Host-owned refusal copy; the renderer only writes it
      * to the existing polite note and never derives authority or a path. */
     showPasteRefusal(text: string) {

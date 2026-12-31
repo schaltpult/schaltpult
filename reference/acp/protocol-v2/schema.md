@@ -472,6 +472,8 @@ The Agent returns metadata about sessions, with optional filtering and paginatio
 
 Request parameters for listing existing sessions.
 
+`session/list` is read-only. It does not resume or modify any session.
+
 **Type:** Object
 
 **Properties:**
@@ -492,13 +494,15 @@ Omitted and `null` are equivalent and mean the first page is requested.
 
 **cwd** `[AbsolutePath](#absolutepath) | null`
 
-Filter sessions by working directory. Must be an absolute path.
+The absolute path of the working directory to match. The Agent MUST
+reject a relative path with `-32602` (Invalid params).
 
-Only sessions whose `cwd` is this same directory match. Subdirectories and
-`additionalDirectories` don't. Agents MAY normalize paths when comparing.
+Only sessions with the same `cwd` match. The filter excludes subdirectories
+and paths listed only in `additionalDirectories`. The Agent MAY normalize
+paths before comparing them.
 
-Omitted and `null` are equivalent and mean sessions are not filtered by working directory.
-Clients keep the same value when following `nextCursor`.
+Optional. Omitted and `null` both disable this filter. Clients keep the
+same value when following `nextCursor`.
 
 #### ListSessionsResponse
 
@@ -575,25 +579,26 @@ additional roots are activated for the new session.
 Initial values for the new session's configuration options.
 
 Clients MUST NOT send `configOptions` unless the Agent advertises `session.options`.
-When they include the field, they MUST send an array. Omit it or send `[]` to use
-the Agent's defaults for the new session.
+If a Client includes this field, it MUST send an array. Omit the field or
+send `[]` to use the Agent's defaults.
 
-The Agent applies the entries in order, as if the Client had called
-`session/set_config_option` once per entry after setup.
+The Agent MUST reject the request with `-32602` (Invalid params) for a
+malformed entry, a duplicate `configId`, or a value `type` it does not support.
+These checks apply even when the `configId` is unknown.
 
-The Agent MUST reject the request with `-32602` (Invalid params) if an entry does not
-match the schema or two entries have the same `configId`. It MUST ignore an entry if
-the `configId` is unknown, the `type` does not match the option, or the option does
-not accept the value at that point.
+If the request passes these checks, the Agent applies the entries in order.
+It MUST ignore an entry if the `configId` is unknown, the option expects a
+different value type, or the option does not accept the value at that point.
 
-The Agent MUST return the values the session actually has in `configOptions` in the
-response. It SHOULD NOT send `config_option_update` notifications for these entries.
-It SHOULD NOT send other `session/update` notifications caused by these entries
-before it responds.
+The Agent MUST return the session's current option values in `configOptions`.
+It SHOULD NOT send `config_option_update` notifications for these entries.
+It SHOULD NOT send other `session/update` notifications caused by these
+entries before it responds.
 
 **cwd** `[AbsolutePath](#absolutepath)` *required*
 
-The working directory for this session. Must be an absolute path.
+The working directory for this session. The Client MUST send an absolute path.
+If `cwd` is relative, the Agent MUST reject the request with `-32602` (Invalid params).
 
 **mcpServers** `[McpServer\[\]](#mcpserver)`
 
@@ -699,12 +704,16 @@ The working directory the session would use. Must be an absolute path.
 
 **sessionId** `[SessionId](#sessionid) | null`
 
-An existing session to get options for.
+The ID of an existing session.
 
-Optional. Omitted and `null` are equivalent and mean a new session. When present,
-the Agent returns what `session/resume` with the same `cwd` and
-`additionalDirectories` would return, with the same `cwd` rules. If the session
-does not exist, the Agent MUST respond with `-32002`.
+Optional. Omitted and `null` are equivalent and mean a new session.
+For an existing session, the Agent returns the options that `session/resume`
+would return for the same `cwd` and `additionalDirectories`. The same `cwd`
+rules apply.
+
+The Agent MUST NOT reject the request solely because the session isn't
+active on this connection. If the session does not exist, the Agent MUST
+respond with `-32002` (Resource not found).
 
 #### SessionOptionsResponse
 
@@ -794,23 +803,21 @@ See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/e
 
 Identifies one prompt submission within this session.
 
-Optional. Omitted and `null` are equivalent and mean no key. The Agent then handles
-the prompt without duplicate detection.
+Optional. Omitted and `null` are equivalent and disable duplicate detection.
+A key is an opaque, case-sensitive string of 1 to 255 characters. Agents MUST
+reject invalid keys with `-32602` (Invalid params) and MUST NOT treat them as omitted.
 
-The Client generates the key and sends the same key on every attempt for the same
-submission. Agents that advertise `capabilities.session` MUST support the key.
-A retry of a recorded insertion returns the original `messageId` without inserting
-another message.
+Agents that advertise `capabilities.session` MUST support the key. The Client
+generates one key per submission and reuses it on every retry. A retry of a
+recorded insertion returns the original `messageId` without inserting another message.
 
-The Agent MUST recognize the key for as long as it retains the message, including
-across connections and Agent restarts. For a live-only message, it MUST recognize
-the key while the session stays active on a connection. A retry with a forgotten
-key is a new submission, even immediately after reconnecting. If a duplicate
-would matter and the Client cannot rule it out, it SHOULD NOT retry automatically.
+The Agent MUST recognize the key for as long as it retains the message, even across
+connections and restarts. For a live-only message, the Agent MUST recognize the key
+while the session stays active on the connection.
 
-When present, the value is an opaque, case-sensitive string of 1 to 255 characters.
-Agents MUST reject any other value with `-32602` (Invalid params) and MUST NOT treat
-it as omitted.
+A retry with a forgotten key counts as a new submission. The Agent MUST assign a
+new `messageId` if it inserts the prompt again. The Client SHOULD NOT retry
+automatically if a duplicate would matter and it cannot rule one out.
 
 See protocol docs: [Retrying a prompt](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#retrying-a-prompt)
 
@@ -864,28 +871,25 @@ See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/e
 
 **messageId** `[MessageId](#messageid)` *required*
 
-Identifies the user message inserted into the ACP conversation.
+Required, non-null ID of the inserted user message.
 
-Required and non-null. Omission and explicit `null` are both invalid.
+Within a session, the Agent MUST assign a distinct ID to each insertion, even
+for identical input. A recognized retry returns the original ID.
 
-The corresponding user-message session update carries this same identifier and may arrive
-before or after this response. Agents MUST echo the message during the live session, but are
-not required to retain it. If retained and replayed, the message keeps this identifier.
+The Agent MUST report the message live with this ID. Updates can arrive before
+or after the response. The Agent need not retain the message. If the Agent
+replays the message, it MUST use the same ID.
 
 ### session/resume
 
-Resumes an existing session.
-
-The Agent resumes the session context so that the conversation
-can continue. If `replayFrom` is set, the Agent replays
-retained conversation history before responding.
+Resumes an existing session and optionally replays its retained history.
 
 #### ResumeSessionRequest
 
-Request parameters for resuming an existing session.
+Resumes an existing session and optionally replays its retained history.
 
-Resumes an existing session and optionally replays retained conversation
-history according to `replayFrom`.
+A [failed resume](https://agentclientprotocol.com/protocol/v2/session-setup.md#when-resume-fails)
+does not change whether the session is active on this connection.
 
 **Type:** Object
 
@@ -913,29 +917,33 @@ the request `cwd` matches the session's `cwd`.
 Initial values for the resumed session's configuration options.
 
 Clients MUST NOT send `configOptions` unless the Agent advertises `session.options`.
-When they include the field, they MUST send an array. Omit it or send `[]` to use
-the session's restored values.
+If a Client includes this field, it MUST send an array. Omit the field or
+send `[]` to keep the session's restored values.
 
-The Agent applies the entries in order, as if the Client had called
-`session/set_config_option` once per entry after setup. It applies the entries
-before it replays history for `replayFrom` and before it responds.
+The Agent MUST reject the request with `-32602` (Invalid params) for a
+malformed entry, a duplicate `configId`, or a value `type` it does not support.
+These checks apply even when the `configId` is unknown.
 
-The Agent MUST reject the request with `-32602` (Invalid params) if an entry does not
-match the schema or two entries have the same `configId`. It MUST ignore an entry if
-the `configId` is unknown, the `type` does not match the option, or the option does
-not accept the value at that point.
+If the request passes these checks, the Agent applies the entries in order.
+It MUST ignore an entry if the `configId` is unknown, the option expects a
+different value type, or the option does not accept the value at that point.
 
-The Agent MUST return the values the session actually has in `configOptions` in the
-response. It SHOULD NOT send `config_option_update` notifications for these entries on
-the requesting connection. If the session is active on other connections, the Agent
-SHOULD send `config_option_update` on those connections.
+The Agent applies the entries to the restored configuration before it replays
+history for `replayFrom` and before it responds.
+
+On success, the Agent MUST return the current values in `configOptions`
+and SHOULD NOT send `config_option_update` for these entries on this connection.
+If the resume fails and the session stays active, the Agent SHOULD send
+a `config_option_update` for any changes that took effect. In either case,
+it SHOULD report changes on other active connections with `config_option_update`.
 
 **cwd** `[AbsolutePath](#absolutepath)` *required*
 
-The working directory for this session. Must be an absolute path.
+The Client MUST send the absolute path to the session's working directory.
+The Agent MUST reject a relative path with `-32602` (Invalid params).
 
-Clients MUST send the session's working directory. Agents MAY reject a different directory
-with `-32602`, and MAY normalize paths when comparing.
+The Agent MAY normalize paths before comparing them. If the absolute path
+refers to a different directory, the Agent MAY reject the request with `-32602`.
 
 **mcpServers** `[McpServer\[\]](#mcpserver)`
 
@@ -946,17 +954,14 @@ NOT restore servers from earlier requests.
 
 **replayFrom** `[ReplayFrom](#replayfrom) | null`
 
-Inclusive cursor describing where conversation replay begins.
+Inclusive cursor for the first history entry to replay.
 
-Optional. Omitted and `null` are equivalent, and the Agent MUST NOT replay
-previous conversation history. Replay cursors are inclusive:
-replay includes the position identified by the cursor. Supplying
-`{ "type": "start" }` means the Agent MUST replay all retained
-conversation history before responding.
+Optional. If omitted or `null`, the Agent MUST NOT replay history.
+For `{ "type": "start" }`, the Agent MUST replay all retained history
+before returning a successful response.
 
-Agents MUST reject unsupported cursor types or malformed cursor values
-with `-32602` (Invalid params), rather than substituting another cursor
-or resuming without replay.
+The Agent MUST reject an unsupported or malformed cursor with
+`-32602` (Invalid params). It MUST NOT change the cursor or skip replay.
 
 **sessionId** `[SessionId](#sessionid)` *required*
 
@@ -1016,14 +1021,18 @@ Sets the current value for a session configuration option.
 
 #### SetSessionConfigOptionRequest
 
-Request parameters for setting a session configuration option.
+Parameters for `session/set_config_option`.
 
-Agents MUST support this method for any session the Client created or resumed
-where they advertise config options. For a child session, the child's
-capabilities decide whether the Client can send it, and none defined today
-permits it.
-Agents MUST reject an unknown `configId` or invalid value with `-32602` and leave the
-configuration unchanged.
+The Agent MUST support this method when it advertises config options for a
+session the Client created or resumed. Config options for child sessions are
+read-only. No child session capability currently permits this method.
+
+The Agent MUST NOT reject the request solely because foreground work is active.
+The Agent decides whether the change applies to work in progress or only to
+future work.
+
+If the `configId` is unknown or the value is invalid, the Agent MUST return
+`-32602` (Invalid params) and leave the configuration unchanged.
 
 See protocol docs: [Session Config Options](https://agentclientprotocol.com/protocol/v2/session-config-options.md#setting-a-config-option)
 
@@ -1079,28 +1088,22 @@ The boolean value.
 
 **other** `object`
 
-Custom or future session configuration option value payload.
+A value with a custom or future `type`.
 
-Values beginning with `_` are reserved for implementation-specific
-extensions. Unknown values that do not begin with `_` are reserved for
-future ACP variants.
-
-Agents MUST reject a `session/set_config_option` request with a value type
-they do not support with `-32602`.
+If the Agent does not support this `type`, it MUST reject the request with
+`-32602` (Invalid params). This applies to both session setup and
+`session/set_config_option`.
 
 **Properties**
 
 **type** `string` *required*
 
-Custom or future session configuration option value type.
-
-Values beginning with `_` are reserved for implementation-specific
-extensions. Unknown values that do not begin with `_` are reserved for
-future ACP variants.
+The name of the value type. Names that start with `_` are reserved for
+extensions. ACP reserves all other unknown names for future value types.
 
 **value** `any` *required*
 
-Raw value payload for the custom or future value type.
+The JSON value for this type.
 
 #### SetSessionConfigOptionResponse
 
@@ -1128,8 +1131,9 @@ Sets the title of a session.
 
 This method is only available if the Agent advertises the `session.title` capability.
 
-The session does not need to be active on the connection. The Agent stores the title
-and returns the title it stored, which can differ from the requested one.
+The Client can use an ID from `session/list` without resuming the
+session first. The Agent returns the title it stored, which can differ
+from the requested title.
 
 #### SetSessionTitleRequest
 
@@ -1137,11 +1141,14 @@ Request parameters for setting the title of a session.
 
 Only available if the Agent supports the `session.title` capability.
 
-The session does not need to be active on the connection, so Clients can rename sessions
-they found through `session/list`. A session that does not exist gets `-32002`.
+The Agent MUST NOT reject the request solely because the session isn't
+active on this connection. If the session does not exist, the Agent MUST
+respond with `-32002` (Resource not found) and copy `params.sessionId` to
+`data.sessionId`.
 
-The Agent responds once it has stored the title. After that, the Agent SHOULD NOT
-replace the title with one it generates.
+The Agent MUST store the title before returning success. If it cannot store
+the title, it returns an error. The Agent SHOULD NOT replace the stored
+title with one it generates.
 
 See protocol docs: [Setting a title](https://agentclientprotocol.com/protocol/v2/session-titles.md#setting-a-title)
 
@@ -1165,9 +1172,12 @@ The ID of the session to rename.
 
 The new title for the session, in plain text.
 
-Required and non-null. The Agent MAY normalize the title before storing it, for
-example by trimming whitespace or truncating it. A title the Agent doesn't accept,
-including one that is empty after normalization, gets `-32602`.
+Required and non-null. The Agent MAY normalize the title before storing it,
+for example by trimming whitespace or truncating it.
+
+If the title is empty after normalization or fails the Agent's other
+validation rules, the Agent MUST respond with `-32602` (Invalid params).
+The error message explains why the title is invalid.
 
 #### SetSessionTitleResponse
 
@@ -1206,17 +1216,21 @@ The response means the Agent accepted the cancellation. A `terminal_update` with
 
 Request parameters for cancelling one terminal.
 
-Clients MUST NOT send it unless the terminal currently advertises `capabilities.cancel`.
+The Client MUST NOT send `terminal/cancel` unless the terminal currently
+advertises `capabilities.cancel`.
 
-The Agent responds once it has accepted the cancellation. The response does not mean
-the work has stopped. The Agent confirms it with a `terminal_update` that sets
-`exitStatus`. Cancelling stops the process but does not release the terminal, and does
-not change the status of a tool call that references it.
+An empty result means the Agent accepted the request. The process can
+still be running. The Agent confirms that it has stopped by setting
+`exitStatus` in a `terminal_update`.
 
-The Agent responds with `-32602` if the terminal is unknown, has already exited, or is not
-cancellable. Cancelling a terminal does not change the foreground state by itself.
+An Agent that implements `terminal/cancel` MUST respond with `-32602` (Invalid params)
+if the terminal is unknown, has exited, or cannot be cancelled.
+This includes a terminal that does not advertise `capabilities.cancel`.
 
-See protocol docs: [Cancelling Terminals](https://agentclientprotocol.com/protocol/v2/tool-calls.md#cancelling-terminals)
+Cancelling a terminal does not release it, change the status of a tool
+call that references it, or change the foreground state by itself.
+
+See protocol docs: [Cancelling terminals](https://agentclientprotocol.com/protocol/v2/tool-calls.md#cancelling-terminals)
 
 **Type:** Object
 
@@ -1266,16 +1280,21 @@ confirms it.
 
 Request parameters for cancelling one tool call.
 
-Clients MUST NOT send it unless the tool call currently advertises `capabilities.cancel`.
+The Client MUST NOT send `tool_call/cancel` unless the tool call currently
+advertises `capabilities.cancel`.
 
-The Agent responds once it has accepted the cancellation. The response does not mean
-the work has stopped. The Agent confirms it with a `tool_call_update` to a final
-status: normally `cancelled`, or `completed` or `failed` if the work finished first.
+An empty result means the Agent accepted the request. The tool call can
+still be running. A `tool_call_update` reports the final status, usually
+`cancelled`. If the work finished first, the Agent MAY report `completed`
+or `failed`.
 
-The Agent responds with `-32602` if the tool call is unknown, already final, or not
-cancellable. Cancelling a tool call does not change the foreground state by itself.
+An Agent that implements `tool_call/cancel` MUST respond with `-32602` (Invalid params)
+if the tool call is unknown, has a final status, or cannot be cancelled.
+This includes a tool call that does not advertise `capabilities.cancel`.
 
-See protocol docs: [Cancelling Tool Calls](https://agentclientprotocol.com/protocol/v2/tool-calls.md#cancelling-tool-calls)
+Cancelling a tool call does not change the foreground state by itself.
+
+See protocol docs: [Cancelling tool calls](https://agentclientprotocol.com/protocol/v2/tool-calls.md#cancelling-tool-calls)
 
 **Type:** Object
 
@@ -1325,7 +1344,7 @@ and control access to resources.
 
 Notification that the Agent's authentication status changed.
 
-Only sent by Agents that advertise the `auth.status` capability.
+An Agent that does not advertise `auth.status` MUST NOT send `auth/status_update`.
 
 See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v2/authentication.md#status-updates)
 
@@ -1333,13 +1352,13 @@ See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v2/
 
 Notification the Agent sends when its authentication status changes.
 
-Carries the same fields as the `auth/status` response. Each notification is a
-complete snapshot that replaces the status the Client holds. It applies to the
-whole connection, not to one session.
+Each notification has the same fields as an `auth/status` result. It is a
+complete snapshot that replaces the status the Client holds for the
+whole connection.
 
-Agents that advertise the `auth.status` capability MAY send it at any time after
-`initialize`, and SHOULD only send it when the reported status differs from the
-last one sent on the connection.
+Agents that advertise `auth.status` MAY send `auth/status_update` at any
+time after `initialize`. An update can repeat the status the Client already
+holds.
 
 See protocol docs: [Status updates](https://agentclientprotocol.com/protocol/v2/authentication.md#status-updates)
 
@@ -1485,7 +1504,8 @@ Tied to a specific JSON-RPC request outside of a session
 
 **requestId** `[RequestId](#requestid)` *required*
 
-The pending Client-to-Agent request this elicitation is tied to.
+The Agent MUST copy the ID of a pending Client-to-Agent request on this
+connection, including its type.
 
 **url** `object`
 
@@ -1535,7 +1555,8 @@ Tied to a specific JSON-RPC request outside of a session
 
 **requestId** `[RequestId](#requestid)` *required*
 
-The pending Client-to-Agent request this elicitation is tied to.
+The Agent MUST copy the ID of a pending Client-to-Agent request on this
+connection, including its type.
 
 **other** `object`
 
@@ -1587,7 +1608,8 @@ Tied to a specific JSON-RPC request outside of a session
 
 **requestId** `[RequestId](#requestid)` *required*
 
-The pending Client-to-Agent request this elicitation is tied to.
+The Agent MUST copy the ID of a pending Client-to-Agent request on this
+connection, including its type.
 
 #### CreateElicitationResponse
 
@@ -1847,8 +1869,8 @@ See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/e
 
 **requestId** `[RequestId](#requestid)` *required*
 
-The ID of the request to cancel: a request that the sender of this notification issued.
-Receivers match it only against requests they received from that sender.
+The ID of the request to cancel, with its original value and type.
+The receiver matches it only against requests from the sender.
 
 ## AbsolutePath
 
@@ -2609,13 +2631,23 @@ The ID of the listed tool call.
 
 ## BackgroundWork
 
-One piece of work running independently of the session's foreground work.
+An item in the `background` list of a `state_update` snapshot.
+Each item identifies work that continues independently of foreground work.
 
-Items reference entities the Client already tracks. The Agent MUST announce each item
-before the first snapshot that lists it, and MUST report a terminal's `exitStatus` or a
-tool call's final status before the snapshot that removes it. Each piece of work is
-listed once: process-backed work is listed as its terminal, and the Agent MUST NOT
-also list a tool call whose only live work is a listed terminal.
+The Agent MUST announce each item before the first snapshot that lists it.
+The Agent MUST keep a listed terminal or tool call in each new `background`
+list until the work ends or moves to the foreground.
+
+While foreground work waits for an item, the Agent leaves that item out of
+`background`. If the work continues independently after the wait, the Agent
+lists it again.
+
+When a listed terminal exits or a listed tool call ends, the Agent MUST
+report the terminal's `exitStatus` or the tool call's final status before
+the snapshot that removes the item.
+
+The Agent lists a background process as a terminal. If that process is the
+only remaining work for a tool call, the Agent MUST NOT also list the call.
 
 See protocol docs: [Background Work](https://agentclientprotocol.com/protocol/v2/prompt-lifecycle.md#background-work)
 
@@ -2646,9 +2678,9 @@ The discriminator value. Must be `"terminal"`.
 
 **tool\_call** `object`
 
-Work started by a tool call that continues without a process of its own, such as
-a watcher, a workflow, or a scheduled wakeup. `pending` and `paused` tool calls
-stay listed.
+Work without a process of its own, such as a watcher, a workflow, or
+a scheduled wakeup. A background tool call stays listed even when its
+status is `pending` or `paused`.
 
 **Properties**
 
@@ -3085,7 +3117,10 @@ Content blocks appear in:
 * User prompts sent via `session/prompt`
 * Language model output reported through `session/update` notifications as
   message updates or streamed chunks
+* Session-directed messages
+* Summaries of compacted context
 * Progress updates and results from tool calls
+* System prompts sent on session setup requests
 
 This structure is compatible with the Model Context Protocol (MCP), so Agents can
 forward content from MCP tool outputs without transformation.
@@ -3795,7 +3830,8 @@ Tied to a specific JSON-RPC request outside of a session
 
 **requestId** `[RequestId](#requestid)` *required*
 
-The pending Client-to-Agent request this elicitation is tied to.
+The Agent MUST copy the ID of a pending Client-to-Agent request on this
+connection, including its type.
 
 ## ElicitationId
 
@@ -4097,8 +4133,7 @@ future ACP variants.
 
 ## ElicitationRequestScope
 
-Request-scoped elicitation, tied to a specific JSON-RPC request outside of a session
-(e.g., during auth/configuration phases before any session is started).
+An elicitation for a pending request outside a session, such as a login request.
 
 **Type:** Object
 
@@ -4106,7 +4141,8 @@ Request-scoped elicitation, tied to a specific JSON-RPC request outside of a ses
 
 **requestId** `[RequestId](#requestid)` *required*
 
-The pending Client-to-Agent request this elicitation is tied to.
+The Agent MUST copy the ID of a pending Client-to-Agent request on this
+connection, including its type.
 
 ## ElicitationSchema
 
@@ -4250,7 +4286,8 @@ Tied to a specific JSON-RPC request outside of a session
 
 **requestId** `[RequestId](#requestid)` *required*
 
-The pending Client-to-Agent request this elicitation is tied to.
+The Agent MUST copy the ID of a pending Client-to-Agent request on this
+connection, including its type.
 
 ## EmbeddedResource
 
@@ -4449,7 +4486,8 @@ the server while parsing the JSON text.
 
 **-32600** `int32`
 
-**Invalid request**: The JSON sent is not a valid Request object.
+**Invalid request**: The request object is invalid or the request arrived out
+of order.
 
 **-32601** `int32`
 
@@ -4457,7 +4495,9 @@ the server while parsing the JSON text.
 
 **-32602** `int32`
 
-**Invalid params**: Invalid method parameter(s).
+**Invalid params**: The parameters are malformed or contain a value the receiver does not support.
+
+See protocol docs: [Invalid parameters](https://agentclientprotocol.com/protocol/v2/error.md#invalid-parameters)
 
 **-32603** `int32`
 
@@ -4905,12 +4945,16 @@ for debugging or metrics purposes. (e.g. "1.0.0").
 
 ## InitialSessionConfigOption
 
-An initial value for a config option, sent in `configOptions` on a session setup request.
+One entry in the `configOptions` array of a session setup request.
 
-An entry has the parameters of `session/set_config_option` without `sessionId`. The Agent
-MUST ignore an entry with an unknown `configId`, a `type` that does not match the option,
-or a value that is not allowed. Unlike `session/set_config_option`, it does not reject the
-request.
+The entry uses the same fields as `session/set_config_option` except `sessionId`.
+The Agent MUST reject the request with `-32602` (Invalid params) if it does
+not support the value `type`, even when the `configId` is unknown.
+
+For a valid request, the Agent MUST ignore an entry if the `configId` is unknown,
+the option expects a different value type, or the option does not accept the
+value when the Agent processes the entry. For example, a `select` option expects
+an ID. An Agent that supports `boolean` values ignores a boolean for that option.
 
 See protocol docs: [Initial values](https://agentclientprotocol.com/protocol/v2/session-config-options.md#initial-values)
 
@@ -4962,28 +5006,22 @@ The boolean value.
 
 **other** `object`
 
-Custom or future session configuration option value payload.
+A value with a custom or future `type`.
 
-Values beginning with `_` are reserved for implementation-specific
-extensions. Unknown values that do not begin with `_` are reserved for
-future ACP variants.
-
-Agents MUST reject a `session/set_config_option` request with a value type
-they do not support with `-32602`.
+If the Agent does not support this `type`, it MUST reject the request with
+`-32602` (Invalid params). This applies to both session setup and
+`session/set_config_option`.
 
 **Properties**
 
 **type** `string` *required*
 
-Custom or future session configuration option value type.
-
-Values beginning with `_` are reserved for implementation-specific
-extensions. Unknown values that do not begin with `_` are reserved for
-future ACP variants.
+The name of the value type. Names that start with `_` are reserved for
+extensions. ACP reserves all other unknown names for future value types.
 
 **value** `any` *required*
 
-Raw value payload for the custom or future value type.
+The JSON value for this type.
 
 ## IntegerPropertySchema
 
@@ -5113,9 +5151,10 @@ defines are owned by the transport, and Agents use the transport's values for th
 
 **name** `string` *required*
 
-Human-readable name identifying this MCP server. MUST be unique within `mcpServers`.
+A human-readable name for this MCP server.
 
-Agents reject a request with a duplicate `name` with `-32602`.
+The Client MUST give each server in `mcpServers` a unique `name`.
+The Agent MUST reject duplicate names with `-32602` (Invalid params).
 
 **type** `string` *required*
 
@@ -5149,9 +5188,9 @@ Command-line arguments to pass to the MCP server.
 
 **command** `[AbsolutePath](#absolutepath)` *required*
 
-Path to the MCP server executable. Must be an absolute path.
-
-Agents reject a request with a relative `command` with `-32602`.
+The Client MUST supply an absolute path to the MCP server executable.
+If `command` is relative, the Agent MUST reject the request with
+`-32602` (Invalid params).
 
 **env** `[EnvVariable\[\]](#envvariable)`
 
@@ -5160,9 +5199,10 @@ Agents MAY reject duplicates with `-32602`, and otherwise the last entry wins.
 
 **name** `string` *required*
 
-Human-readable name identifying this MCP server. MUST be unique within `mcpServers`.
+A human-readable name for this MCP server.
 
-Agents reject a request with a duplicate `name` with `-32602`.
+The Client MUST give each server in `mcpServers` a unique `name`.
+The Agent MUST reject duplicate names with `-32602` (Invalid params).
 
 **type** `string` *required*
 
@@ -5182,6 +5222,13 @@ data. Agents MUST reject a request with a transport they do not support
 with `-32602`.
 
 **Properties**
+
+**name** `string` *required*
+
+A human-readable name for this MCP server.
+
+The Client MUST give each server in `mcpServers` a unique `name`.
+The Agent MUST reject duplicate names with `-32602` (Invalid params).
 
 **type** `string` *required*
 
@@ -5214,9 +5261,10 @@ defines are owned by the transport, and Agents use the transport's values for th
 
 **name** `string` *required*
 
-Human-readable name identifying this MCP server. MUST be unique within `mcpServers`.
+A human-readable name for this MCP server.
 
-Agents reject a request with a duplicate `name` with `-32602`.
+The Client MUST give each server in `mcpServers` a unique `name`.
+The Agent MUST reject duplicate names with `-32602` (Invalid params).
 
 **url** `string` *required*
 
@@ -5246,9 +5294,9 @@ Command-line arguments to pass to the MCP server.
 
 **command** `[AbsolutePath](#absolutepath)` *required*
 
-Path to the MCP server executable. Must be an absolute path.
-
-Agents reject a request with a relative `command` with `-32602`.
+The Client MUST supply an absolute path to the MCP server executable.
+If `command` is relative, the Agent MUST reject the request with
+`-32602` (Invalid params).
 
 **env** `[EnvVariable\[\]](#envvariable)`
 
@@ -5257,9 +5305,10 @@ Agents MAY reject duplicates with `-32602`, and otherwise the last entry wins.
 
 **name** `string` *required*
 
-Human-readable name identifying this MCP server. MUST be unique within `mcpServers`.
+A human-readable name for this MCP server.
 
-Agents reject a request with a duplicate `name` with `-32602`.
+The Client MUST give each server in `mcpServers` a unique `name`.
+The Agent MUST reject duplicate names with `-32602` (Invalid params).
 
 ## McpStdioCapabilities
 
@@ -6009,20 +6058,19 @@ Non-breaking changes should be introduced via capabilities.
 
 Marks the end of the history replay requested by `session/resume`.
 
-The Agent MUST send this exactly once on a session for each `session/resume` request
-with a `replayFrom` cursor, after the last replayed update for that session
-and before the response, even for an empty replay. After receiving the
-request, the Agent MUST hold live updates for the session during replay.
-If the session is already active on the connection, a live update the Agent
-sent earlier can still arrive after the Client sends the request. The marker
-signals the end of the requested replay, not its start. A full replay covers
-all the history the Agent retained for that session.
+The Agent MUST send this marker exactly once per completed replay, after
+the last replayed update and before the response, even for an empty replay.
+It MUST NOT send the marker for `session/new`, when `replayFrom` is omitted
+or `null`, or when it cannot finish the replay.
 
-The Agent MUST NOT send it when `replayFrom` is omitted or `null`, or when
-it cannot finish the replay. A replay that ends without it and without a
-successful response is truncated.
+From the [start of replay](https://agentclientprotocol.com/protocol/v2/session-setup.md#replay-complete),
+the Agent MUST hold live updates for this session until it sends the marker
+or the error response. Earlier live updates can still be in flight.
 
-See protocol docs: [Replay Complete](https://agentclientprotocol.com/protocol/v2/session-setup.md#replay-complete)
+If [resume fails](https://agentclientprotocol.com/protocol/v2/session-setup.md#when-resume-fails)
+before the marker and the session was already active, the Agent MUST send
+held updates in order after the error response. It MUST restore incomplete
+fields before sending live chunks or patches that depend on them.
 
 **Type:** Object
 
@@ -6103,11 +6151,19 @@ See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/e
 
 ## RequestId
 
-A JSON-RPC request ID: a string or an integer. Unlike base JSON-RPC, it MUST NOT be `null`.
+The ID of a JSON-RPC request.
 
-The receiver MUST reply with the same value in the response. Each side chooses IDs for its own
-requests, so the same ID can be in use in both directions. A sender MUST NOT reuse an ID while
-a request with it is still awaiting a response.
+A sender MUST use a string or an integer from `-9007199254740991` to
+`9007199254740991` inclusive. Use a string for values outside this range.
+
+Each side chooses IDs independently. A sender MUST NOT reuse an ID
+while waiting for the response. The receiver MUST preserve the value
+and type of a valid ID in its response. The number `1` and the string
+`"1"` identify different requests.
+
+Notifications omit `id`. If a message has a `method` and an invalid `id`,
+including `null`, the receiver MUST return `-32600` (Invalid request)
+with `id: null`.
 
 **Type:** Union
 
@@ -6692,6 +6748,10 @@ data, and otherwise ignore the option. The Agent keeps using its `currentValue`.
 
 **Properties**
 
+**currentValue** `any` *required*
+
+The current value of the option. The option's `type` determines what kind of JSON value this is.
+
 **type** `string` *required*
 
 Custom or future session configuration option type.
@@ -7085,13 +7145,20 @@ See protocol docs: [Extensibility](https://agentclientprotocol.com/protocol/v2/e
 
 ## SessionReference
 
-A display-only reference to another session that this tool call operates on,
-such as a subagent it created, delegated to, or is waiting on.
+A display-only reference to a session the tool call operates on.
 
-The referenced session MUST already be known to the Client through ordinary
-session setup or a `subagent_update` announcement. The reference does not
-establish ownership, grant any Client-initiated controls, or report that the
-referenced session received or finished any work.
+For example, a tool call that waits for several subagents can include
+one reference for each child.
+
+The Agent MUST use a session ID the Client already knows from session
+setup or a `subagent_update` announcement, with one exception. A replayed
+tool call can keep the recorded ID of an unavailable session.
+
+A reference does not announce a session, establish ownership, or give
+the Client control over it. It does not show whether the session received
+or finished any work.
+
+See protocol docs: [Sessions](https://agentclientprotocol.com/protocol/v2/tool-calls.md#sessions)
 
 **Type:** Object
 
@@ -8132,10 +8199,10 @@ The discriminator value. Must be `"compaction_summary_chunk"`.
 
 **replay\_complete** `object`
 
-The history replay requested by `session/resume` is complete for this session.
+Marks the end of this session's history replay.
 
-Every update for the session between the `session/resume` request and
-this update is replayed history. Every update after it is not.
+The [marker](https://agentclientprotocol.com/protocol/v2/session-setup.md#replay-complete)
+confirms that replay finished even if `session/resume` later fails.
 
 **Properties**
 
@@ -8364,9 +8431,9 @@ one of several requests does not itself change the state. Agents SHOULD ignore
 responses for work that has already ended rather than use them to resume it.
 
 A new session defaults to idle until a state update reports otherwise.
-Resume MUST send a current-state snapshot after any replay and before its
-response. The snapshot reports foreground state after resuming.
-The response alone does not imply idle.
+The Agent MUST send a snapshot of the current foreground state after any
+replay and before a successful `session/resume` response. The response
+alone does not imply idle.
 Repeated snapshots are idempotent, not additional work or completions.
 A repeated state may carry updated information without another state transition.
 The Agent MUST report `idle` when no foreground activity remains. Completing

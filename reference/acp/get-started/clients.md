@@ -19,7 +19,7 @@ You can use a standalone app or add a plugin to a tool you already use.
 | [Anycode](https://github.com/anycode-ade/anycode) | Web IDE with built-in Agent sessions. |
 | [Athas](https://athas.dev) | Install Agents from the ACP Registry in the editor. |
 | [CresoEdit](https://github.com/cresohq/cresoedit) | Native macOS and Linux editor with built-in Agent chat |
-| Emacs | [agent-shell.el](https://github.com/xenodium/agent-shell) |
+| Emacs | [agent-shell.el](https://github.com/xenodium/agent-shell), [emagent](https://hsaliak.github.io/emagent/) |
 | JetBrains IDEs | [Configure ACP in AI Assistant](https://www.jetbrains.com/help/ai-assistant/acp.html) |
 | [necoder](https://necoder.com/en/) | Run Agent threads by project and Git branch. |
 | [Neovim](https://neovim.io) | [agentic.nvim](https://github.com/carlos-algms/agentic.nvim), [avante.nvim](https://github.com/yetone/avante.nvim), [CodeCompanion](https://github.com/olimorris/codecompanion.nvim), [hermes.nvim](https://github.com/Ruddickmg/hermes.nvim) |
@@ -53,6 +53,7 @@ You can use a standalone app or add a plugin to a tool you already use.
 | [Nori CLI](https://github.com/tilework-tech/nori-cli) | Work with different Agents through one CLI. |
 | [opencode-acp-client](https://github.com/pi-is314/opencode-acp-client) | Use the OpenCode terminal UI with other ACP Agents on macOS, Windows, and Linux. |
 | [Orca CLI](https://github.com/stablyai/orca) | Orchestrate Agents across Git worktrees and remote hosts. |
+| [Plurnk](https://github.com/plurnk/plurnk) | Drive persistent ACPv2 daemon sessions from CLI commands or a terminal UI. |
 | [pool](https://github.com/poolsideai/pool) | Connect the Poolside terminal UI to an Agent with `--agent-server`. |
 | [Raven](https://github.com/EverMind-AI/Raven) | Split a task into steps and delegate them to Agents. |
 | [RLM Code](https://github.com/SuperagenticAI/rlm-code) | Connect an Agent to the RLM Code research terminal. |
@@ -67,6 +68,7 @@ You can use a standalone app or add a plugin to a tool you already use.
 | Client and platform | What you can do |
 | - | - |
 | [a13n Harness UI](https://a13n.dev/docs/a13n-harness-ui/) ([GitHub](https://github.com/converge-ai-labs/agent-foundation)) Web, terminal | Run external Agents alongside the built-in harness. |
+| [AACPC](https://aacpc.agentxis.com) ([GitHub](https://github.com/agentxis/aacpc)) macOS, Windows, Linux, web | Run local ACP Agents in a browser with multi-agent sessions. |
 | [ACP UI](https://github.com/formulahendry/acp-ui) macOS, Windows, Linux, iOS, Android, web | Use the same chat interface on desktop, mobile, and the web. |
 | [AcpAgent Client](https://github.com/ClickPM/AcpAgentClient) Windows | Install Agents and inspect their ACP traffic. |
 | [Acpira](https://acpira.com) ([GitHub](https://github.com/hotic/acpira)) macOS, Windows, Linux, iOS, VS Code, IntelliJ | Let Agents call each other and inspect what filled a context window. |
@@ -76,12 +78,14 @@ You can use a standalone app or add a plugin to a tool you already use.
 | [AionUi](https://github.com/iOfficeAI/AionUi) macOS, Windows, Linux, web | Open Agent sessions side by side or reach them through a browser. |
 | [aizen](https://aizen.win) macOS | Work with Agents, terminals, and browsers in parallel. |
 | [Alchemist Coder](https://github.com/Alekla0126/alchemist-coder) macOS, Windows, Linux | Compare how several Agents solve the same task in separate worktrees. |
+| [Amble](https://github.com/AmbleCode/Amble/blob/main/app/docs/custom-providers.md#acp-providers) macOS, Windows, Linux, web | Try the app your Agent is building, live on your phone, before you merge it. |
 | [aSup](https://github.com/gagni/asup-releases) Windows, Linux, Android | Run Agents side by side on your PC, SSH hosts, and containers. |
 | [Braide](https://braide.dev) macOS, Windows, Linux | Run parallel sessions with separate worktrees and personas. |
 | [Capsule](https://cpcl.dev) ([GitHub](https://github.com/realbakari/Capsule-App)) macOS, Windows | Review changes and restore a session to a checkpoint. |
 | [Casper](https://github.com/joeyshi12/casper) Web | Chat with Kiro CLI and inspect tool calls in a browser. |
 | [Cerium](https://cerium.nonlooped.xyz) ([GitHub](https://github.com/CeriumHQ/cerium)) macOS, Windows, Linux, web | Work with several Agents in one thread and review their diffs. |
 | [ClawX](https://github.com/ValueCell-ai/ClawX) Desktop | Chat with an OpenClaw Agent from a desktop app. |
+| [Clew](https://github.com/RutaTang/Clew) macOS, Linux | Ask an Agent about a codebase while you read and explore it. |
 | [Clover](https://github.com/zhangcongmr/clover) Web, CLI | Manage Agents in a browser and run their sessions from the CLI. |
 | [Cocobox](https://cocobox.io) macOS, Linux | Run Agents side by side, each on its own Git branch and worktree. |
 | [Codeg](https://github.com/xintaofei/codeg) macOS, Windows, Linux, web | Collect sessions from multiple Agents in one workbench. |
@@ -90,16 +94,21 @@ You can use a standalone app or add a plugin to a tool you already use.
 | [DeepChat](https://github.com/ThinkInAIXYZ/deepchat) Desktop | Work with Agent sessions, local models, and MCP tools in one app. |
 | [Devin Desktop](https://devin.ai/desktop) Desktop | Manage local and cloud Agent sessions from one workspace. |
 | [Ducoro](https://ducoro.ai) macOS, Windows, Linux, web | Run ongoing goals in local Spaces with one Chief, schedules, and web sync. |
+| [Farming](https://zhuwenzhuang.github.io/farming/en/) ([GitHub](https://github.com/zhuwenzhuang/farming)) Self-hosted, web, CLI, mobile | Run Agents in parallel, track tasks on a Kanban board, and review code changes. |
 | [Fello](https://github.com/Zythum/fello) macOS, Windows, Linux, web | Review files and diffs alongside a session, locally or through a browser. |
 | [Features](https://getfeatures.app/?c=directory-acp) macOS | Run a lead Agent per feature, with a track in each repository it touches. |
 | [Friday](https://www.tryfridaywork.com) ([GitHub](https://github.com/splashxmoon/friday-code)) macOS, Windows, Linux | Run Agents in separate Git worktrees with a shared task board. |
 | [gemini-cli-desktop](https://github.com/Piebald-AI/gemini-cli-desktop) Desktop, web | Manage Gemini CLI and Qwen Code projects and search past conversations. |
 | [Gerdr](https://gerdr.dev) ([GitHub](https://github.com/gerdr-dev/gerdr)) macOS, web | Arrange sessions in splits and let Agents start and message other sessions. |
 | [Harnss](https://github.com/OpenSource03/harnss) Desktop | Run Agents side by side with a terminal and browser. |
+| [Halfdesk](https://halfdesk.io) ([GitHub](https://github.com/ArtKeyAi/halfdesk)) macOS, Windows, Linux | Run a skill or plugin as a desktop app, with Antigravity connected over ACP. |
+| [Kansei](https://usekansei.com) macOS | Run Agents side by side on one Workspace of plain files that they all build. |
+| [Kettu](https://www.kettu.sh) ([GitHub](https://github.com/KettuAI/Kettu)) macOS, Windows, Linux, iOS, Android, web | Run 40+ coding Agents side by side with Git worktrees, diffs, and encrypted remote access. |
 | [Ladder](https://itsladder.dev) ([GitHub](https://github.com/nicolocardozo/ladder)) macOS | Run Agent sessions across repositories, each in a separate Git worktree. |
 | [loom](https://loom.rip) ([GitHub](https://github.com/aaen-studios/loom)) macOS, Windows, Linux, iOS beta, self-hosted server | Have Agents answer with native charts, tables, forms, and small tools. |
 | [Meldom](https://meldom.com/acp-agents) macOS, Windows | Run Agents side by side in isolated workspaces and review every change. |
 | [Mixdog](https://mixdog.ai) ([GitHub](https://github.com/tribgames/mixdog)) macOS, Windows, Linux | Run external Agents alongside the app's built-in Agent. |
+| [Muster Console](https://github.com/zhanghexie/muster-console) macOS, Windows, Linux | Hand off work between coding agents through session mail and see which tasks need review on one board. |
 | [OctoShell](https://github.com/savvasioakeim/OctoShell) macOS, Windows | Give each task a worktree, shell, and dev server. |
 | [Olympus Coder](https://github.com/martianacademy/olympus-coder) macOS, Windows, Linux, web | Review changes by hunk across worktrees with shared project memory. |
 | [OmniGet](https://github.com/tonhowtf/omniget) macOS, Windows, Linux | Manage local Agents, review permissions, and undo changes. |
@@ -112,19 +121,24 @@ You can use a standalone app or add a plugin to a tool you already use.
 | [oxi](https://github.com/maziluiosif/oxi) macOS, Windows, Linux | Work with Agents and local models beside an editor, Git panel, and terminal. |
 | [Panda](https://github.com/lukaisluka/Panda) macOS, Windows, web demo | Connect an Agent to a ready-made chat, diff, and permission UI. |
 | [Paradev](https://paradev.com) ([GitHub](https://github.com/ParadevAI/Paradev)) macOS, Linux | Run Agents in parallel, each in its own Git worktree, and review diffs. |
+| [Plurnk Web](https://github.com/plurnk/plurnk-web) Web, PWA | Manage ACPv2 sessions, approvals, and live collaborative files in a browser. |
 | [Poolside Desktop Assistant](https://poolside.ai/get-started) macOS | Work with Agents in separate Git worktrees. |
 | [PtahCode](https://ptah.live) ([GitHub](https://github.com/Hive-Academy/PtahCode)) macOS, Windows, Linux | Run coding Agents as background lanes and review their pull requests. |
 | [SAME](https://github.com/xsota/same) macOS, Windows, Linux | Run ACP agents side by side and carry conversation context across providers. |
+| [Savrion](https://savrion.app) ([GitHub](https://github.com/savrion-app/savrion)) Windows, macOS preview, Linux preview | Give each task its own copy of the project, see which Agent needs you, and review before you merge. |
 | [Sikemux](https://sikemux.com) ([GitHub](https://github.com/nodelike/sikemux)) macOS, Linux | Give each chat its own terminals, browser tabs, and optional worktree. |
 | [Superlite](https://superlite.dev) macOS, Windows, Linux, web | Run parallel sessions and receive push notifications. |
 | [Teleharness](https://github.com/al3x4kov/teleharness) Web, macOS, Windows, Linux | Run ACP and local coding Agents in separate Git worktrees with diff review. |
 | [Tesseract](https://tesseract.dev) macOS, Windows, Linux | Open a browser and live preview beside each Agent. |
 | [Threadlines](https://github.com/Threadlines/threadlines) macOS, Windows, Linux | Share a thread between Agents, with a browser, terminal, and source control. |
+| [Tranibor](https://graal.systems/en/agentic-platform) ([GitHub](https://github.com/graalsystems/tranibor)) Web, self-hosted server | Run workflows where Agents do the steps under budgets, checks and approvals. |
 | [Trek](https://trekdesktop.com) ([GitHub](https://github.com/dokyit/Trek)) macOS, Windows, Linux preview | Review per-prompt diffs and undo edits from a shared inbox. |
 | [Valo](https://getvalo.dev) macOS, Windows, Linux | Configure tool permissions for each Agent. |
 | [Varin](https://github.com/Astrmira/Varin) Desktop, web | Work with an Agent directly or delegate a task to it. |
 | [Verre](https://github.com/EveningStudy/verre) macOS, Windows, Linux, web | Run Agents with raw JSON logs, linked child sessions, and remote approvals. |
+| [Veynode](https://veynode.com) ([GitHub](https://github.com/Veynode/veynode)) macOS, Windows, Linux, web | Run Agents on all your computers from one list, with web pages, Git, and terminals beside each chat. |
 | [Vibex](https://github.com/vibex-ai/vibex) Desktop | Review Agent plans, tool calls, and diffs in a local workspace. |
+| [Warding](https://warding.dev/quickstart/) macOS | Start a supervised chat with a locally installed coding Agent. |
 | [WittyCode](https://github.com/WittyRyuji/WittyCode) Windows | Coordinate coding Agents in the Fusion workspace. |
 | [Yardlet](https://yardlet.app) ([GitHub](https://github.com/zzunkie/yardlet)) macOS | Keep separate sign-ins and session histories for Agents in one window. |
 | [Zorvo](https://zorvolabs.xyz) ([GitHub](https://github.com/zakyirsyaad/zorvo)) macOS | Compare Agent changes in separate worktrees and keep the result you want. |
@@ -136,6 +150,7 @@ You can use a standalone app or add a plugin to a tool you already use.
 | [acpantenna](https://github.com/fboldo/acpantenna) Mobile browser | Open a [one-time link](https://latch.im) or scan a QR code for a running session. |
 | [AgentDeck](https://agentdeck.xianqiao.wang) ([GitHub](https://github.com/mantou132/AgentDeck)) iOS, Android | Pair with a daemon on your computer to start sessions and answer approvals. |
 | [Agmente](https://agmente.halliharp.com) ([GitHub](https://github.com/rebornix/Agmente)) iOS | Connect to an Agent on your computer from an iPhone or iPad. |
+| [Antigravity Mobile](https://github.com/BarYamin/antigravity-mobile-addon) Home Assistant (iOS, Android, web) | Chat with Antigravity inside Home Assistant Ingress and approve tool calls. |
 | [Chips](https://chipschat.ai) ([GitHub](https://github.com/arjungupta99/chips)) iOS, web | Join shared Agent conversations on a Chips server. |
 | [Ferngeist](https://github.com/arafatamim/Ferngeist) Android | Control a remote coding Agent. |
 | [GetPullRequest](https://www.getpullrequest.com) Android | Follow issue tracker tasks that Agents run on your machine. |
@@ -154,6 +169,7 @@ You can use a standalone app or add a plugin to a tool you already use.
 | [Teleharness](https://github.com/al3x4kov/teleharness) iOS, Android (PWA) | Connect to a self-hosted Teleharness server to steer chats and answer approvals. |
 | [TermFold](https://github.com/Bibarud/TermFold) Android | Run Agents on the device in a bundled Debian environment. |
 | [VACP](https://play.google.com/store/apps/details?id=com.intellexie.vacp) Android | Talk to a coding Agent over TCP. |
+| [Veynode](https://veynode.com/claude-code-on-phone) ([GitHub](https://github.com/Veynode/veynode)) Mobile browser, Home Screen web app | Sign in to work with the Agents on your computers over an end-to-end encrypted connection. |
 
 ### Messaging
 
@@ -172,6 +188,7 @@ You can use a standalone app or add a plugin to a tool you already use.
 | [Lark ACP](https://github.com/4t145/lark-acp) | Feishu/Lark |
 | [Nia Teams Agent Bridge](https://github.com/nia-teams/agent-bridge) | Nia Teams |
 | [OpenACP](https://github.com/Open-ACP/OpenACP) | Discord, Slack, Telegram |
+| [Plurnkbot](https://github.com/plurnk/plurnkbot) | Telegram |
 | [Pomerium AgentOps](https://github.com/pomerium/agentops) | Slack |
 | [qq-ai-bot](https://github.com/happysnaker/qq-ai-bot) | QQ via OneBot 11 |
 | [Sniptail](https://github.com/Justkog/sniptail) | Discord, Slack |
@@ -208,6 +225,7 @@ You can use a standalone app or add a plugin to a tool you already use.
 | [Bellows](https://bellowsai.app) macOS, Windows, Linux, web | Invite someone into a live session to observe or suggest the next prompt. |
 | [Chips](https://chipschat.ai) ([GitHub](https://github.com/arjungupta99/chips)) macOS, iOS, web | Invite people and Agents into a shared conversation through [chips-acp](https://github.com/arjungupta99/chips-acp). |
 | [CompozyOS](https://github.com/compozy/compozy) Web, CLI | Schedule teams of Agents with shared memory and approvals. |
+| [Cubo](https://github.com/joaosousafranco/cubo) macOS, Windows, Linux | Run a team of Agents with roles that delegate to each other and bring finished work to a review desk. |
 | [Dirigo](https://github.com/cortexally/dirigo) Web, self-hosted on Linux | Review Agent changes line by line after automated checks. |
 | [fabriqa.ai](https://fabriqa.ai) Cloud workspace | Plan work with a team and review what coding Agents build and test. |
 | [Ghosty Teams](https://ghosty.studio) Web | Work with Agents in team chats, shared documents, and calls. |
@@ -215,6 +233,7 @@ You can use a standalone app or add a plugin to a tool you already use.
 | [Hotline](https://hotline.dev) ([GitHub](https://github.com/1broseidon/hotline)) macOS, Windows, Linux, iOS beta | Give Agents their own desktops and a shared team chat. |
 | [Jockey](https://github.com/recailai/jockey) Desktop | Coordinate coding Agents from a desktop app. |
 | [Kepler](https://www.gitkraken.com/kepler) Desktop | Manage parallel coding sessions in GitKraken's Agent workspace. |
+| [Kraft](https://kraft-sdlc.dev) ([GitHub](https://github.com/itsOmidKarami/kraft)) macOS, Linux, web | Run Agents from spec to merged pull request, stopping at gates for your approval. |
 | [Kronos](https://github.com/Reqeique/Kronos) Self-hosted web dashboard | Schedule Agent tasks and deliver results to Slack. |
 | [Kylon](https://docs.kylon.io/agents/acp-agent-contract) Web, macOS, iOS, Android | Bring local ACP Agents such as Antigravity CLI, Claude Code, and Codex into shared team rooms with approvals. |
 | [Newio](https://newio.app) Messaging app | Chat with people and Agents across channels. |
@@ -247,6 +266,7 @@ You can use a standalone app or add a plugin to a tool you already use.
 | Client and platform | What you can do |
 | - | - |
 | [ACP Sidebar](https://github.com/aganhui/acp-sidepanel) Chrome extension | Quote a selection or page in a chat with Claude Code. |
+| [CADground](https://github.com/flatlogic/cadground#using-claude-special-treatment-included) Local web app | Work with an Agent to navigate real-world scans, take measurements and reconstruct editable CAD geometry. |
 | [CallBro](https://callbro.ai) macOS, Windows, Linux | Ask an Agent about a meeting or generate its notes. |
 | [Chrome ACP](https://github.com/Areo-Joe/chrome-acp) Chrome extension, web | Open an Agent chat in Chrome or as a web app. |
 | [Eleven](https://github.com/Zfinix/eleven) macOS, Windows, Linux | Work with an Agent to inspect and annotate binaries. |

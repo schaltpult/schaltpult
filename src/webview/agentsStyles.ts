@@ -6,15 +6,15 @@
 
 import { vscodeUiTokenBlock } from "./uiTokens.js";
 import { DOCUMENT_FRAME_RESET } from "./documentFrame.js";
-import agentsFilter from "./agentsFilter.css";
+import paneFilter from "./paneFilter.css";
 import agents from "./agents.css";
 
-/** The filter box; the web app has it outside of the list, over all projects. */
-export const AGENTS_FILTER_RULES = `
-${agentsFilter}`;
+/** The filter box; the web app has one above the agents and one above the chats. */
+export const PANE_FILTER_RULES = `
+${paneFilter}`;
 
 export const AGENTS_RULES = `
 ${agents}`;
 
 /** The VS Code stylesheet: the `--ui-*` token block (VSCODE_UI_TOKENS), then the rules. */
-export const AGENTS_STYLES = `${vscodeUiTokenBlock()}${DOCUMENT_FRAME_RESET}${AGENTS_RULES}${AGENTS_FILTER_RULES}`;
+export const AGENTS_STYLES = `${vscodeUiTokenBlock()}${DOCUMENT_FRAME_RESET}${AGENTS_RULES}${PANE_FILTER_RULES}`;

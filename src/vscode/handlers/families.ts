@@ -54,6 +54,8 @@ export const CHAT_COMMANDS = [
   "chat/saved-prompts",
   "chat/saved-prompt-set",
   "chat/saved-prompt-remove",
+  "chat/continue-options",
+  "chat/continue-with",
   "chat/cancel-load",
   "chat/stop",
   "chat/close-stop",
