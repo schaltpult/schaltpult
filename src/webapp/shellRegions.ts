@@ -149,7 +149,10 @@ export function buildRail(on: ShellHandlers) {
   agentsPlain.textContent = agentsLabel;
   agentsHeading.append(agentsToggle, agentsPlain);
   const agentsFilter = filterButton("agents-filter", "agents.filter");
-  agentsHead.append(agentsHeading, agentsFilter);
+  const leftPaneClose = iconButton("left-pane-close", SHARED_TERMS.closeLabel({ label: SHARED_TERMS.panels.agentsAndChats }), "x");
+  leftPaneClose.title += ` (${keyText("leftPane")})`;
+  leftPaneClose.setAttribute("aria-keyshortcuts", "Alt+L");
+  agentsHead.append(agentsHeading, agentsFilter, leftPaneClose);
   const agentsMount = el("div", undefined, "region-body");
   agentsMount.id = "agents-body";
   agentsMount.dataset.role = "agents-mount";
@@ -195,7 +198,7 @@ export function buildRail(on: ShellHandlers) {
   railResize.tabIndex = 0;
   return {
     rail, stripNav, stripAgents, stripRunning, stripFiles, stripProjects, stripSettings, stripAgentManagement,
-    stripDiagnostics, stripMore, agents, agentsFilter, agentsMount, split, running, runningFilter, runningMount, railResize,
+    stripDiagnostics, stripMore, agents, agentsFilter, leftPaneClose, agentsMount, split, running, runningFilter, runningMount, railResize,
     agentsHeading, agentsToggle, agentsPlain, runningHeading, runningToggle, runningPlain,
   };
 }
@@ -208,6 +211,11 @@ export function buildChatHead() {
   chat.dataset.display = "loading";
   chat.setAttribute("aria-labelledby", "chat-region-title");
   const chatHead = el("div", "chat-region-head");
+  // The way back to a hidden left pane; the pane's own ✕ hides it.
+  const leftPaneShow = iconButton("left-pane-show", SHARED_TERMS.showLabel({ label: SHARED_TERMS.panels.agentsAndChats }), "panel-left");
+  leftPaneShow.title += ` (${keyText("leftPane")})`;
+  leftPaneShow.setAttribute("aria-keyshortcuts", "Alt+L");
+  leftPaneShow.hidden = true;
   const chatTitle = el("h2", "chat-region-title");
   chatTitle.textContent = SHARED_TERMS.panels.chat;
   // The live state word and the "agent · project" subtitle.
@@ -278,11 +286,11 @@ export function buildChatHead() {
   chatHeadMore.setAttribute("aria-haspopup", "menu");
   chatHeadMore.setAttribute("aria-controls", "chat-head-menu");
   chatHeadMore.setAttribute("aria-expanded", "false");
-  chatHead.append(chatTitle, chatStateChip, chatSubtitle, headTools, chatActions, chatHeadMore);
+  chatHead.append(leftPaneShow, chatTitle, chatStateChip, chatSubtitle, headTools, chatActions, chatHeadMore);
   return {
     chat, chatHead, chatTitle, chatStateChip, chatStateDot, chatStateText, chatSubtitle, subtitleAgent,
     subtitleSep, subtitleProject, viewMenuToggle, viewMenu, viewMenuBody, chatActions, stop, newConversation,
-    duplicateTab, sidebarToggle, filesToggle, chatHeadMore,
+    duplicateTab, sidebarToggle, filesToggle, chatHeadMore, leftPaneShow,
   };
 }
 

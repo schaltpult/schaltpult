@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SHARED_TERMS } from "../../src/presentation/commandCopy.js";
 import { startServerWith } from "../../test/browser/webapp/support/serverHarness";
-import { launchAgent, openProject } from "../../test/browser/webapp/support/openChat";
+import { chooseUrl, launchAgent, openProject } from "../../test/browser/webapp/support/openChat";
 import {
   OTHER_PROJECT_NAME,
   OTHER_PROMPT,
@@ -89,7 +89,7 @@ async function openPage(browser: Browser, url: string, options: PageOptions, coo
 
 /** Another device on the server of `session`, signed in with the same session. */
 export async function joinWebappGallery(browser: Browser, session: WebappGallerySession, options: PageOptions): Promise<{ context: BrowserContext; page: Page }> {
-  const joined = await openPage(browser, new URL(session.url).origin, options, await session.context.cookies());
+  const joined = await openPage(browser, chooseUrl(new URL(session.url).origin), options, await session.context.cookies());
   await expect(joined.page.locator("#app")).toHaveAttribute("data-state", "authorized");
   return joined;
 }
@@ -158,7 +158,7 @@ export async function openWebappGallery(browser: Browser, options: WebappGallery
   };
   try {
     let page: Page;
-    ({ context, page } = await openPage(browser, server.url, options));
+    ({ context, page } = await openPage(browser, chooseUrl(server.url), options));
     if (options.freezeClock !== false) await context.clock.pauseAt(CLOCK_PAUSED);
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     await expect(page.locator("[data-role='chat-empty-recent']")).toHaveCount(1);

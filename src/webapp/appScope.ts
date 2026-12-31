@@ -44,7 +44,7 @@ export function createAppScope(ports: AppPorts = { http: browserHttp, timers: br
     signal: abort.signal,
     http: async (path, request) => {
       const response = await whileAlive(ports.http(path, request));
-      return { ok: response.ok, status: response.status, json: () => whileAlive(response.json()) } satisfies ClientResponse;
+      return { ok: response.ok, status: response.status, ...(response.headers === undefined ? {} : { headers: response.headers }), json: () => whileAlive(response.json()) } satisfies ClientResponse;
     },
     timers: {
       now: ports.timers.now,

@@ -89,7 +89,7 @@ function makeHarness(withChange = true): Harness {
     diagnostic: () => {},
     cancelCard: (_owner, card) => { cancelledCards.push(card.interactionId); },
     abandonedBy: () => [],
-    reducer: { applyDirectedMessage: () => null },
+    reducer: { applyDirectedMessage: () => null, rows: () => [] },
     emitOp: () => {},
   };
   return {

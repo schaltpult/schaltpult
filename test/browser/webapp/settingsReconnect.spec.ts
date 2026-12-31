@@ -9,7 +9,7 @@ import { realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startServerWith, test, tempDir } from "./support/serverHarness";
 import { clickHeaderMenu } from "./support/headerMenu";
-import { openChat } from "./support/openChat";
+import { chooseUrl, openChat } from "./support/openChat";
 import { sentFrames } from "./support/frames";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
 import { STANDARD } from "./support/timeouts";
@@ -85,7 +85,7 @@ test("a settings change while reconnecting is refused and reverted, and a later 
 
     // A second tab reads the persisted value from the server.
     const other = await page.context().newPage();
-    await other.goto(server.url);
+    await other.goto(chooseUrl(server.url));
     await expect(other.locator("#app")).toHaveAttribute("data-state", "authorized", { timeout: 15_000 });
     await clickHeaderMenu(other, "Settings");
     await expect(selectOf(other, "autoApprovePermissions")).toHaveValue("allowAll");

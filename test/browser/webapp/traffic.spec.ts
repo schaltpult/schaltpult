@@ -6,7 +6,7 @@
 // forged claims are answered with the explicit refusal copy.
 import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect } from "@playwright/test";
-import { openChat, openProject } from "./support/openChat";
+import { chooseUrl, openChat, openProject } from "./support/openChat";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test, tempDir } from "./support/serverHarness";
@@ -96,7 +96,7 @@ test("a second renderer keeps its own unclaimed state until its host read", asyn
     await expect(status(page)).toHaveText("On — capturing chat and discovery traffic. Frames may contain sensitive content.");
     await expect(status(page)).toHaveAttribute("data-result", "on");
 
-    await second.goto(ctx.server.url);
+    await second.goto(chooseUrl(ctx.server.url));
     await expect(second.locator("#app")).toHaveAttribute("data-state", "authorized");
     // Fresh document: no shared construction default, no inherited host claim.
     await expect(status(second)).toHaveText("Off — no traffic is captured.");

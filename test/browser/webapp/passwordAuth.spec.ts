@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { startServerWith, test, tempDir } from "./support/serverHarness";
 import { expectNoStatus, statusLine } from "../support/messageBar";
 import { openChat, openProject } from "./support/openChat";
+import { composer } from "./support/composer";
 import { settleWindow } from "../support/waits.js";
 
 const SMOKE_AGENT = join(process.cwd(), "test/browser/webapp/support/authSmokeAgent.ts");
@@ -367,4 +368,22 @@ test("a server without an auth file keeps the empty unauthorized surface and adv
     await server.dispose();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("another device goes to the project and the chat of the first one after its sign-in", async ({ page, browser }) => {
+  const ctx = await startAuthServer({ agents: { smoke: { command: process.execPath, args: [SMOKE_AGENT] } } });
+  const project = await realpath(await tempDir("schaltpult-auth-project-"));
+  const phone = await browser.newContext({ viewport: { width: 390, height: 800 } });
+  try {
+    await openChat(page, ctx.server.url, project);
+    const projectId = await page.locator("#app").getAttribute("data-project");
+    const chatId = await page.locator("#app .selected[data-chat-id]").first().getAttribute("data-chat-id");
+    expect(chatId).toBeTruthy();
+    const other = await phone.newPage();
+    await other.goto(ctx.origin);
+    await signIn(other);
+    await expect(other.locator("#app")).toHaveAttribute("data-project", projectId!);
+    await expect(other.locator(`#app .selected[data-chat-id="${chatId}"]`).first()).toBeAttached();
+    await expect(composer(other)).toBeVisible();
+  } finally { await phone.close(); await ctx.dispose(); }
 });

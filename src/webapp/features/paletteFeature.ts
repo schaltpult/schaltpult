@@ -12,6 +12,7 @@ import { SHORTCUTS_COPY } from "../shortcutsDialog.js";
 import { isThemeId, THEMES } from "../../presentation/themes.js";
 import type { ThemeChoice } from "../appearance.js";
 import { createCommandPalette, type PaletteEntry } from "../commandPalette.js";
+import { isNarrow } from "../viewport.js";
 import { compareRecents } from "../recentOrder.js";
 import type {
   ViewPort,
@@ -133,6 +134,10 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
     if (ctx.chatIsLive() && ctx.openSavedPrompts !== undefined) {
       entries.push({ id: "panel:saved-prompts", kind: "panel", title: SAVED_PROMPTS_COPY.title, detail: SAVED_PROMPTS_COPY.help, keywords: "prompt template snippet insert message" });
     }
+    // A narrow window has tabs in place of the left pane.
+    if (!isNarrow()) {
+      entries.push({ id: "panel:left", kind: "panel", title: SHARED_TERMS.panels.agentsAndChats, detail: "Show or hide the left pane", keywords: "panel toggle sidebar left pane" });
+    }
     entries.push(
       { id: "panel:files", kind: "panel", title: COMMAND_COPY["panel.files"].label, detail: "Toggle the Files panel", keywords: "panel toggle" },
       { id: "panel:projects", kind: "panel", title: SHARED_TERMS.panels.projects, detail: `Toggle the ${SHARED_TERMS.panels.projects} panel`, keywords: "panel toggle project" },
@@ -186,6 +191,7 @@ export function createPaletteFeature(ctx: PaletteFeatureCtx): PaletteFeature {
       if (value === "saved-prompts") ctx.openSavedPrompts?.();
       else if (value === "shortcuts") ctx.openShortcuts();
       else if (value === "reset-all") ctx.openReset();
+      else if (value === "left") (shell.sizes().railHidden ? shell.regions.leftPaneShow : shell.regions.leftPaneClose).click();
       else if (value === "files") shell.regions.filesToggle.click();
       // The message list is the bottom bar's own overlay: open it and focus its tab.
       else if (value === "messages") shell.messages.open("current");

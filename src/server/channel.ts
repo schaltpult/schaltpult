@@ -115,7 +115,7 @@ export function createViewChannel(server: Server, auth: ReturnType<typeof create
     if (req.url !== "/api/stream") { socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n"); return; }
     const address = server.address();
     if (!address || typeof address === "string") { socket.destroy(); return; }
-    const status = !req.headers.origin ? 403 : authorize(req, address.port, "session", auth, deps.networkExposed ?? false, deps.allowedHosts);
+    const status = !req.headers.origin ? 403 : authorize(req, address.port, "session", auth, deps.networkExposed ?? false, deps.allowedHosts, deps.publicOrigin);
     if (status !== 200) { socket.end(`HTTP/1.1 ${status} ${status === 401 ? "Unauthorized" : "Forbidden"}\r\nConnection: close\r\n\r\n`); return; }
     sockets.handleUpgrade(req, socket, head, ws => {
       ws.on("error", () => {});

@@ -1,6 +1,7 @@
 // The standalone server's session, link, logout, local sign-in and password
 // routes, keyed by `METHOD pathname`.
 
+import type { IncomingMessage } from "node:http";
 import type { AuthCredential } from "./authFile.js";
 import { LINK_TOKEN_MS } from "./auth.js";
 import { SESSION_LINK_PATH, type SessionLinkBody } from "../wire/sessionLink.js";
@@ -39,6 +40,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): {
 } {
   const { auth, credential, bindHost, loginMethods, loginThrottle, revokeChannels } = deps;
   let localRecord: LocalServerRecord | undefined;
+  // authorize() has already matched the Origin with the Host.
+  const secure = (req: IncomingMessage): boolean => credential?.publicOrigin !== undefined && req.headers.origin === credential.publicOrigin;
   const routes: Record<string, AccessRoute> = {};
   routes["GET /api/session"] = { access: "bootstrap", handler: ({ req, send }) => {
     const cookie = readSessionCookie(req.headers.cookie);
@@ -50,7 +53,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): {
     if (data === undefined) { sendInvalid(send); return; }
     const session = auth.redeem((data as { token: string }).token);
     if (!session) { send(401, '{"error":"unauthorized"}'); return; }
-    res.setHeader("Set-Cookie", sessionSetCookie(session));
+    res.setHeader("Set-Cookie", sessionSetCookie(session, secure(req)));
     send(200, '{"ok":true}');
   } };
   // Only the process that published its record answers; see localServerRecord.ts.
@@ -60,16 +63,16 @@ export function createAuthRoutes(deps: AuthRoutesDeps): {
     try { body = JSON.parse(buffer?.toString("utf8") ?? ""); } catch { sendInvalid(send); return; }
     const proof = localRecord === undefined ? undefined : answerLocalSignIn(localRecord, body);
     if (proof === undefined) { send(401, '{"error":"unauthorized"}'); return; }
-    res.setHeader("Set-Cookie", sessionSetCookie(auth.localSession()));
+    res.setHeader("Set-Cookie", sessionSetCookie(auth.localSession(), secure(req)));
     send(200, JSON.stringify({ ok: true, proof }));
   } };
   routes[`POST ${SESSION_LINK_PATH}`] = { access: "session", handler: ({ req, send }) => {
-    const origins = networkOrigins(bindHost, req.socket.localPort!, credential?.allowedHosts);
+    const origins = networkOrigins(bindHost, req.socket.localPort!, credential);
     const body: SessionLinkBody = { token: auth.mintLinkToken(), expiresInMs: LINK_TOKEN_MS, origins };
     send(200, JSON.stringify(body));
   } };
-  routes["POST /api/logout"] = { access: "session", handler: ({ res, send }) => {
-    auth.revoke(); revokeChannels(); res.setHeader("Set-Cookie", sessionClearCookie());
+  routes["POST /api/logout"] = { access: "session", handler: ({ req, res, send }) => {
+    auth.revoke(); revokeChannels(); res.setHeader("Set-Cookie", sessionClearCookie(secure(req)));
     send(200, '{"ok":true}');
   } };
   if (credential !== undefined) {
@@ -95,7 +98,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): {
       }
       if (!ok) { send(401, '{"error":"unauthorized"}'); return; }
       const secret = auth.mintSession();
-      res.setHeader("Set-Cookie", sessionSetCookie(secret));
+      res.setHeader("Set-Cookie", sessionSetCookie(secret, secure(req)));
       send(200, '{"ok":true}');
     } };
   }

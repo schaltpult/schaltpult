@@ -8,7 +8,7 @@
 import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { answeredNotice } from "../support/messageBar";
 import { expect, type Page } from "@playwright/test";
-import { openChat, openProject, presentRoot } from "./support/openChat";
+import { chooseUrl, openChat, openProject, presentRoot } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { agentServer } from "./support/agentServer";
 import { receiptServer as sharedReceiptServer } from "./support/receiptAgentServer";
@@ -47,7 +47,7 @@ async function secondTab(context: { newPage(): Promise<Page> }, ctx: Ctx): Promi
   const second = await context.newPage();
   // Attach before navigation: a socket opened earlier is never announced.
   const frames = sentFrames(second);
-  await second.goto(ctx.server.url);
+  await second.goto(chooseUrl(ctx.server.url));
   await openProject(second, ctx.server.url, ctx.project);
   return { page: second, frames };
 }

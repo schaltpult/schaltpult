@@ -99,9 +99,34 @@ addresses, and **never open or port-forward the Schaltpult port to the
 internet**. For remote access — including a phone browser — put the peer and
 server on a VPN (WireGuard in particular) and keep the Schaltpult port inside
 the tunnel; otherwise keep the server on loopback and put an authenticating
-reverse proxy in front (terminating TLS, presenting the loopback `Host`/`Origin`
-the checks above expect — there is no `X-Forwarded-*` support), or forward a
+reverse proxy with TLS in front (see
+[Behind an HTTPS reverse proxy](#behind-an-https-reverse-proxy)), or forward a
 single port over SSH.
+
+### Behind an HTTPS reverse proxy
+
+Name the address that browsers use, once, and restart the server:
+
+```sh
+schaltpult-web --set-auth --public-origin https://chat.example.com
+schaltpult-web --port 8080
+```
+
+The proxy only has to pass `Host` and `Origin` through. Caddy does that by
+itself:
+
+```caddyfile
+chat.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+The server then also accepts exactly this `Host` together with exactly this
+`https` `Origin`, on a loopback bind, too, and offers the address in sign-in
+links. `X-Forwarded-*` headers are ignored, because any client can send them.
+The address needs its own host name; a path below another site does not work. If
+the proxy runs on another computer or in a container, the server needs `--host`,
+and the way between the two is plain HTTP.
 
 ### Optional password sign-in
 
@@ -109,14 +134,16 @@ Password sign-in is **off unless a credential file is configured**. The token
 URL stays alongside it: it is still printed on startup and still works once per
 runtime.
 
-- **Setup.** `npm run set-webapp-auth` (`node dist/server/main.js --set-auth`)
+- **Setup.** `npm run set-webapp-auth` (`node dist/server/main.js --set-auth`,
+  or `--set-auth` of `schaltpult-web` and `schaltpult-tui`)
   prompts `Username:`, then `Password:` and `Confirm password:` with input
   hidden. An empty password generates a random 128-bit base64url password (22
   characters) printed once to the terminal. Passwords shorter than 16
   characters are rejected, and passwords are NFC-normalized before hashing and
   verification. Usernames are trimmed, NFC-normalized and capped at 256
-  characters on setup and sign-in. `--allowed-host <host:port>` (repeatable)
-  writes `allowedHosts`;
+  characters on setup and sign-in. `--public-origin <url>` writes
+  `publicOrigin` and `--allowed-host <host:port>` (repeatable) writes
+  `allowedHosts`;
   `--auth-file <path>` changes the output path; `--force` skips the
   existing-file overwrite prompt (without it an existing file is named and
   overwrite is refused unless confirmed, default no). It writes
@@ -125,7 +152,7 @@ runtime.
   atomic rename.
 - **Credential file.** `version: 1`, `username`, `passwordHash`
   (`scrypt$<salt>$<hash>`, Node scrypt defaults N=16384, r=8, p=1, 32-byte
-  output) and optional `allowedHosts`. There is no plaintext password field.
+  output) and optional `publicOrigin` and `allowedHosts`. There is no plaintext password field.
   Only file-based configuration is supported: no env or argv password, so a
   secret cannot leak into spawned agents. An absent default file leaves password
   sign-in disabled; a missing explicit `--auth-file`, malformed file, wrong
@@ -135,7 +162,8 @@ runtime.
   registers `POST /api/session/password` and makes `GET /api/session` return
   `loginMethods` (`["password"]` when configured, `[]` otherwise) on both 200
   and 401. A successful sign-in sets the same `schaltpult_session` cookie
-  (`HttpOnly; SameSite=Strict; Path=/`). Multiple browsers and devices may be
+  (`HttpOnly; SameSite=Strict; Path=/`, and `Secure` through the
+  `publicOrigin`). Multiple browsers and devices may be
   signed in at once: up to 16 in-memory sessions are kept, oldest evicted; there
   is no time-based expiry. A browser tab without a valid session shows a
   **Sign in** form (username, password, inline `Invalid username or password.`
@@ -151,9 +179,7 @@ runtime.
   loopback, inside a VPN (such as WireGuard), or over an SSH-forwarded port;
   on any other network path the password is visible. A non-loopback bind with
   password sign-in prints a stderr warning; there is no automatic TLS. Never
-  expose the port publicly. The existing `Origin === http://<Host>` check also
-  means a TLS-terminating reverse proxy must present/rewrite the loopback
-  `Host`/`Origin`.
+  expose the port publicly.
 - **DNS rebinding and `allowedHosts`.** On a non-loopback bind the `Host` check
   otherwise matches by port only. When `allowedHosts` is set in `auth.json`
   (canonical `host:port` strings: lowercase hostnames, compressed lowercase
@@ -161,7 +187,9 @@ runtime.
   rejects any other `Host` with 403 before credentials; loopback names for the
   bound port are always accepted; on a non-loopback bind every entry's port
   must equal the explicit `--port` (so `--port` is required), and on a loopback
-  bind the field is accepted but has no effect. Without `allowedHosts`,
+  bind the field is accepted but has no effect. With a
+  `publicOrigin` the port-only match is closed, too: a network bind then accepts
+  that address, the `allowedHosts` and loopback names. With neither,
   startup warns on a network bind; the residual risk is bounded by the
   enforced ≥16-character
   password and a per-client capped exponential sign-in delay keyed by the
@@ -173,6 +201,8 @@ runtime.
   30 s on 429, already signed-in devices are unaffected, and a restart resets
   the delays. There is no persistent lockout. The delay blunts guessing but is
   not a substitute for a VPN.
+- **Behind a proxy** every client has the proxy's address, so they share one
+  sign-in delay: failed attempts of one slow down the others.
 - **Cookie scope.** Browsers ignore ports for cookies, so two Schaltpult servers
   on one host share and overwrite `schaltpult_session`; run one server per host
   or use distinct hostnames.
@@ -324,13 +354,18 @@ runtime.
   state, still-pending form values) after the server revalidates them. A server
   full restart rotates the bootstrap token and session cookie (a reset-all
   restart hands the token, sessions and password credential over in memory);
-  the new origin lands
-  on the welcome/recents surface with the newest project highlighted, and
-  reopening remains explicit. Nothing auto-opens or auto-spawns. The
-  per-server-start `runtimeId` is an opaque runtime fact; it is never persisted
+  the page then opens the project opened last (next point) and starts no agent.
+  The per-server-start `runtimeId` is an opaque runtime fact; it is never persisted
   client-side and cannot restore access or capability. The tab's `sessionStorage`
   hints survive a reload but are refused by the new runtime, so no draft or
   receipt is recovered across a restart.
+- **A page without a place of its own** (a new tab, another device, a sign-in, a
+  restarted server) opens the project with the newest `lastOpenedAt`, whichever
+  client opened it, exactly as a click on it in the list does: its latest live
+  chat is shown, or its start page. If that directory is not available, the list
+  stays. A stored place of the tab and an address that names a project come
+  first, and `/?choose` always begins with the list, like `--choose` of the
+  terminal client.
 - **One project per tab at a time.** A connection binds to one project on its
   first authoritative command. **Open** on another project, also from the
   command palette, switches the tab: the app starts again in the same page and
@@ -363,7 +398,7 @@ runtime.
   no-chat surface names the project and offers the one explicit
   **Open project** action, so a new tab lands on a visible next step rather
   than "No project selected". Each recent offers **Open in new tab**, and the
-  shell **Projects** link opens `/` in a new tab. Launch still requires the
+  shell **Projects** link opens `/?choose` in a new tab. Launch still requires the
   project-scoped exact-launch-tuple consent described above.
 
 ## Concurrent projects and isolation
@@ -675,13 +710,46 @@ the terminal client has it as a menu entry. VS Code has its Source Control view.
 - The changes are read when the page opens and with **Read again**.
 - Binary, very large, linked and Git LFS files are listed without lines, and the
   page says why. At most 300 files are listed.
+- Linked worktrees of the repository, where agents often work, follow below the
+  project, each under its own heading: `fix-login (worktree): 1 commit, 5
+  changed`. There a file is compared with the commit where the worktree left the
+  project's branch, so committed work counts too; a moved file is listed as
+  deleted and added. Worktrees without a difference are left out, and so is the
+  folder of a worktree inside the project. At most 20 are read. They can lie
+  outside the project's directory. A project that is a linked worktree itself
+  shows only its own changes. Clones are other repositories and are not found.
 - In the Files tree, changed files carry git's letter (`M`, `A`, `?` for new).
-- The server runs `git status` and `git cat-file`, which write nothing, and only
+- The server runs `git status`, `git cat-file` and, for worktrees, `git worktree
+  list`, `rev-list`, `merge-base` and `diff-tree`. They write nothing, and run only
   in projects where you have approved an agent. As in your terminal, filters
   that the repository configures can run. Its fsmonitor is not used.
 - Without git, or outside a repository, neither the numbers nor the menu entry
   are there; the branch stays. When git fails or takes longer than 10 seconds,
   the numbers are left out and the page says it.
+
+### Worktrees
+
+**Worktrees** in the View menu lets an agent work in a second folder of the
+repository, with a branch of its own, while your files stay as they are. The
+terminal client has it as a menu entry; VS Code does not.
+
+- **Create worktree** takes the name of a new branch and makes
+  `.worktrees/<branch>` in the project, from your last commit. Uncommitted
+  changes and ignored files, such as installed packages, are not in it.
+- The instructions for the agent then stand in the message box: where to work,
+  to commit there, and not to merge until you ask. Nothing is sent by itself. A
+  chat without messages is named after the branch.
+- The chat stays in the project, with its history, permission rules and files.
+  The instructions are no sandbox: the agent can still reach your files.
+- **Work here in this chat** gives the same instructions for a worktree that is
+  there already, whoever made it.
+- **Remove worktree** asks first and deletes the folder, ignored files included.
+  The branch and its commits stay. Git refuses while there is uncommitted work,
+  and nothing is forced.
+- What was done there is listed in **Uncommitted changes**. To merge, ask the
+  agent or do it yourself.
+- It needs git and an agent you have approved in the project. As in your
+  terminal, hooks and filters of the repository can run.
 
 ### Jump between your messages
 
@@ -709,6 +777,16 @@ of three places in it. Rows that a display mode hides are only counted
 Markdown source, so a word with marks inside it is not found. Answered questions
 and permissions are not searched. VS Code has the same bar and key.
 
+### Hiding the left pane
+
+The ✕ of the left pane hides it as a whole. Then a panel button stands left of
+the chat's title and brings it back. `Alt+L` and "Agents and chats" in the command
+palette do both. The chat takes its place, and is
+pushed aside again when the pane returns, with its width and folds as before.
+The choice is kept in the browser (`localStorage["schaltpult.leftPane"]`) and
+applies to tabs opened later. The bell keeps counting the chats that wait. Up to
+600 px the tabs at the bottom stand in for the pane, and there are no buttons for it.
+
 ### This chat
 
 `Alt+I`, or the panel button above the chat, opens "This chat" in the
@@ -723,7 +801,8 @@ subagents are listed as running.
 
 **Uncommitted changes** stands last where git is available: up to ten files that
 differ from the last commit, in the whole project and whoever changed them. A
-click opens the page of that name at the file. Without changes the heading says
+click opens the page of that name at the file. Below them stands each worktree
+that differs, with its commits and changed files. Without changes the heading says
 "none", and "not available" when git could not read the project. It is not listed
 in a subagent's view.
 
@@ -2097,6 +2176,8 @@ list.
   and queued prompts stay paused. An agent-initiated `session_rewound` is
   applied once too. A failed rewind keeps the chat and the offer; a cursor
   rejected with `-32602` loses only its rewind offer (it may still offer fork).
+  Subagents first announced after the position go too, with their own subagents.
+  A position this chat does not hold makes it load the transcript again.
   Every tab viewing the chat sees the same result.
 - **Background tasks (ACP v2).** The agent's `state_update.background` list is
   joined with live facts and shown as a `N background tasks` indicator in the

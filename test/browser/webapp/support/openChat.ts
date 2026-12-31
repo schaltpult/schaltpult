@@ -4,9 +4,16 @@
 import { expect, type Page } from "@playwright/test";
 import { collectSentFrames, type WireFrame } from "./frames";
 
+/** The address of the list of projects; a plain one opens the project opened last. */
+export function chooseUrl(url: string): string {
+  const address = new URL(url);
+  address.search = "?choose";
+  return address.href;
+}
+
 /** Navigate (unless already on the app) and open a project from the Projects drawer. */
 export async function openProject(page: Page, url: string, dir: string): Promise<void> {
-  if (!page.url().startsWith("http")) await page.goto(url);
+  if (!page.url().startsWith("http")) await page.goto(chooseUrl(url));
   await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
   if (await page.locator("#shell-drawer").isHidden()) await page.locator("#projects-toggle").click();
   await page.locator("#directory").fill(dir);
@@ -139,7 +146,7 @@ export async function launchSmokeRoot(
 
 /** Navigate to `url` and wait for the authorized shell. */
 export async function openAuthorized(page: Page, url: string): Promise<void> {
-  await page.goto(url);
+  await page.goto(chooseUrl(url));
   await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
 }
 
@@ -176,7 +183,7 @@ export async function openProjectTab(
   }
   // The hash token is single-use: a second tab shares this context's session
   // cookie and must not replay it (a replayed token would 401 on boot).
-  await page.goto(`${new URL(ctx.server.url).origin}/`);
+  await page.goto(chooseUrl(new URL(ctx.server.url).origin));
   await openProject(page, ctx.server.url, ctx.project);
   return page;
 }
@@ -219,7 +226,7 @@ export async function joinRunningRoot(
   ctx: { server: { url: string }; project: string },
   options: JoinRunningRootOptions = {},
 ): Promise<void> {
-  await page.goto(`${new URL(ctx.server.url).origin}/`);
+  await page.goto(chooseUrl(new URL(ctx.server.url).origin));
   await openProject(page, ctx.server.url, ctx.project);
   if (options.closeDrawer === true) await closeDrawerIfVisible(page);
   await expect(page.locator("#app [data-role='timeline']")).toHaveCount(1);

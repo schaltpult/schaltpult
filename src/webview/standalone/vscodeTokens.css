@@ -122,8 +122,6 @@
   #recents [data-badge] { grid-column: 2; justify-self: end; align-self: start; padding: var(--ui-space-xxs) var(--acp-2); border-radius: var(--shell-badge-radius); border: 1px solid transparent; font-size: var(--ui-text-note); line-height: var(--ui-leading-normal); white-space: nowrap; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
   #recents [data-badge="missing"] { background: transparent; color: var(--vscode-list-warningForeground); border-color: var(--vscode-inputValidation-warningBorder); }
   /* .open-recent / .open-in-new-tab / .forget-project: STANDALONE_COMPONENTS. */
-  .recents-hint { grid-column: 1 / -1; margin: 0; font-size: var(--ui-text-note); line-height: var(--ui-leading-normal); color: var(--vscode-descriptionForeground); }
-  #recents li[data-project-id][data-highlight="true"],
   #recents li[data-project-id][data-preselected="true"],
   #recents li[data-project-id][data-current="true"] { border-left: 2px solid var(--vscode-focusBorder); }
   #catalog-error, #configuration-raw-refusal { margin: 0; color: var(--vscode-inputValidation-errorBorder);

@@ -7,6 +7,51 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-31
+
+### Changed
+
+- Web app: a new tab, another device or a restarted server opens the project that
+  was opened last, in the browser or the terminal, with its latest running chat.
+  `/?choose` begins with the list of projects.
+- Web app: the server sends the app's script compressed (gzip) to browsers that
+  accept it, about 0.6 MB instead of 2.4 MB, and
+  browsers keep it and load it again only when it changed.
+- Web app and terminal client: the server keeps sending the web app it was
+  started with, also after a later build. Restart it to use a new build.
+
+### Added
+
+- Web app: the agents and chats at the left can be hidden, which gives their place
+  to the chat: with their ✕ or `Alt+L`. A button left of the chat's title
+  brings them back. The browser remembers it; the bell still counts the chats that wait.
+- Terminal client: `--set-auth` asks for a username and password and writes the
+  password file for sign-in in a browser, as the server's `--set-auth` does.
+- Web app: `--set-auth --public-origin <url>` names the address of an HTTPS
+  reverse proxy, so password sign-in works behind one without changed headers.
+  The website has a tutorial with Caddy.
+- Web app and terminal client: "Worktrees" makes a git worktree with a branch of
+  its own, puts the instructions for the agent into the message box, and removes
+  worktrees that are done. It never forces anything and keeps the branch.
+- Web app and terminal client: "Uncommitted changes" and "This chat" also show
+  the linked git worktrees of the project, with their commits and changed files.
+- Web app and terminal client: a message says when the page or the terminal
+  client comes from another build than the server.
+
+### Fixed
+
+- Web app and terminal client: "This chat" shows the new name of a chat at once
+  after it was renamed.
+- Web app: on phones and tablets the page no longer slides up under the browser's
+  bars, which hid the header and left empty space below the message bar.
+- Web app: a refresh right after scrolling keeps the new place; it went back to
+  the place before.
+- Going back to an earlier message (ACP v2) also removes the subagents that were
+  started after it, with their own subagents.
+- When an agent goes back to a position the chat does not know, the chat loads
+  its transcript again, where it only told you to reopen it. It still does so
+  while the agent works or waits for an answer.
+
 ## [0.18.0] - 2026-12-31
 
 ### Added
@@ -870,7 +915,8 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 - VS Code: chat in the sidebar or an editor tab, display modes, traffic log, and
   inactivity warning settings.
 
-[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.18.0...main
+[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.19.0...main
+[0.19.0]: https://github.com/schaltpult/schaltpult/compare/0.18.0...0.19.0
 [0.18.0]: https://github.com/schaltpult/schaltpult/compare/0.17.0...0.18.0
 [0.17.0]: https://github.com/schaltpult/schaltpult/compare/0.16.0...0.17.0
 [0.16.0]: https://github.com/schaltpult/schaltpult/compare/0.15.0...0.16.0

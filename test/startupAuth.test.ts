@@ -187,6 +187,8 @@ describe("startup auth notices", () => {
     const withHosts = startupAuthNotices({ ...CREDENTIAL, allowedHosts: ["10.8.0.2:8123"] }, "10.8.0.2");
     assert.equal(withHosts.some(line => line.includes("plain HTTP")), true);
     assert.equal(withHosts.some(line => line.includes("DNS rebinding")), false);
+    const withOrigin = startupAuthNotices({ ...CREDENTIAL, publicOrigin: "https://chat.example" }, "0.0.0.0");
+    assert.equal(withOrigin.some(line => line.includes("DNS rebinding")), false);
     assert.equal(withHosts.some(line => line.includes("no effect on a loopback bind")), false);
   });
 });

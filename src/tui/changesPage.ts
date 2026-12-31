@@ -111,7 +111,8 @@ function fileEntries(review: ChangeReview, theme: Theme, open: (path: string) =>
     const total = fileTotals(file);
     return {
       id: file.shownPath,
-      label: `${cleanLine(file.shownPath)}  (${cleanLine(file.kind)})`,
+      label: `${cleanLine(file.group?.path ?? file.shownPath)}  (${cleanLine(file.kind)})`,
+      ...(file.group === undefined ? {} : { detail: cleanLine(file.group.title) }),
       ...(total.added + total.removed === 0 ? {} : { mark: counts(theme, total) }),
       run: () => open(file.shownPath),
     };

@@ -10,7 +10,7 @@ export const SESSION_LINK_PATH = "/api/session/link";
 export type SessionLinkBody = { token: string; expiresInMs: number; origins: string[] };
 
 function isHttpOrigin(value: unknown): value is string {
-  try { return typeof value === "string" && value.startsWith("http://") && new URL(value).origin === value; } catch { return false; }
+  try { return typeof value === "string" && /^https?:\/\//.test(value) && new URL(value).origin === value; } catch { return false; }
 }
 
 export function parseSessionLink(body: unknown): SessionLinkBody | undefined {

@@ -79,12 +79,18 @@ Opening the same project in several tabs is supported. Tabs share server-owned l
 
 ## Reconnect and resume
 
+A new tab, or another device after its sign-in, opens the project that was opened last in the browser or the terminal client, with its latest running chat. It starts no agent. Add `/?choose` to the address to begin with the list of projects.
+
 A tab is a recoverable context. Refreshing the page or a transient disconnect keeps your selection, drafts, scroll position, read state and pending form values, for as long as one server runtime serves the project.
 
 - A dropped WebSocket reconnects automatically with bounded backoff (250 ms up to 4 s). A `Reconnecting...` line appears only after 250 ms of continuous non-live state.
 - While not connected, command controls are inert. A resume installs a full server snapshot plus its live tail and never resends a prompt, answer, cancel or stop. A locally newer draft is never overwritten.
 - If a resync fails, the last transcript stays visible and read-only until you reload the page.
 - Page close is not a clean shutdown: live chats and agent processes keep running on the server. Stop the server with `Ctrl+C` or SIGTERM.
+
+## Hide the left pane
+
+The ✕ of the left pane, or <Kbd>Alt+L</Kbd>, hides the agents and chats, so the chat gets the full width, for example on a tablet. The panel button that then appears left of the chat's title, or <Kbd>Alt+L</Kbd>, brings them back. The browser remembers your choice, and the bell still counts the chats that need you. On a phone the tabs at the bottom take the place of the pane.
 
 ## This chat
 
@@ -110,7 +116,9 @@ Failed, empty and replaced tool output stays inspectable. A failed row opens onc
 
 **Review changes** in the View menu (the eye) lists every file the chat's tools changed, with all diffs in one place. Changes made by shell commands or subagents are not in it. VS Code and the terminal client have the same page. Click a line to comment on it; **Put … comments into the message** then adds all comments with their files and lines. A comment you are still writing follows the lines you choose, also into another file.
 
-**Uncommitted changes** in the same menu lists every file of the project that differs from the last commit, whoever changed it: tools, commands, subagents, you or another program. **Read again** updates the list, and comments work as above. In the project files, changed files carry git's letter, such as `M` for modified or `?` for new. All this is read-only. It needs git on the server and an agent you have approved in the project; otherwise only the branch is shown. The terminal client has the same list; in VS Code, use Source Control.
+**Uncommitted changes** in the same menu lists every file of the project that differs from the last commit, whoever changed it: tools, commands, subagents, you or another program. Linked git worktrees of the project follow under their own headings, with what they committed too. **Read again** updates the list, and comments work as above. In the project files, changed files carry git's letter, such as `M` for modified or `?` for new. All this is read-only. It needs git on the server and an agent you have approved in the project; otherwise only the branch is shown. The terminal client has the same list; in VS Code, use Source Control.
+
+**Worktrees** in the same menu lets an agent work in a second folder of the repository, with its own branch. Enter a branch name, and the instructions for the agent stand in the message box, ready to send. **Remove worktree** deletes the folder again and keeps the branch; git refuses while there is uncommitted work. The instructions are not a sandbox: the agent can still reach your other files. The terminal client has the same page.
 
 <Gallery surface="webapp" ids={['16-uncommitted']} />
 

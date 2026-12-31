@@ -13,7 +13,7 @@
 // The milestone G-CLOSEOUT soak is NOT RUN here.
 import { expect, type BrowserContext, type Page } from "@playwright/test";
 import { realpath, rm } from "node:fs/promises";
-import { openChat } from "./support/openChat";
+import { chooseUrl, openChat } from "./support/openChat";
 import { isRetired, openHistoryProject, startHistoryServer } from "./support/historyFixture";
 import { agentRow, loadMoreRow, sessionRows } from "./support/agentsRegion";
 import { commandsSince, sentFrames, type WireFrame } from "./support/frames";
@@ -119,11 +119,11 @@ test("phase-sized history workload stays fast, request-free to browse and resour
     const context3 = await browser.newContext({ storageState: storage });
     extraContexts.push(context2, context3);
     const tab2 = newTab("page2", await context2.newPage(), ["hist-session-118", "hist-session-117"]);
-    await tab2.page.goto(origin);
+    await tab2.page.goto(chooseUrl(origin));
     await openHistoryProject(tab2.page, ctx.server.url, ctx.project);
     // P2 page: its own real chat launch records P2's capability and consent.
     const tab3 = newTab("page3", await context3.newPage(), ["hist-session-120", "hist-session-119"]);
-    await tab3.page.goto(origin);
+    await tab3.page.goto(chooseUrl(origin));
     await openChat(tab3.page, ctx.server.url, project2);
     await expect.poll(() => ctx.pids(), { timeout: 20_000 }).toHaveLength(2);
     const tabs = [tab1, tab2, tab3];

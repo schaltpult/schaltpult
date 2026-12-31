@@ -58,8 +58,9 @@ Under Bun the launchers turn off loading `bunfig.toml`, which can run code, and
 | `--project <dir>` | Open this directory without asking. A relative path is resolved here for a local server and by the server for a remote one. |
 | `--choose` | Begin with the list of projects, not where you were the last time. |
 | `--host <addr>`, `--port <n>` | Address and port of the server that the client starts (default `127.0.0.1` and a free port), as for the standalone server. `0.0.0.0` opens it to the network over plain HTTP; the client says so. |
-| `--auth-file <path>` | Password file of the server that the client starts. |
-| `--config <path>` | Agent definitions for the server that the client starts. This and the three options above are refused with `--server`, and when a running server is joined. |
+| `--auth-file <path>` | Password file of the server that the client starts. `--set-auth` creates it. |
+| `--set-auth` | Ask for a username and password, write the password file and exit. It is the server's own `--set-auth` ([WEBAPP.md](WEBAPP.md#optional-password-sign-in)) and takes `--auth-file`, `--public-origin <url>` (an [HTTPS reverse proxy](WEBAPP.md#behind-an-https-reverse-proxy) in front), `--allowed-host <host:port>` and `--force`. A server reads the file when it starts. |
+| `--config <path>` | Agent definitions for the server that the client starts. This, `--host`, `--port` and `--auth-file` are refused with `--server`, and when a running server is joined. |
 | `-h`, `--help` | Print the options and exit. |
 | `SCHALTPULT_LOGIN_URL` | A login link printed by the server. It is removed from the environment before any child process starts. |
 | `SCHALTPULT_STATE_DIR` | The application state root, as for the server. |
@@ -302,7 +303,8 @@ as beside the conversation.
 **Uncommitted changes** stands last where git is available: up to ten files that
 differ from the last commit, in the whole project and whoever changed them.
 `Enter` or a click opens the lines of one, and `Esc` then leads to the list of
-all. Without changes the heading says "none", and "not available" when git could
+all. Worktrees that differ stand below them and open that list. Without changes
+the heading says "none", and "not available" when git could
 not read the project. Changes alone do not make the pane come by itself.
 
 Each heading (Context, Plan usage, Queued, Plan, Running, Uncommitted changes) folds with `Enter` or
@@ -492,7 +494,11 @@ Some terminals keep the right button for a menu of their own; use `Alt+M` there.
   included.
 - **Uncommitted changes.** The menu lists every file of the project that differs
   from the last commit, whoever changed it, with the same keys as **Review
-  changes**. See `docs/WEBAPP.md` (**Uncommitted changes**).
+  changes**. Files of linked worktrees follow, with the name of theirs. See
+  `docs/WEBAPP.md` (**Uncommitted changes**).
+- **Worktrees.** The menu makes a git worktree for the chat, tells the agent to
+  work there and removes those that are done. See `docs/WEBAPP.md`
+  (**Worktrees**).
 - **Copy.** Click `copy` beside a speaker, or beside the input or output of an
   open tool. "Copy from this chat" in the menu lists answers, their code blocks,
   your messages and tool texts, newest first. Texts that the server did not keep

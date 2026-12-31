@@ -11,7 +11,9 @@ import {
 } from "./filesState.js";
 
 export type ShellSizes = {
+  /** Kept while the rail is hidden, and used again when it is shown. */
   railWidth: number;
+  railHidden: boolean;
   /** null = 50/50 rail split (the default). */
   agentsHeight: number | null;
   /** The Files column preference; clamped against the viewport on apply. */
@@ -53,6 +55,11 @@ export function clampRailWidth(pref: number, viewportWidth: number): number {
   return RAIL_MODEL.clamp(pref, RAIL_MODEL.available(viewportWidth));
 }
 
+/** What the rail takes of the window: nothing while it is hidden. */
+export function railSpace(sizes: Pick<ShellSizes, "railWidth" | "railHidden">, viewportWidth: number): number {
+  return sizes.railHidden ? 0 : clampRailWidth(sizes.railWidth, viewportWidth);
+}
+
 /**
  * Rail split preference. A rail shorter than two region minimums + separator
  * cannot honour both bounds: it gives each region half the rail and the rail
@@ -74,6 +81,7 @@ export function decodeSizes(rawRail: string | null, rawSplit: string | null): Sh
   const split = finiteNumber(rawSplit);
   return {
     railWidth: rail === undefined ? RAIL_DEFAULT : clampRailWidthStatic(rail),
+    railHidden: false,
     agentsHeight: split === undefined ? null : Math.max(REGION_MIN, split),
     filesWidth: FILES_DEFAULT_WIDTH,
     filesOpen: false,
@@ -94,10 +102,10 @@ export function filesShellState(
 
 /** The right column opens by default only while the chat keeps a readable width beside it. */
 export function rightColumnOpensByDefault(
-  sizes: Pick<ShellSizes, "railWidth" | "filesWidth">,
+  sizes: Pick<ShellSizes, "railWidth" | "railHidden" | "filesWidth">,
   viewportWidth: number,
 ): boolean {
-  const railWidth = clampRailWidth(sizes.railWidth, viewportWidth);
+  const railWidth = railSpace(sizes, viewportWidth);
   const filesWidth = clampFilesWidth(sizes.filesWidth, viewportWidth, railWidth);
   return viewportWidth - railWidth - filesWidth - SEPARATOR_SIZE * 2 >= RIGHT_DEFAULT_MIN_CHAT;
 }

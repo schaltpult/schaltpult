@@ -27,6 +27,7 @@ import {
   filesShellState,
   RAIL_MAX,
   RAIL_MIN,
+  railSpace,
   REGION_MIN,
   stepRail,
   stepShellFiles,
@@ -149,6 +150,9 @@ type ShellRegions = {
   readonly drawerTitle: HTMLElement;
   readonly drawerClose: HTMLElement;
   readonly projectsToggle: HTMLElement;
+  /** Shown only while the rail is hidden. */
+  readonly leftPaneShow: HTMLButtonElement;
+  readonly leftPaneClose: HTMLButtonElement;
   readonly stripNav: HTMLElement;
   readonly stripMore: HTMLButtonElement;
   readonly stripAgentManagement: HTMLButtonElement;
@@ -290,14 +294,14 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
   const {
     rail, stripNav, stripAgents, stripRunning, stripFiles, stripProjects, stripSettings,
     stripAgentManagement, stripDiagnostics, stripMore, agents, agentsMount, split, running, runningFilter,
-    agentsFilter, runningMount, railResize,
+    agentsFilter, leftPaneClose, runningMount, railResize,
     agentsHeading, agentsToggle, agentsPlain, runningHeading, runningToggle, runningPlain,
   } = buildRail(args.on);
 
   const {
     chat, chatHead, chatTitle, chatStateChip, chatStateDot, chatStateText, chatSubtitle, subtitleAgent,
     subtitleSep, subtitleProject, viewMenuToggle, viewMenu, viewMenuBody, chatActions, stop, newConversation,
-    duplicateTab, sidebarToggle, filesToggle, chatHeadMore,
+    duplicateTab, sidebarToggle, filesToggle, chatHeadMore, leftPaneShow,
   } = buildChatHead();
 
   const {
@@ -327,7 +331,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     rejectedWork, rejectedWorkList, rejectedWorkOverflow, resumeEnded,
     failedWork, failedWorkList, failedWorkOverflow, failedWorkStatus,
     chatActions, chatStateChip, chatSubtitle, viewMenuToggle, viewMenu, viewMenuBody,
-    paletteToggle, duplicateTab, drawer, drawerTitle, drawerClose, projectsToggle,
+    paletteToggle, duplicateTab, drawer, drawerTitle, drawerClose, projectsToggle, leftPaneShow, leftPaneClose,
     stripNav, stripMore, stripAgentManagement, railResize, railSplit: split, chatHeadMore,
     agentsHeading, agentsToggle, agentsPlain, runningHeading, runningToggle, runningPlain,
   };
@@ -414,6 +418,10 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
 
   function applySizes(): void {
     const width = viewportWidth();
+    // First, so that the heights below are read from the rail as it is shown.
+    const railGone = sizes.railHidden && !isNarrow();
+    body.dataset.rail = railGone ? "hidden" : "shown";
+    leftPaneShow.hidden = !railGone;
     const railWidth = clampRailWidth(sizes.railWidth, width);
     setVar(root, "--shell-rail-width", `${railWidth}px`);
     const railHeight = rail.offsetHeight > 0 ? rail.offsetHeight : (rail.clientHeight > 0 ? rail.clientHeight : 0);
@@ -426,7 +434,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     splitBinding.sync();
 
     // One width-derived layout state on every resize.
-    const files = filesShellState(sizes, width, railWidth);
+    const files = filesShellState(sizes, width, railSpace(sizes, width));
     const mode = isNarrow() ? "closed" : files.mode;
     body.dataset.files = mode;
     setVar(root, "--shell-files-width", `${files.width}px`);
@@ -568,16 +576,16 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     dragSign: -1,
     keys: ["ArrowLeft", "ArrowRight", "Home", "End", "Enter", " "],
     min: FILES_MIN_WIDTH,
-    get: () => filesShellState(sizes, viewportWidth(), clampRailWidth(sizes.railWidth, viewportWidth())).width,
+    get: () => filesShellState(sizes, viewportWidth(), railSpace(sizes, viewportWidth())).width,
     max: () => Math.max(
       FILES_MIN_WIDTH,
-      Math.min(FILES_MAX_WIDTH, viewportWidth() - clampRailWidth(sizes.railWidth, viewportWidth()) - SEPARATOR_SIZE - CHAT_MIN - SEPARATOR_SIZE),
+      Math.min(FILES_MAX_WIDTH, viewportWidth() - railSpace(sizes, viewportWidth()) - SEPARATOR_SIZE - CHAT_MIN - SEPARATOR_SIZE),
     ),
     step: (current, key, shift) => stepShellFiles(current, key, shift),
     clamp: value => filesShellState(
       { filesWidth: value, filesOpen: sizes.filesOpen },
       viewportWidth(),
-      clampRailWidth(sizes.railWidth, viewportWidth()),
+      railSpace(sizes, viewportWidth()),
     ).width,
     set: value => {
       const applied = filesWidthOwner === undefined ? value : filesWidthOwner.set(value, false);
@@ -585,7 +593,7 @@ export function createShell(args: { root: HTMLElement; on: ShellHandlers }): She
     },
     persist: () => {
       if (filesWidthOwner === undefined) return;
-      const current = filesShellState(sizes, viewportWidth(), clampRailWidth(sizes.railWidth, viewportWidth())).width;
+      const current = filesShellState(sizes, viewportWidth(), railSpace(sizes, viewportWidth())).width;
       filesWidthOwner.set(current, true);
     },
   });

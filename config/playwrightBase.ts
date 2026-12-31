@@ -38,7 +38,17 @@ export function defineChromiumConfig(options: ChromiumConfigOptions): Playwright
   });
 }
 
+/** Fail fast: without a limit of its own a click on something that never comes
+ * waits for the whole budget of its test, which is minutes in the long ones. */
+const ACTION_TIMEOUT_MS = 15_000;
+/** So many failures have one cause; the rest of the suite would only cost time. */
+const MAX_FAILURES = 10;
+
 /** A test-suite config: its testDir comes from playwrightSuites.mjs. */
 export function defineSuiteConfig(suite: PlaywrightSuiteName, options: Omit<ChromiumConfigOptions, "testDir">): PlaywrightTestConfig {
-  return defineChromiumConfig({ ...options, testDir: `../${suiteEntry(suite).dir}` });
+  return {
+    ...defineChromiumConfig({ ...options, testDir: `../${suiteEntry(suite).dir}` }),
+    maxFailures: MAX_FAILURES,
+    use: { actionTimeout: ACTION_TIMEOUT_MS, navigationTimeout: ACTION_TIMEOUT_MS },
+  };
 }

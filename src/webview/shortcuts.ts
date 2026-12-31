@@ -27,6 +27,7 @@ const LIST = "In the chat list";
 export const SHORTCUTS = table({
   shortcuts: { group: ANYWHERE, press: { key: "?" }, help: "Show the keyboard shortcuts, outside of text fields" },
   palette: { group: ANYWHERE, press: { key: "k", ctrl: true }, help: "Search chats, projects, agents and commands" },
+  leftPane: { group: ANYWHERE, press: { key: "l", alt: true }, help: "Show or hide the agents and chats at the left" },
   close: { group: ANYWHERE, press: { key: "Escape", loose: true }, help: "Close what is open on top" },
   previousMessage: { group: CHAT, press: { key: "ArrowUp", alt: true }, help: "Go to your previous message" },
   nextMessage: { group: CHAT, press: { key: "ArrowDown", alt: true }, help: COMMAND_COPY["transcript.nextMessage"].help },

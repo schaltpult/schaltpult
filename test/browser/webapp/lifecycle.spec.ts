@@ -5,7 +5,7 @@
 import { expect } from "@playwright/test";
 import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
-import { openChat as openChatShared, openProject } from "./support/openChat";
+import { chooseUrl, openChat as openChatShared, openProject } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { composer } from "./support/composer";
 
@@ -40,7 +40,7 @@ test("closing the last page drops only the lease; the in-flight work survives an
     // A fresh tab of the same session rejoins the SAME runtime: one agent,
     // one request, the transcript intact.
     const second = await context.newPage();
-    await second.goto(origin);
+    await second.goto(chooseUrl(origin));
     await expect(second.locator("#app")).toHaveAttribute("data-state", "authorized");
     // A fresh tab either restores the live chat directly or selects the
     // existing project — both re-present the same server-owned runtime.

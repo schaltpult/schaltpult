@@ -32,6 +32,7 @@ The server that the client starts spawns real agent processes under your user ac
 - **`--project <dir>`** opens a directory without asking.
 - **`--config <path>`** gives agent definitions to a server that the client starts.
 - **`--host <addr>`** and **`--port <n>`** choose the address of a server that the client starts, and **`--auth-file <path>`** its password file. Without them the server is on `127.0.0.1` with a free port.
+- **`--set-auth`** asks for a username and password, writes the password file and exits. It takes `--auth-file <path>`, `--public-origin <url>` (for sign-in behind an HTTPS reverse proxy, see the [Caddy tutorial](/tutorials/https-caddy/)), `--allowed-host <host:port>` and `--force`, as the server's `--set-auth` does.
 
 `--config`, `--host`, `--port` and `--auth-file` are refused with `--server` and when a server is joined.
 
@@ -63,7 +64,8 @@ The first line names the project, its git branch with the commits ahead and behi
 - Tool calls, diffs and thoughts take one line each. <Kbd>F6</Kbd> or a click shows their details. **Display of reasoning** and **Display of tool calls** in the menu choose what is open or hidden from the start.
 - Click `copy` beside a speaker to copy the text. **Copy from this chat…** in the menu also lists code blocks and tool output.
 - **Review changes** in the menu lists every file the agent's tools changed; <Kbd>Enter</Kbd> shows its diffs, `n` and `p` go to the next and previous file. <Kbd>Up</Kbd>, <Kbd>Down</Kbd> and <Kbd>Enter</Kbd> comment on a line; the list of files then puts all comments into the message.
-- **Uncommitted changes** in the menu lists every file of the project that differs from the last commit, whoever changed it, with the same keys. It needs git and an agent you have approved in the project. See the [picture](/gallery/tui/).
+- **Uncommitted changes** in the menu lists every file of the project that differs from the last commit, whoever changed it, with the same keys. Files of the project's linked git worktrees follow under their own headings, with what they committed too. It needs git and an agent you have approved in the project. See the [picture](/gallery/tui/).
+- **Worktrees** in the menu makes a git worktree with a branch of its own, puts the instructions for the agent into the message box, and removes worktrees that are done. **Remove worktree** deletes the folder and keeps the branch; git refuses while there is uncommitted work. The instructions are not a sandbox: the agent can still reach your other files.
 - **New since you left** marks where text begins that arrived while you were away, and says **Since you left: …** with the turns finished, failed tools, open questions and permission requests in it; zero counts are left out, and it gives no count of changed files.
 - When the first unseen place is above the view, a quiet **Back to last seen** line above the message box (and the same entry in the chat menu) returns to it; it goes away when the place comes into view, you send a message or leave the chat.
 - **Mark this chat as unread** in the menu keeps a chat marked until you open it again.

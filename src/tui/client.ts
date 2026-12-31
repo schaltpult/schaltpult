@@ -14,6 +14,7 @@ import { createCommandBridge } from "../client/commandBridge.js";
 import { createConnection, createConnectionRecord } from "../client/connection.js";
 import { createHostMessageFeed } from "../client/hostMessages.js";
 import { createLocalStatus, LOCAL_KEYS } from "../client/localMessages.js";
+import { withBuildCheck } from "../client/buildCheck.js";
 import { createNavigation } from "../client/navigation.js";
 import type { ClientTimers, KeyValueStore } from "../client/ports.js";
 import { noteAnswerAuthority, type PendingAuthority } from "../client/answerAuthority.js";
@@ -25,6 +26,7 @@ import type { ConnectionState } from "../client/reconnect.js";
 import { createAgentProjects, type AgentProjects, type AgentsMemory } from "../client/agentProjects.js";
 import { createProjectBranch } from "../client/projectBranch.js";
 import { createProjectGit, type ProjectGit } from "../client/projectGit.js";
+import { createProjectWorktrees, type ProjectWorktrees } from "../client/projectWorktrees.js";
 import { createProjectFeed, type ProjectFeedState } from "../client/projectFeed.js";
 import type { SwitchTarget } from "../client/switchTarget.js";
 import { createLocalDraft, createRevisionTracker } from "../client/resumeInstall.js";
@@ -165,6 +167,7 @@ export type TuiClient = {
   branch(): string | undefined;
   /** Its counts and its uncommitted changes. */
   readonly git: Pick<ProjectGit, "status" | "offered" | "changes" | "loading" | "load">;
+  readonly worktrees: ProjectWorktrees;
   /** A command about the project or this connection, not the displayed chat. */
   projectCommand(message: ClientCommand): boolean;
   markAllRead(): void;
@@ -224,6 +227,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
   };
   const hostMessages = createHostMessageFeed(messages, () => Date.now());
   const localStatus = createLocalStatus(messages);
+  const http = withBuildCheck(link.http, { localStatus, code: "connection.client-other-build" });
   const localDraft = createLocalDraft();
   const navigation = createNavigation();
   const unread = createUnreadLine();
@@ -380,7 +384,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
   /** The server has bound this connection to the project. */
   let attached = false;
   const agentProjects = createAgentProjects({
-    http: link.http, timers, openSocket: link.openSocket,
+    http, timers, openSocket: link.openSocket,
     openProjectId: () => project.projectId,
     changed: () => changed(),
     opened: options.openedElsewhere,
@@ -389,10 +393,11 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     sendOwn: message => commands.postToHost(message),
   });
   const watchedProject = {
-    http: link.http, timers, projectId: () => connectionState() === "live" ? project.projectId : undefined, changed: () => changed(),
+    http, timers, projectId: () => connectionState() === "live" ? project.projectId : undefined, changed: () => changed(),
   };
   const branch = createProjectBranch(watchedProject);
   const git = createProjectGit(watchedProject);
+  const worktrees = createProjectWorktrees(watchedProject);
   const projectFeed = createProjectFeed(() => {
     const { groups } = projectFeed.state();
     options.agentsMemory.groups = groups;
@@ -400,7 +405,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     changed();
   }, options.agentsMemory.groups);
   const tab = createTabLifecycleFeature({
-    http: link.http, timers, sessionStorage: storage, localStatus, localDraft, session,
+    http, timers, sessionStorage: storage, localStatus, localDraft, session,
     bootFragment: () => "",
     setConnection: state => {
       if (state !== "live") { attached = false; clearPendingPicks(feed.model); }
@@ -572,7 +577,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
   });
 
   const client = createConnection({
-    http: link.http, timers, openClientSocket: link.openSocket,
+    http, timers, openClientSocket: link.openSocket,
     session, connection, receipts, localDraft, localStatus, show, navigation, hostMessages,
     tabLifecycle: tab,
     composerPresented: () => feed.surface() === "chat",
@@ -683,6 +688,7 @@ export function createTuiClient(options: TuiClientOptions): TuiClient {
     agentProjects,
     branch: branch.text,
     git,
+    worktrees,
     cards: () => connection.lastOverviewSnapshot?.cards ?? [],
     messages: messages.entries,
     emptyText: () => emptyText,

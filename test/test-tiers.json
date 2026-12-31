@@ -7,8 +7,8 @@
     "R"
   ],
   "counts": {
-    "P": 2159,
-    "E": 7062,
+    "P": 2160,
+    "E": 7110,
     "R": 0
   },
   "defaulted": [],
@@ -908,7 +908,8 @@
       "auth file parsing and hashing > parseAuthFile > rejects malformed JSON and non-object documents": "P",
       "auth file parsing and hashing > parseAuthFile > rejects malformed allowedHosts shapes and entries": "P",
       "auth file parsing and hashing > parseAuthFile > rejects wrong versions, missing/empty username and missing or malformed passwordHash": "P",
-      "auth file parsing and hashing > parseAuthFile > round-trips a valid version 1 credential, with optional allowedHosts preserved": "P"
+      "auth file parsing and hashing > parseAuthFile > round-trips a valid version 1 credential, with optional allowedHosts preserved": "P",
+      "auth file parsing and hashing > parseAuthFile > takes a publicOrigin in canonical form and nothing but an https address": "E"
     },
     "test/authFlow.e2e.test.ts": {
       "auth flow e2e (mock agent) > B05/U06 auth-required historical load (06.2-06) > B05: agent-type auth retries load(original) once on the same connection; no session/new, no prompt replay": "E",
@@ -975,7 +976,9 @@
       "authorize allowedHosts and rebinding policy > rejects a rebound Host with matching Origin with 403 on every access kind": "P",
       "authorize allowedHosts and rebinding policy > rejects a wrong Host before any cookie check": "P",
       "authorize allowedHosts and rebinding policy > still rejects Origin mismatches and missing Origin on mutations with an allowed Host": "P",
-      "authorize allowedHosts and rebinding policy > still rejects duplicate security headers with an allowed Host": "P"
+      "authorize allowedHosts and rebinding policy > still rejects duplicate security headers with an allowed Host": "P",
+      "authorize with the public origin of a proxy > accepts exactly its Host with its https Origin, on every bind": "E",
+      "authorize with the public origin of a proxy > closes the port-only Host match of a network bind and admits the stream": "E"
     },
     "test/autoscroll.test.ts": {
       "autoscroll (UI-05) > 41px from the bottom is not pinned": "E",
@@ -1721,6 +1724,11 @@
     "test/browser/webapp/launcherReconnect.spec.ts": {
       "a launcher opened while reconnecting is inert and the old chat never receives its first message": "E"
     },
+    "test/browser/webapp/leftPaneHide.spec.ts": {
+      "Alt+L and the command palette do the same, the focus never stays in the hidden pane, and a right column still fits": "E",
+      "a phone keeps its tabs while the pane is hidden, and has no buttons for it": "E",
+      "the ✕ hides the left pane, the chat takes its place, and a reload and a new tab keep it": "E"
+    },
     "test/browser/webapp/leftPanesFold.spec.ts": {
       "a This chat toggle is one quiet full-width disclosure row, with keyboard, hover and focus-visible evidence": "E",
       "at narrow width the drawer ignores stored folds and shows the real body with no toggle": "E",
@@ -1769,6 +1777,7 @@
       "a logout after a change of project shows the sign-in form": "E",
       "a logout from another client then sign-in in the same tab shows the mounted chat again without reload": "E",
       "a server without an auth file keeps the empty unauthorized surface and advertises no login methods": "E",
+      "another device goes to the project and the chat of the first one after its sign-in": "E",
       "bare origin shows the sign-in form: wrong credentials stay on the form, right credentials authorize": "E",
       "logout revokes the session and the old token, shows the form again, and password sign-in works once more": "E",
       "reload, a new tab and a second browser context each work; the second sign-in does not invalidate the first": "E",
@@ -1823,7 +1832,8 @@
     },
     "test/browser/webapp/projectsPreselect.spec.ts": {
       "a ?project= URL preselects a saved project with zero runtime": "E",
-      "a restarted server highlights the newest catalog project without auto-opening": "E",
+      "a project whose directory is gone is not opened by itself": "E",
+      "after a restart a page opens the project opened last and starts no agent": "E",
       "an unknown ?project= refuses explicitly and leaves the launcher usable": "E"
     },
     "test/browser/webapp/projectsTabs.spec.ts": {
@@ -1905,6 +1915,7 @@
     },
     "test/browser/webapp/reconnectRestore.spec.ts": {
       "a refresh restores the server-held draft, partial form and viewport from the stored token": "E",
+      "a refresh right after a scroll keeps the new place": "E",
       "a transient close reconnects to the same context without tearing down live work": "E",
       "a transient reconnect installs in place and keeps locally typed text": "E",
       "an unreachable origin keeps the live view and keeps retrying (CR-06)": "E"
@@ -2216,6 +2227,8 @@
     },
     "test/browser/webapp/uncommittedChanges.spec.ts": {
       "a project without git shows neither counts nor the page": "E",
+      "a worktree of the project has its own group, with its commits": "E",
+      "makes a worktree for a chat, tells the agent about it and removes it when it is clean": "E",
       "shows the counts, the changes of the project and new ones after reading again": "E",
       "the right column lists the changed files and leads to one of them": "E"
     },
@@ -2308,6 +2321,11 @@
       "browser subagent capability (56-15, T-56-43) > advertises subagents alone when no elicitation mode is delivered": "P",
       "browser subagent capability (56-15, T-56-43) > advertises subagents together with both delivered elicitation modes": "P",
       "browser subagent capability (56-15, T-56-43) > keeps every partial elicitation configuration and the clientInfo unchanged": "E"
+    },
+    "test/buildCheck.test.ts": {
+      "build check > compares nothing when one side names no build": "E",
+      "build check > gives the same id for the same sources and another one after an edit": "E",
+      "build check > raises the message for another build, once until the build changes again": "E"
     },
     "test/buildConfig.test.ts": {
       "build config > mocha configs > test-tiers.mjs and tsc-test.mjs do not re-declare the configs they read": "P",
@@ -4895,10 +4913,12 @@
       "the git view of a real repository > does not write to the repository, also when only a file's time changed": "E",
       "the git view of a real repository > ends a git that takes too long": "E",
       "the git view of a real repository > follows a repository that is made later": "E",
+      "the git view of a real repository > joins what was committed with what was not": "E",
       "the git view of a real repository > lists every kind of change with its lines": "E",
       "the git view of a real repository > offers nothing outside of a repository or without git": "E",
       "the git view of a real repository > reads a repository without a commit, a linked worktree and a conflict": "E",
       "the git view of a real repository > shows a project in a subdirectory only its own files": "E",
+      "the git view of a real repository > shows a worktree with its commits and what is not committed, and not as a new folder": "E",
       "when the server asks git > asks a git that fails less and less often, until the user asks": "E",
       "when the server asks git > names a repository of another user, and hides what an old git cannot do": "E",
       "when the server asks git > reads a removed file that is still there once, and paths with spaces": "E",
@@ -6935,7 +6955,7 @@
       "projects feature (compiled module via shared fakeDom) > applies the startup hint once and keeps the preselection non-authoritative": "E",
       "projects feature (compiled module via shared fakeDom) > derives the launcher card description from the catalog record, else command basename plus version": "E",
       "projects feature (compiled module via shared fakeDom) > does not open the launcher when the connection drops before a successful open lands": "P",
-      "projects feature (compiled module via shared fakeDom) > does nothing at startup without a hint or a fresh bootstrap": "E",
+      "projects feature (compiled module via shared fakeDom) > does nothing at startup without a hint": "E",
       "projects feature (compiled module via shared fakeDom) > forget asks first, says what stays, and sends nothing on Cancel": "E",
       "projects feature (compiled module via shared fakeDom) > forget shows one sentence on other statuses and network failures and keeps the row": "E",
       "projects feature (compiled module via shared fakeDom) > forget shows the project-in-use refusal where the other failures go and keeps the row": "E",
@@ -6943,6 +6963,7 @@
       "projects feature (compiled module via shared fakeDom) > keeps the project and says why when the switch is refused": "E",
       "projects feature (compiled module via shared fakeDom) > leaves the project of a live chat from a row and from the form": "E",
       "projects feature (compiled module via shared fakeDom) > offers Forget for an available non-current row too": "E",
+      "projects feature (compiled module via shared fakeDom) > opens the project opened last, unless one is open or its directory is gone": "E",
       "projects feature (compiled module via shared fakeDom) > projects the effective agent catalog and the launcher options": "P",
       "projects feature (compiled module via shared fakeDom) > refuses a directory submit while the connection is not live and never opens the launcher": "P",
       "projects feature (compiled module via shared fakeDom) > renders the current row and the per-row open/new-tab/forget actions": "P",
@@ -7984,6 +8005,17 @@
       "clone channel: transients and retained work stay tab-private > delivers a pending stop decision only to the tab that asked": "E",
       "clone channel: transients and retained work stay tab-private > never lets a clone recover or discard the source's retained record": "E"
     },
+    "test/serverCompressedScript.test.ts": {
+      "compressed web app script > answers 304 to a current copy": "E",
+      "compressed web app script > answers 404 while the file is missing and sends it once it is there": "E",
+      "compressed web app script > compares If-None-Match lists weakly": "E",
+      "compressed web app script > keeps sending the file it was started with": "E",
+      "compressed web app script > names its build on every response, also a refused one": "E",
+      "compressed web app script > reads Accept-Encoding with quality values and the wildcard": "E",
+      "compressed web app script > sends an updated file with a new ETag after a restart": "E",
+      "compressed web app script > sends gzip to a client that accepts it": "E",
+      "compressed web app script > sends the plain file to a client that does not accept gzip": "E"
+    },
     "test/serverConfiguration.test.ts": {
       "configuration broadcast projection > keeps protocol and other non-secret fields in the projection and its revision": "E",
       "configuration broadcast projection > serializes env out of every entry and layer while keeping args literal": "P",
@@ -8256,6 +8288,7 @@
       "password auth HTTP surface > enforces allowedHosts on a network bind for every route before verification or the throttle": "E",
       "password auth HTTP surface > normalizes login usernames: trailing whitespace and NFD spellings match the stored credential": "E",
       "password auth HTTP surface > rejects malformed bodies with 400 and wrong Origin/Host with 403 without touching the throttle": "E",
+      "password auth HTTP surface > signs in through an https proxy that passes Host and Origin through, with a Secure cookie": "E",
       "password auth HTTP surface > supports multiple independent sessions and logout revokes them all plus the token": "E",
       "password auth HTTP surface > throttles failures per remote client address so one client's failures do not lock out another": "E",
       "password auth HTTP surface > throttles failures with retryAfterMs, validates bodies before throttling, and resets on success": "E",
@@ -8857,14 +8890,20 @@
       "chat aggregate rewind > holds sends until the agent answers, and refuses a second rewind": "E",
       "chat aggregate rewind > keeps the chat on a failure, and stops offering only a rejected position": "E",
       "chat aggregate rewind > keeps the reply's image row when rewinding to the prompt after it": "E",
+      "chat aggregate rewind > loads the transcript again when the removed position is not in the chat": "E",
       "chat aggregate rewind > offers nothing on v1, which has no session/rewind": "E",
       "chat aggregate rewind > offers only prompts whose cursor says rewind, also without fork support": "E",
+      "chat aggregate rewind > only says so while the agent works, and keeps the chat": "E",
       "chat aggregate rewind > refuses while a fork is in flight": "E",
       "chat aggregate rewind > refuses while a prompt is still being prepared": "E",
       "chat aggregate rewind > removes a live prompt with the rows of the stopped turn": "E",
       "chat aggregate rewind > removes the history when the agent answers without the update": "E",
       "chat aggregate rewind > removes the prompt and everything after it, newest first, and ends their cursors": "E",
-      "chat aggregate rewind > says so when the removed position is not in the chat": "E",
+      "chat aggregate rewind > subagents > counts a child right behind the entity as after a cursor that follows it": "E",
+      "chat aggregate rewind > subagents > keeps an earlier child that a removed message gave more work": "E",
+      "chat aggregate rewind > subagents > keeps the place of each child across a reconnect that replays": "E",
+      "chat aggregate rewind > subagents > lets the agent announce a removed child again, as a new one": "E",
+      "chat aggregate rewind > subagents > removes a child announced after the cursor with its descendants, and keeps an earlier one": "E",
       "chat aggregate rewind > withdraws the offers on a crash and restores them after reconnect (v1)": "E",
       "chat aggregate rewind > withdraws the offers on a crash and restores them after reconnect (v2)": "E",
       "chat/rewind in the VS Code panel > removes the prompt in place and puts it into the composer": "E",
@@ -9017,7 +9056,8 @@
       "set-webapp-auth setup command > renders the username and overwrite prompts through readline so TTY backspace redraws the label, not '> ', and never echoes the password": "E",
       "set-webapp-auth setup command > verifies NFC and NFD spellings of the same password through the written credential": "E",
       "set-webapp-auth setup command > writes a valid version 1 credential in a new 0700 directory and never echoes the password or hash": "E",
-      "set-webapp-auth setup command > writes allowedHosts entries in canonical form (lowercase DNS, compressed IPv6)": "E"
+      "set-webapp-auth setup command > writes allowedHosts entries in canonical form (lowercase DNS, compressed IPv6)": "E",
+      "set-webapp-auth setup command > writes the public origin, and refuses a wrong one before prompting without repeating it": "E"
     },
     "test/settingsDrawer.test.ts": {
       "settings drawer (item 12, compiled feature via shared fakeDom) > Reset appears only when the active scope has a stored value and removes through settings/remove": "E",
@@ -9364,6 +9404,7 @@
       "standalone polish layer (UI refresh stage 7) > gives the appearance chooser a colour-free checked cue": "E",
       "standalone polish layer (UI refresh stage 7) > keeps the palette a textContent-only modal with its own guards": "E",
       "standalone shell layer (UI refresh stage 5) > carries its own forced-colors and reduced-motion rules (INV-5)": "E",
+      "standalone stylesheet composition > gives the page no height behind the browser's bars": "E",
       "standalone stylesheet composition > places the shell body padding reset after the PANEL_STYLES body gutter": "E",
       "standalone stylesheet token resolution > resolves every var(--vscode-*) referenced by AGENTS_STYLES": "E",
       "standalone stylesheet token resolution > resolves every var(--vscode-*) referenced by OVERVIEW_STYLES": "E",
@@ -10789,12 +10830,14 @@
     "test/tuiOptions.test.ts": {
       "terminal client options > connects to a named server and leaves its paths alone": "P",
       "terminal client options > passes an address to the server it starts, and marks one that the network reaches": "E",
+      "terminal client options > passes credential setup to the server and takes only its options": "P",
       "terminal client options > reads a login link only when its token has the server's form": "P",
       "terminal client options > refuses what it cannot do": "P",
       "terminal client options > starts its own server without a target": "P",
       "terminal client options > takes a login link from the environment only": "P"
     },
     "test/tuiProcess.test.ts": {
+      "terminal client process > --set-auth asks on this terminal, hides the password and writes the file": "E",
       "terminal client process > Ctrl+C in the external editor ends only the editor": "E",
       "terminal client process > ends with a sentence when its server dies": "E",
       "terminal client process > joins a server that already runs, without a login, and leaves it running": "E",
@@ -11062,6 +11105,7 @@
       "uncommitted changes in the terminal > reads them on opening, lists the files and reads again on request": "E",
       "uncommitted changes in words > counts what is known and never shows a guess": "E",
       "uncommitted changes in words > gives the review page its files, and says what is missing": "E",
+      "uncommitted changes in words > groups the files of a worktree and names those it cannot show": "E",
       "uncommitted changes in words > leaves the common ends out of a comparison without changing the numbers": "E"
     },
     "test/unseenMarker.test.ts": {
@@ -11315,6 +11359,7 @@
       "boot target (S03-F1) > follows a project in a sign-in link even without a chat": "P",
       "boot target (S03-F1) > follows the project and chat named by the address and marks the query for clearing": "P",
       "boot target (S03-F1) > ignores a store that refuses reads": "P",
+      "boot target (S03-F1) > knows an address that asks for the list of projects": "E",
       "boot target (S03-F1) > only suggests a project without a chat or a sign-in link, ignoring any stored target": "P",
       "boot target (S03-F1) > treats an empty chat parameter as absent": "P",
       "boot target (S03-F1) > uses the stored target once when the address names no project": "P",
@@ -11502,6 +11547,18 @@
       "resolveWorkingDir > no workspace + no default → native showOpenDialog with folder-only options; cancel → aborted": "E",
       "resolveWorkingDir > non-empty schaltpult.defaultWorkingDirectory beats workspace folders": "E",
       "resolveWorkingDir > unset default + exactly one workspace folder → that folder's fsPath": "E"
+    },
+    "test/worktrees.test.ts": {
+      "worktrees in a client > asks once at a time, keeps the list when nobody answers, and forgets another project's": "E",
+      "worktrees in a client > puts the instructions into the terminal's message box and names an empty chat": "E",
+      "worktrees in a client > takes nothing unchecked": "E",
+      "worktrees of a real repository > begins in the same folder of the project's part of a repository": "E",
+      "worktrees of a real repository > does not follow a link out of the project, and leaves no branch behind": "E",
+      "worktrees of a real repository > does not remove one without a branch, or one that is locked": "E",
+      "worktrees of a real repository > makes one inside the project without a trace in its status": "E",
+      "worktrees of a real repository > makes two that are asked for at the same time": "E",
+      "worktrees of a real repository > removes only what holds nothing uncommitted, and keeps the branch": "E",
+      "worktrees of a real repository > says why there is none": "E"
     },
     "test/wsClient.test.ts": {
       "createFrameClient (SUP-F2) > assertNoFrame syncs, excludes the barrier reply, and names offending frames": "E",

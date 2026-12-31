@@ -4,7 +4,7 @@
 // catalog through main's ctx forwarders.
 
 import { SHARED_TERMS } from "../../presentation/commandCopy.js";
-import type { ClientHttp, KeyValueStore } from "../../client/ports.js";
+import type { ClientHttp } from "../../client/ports.js";
 import type { ChatDisplay } from "../../client/ackGate.js";
 import {
   launcherEntries,
@@ -33,7 +33,7 @@ export type { RecentRecord } from "../featurePorts.js";
 type PreSelection = { projectId: string; canonicalDir: string; displayName: string };
 
 /** Reassigned shell state is read through functions so the call site sees the
- * live value. `freshBootstrap`/`bootProjectHint` are boot state in main;
+ * live value. `bootProjectHint` is boot state in main;
  * `rememberProject` stays main's storage helper; `applyLauncherCatalog` is the
  * launcher feature's projection of the same catalog. */
 type ProjectsFeatureCtx = ShellSessionPort & HostPort
@@ -62,14 +62,9 @@ type ProjectsFeatureCtx = ShellSessionPort & HostPort
   setDisplay(state: ChatDisplay): void;
   clearLoadingConversation(): void;
   rememberProject(projectId: string, canonicalDir: string): void;
-  /** The tab-local last-project key; main owns the storage helper. */
-  readonly lastProjectKey: string;
-  /** Tab-local hint storage; absent reads as no hint. */
-  readonly storage: KeyValueStore | undefined;
   /** What an earlier app of this page had listed. */
   readonly knownRecents?: readonly RecentRecord[];
   relativeTimeLabel(value: string): string;
-  freshBootstrap(): boolean;
   bootProjectHint(): string | null;
 };
 
@@ -89,6 +84,8 @@ type ProjectsFeature = {
   adoptProjectSelection(projectId: string, canonicalDir: string): void;
   applyInitialHint(): void;
   openRecent(projectId: string, trigger?: HTMLButtonElement): Promise<void>;
+  /** Go on where any client was last, unless this one is somewhere already. */
+  openLast(): void;
   setAuthorized(authorized: boolean): void;
   /** Show "Refused: {reason}" where the click happened (the project form, else the message bar). */
   showRefusal(reason: string): void;
@@ -139,13 +136,10 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
 
   const catalog = createProjectCatalog({
     http: ctx.http,
-    storage: ctx.storage,
-    lastProjectKey: ctx.lastProjectKey,
     session: ctx.session,
     view,
     message: form.message,
     ...(ctx.knownRecents === undefined ? {} : { knownRecents: ctx.knownRecents }),
-    freshBootstrap: ctx.freshBootstrap,
     bootProjectHint: ctx.bootProjectHint,
     applyLauncherCatalog: ctx.applyLauncherCatalog,
     chatView: ctx.chatView,
@@ -261,6 +255,12 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
     }
   }
 
+  function openLast(): void {
+    const last = catalog.lastOpened();
+    if (last === undefined || ctx.session.selection.kind === "present") return;
+    void openRecent(last.id);
+  }
+
   /** A tab that leaves keeps its "Opening project…" until it is gone. */
   function showSwitchOutcome(outcome: SwitchOutcome, message: HTMLElement | null): void {
     if (outcome.kind === "refused") return showRefusal(outcome.reason);
@@ -304,6 +304,7 @@ export function createProjectsFeature(ctx: ProjectsFeatureCtx): ProjectsFeature 
     adoptProjectSelection,
     applyInitialHint: () => catalog.applyInitialHint(),
     openRecent,
+    openLast,
     setAuthorized,
     showRefusal,
     syncProjectFormState: () => form.syncFormState(),

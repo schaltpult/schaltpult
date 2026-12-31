@@ -14,6 +14,7 @@ import type { OwnPromptsPanel } from "./ownPromptsPanel.js";
 import type { SavedPromptsPanel } from "./savedPromptsPanel.js";
 import type { ReviewPanel } from "./reviewPanel.js";
 import type { ContinueWithPanel } from "./continueWithPanel.js";
+import type { WorktreesPanel } from "./worktreesPanel.js";
 import type { AuthAccountView } from "../wire/protocol.js";
 import {
   createChatModel,
@@ -76,6 +77,8 @@ export type ViewHandles = {
   reviewPanel: ReviewPanel | null;
   /** "Uncommitted changes" of the project, in a root chat; dies the same way. */
   uncommitted: ReviewPanel | null;
+  /** "Worktrees" of the project, in a root chat; dies the same way. */
+  worktrees: WorktreesPanel | null;
   /** "Search earlier messages" of a root chat; dies the same way. */
   promptSearch: PromptSearchPanel | null;
   /** "Saved prompts" of a root chat; dies the same way. */
@@ -135,6 +138,7 @@ export function createChatViewState(): ChatViewState {
       transcriptControls: null,
       reviewPanel: null,
       uncommitted: null,
+      worktrees: null,
       promptSearch: null,
       savedPrompts: null,
       continueWith: null,

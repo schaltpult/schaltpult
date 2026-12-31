@@ -38,7 +38,8 @@ const rawProcessLog: Log = {
 };
 
 const USAGE = `Usage: node dist/server/main.js [options]
-       node dist/server/main.js --set-auth [--auth-file <path>] [--allowed-host <host:port>]... [--force]
+       node dist/server/main.js --set-auth [--auth-file <path>] [--public-origin <url>]
+                                         [--allowed-host <host:port>]... [--force]
 
 Starts the Schaltpult web app server. On startup it prints a login URL carrying
 a one-time token on stdout (one line per address for a wildcard bind).
@@ -58,9 +59,12 @@ Server options:
 
 Credential setup (--set-auth):
   --set-auth              Prompt for a username and password, write the auth file, exit
-  --allowed-host <h:p>    Extra Host/Origin (host:port) accepted for password sign-in,
-                          e.g. behind a reverse proxy; repeatable.
-                          Has no effect on a loopback bind
+  --public-origin <url>   Address of an HTTPS reverse proxy in front of the server,
+                          e.g. https://chat.example.com. With it, a non-loopback
+                          bind accepts only this address, --allowed-host and loopback
+  --allowed-host <h:p>    Host and port under which browsers reach a non-loopback
+                          bind directly over HTTP; repeatable. The port must be
+                          that of --port. Not for a reverse proxy
   --force                 Overwrite an existing auth file
 
   -h, --help              Show this help and exit
@@ -107,6 +111,7 @@ async function main(args = process.argv.slice(2), env = process.env) {
   let authFilePath: string | undefined;
   let setAuth = false;
   const allowedHosts: string[] = [];
+  let publicOrigin: string | undefined;
   let force = false;
   let config: ConfigSource = env.SCHALTPULT_CONFIG ? { kind: "path", path: env.SCHALTPULT_CONFIG } : { kind: "default" };
   // Evidence seam: pass an explicit support matrix through the same
@@ -120,6 +125,7 @@ async function main(args = process.argv.slice(2), env = process.env) {
     else if (args[i] === "--auth-file") { const value = args[++i]; if (value === undefined || value.length === 0) throw new Error("Invalid auth file path"); authFilePath = value; }
     else if (args[i] === "--set-auth") setAuth = true;
     else if (args[i] === "--allowed-host") { const value = args[++i]; if (value === undefined || value.length === 0) throw new Error("Invalid allowed host"); allowedHosts.push(value); }
+    else if (args[i] === "--public-origin") { const value = args[++i]; if (value === undefined || value.length === 0) throw new Error("Invalid public origin"); publicOrigin = value; }
     else if (args[i] === "--force") force = true;
     else if (args[i] === "--elicit" && args[i + 1] !== undefined) {
       const modes = new Set(args[++i].split(","));
@@ -135,11 +141,12 @@ async function main(args = process.argv.slice(2), env = process.env) {
     await runSetWebappAuth({
       path: authPath,
       ...(allowedHosts.length > 0 ? { allowedHosts } : {}),
+      ...(publicOrigin === undefined ? {} : { publicOrigin }),
       ...(force ? { force: true } : {}),
     });
     return;
   }
-  if (allowedHosts.length > 0 || force) throw new Error("--allowed-host and --force are only valid with --set-auth");
+  if (allowedHosts.length > 0 || publicOrigin !== undefined || force) throw new Error("--public-origin, --allowed-host and --force are only valid with --set-auth");
   // Reset-all restart (10.6.1): a child forked by the wrapper waits for the bound
   // host/port and the auth state over IPC before it starts.
   const isRestartChild = env[CHILD_ENV_FLAG] === "1" && process.send !== undefined;
@@ -258,10 +265,11 @@ async function main(args = process.argv.slice(2), env = process.env) {
     process.send?.({ type: LISTENING_MESSAGE });
   }
   // A wildcard bind is reachable via every interface address; list the
-  // non-internal IPv4 ones (the printed loopback URL stays valid in-VM).
-  if (host !== undefined && isWildcardHost(host)) {
+  // non-internal IPv4 ones (the printed loopback URL stays valid in-VM). With
+  // names in auth.json the server answers to those only.
+  if (isWildcardHost(effectiveHost) || credential?.publicOrigin !== undefined) {
     const url = new URL(runtime.url);
-    for (const origin of networkOrigins(host, Number(url.port || 80))) console.log(`${origin}/${url.hash}`);
+    for (const origin of networkOrigins(effectiveHost, Number(url.port || 80), credential)) console.log(`${origin}/${url.hash}`);
   }
   return runtime;
 }

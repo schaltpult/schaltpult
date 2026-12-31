@@ -10,7 +10,7 @@ import { defaultConfigPath } from "./config.js";
 import { writeAtomicFile } from "../storage/atomicDocumentFile.js";
 import { isPlainObject } from "../util/guards.js";
 
-export type AuthCredential = { username: string; passwordHash: string; allowedHosts?: string[] };
+export type AuthCredential = { username: string; passwordHash: string; allowedHosts?: string[]; publicOrigin?: string };
 
 /** Shared username bound for setup and login; longer values are refused. */
 export const USERNAME_MAX_LENGTH = 256;
@@ -114,6 +114,23 @@ export function parseAllowedHost(entry: string): { host: string; port: number } 
   return { host: canonical, port };
 }
 
+/** The canonical `https://name[:port]` of a proxy in front; undefined when it is anything else. */
+export function parsePublicOrigin(value: string): string | undefined {
+  // Nothing after the address: a path would never match an Origin.
+  const match = /^https:\/\/([^/?#@\s]+)\/?$/i.exec(value);
+  if (match === null) return undefined;
+  const authority = match[1]!;
+  if ((parseAllowedHost(authority) ?? parseAllowedHost(`${authority}:443`)) === undefined) return undefined;
+  return new URL(`https://${authority}`).origin;
+}
+
+export function validatePublicOrigin(value: string): string {
+  const origin = parsePublicOrigin(value);
+  // Never repeat the value: it may be a login link or hold a password.
+  if (origin === undefined) throw new Error("--public-origin needs an https address without a path, such as https://chat.example.com");
+  return origin;
+}
+
 function canonicalizeAllowedHosts(
   entries: readonly unknown[],
   invalidEntry: (entry: unknown, index: number) => string,
@@ -146,7 +163,7 @@ export function parseAuthFile(text: string, path?: string): AuthCredential {
     throw new Error(`${label}: malformed JSON`);
   }
   if (!isPlainObject(parsed)) throw new Error(`${label}: must be a JSON object`);
-  const allowedKeys = new Set(["version", "username", "passwordHash", "allowedHosts"]);
+  const allowedKeys = new Set(["version", "username", "passwordHash", "allowedHosts", "publicOrigin"]);
   for (const key of Object.keys(parsed)) {
     if (!allowedKeys.has(key)) throw new Error(`${label}: unknown key ${key}`);
   }
@@ -166,10 +183,16 @@ export function parseAuthFile(text: string, path?: string): AuthCredential {
     }
     allowedHosts = canonicalizeAllowedHosts(raw, (_entry, index) => `${label}: allowedHosts[${index}] is not a valid host:port`);
   }
+  let publicOrigin: string | undefined;
+  if ("publicOrigin" in parsed) {
+    publicOrigin = typeof parsed.publicOrigin === "string" ? parsePublicOrigin(parsed.publicOrigin) : undefined;
+    if (publicOrigin === undefined) throw new Error(`${label}: publicOrigin must be an https address without a path`);
+  }
   return {
     username: parsed.username,
     passwordHash: parsed.passwordHash,
     ...(allowedHosts === undefined ? {} : { allowedHosts }),
+    ...(publicOrigin === undefined ? {} : { publicOrigin }),
   };
 }
 
@@ -221,6 +244,7 @@ function serializeAuthFile(credential: AuthCredential): string {
     ...(credential.allowedHosts !== undefined && credential.allowedHosts.length > 0
       ? { allowedHosts: credential.allowedHosts }
       : {}),
+    ...(credential.publicOrigin === undefined ? {} : { publicOrigin: credential.publicOrigin }),
   }, null, 2)}\n`;
 }
 

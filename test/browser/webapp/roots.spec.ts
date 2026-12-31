@@ -7,7 +7,7 @@
 // work are exercised end to end. Linux/Chromium evidence only.
 import { expect, type Page } from "@playwright/test";
 import { sentFrames } from "./support/frames";
-import { openChat as openChatShared, openProject, launchSmokeRoot } from "./support/openChat";
+import { chooseUrl, openChat as openChatShared, openProject, launchSmokeRoot } from "./support/openChat";
 import { join } from "node:path";
 import { test } from "./support/serverHarness";
 import { agentServer } from "./support/agentServer";
@@ -240,7 +240,7 @@ test("scoped stop succeeds to the next root, keeps retained work, and leaves ano
 
     // A second connection sees the latest root and must not move.
     const other = await context.newPage();
-    await other.goto(new URL(ctx.server.url).origin);
+    await other.goto(chooseUrl(new URL(ctx.server.url).origin));
     await expect(other.locator("#app")).toHaveAttribute("data-state", "authorized");
     await openProject(other, other.url(), ctx.project);
     await expect(other.locator("#chat-region-title")).toHaveText("Chat 3");

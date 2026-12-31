@@ -321,10 +321,17 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     stopTurn: (owner) => { applyTurn(owner, { type: "stopRequested" }); },
     pauseQueue: (owner) => promptDelivery.pauseQueueOnStop(owner),
     drainQueue: (owner) => promptDelivery.scheduleQueueDrain(owner),
-    unplaced: () => emitRecord({ code: "session.rewound-unplaced", params: undefined }),
+    unplaced: (owner) => {
+      // A full replay shows what is left; guessing which rows went is not allowed.
+      void (rewinding() ? Promise.resolve(false) : lc.replaySession(owner)).then((replayed) => {
+        if (!replayed && owns(owner)) emitRecord({ code: "session.rewound-unplaced", params: undefined });
+      });
+    },
+    childrenCut: (owner, index) => subagents.rewindTo(owner, index),
     historyCut: (owner, removed, previous) => {
       // Settled cards of the removed history go with it; an open one still needs its answer.
       interactions.reanchor(owner, removed, previous, "drop");
+      subagents.reanchor(removed, previous);
       clearRecordMessages();
     },
     afterRewind: () => syncBackground(),
@@ -437,7 +444,10 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     emitRecord: (record) => emitRecord(record),
     limitName: (limit) => quota.nameOf(limit),
     promptFailureSpec,
-    reanchor: (owner, removed, previous, settled) => interactions.reanchor(owner, removed, previous, settled),
+    reanchor: (owner, removed, previous, settled) => {
+      interactions.reanchor(owner, removed, previous, settled);
+      subagents.reanchor(removed, previous);
+    },
     settleV2Insertion: (owner, echo, messageId) => updates.settleV2Insertion(owner, echo, messageId),
     applyUpdate: (owner, update) => updates.applyUpdate(owner, update),
     routeAuthError,

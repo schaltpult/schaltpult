@@ -231,6 +231,10 @@ const HANDLE_DISPOSERS: Record<keyof ViewHandles, HandleDisposer> = {
     s.handles.uncommitted?.dispose();
     s.handles.uncommitted = null;
   },
+  worktrees: s => {
+    s.handles.worktrees?.dispose();
+    s.handles.worktrees = null;
+  },
   promptSearch: s => {
     s.handles.promptSearch?.dispose();
     s.handles.promptSearch = null;

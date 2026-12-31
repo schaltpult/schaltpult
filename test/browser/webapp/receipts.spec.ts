@@ -8,7 +8,7 @@ import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
 import { sentFrames } from "./support/frames";
-import { openChat as openChatShared } from "./support/openChat";
+import { chooseUrl, openChat as openChatShared } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { expectNoSentence, statusGlyph, statusLine } from "../support/messageBar";
 import { composer, typePrompt, composerButton } from "./support/composer";
@@ -441,7 +441,7 @@ test("no draft, payload or action id crosses into a receipt surface or another t
     await openChatShared(page, ctx.server.url, ctx.project);
     await expect(composerButton(page)).toBeEnabled({ timeout: 30_000 });
     const second = await context.newPage();
-    await second.goto(ctx.server.url);
+    await second.goto(chooseUrl(ctx.server.url));
     await expect(second.locator("#app")).toHaveAttribute("data-state", "authorized");
     await expect(second.locator("#app [data-role='timeline']", { hasText: payload })).toHaveCount(0);
 

@@ -1,5 +1,5 @@
-// The one place that starts git, and only to read. Callers pass the commands;
-// what holds for every one of them is here.
+// The one place that starts git. Callers pass the commands; what holds for every
+// one of them is here. Only `worktreeManager.ts` passes commands that write.
 
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ export type GitResult =
   /** Took too long or wrote too much. */
   | { readonly kind: "limit" };
 
-export type RunGit = (directory: string, args: readonly string[], options?: { readonly input?: string; readonly maxBytes?: number }) => Promise<GitResult>;
+export type RunGit = (directory: string, args: readonly string[], options?: { readonly input?: string; readonly maxBytes?: number; readonly timeoutMs?: number }) => Promise<GitResult>;
 
 const TIMEOUT_MS = 10_000;
 const MAX_BYTES = 8 * 1024 * 1024;
@@ -36,7 +36,7 @@ function gitEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 export function createRunGit(limits: { readonly timeoutMs?: number; readonly command?: string } = {}): RunGit {
-  return (directory, args, { input, maxBytes = MAX_BYTES } = {}) => new Promise(resolve => {
+  return (directory, args, { input, maxBytes = MAX_BYTES, timeoutMs } = {}) => new Promise(resolve => {
     let settled = false;
     const chunks: Buffer[] = [];
     let size = 0;
@@ -57,7 +57,7 @@ export function createRunGit(limits: { readonly timeoutMs?: number; readonly com
       }
       resolve(result);
     };
-    const timer = setTimeout(() => done({ kind: "limit" }), limits.timeoutMs ?? TIMEOUT_MS);
+    const timer = setTimeout(() => done({ kind: "limit" }), timeoutMs ?? limits.timeoutMs ?? TIMEOUT_MS);
     child.on("error", error => done(fieldsOf(error).code === "ENOENT" ? { kind: "missing" } : { kind: "exit", stderr: "git could not be started" }));
     child.stdout.on("data", (chunk: Buffer) => {
       size += chunk.length;

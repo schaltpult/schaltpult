@@ -29,7 +29,7 @@ function feedOf(items: object[] = [], more: { usage?: object; background?: Backg
 describe("chat sidebar content", () => {
   it("names the chat and leaves out what the agent did not report", () => {
     const sidebar = chatSidebar(feedOf(), card([]), "main", undefined)!;
-    assert.deepEqual(sidebar, { title: "Fix it", facts: ["Agent", "main", "Working"], running: [] });
+    assert.deepEqual(sidebar, { title: "Card title", facts: ["Agent", "main", "Working"], running: [] });
     assert.equal(sidebarIsBusy(sidebar), false);
     assert.equal(chatSidebar(createChatFeed(), undefined, "main", undefined), undefined, "no chat is shown");
   });

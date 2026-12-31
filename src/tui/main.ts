@@ -7,6 +7,7 @@ import { format } from "node:util";
 import { MAX_CLIENT_IMAGE_BYTES } from "../attachments/limits.js";
 import { ProcessTerminal } from "@earendil-works/pi-tui";
 import { readLocalServer } from "../util/localServer.js";
+import { isolatedRuntimeArgs } from "../util/runtime.js";
 import { resolveStateDir } from "../util/stateDir.js";
 import { createApp } from "./app.js";
 import { desktopClipboardProgram, readDesktopImage } from "./desktopClipboard.js";
@@ -17,6 +18,7 @@ import { createTheme } from "./theme.js";
 import { changeTuiKeys, prepareTuiSettings, readTuiSettings } from "./tuiSettings.js";
 
 const EDITOR_SIGNAL_MS = 1000;
+const SERVER_PATH = resolve(__dirname, "../server/main.js");
 
 function readOptions(): Options {
   try {
@@ -51,6 +53,13 @@ function desktopOpener(env: NodeJS.ProcessEnv): string | undefined {
   return (env.PATH ?? "").split(delimiter).filter(isAbsolute).map(directory => join(directory, "xdg-open")).find(existsSync);
 }
 
+/** The server's own credential setup, on this terminal. */
+function setAuth(args: readonly string[]): void {
+  const child = spawn(process.execPath, [...isolatedRuntimeArgs(), SERVER_PATH, ...args], { stdio: "inherit" });
+  child.on("error", error => fail(`The credential setup did not start: ${error.message}`));
+  child.on("exit", code => { process.exitCode = code ?? 1; });
+}
+
 function main(): void {
   let options: Options;
   try {
@@ -63,6 +72,7 @@ function main(): void {
     process.stdout.write(USAGE);
     return;
   }
+  if (options.kind === "setAuth") return setAuth(options.serverArgs);
   if (!process.stdin.isTTY || !process.stdout.isTTY) fail("schaltpult-tui needs an interactive terminal.", 2);
   const state = resolveStateDir(process.env);
   if (state.kind === "error") fail(state.detail, 2);
@@ -109,7 +119,7 @@ function main(): void {
     startServer: async args => {
       const logFd = openLog();
       try {
-        return await startOwnServer({ serverPath: resolve(__dirname, "../server/main.js"), args, env: process.env, logFd, logPath });
+        return await startOwnServer({ serverPath: SERVER_PATH, args, env: process.env, logFd, logPath });
       } finally {
         closeSync(logFd);
       }

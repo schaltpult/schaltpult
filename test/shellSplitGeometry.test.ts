@@ -20,7 +20,7 @@ import { FILES_DEFAULT_WIDTH, FILES_MAX_WIDTH, FILES_MIN_WIDTH } from "../src/fi
 
 describe("splitter geometry", () => {
   it("decodes defaults from invalid or absent preferences", () => {
-    const base = { railWidth: RAIL_DEFAULT, agentsHeight: null, filesWidth: FILES_DEFAULT_WIDTH, filesOpen: false };
+    const base = { railHidden: false, railWidth: RAIL_DEFAULT, agentsHeight: null, filesWidth: FILES_DEFAULT_WIDTH, filesOpen: false };
     assert.deepEqual(decodeSizes(null, null), base);
     assert.deepEqual(decodeSizes("garbage", "x"), base);
     assert.deepEqual(decodeSizes("", ""), base);
@@ -32,7 +32,7 @@ describe("splitter geometry", () => {
     assert.equal(decodeSizes("-5", null).railWidth, RAIL_MIN);
     assert.equal(decodeSizes("311", null).railWidth, 311);
     assert.deepEqual(decodeSizes(null, "420"), {
-      railWidth: RAIL_DEFAULT, agentsHeight: 420,
+      railHidden: false, railWidth: RAIL_DEFAULT, agentsHeight: 420,
       filesWidth: FILES_DEFAULT_WIDTH, filesOpen: false,
     });
     assert.equal(decodeSizes(null, "10").agentsHeight, REGION_MIN);
@@ -126,14 +126,15 @@ describe("files shell geometry", () => {
   });
 
   it("opens the right column by default only while the chat keeps 560px", () => {
-    const defaults = { railWidth: RAIL_DEFAULT, filesWidth: FILES_DEFAULT_WIDTH };
+    const defaults = { railHidden: false, railWidth: RAIL_DEFAULT, filesWidth: FILES_DEFAULT_WIDTH };
     assert.equal(rightColumnOpensByDefault(defaults, 1236), true);
     assert.equal(rightColumnOpensByDefault(defaults, 1235), false);
     // Narrower rail and column needs a narrower window for the same chat width.
-    const narrow = { railWidth: RAIL_MIN, filesWidth: FILES_MIN_WIDTH };
+    const narrow = { railHidden: false, railWidth: RAIL_MIN, filesWidth: FILES_MIN_WIDTH };
     assert.equal(rightColumnOpensByDefault(narrow, 1056), true);
     assert.equal(rightColumnOpensByDefault(narrow, 1055), false);
     assert.equal(rightColumnOpensByDefault(defaults, 600), false, "a narrow window stays a drawer");
-    assert.equal(rightColumnOpensByDefault({ railWidth: RAIL_MAX, filesWidth: FILES_MAX_WIDTH }, 1440), false);
+    assert.equal(rightColumnOpensByDefault({ railHidden: false, railWidth: RAIL_MAX, filesWidth: FILES_MAX_WIDTH }, 1440), false);
+    assert.equal(rightColumnOpensByDefault({ ...defaults, railHidden: true }, 1000), true, "a hidden left pane takes no room");
   });
 });

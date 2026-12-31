@@ -67,7 +67,7 @@ for (const scheme of ["dark", "light"] as const) {
       // The edited file open in the editor, the Schaltpult container in a wide side bar.
       await page.keyboard.press("Control+P");
       await page.locator(".quick-input-widget input").fill("client.ts");
-      await expect(page.locator(".quick-input-list .monaco-list-row").first()).toContainText("client.ts");
+      await expect(page.locator(".quick-input-list .monaco-list-row").first()).toContainText("client.ts", { timeout: 15_000 });
       await page.keyboard.press("Enter");
       await expect(page.locator(".editor-instance .monaco-editor")).toBeVisible();
       await page.locator('.activitybar [aria-label^="Schaltpult"]').first().click();

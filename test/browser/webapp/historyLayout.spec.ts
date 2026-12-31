@@ -8,7 +8,7 @@ import { inlineBlock, inlineCancel } from "./support/historyRows";
 import { collectErrors } from "./support/pageErrors";
 import { test } from "./support/serverHarness";
 import { SHORT } from "./support/timeouts";
-import { openChat } from "./support/openChat";
+import { chooseUrl, openChat } from "./support/openChat";
 
 // File-level Playwright timeout budget; per-test outliers keep a named override.
 test.describe.configure({ timeout: SHORT });
@@ -131,7 +131,7 @@ test("a server shutdown retires every discovery and chat child and the page show
     await openChat(page, ctx.server.url, ctx.project);
     await expect.poll(() => ctx.pids(), { timeout: 20_000 }).toHaveLength(1);
     second = await context.newPage();
-    await second.goto(new URL(ctx.server.url).origin);
+    await second.goto(chooseUrl(new URL(ctx.server.url).origin));
     await openHistoryProject(second, ctx.server.url, ctx.project);
 
     // Each tab holds an expanded agent parked at its own sign-in operation.

@@ -6,6 +6,7 @@ const path = require("node:path");
 const webpack = require("webpack");
 const { builtinModules } = require("node:module");
 const { WEBAPP_FONTS } = require("./scripts/lib/fonts.mjs");
+const { sourceBuildId } = require("./scripts/lib/buildId.mjs");
 
 class WindowsBridgeAsset {
   apply(compiler) {
@@ -231,18 +232,21 @@ const WS_OPTIONAL_ADDONS = {
   "utf-8-validate": "commonjs utf-8-validate",
 };
 
+// The server, the web app and the terminal client compare this id (src/wire/buildId.ts).
+const buildIdPlugin = () => new webpack.DefinePlugin({ __SCHALTPULT_BUILD_ID__: JSON.stringify(sourceBuildId(__dirname)) });
+
 const serverConfig = targetConfig("server", {
   target: "node",
   entry: { main: "./src/server/main.ts" },
   output: { ...nodeOutput, path: path.join(__dirname, "dist/server") },
   externals: WS_OPTIONAL_ADDONS,
-  plugins: [new WindowsBridgeAsset(), makeServerBoundaryGate()],
+  plugins: [new WindowsBridgeAsset(), buildIdPlugin(), makeServerBoundaryGate()],
 });
 const webappConfig = targetConfig("webapp", {
   target: "web",
   entry: { main: "./src/webapp/entry.ts" },
   output: { path: path.join(__dirname, "dist/webapp") },
-  plugins: [makeWebviewBoundaryGate(), new WebappFontAssets(), new WebappFaviconAsset()],
+  plugins: [makeWebviewBoundaryGate(), buildIdPlugin(), new WebappFontAssets(), new WebappFaviconAsset()],
 });
 
 const makeTuiBoundaryGate = () => makeBoundaryGate("TuiBoundaryGate", (m) => {
@@ -263,6 +267,7 @@ const tuiConfig = {
       // pi-tui is ESM and looks for its optional clipboard helper beside its own
       // file. In this CommonJS bundle that is the bundle, not the build machine.
       new webpack.DefinePlugin({ "import.meta.url": "require('node:url').pathToFileURL(__filename).href" }),
+      buildIdPlugin(),
       makeTuiBoundaryGate(),
     ],
   }),

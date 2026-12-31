@@ -122,7 +122,7 @@ test("a live chat offers its conversation, the launcher agents and the panels", 
     await expect(dialog(page)).toBeVisible();
     await expect(page.locator('#palette-listbox [data-kind="conversation"]')).toHaveCount(1);
     await expect(page.locator('#palette-listbox [data-kind="new-conversation"]').first()).toContainText("New chat with");
-    await expect(page.locator('#palette-listbox [data-kind="panel"]')).toHaveCount(9);
+    await expect(page.locator('#palette-listbox [data-kind="panel"]')).toHaveCount(10);
     await expect(page.locator('#palette-listbox [data-kind="theme"]')).toHaveCount(7);
     // A live chat pins this tab's project, so no project row is offered.
     await expect(page.locator('#palette-listbox [data-kind="project"]')).toHaveCount(0);

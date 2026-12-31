@@ -76,7 +76,7 @@
   #chat-head-tools { display: flex; align-items: center; gap: var(--acp-2); flex: none; position: relative; }
   /* Round 3: the one overflow control is a ≤600px mobile affordance. */
   #chat-head-more { display: none; }
-  #chat-view-toggle[hidden] { display: none; }
+  :is(#chat-view-toggle, #left-pane-show)[hidden] { display: none; }
   #chat-view-menu {
     position: absolute; inset-block-start: calc(100% + var(--acp-2)); inset-inline-end: 0;
     z-index: 4; min-width: 232px; padding: var(--acp-2);
@@ -110,7 +110,7 @@
   }
 
   #agents-filter, #running-filter { width: 32px; min-width: 32px; padding: 0; }
-  #running-new { color: var(--acp-text-2); }
+  #running-new, #left-pane-close { color: var(--acp-text-2); }
   /* R2-7 (F8): while the consent card owns the chat, the rail's "no open
      conversations" copy and its count would contradict it. Cards for real
      conversations stay untouched. */
@@ -306,7 +306,7 @@
     /* Keep the View menu in the tree and positioned against the head while
        the standalone eye toggle and action buttons are hidden. */
     #chat-head-tools { display: contents; }
-    #files-toggle, #chat-sidebar-toggle, #chat-view-toggle { display: none; }
+    #left-pane-close, #files-toggle, #chat-sidebar-toggle, #chat-view-toggle { display: none; }
     #chat-actions { display: none; }
     /* The tab bar carries Projects and its own More with the rest of the
        header menu, so the header's More would only repeat it. */

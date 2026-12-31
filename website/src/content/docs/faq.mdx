@@ -47,7 +47,7 @@ Transcripts are not stored as a durable archive.
 
 ## Can I access the web app from another computer or phone?
 
-Keep the server on loopback. <NoOpenPort /> For a phone, an SSH port forward (for example `ssh -L 41234:127.0.0.1:41234 <vm>`) or an authenticating reverse proxy that terminates TLS works too. See [Security and sandboxing](/security/).
+Keep the server on loopback. <NoOpenPort /> For a phone, an SSH port forward (for example `ssh -L 41234:127.0.0.1:41234 <vm>`) or a reverse proxy that adds HTTPS works too; the [HTTPS with Caddy tutorial](/tutorials/https-caddy/) shows how. See [Security and sandboxing](/security/).
 
 ## What happens to running agents when I close the tab or stop the server?
 

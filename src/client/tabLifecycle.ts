@@ -92,6 +92,8 @@ export type TabLifecycleFeatureCtx = {
   applySelectionState?(projectId: string, canonicalDir: string): void;
   loadLauncherAgents?(projectId: string): Promise<void>;
   renderNoConversationSurface?(): void;
+  /** Neither the address nor this client says where to go. */
+  openLastProject?(): void;
   showRefusal?(reason: string): void;
   applyConfigurationPreselect?(): void;
   refreshConfiguration?(): Promise<void>;
@@ -112,8 +114,6 @@ export type TabLifecycleFeature = {
   /** The authorized `session/status` handshake; true when the frame was it. */
   handleSessionStatus(ws: ClientSocket, data: object): boolean;
   readonly frames: ShellFrames;
-  /** A bootstrap token at load means a fresh server start, not a refresh. */
-  freshBootstrap(): boolean;
   /** This connection's own tabId, advertised in its `session/status` frame. */
   ownTabId(): string | undefined;
   /** The server still had what this client left in the project. */
@@ -190,6 +190,7 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
     const chatId = hints.chatId;
     if (projectId === undefined) {
       if (hints.hadChatHint) clearStoredChat();
+      ctx.openLastProject?.();
       return;
     }
     ctx.session.restoring = chatId !== undefined || target?.chatId !== undefined || (target !== undefined && token !== undefined);
@@ -345,10 +346,12 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
       sendReady(ws);
       return true;
     }
-    // A fresh bootstrap token alone never auto-opens; the recents surface
-    // highlights the durable hint and reopening stays explicit. An
-    // explicit ?project= request lands on its own open action instead.
-    if (!freshBootstrap && bootProjectHint === null) void tryRestoreLastChat();
+    // An explicit ?project= request lands on its own open action. A fresh
+    // bootstrap token means a new server, which knows nothing of the stored
+    // place: like a new tab, it goes to the project opened last.
+    if (bootProjectHint !== null) return true;
+    if (freshBootstrap) ctx.openLastProject?.();
+    else void tryRestoreLastChat();
     return true;
   }
 
@@ -383,7 +386,6 @@ export function createTabLifecycleFeature(ctx: TabLifecycleFeatureCtx): TabLifec
     startAuthorized,
     handleSessionStatus,
     frames,
-    freshBootstrap: () => freshBootstrap,
     ownTabId: () => ownTabId,
     resumed: () => resumed,
   };

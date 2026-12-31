@@ -30,6 +30,7 @@ type Projects = {
   setAuthorized(authorized: boolean): void;
   applySelectionState(projectId: string, canonicalDir: string): void;
   applyInitialHint(): void;
+  openLast(): void;
   loadRecents(): Promise<void>;
   loadLauncherAgents(projectId: string, message: HTMLElement | null): Promise<void>;
   syncProjectFormState(): void;
@@ -72,7 +73,7 @@ function record(id: string, over: Partial<Recent> = {}): Recent {
   };
 }
 
-function setup(options: { onFetch?: (url: string) => void; forget?: () => Promise<unknown>; switched?: { kind: string; reason?: string } } = {}): Setup {
+function setup(options: { onFetch?: (url: string) => void; forget?: () => Promise<unknown>; switched?: { kind: string; reason?: string }; newest?: Recent["directory"] } = {}): Setup {
   const env = minimalContext();
   const drawerHome = new Element("div");
   env.root.append(drawerHome);
@@ -96,7 +97,7 @@ function setup(options: { onFetch?: (url: string) => void; forget?: () => Promis
     if (url === "/api/projects") {
       return { ok: true, status: 200, json: async () => ({ projects: [
         record("p1", { lastOpenedAt: "2024-02-01T00:00:00Z" }),
-        record("p2", { lastOpenedAt: "2024-03-01T00:00:00Z", directory: "missing" }),
+        record("p2", { lastOpenedAt: "2024-03-01T00:00:00Z", directory: options.newest ?? "missing" }),
       ] }) };
     }
     if (url === "/api/projects/p1/catalog") {
@@ -146,9 +147,7 @@ function setup(options: { onFetch?: (url: string) => void; forget?: () => Promis
     setDisplay: (state: string) => calls.push(`display:${state}`),
     clearLoadingConversation: () => calls.push("clear-loading"),
     rememberProject: (projectId: string) => calls.push(`remember:${projectId}`),
-    lastProjectKey: "schaltpult.lastProject",
     relativeTimeLabel: (value: string) => value,
-    freshBootstrap: () => false,
     bootProjectHint: () => bootHint,
   });
   return {
@@ -430,13 +429,31 @@ describe("projects feature (compiled module via shared fakeDom)", () => {
     assert.match(message.textContent ?? "", /Connection lost/);
   });
 
-  it("does nothing at startup without a hint or a fresh bootstrap", async () => {
+  it("opens the project opened last, unless one is open or its directory is gone", async () => {
+    const opens = async (over: Parameters<typeof setup>[0], selection?: Selection): Promise<string[]> => {
+      const urls: string[] = [];
+      const { projects, setSelection } = setup({ ...over, onFetch: url => urls.push(url) });
+      projects.mount();
+      projects.openLast();
+      assert.deepEqual(urls, [], "nothing is listed yet");
+      await projects.loadRecents();
+      if (selection !== undefined) setSelection(selection);
+      projects.openLast();
+      await new Promise(resolve => setImmediate(resolve));
+      return urls.filter(url => url === "/api/projects/open");
+    };
+    assert.equal((await opens({ newest: "available" })).length, 1);
+    assert.equal((await opens({ newest: "missing" })).length, 0);
+    assert.equal((await opens({ newest: "available" }, { kind: "present", projectId: "p1", canonicalDir: "/work/p1" })).length, 0);
+  });
+
+  it("does nothing at startup without a hint", async () => {
     const { projects, calls } = setup();
     projects.mount();
     await projects.loadRecents();
     calls.length = 0;
     projects.applyInitialHint();
-    assert.equal(calls.length, 0, "no hint and no fresh bootstrap means no surface change");
+    assert.equal(calls.length, 0, "no hint means no surface change");
   });
 
   it("applies the startup hint once and keeps the preselection non-authoritative", async () => {

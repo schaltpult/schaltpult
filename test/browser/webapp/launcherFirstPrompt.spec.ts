@@ -5,7 +5,7 @@ import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page } from "@playwright/test";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openChat, openLauncher, openProject } from "./support/openChat";
+import { chooseUrl, openChat, openLauncher, openProject } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { agentServer } from "./support/agentServer";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
@@ -154,7 +154,7 @@ test("a consent-pending tab opening another tab's new chat never sends its first
     // Tab 2 creates its own chat B while tab 1's start is still pending.
     const second = await context.newPage();
     try {
-      await second.goto(ctx.server.url);
+      await second.goto(chooseUrl(ctx.server.url));
       await expect(second.locator("#app")).toHaveAttribute("data-state", "authorized");
       await openProject(second, ctx.server.url, ctx.project);
       await expect(second.locator("[data-role='launcher']")).toBeVisible();

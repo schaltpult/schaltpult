@@ -5,7 +5,7 @@ import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { WebSocket as NodeWebSocket } from "ws";
 import { gateStreams } from "./support/streamGate";
 import { sentFrames } from "./support/frames";
-import { openChat as openChatShared } from "./support/openChat";
+import { chooseUrl, openChat as openChatShared } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { barEntry, statusLine, statusText } from "../support/messageBar";
 import { timeline } from "./support/readPosition";
@@ -155,7 +155,7 @@ test("a second connection supersedes this tab: the facts stay, every command is 
     }, { projectId, canonicalDir: ctx.project, chatId: chatId!, token });
     // A bootstrap-token fragment is a fresh first connection by definition (41-06);
     // this document is a returning tab and must resume, so the fragment is dropped.
-    await other.goto(ctx.server.url.split("#")[0]);
+    await other.goto(chooseUrl(ctx.server.url.split("#")[0]));
 
     await expect(page.locator("#app")).toHaveAttribute("data-connection", "superseded", { timeout: 20_000 });
     await expect(statusLine(page)).toHaveText(SUPERSEDED_COPY);

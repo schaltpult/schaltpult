@@ -267,4 +267,22 @@ async function processesOf(stateDir: string): Promise<Map<number, string>> {
       server.kill("SIGTERM");
     }
   });
+
+  it("--set-auth asks on this terminal, hides the password and writes the file", async () => {
+    pty.child.kill("SIGKILL");
+    await gone();
+    const authPath = join(stateDir, "auth", "auth.json");
+    pty = spawnTui(`--set-auth --auth-file "${authPath}"`);
+    const exited = new Promise<number | null>(resolve => { pty.child.once("exit", resolve); });
+    await waitText(text => text.includes("Username: "), () => "the username prompt");
+    pty.write("me\r");
+    await waitText(text => text.includes("Password: "), () => "the password prompt");
+    pty.write("correct horse battery\r");
+    await waitText(text => text.includes("Confirm password: "), () => "the confirmation prompt");
+    pty.write("correct horse battery\r");
+    assert.equal(await exited, 0);
+    assert.doesNotMatch(output(), /correct horse/);
+    assert.equal((JSON.parse(await readFile(authPath, "utf8")) as { username: string }).username, "me");
+    assert.equal((await stat(authPath)).mode & 0o777, 0o600);
+  });
 });

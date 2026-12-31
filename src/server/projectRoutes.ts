@@ -8,7 +8,9 @@ import { advertisedOptionsField } from "./advertisedOptions.js";
 import { toManagementSnapshot } from "./projectEvents.js";
 import { toCatalogEntry } from "../discovery/catalog.js";
 import { readGitHead } from "./gitBranch.js";
+import { decodeWorktreeRequest } from "../wire/worktrees.js";
 import type { GitView } from "./gitView.js";
+import type { WorktreeManager } from "./worktreeManager.js";
 import { isPlainObject } from "../util/guards.js";
 import { readJsonBody, sendInvalid } from "./requestBody.js";
 import { PROJECT_ID_SHAPE, TAB_ID_SHAPE, TAB_TOKEN_SHAPE } from "../wire/ids.js";
@@ -80,6 +82,7 @@ export function createProjectRoutes(deps: {
   agentDefinitions: Pick<AgentDefinitionResolver, "snapshot" | "diagnostics">;
   readGitHead?: typeof readGitHead;
   gitView: GitView;
+  worktrees: WorktreeManager;
 }): { routes: Record<string, RouteHandler>; projectReads: ProjectReadRoute[] } {
   const { catalog, projects, historyDocuments, agentDefinitions } = deps;
   const readHead = deps.readGitHead ?? readGitHead;
@@ -156,6 +159,15 @@ export function createProjectRoutes(deps: {
       send(200, JSON.stringify(dropped.ok ? { ok: true } : { ok: true, historyDropped: false }));
       return;
     },
+    "POST /api/projects/worktrees": async ({ req, send }) => {
+      const data = await readJsonBody(req, 8192, value => decodeWorktreeRequest(value) !== undefined);
+      const request = decodeWorktreeRequest(data);
+      if (request === undefined || !PROJECT_ID_SHAPE.test(request.projectId)) { sendInvalid(send); return; }
+      const record = await projectRecordOf(catalog, request.projectId);
+      if (record === undefined) { send(404, '{"error":"unknown project"}'); return; }
+      const { id, canonicalDir } = record;
+      send(200, JSON.stringify("create" in request ? await deps.worktrees.create(id, canonicalDir, request.create) : await deps.worktrees.remove(id, canonicalDir, request.remove)));
+    },
     "POST /api/tab/pagehide": async ({ req, res, send }) => {
       // Mark the named context resumable. Known and unknown
       // tokens answer identically — the beacon is never an existence oracle.
@@ -215,6 +227,14 @@ export function createProjectRoutes(deps: {
         const record = await projectRecordOf(catalog, projectId);
         if (record === undefined) { send(404, '{"error":"unknown project"}'); return; }
         send(200, JSON.stringify(await deps.gitView.changes(record.id, record.canonicalDir)));
+      },
+    },
+    {
+      pattern: /^\/api\/projects\/([A-Za-z0-9_-]+)\/worktrees$/,
+      async handler({ send }, projectId) {
+        const record = await projectRecordOf(catalog, projectId);
+        if (record === undefined) { send(404, '{"error":"unknown project"}'); return; }
+        send(200, JSON.stringify(await deps.worktrees.list(record.id, record.canonicalDir)));
       },
     },
     {

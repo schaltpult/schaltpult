@@ -161,8 +161,8 @@ export function sidebarSections(sidebar: ChatSidebar): readonly SidebarSection[]
     });
   }
   if (sidebar.changes !== undefined) {
-    const { fact, files, more } = sidebar.changes;
-    sections.push({ id: "changes", label: COMMAND_COPY["transcript.uncommittedChanges"].label, fact, ...(files.length + more === 0 ? { bare: true } : {}) });
+    const { fact, files, more, worktrees = [] } = sidebar.changes;
+    sections.push({ id: "changes", label: COMMAND_COPY["transcript.uncommittedChanges"].label, fact, ...(files.length + more + worktrees.length === 0 ? { bare: true } : {}) });
   }
   return sections;
 }
@@ -263,7 +263,8 @@ export function chatSidebar(feed: Pick<ChatFeed, "model" | "transcript" | "surfa
   const queue = child === undefined && surface === "chat" ? queueOf(feed.model, now) : undefined;
   const changes = surface === "chat" ? uncommittedList(git) : undefined;
   return {
-    title: child?.designation ?? header?.title ?? card?.title ?? "",
+    // A rename reaches the card at once, the header with the next frame of the session.
+    title: child?.designation ?? card?.title ?? header?.title ?? "",
     facts: [header?.agent ?? card?.agentDisplayName, branch, state].filter((fact): fact is string => fact !== undefined && fact !== ""),
     ...(context === undefined ? {} : { context }),
     ...(quota.length === 0 ? {} : { quota }),

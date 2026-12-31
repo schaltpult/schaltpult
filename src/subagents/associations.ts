@@ -319,6 +319,28 @@ export function applyChildWorkState(
   return { state: next, child: record };
 }
 
+/** The children a rewind removes: the named sessions and all their descendants,
+ * live and retained. The ids are not used again: a removed child that the agent
+ * announces once more is a new one. */
+export function removeSubtrees(state: TreeState, sessionIds: Iterable<string>): { state: TreeState; childIds: string[] } {
+  const gone = new Set(sessionIds);
+  // A child is announced after its parent, so one pass in insertion order finds every descendant.
+  for (const record of state.children.values()) if (gone.has(record.parentSessionId)) gone.add(record.childSessionId);
+  const next = cloneState(state);
+  const childIds: string[] = [];
+  for (const [sessionId, record] of state.children) {
+    if (!gone.has(sessionId)) continue;
+    next.children.delete(sessionId);
+    childIds.push(record.childId);
+  }
+  next.retained = state.retained.filter((child) => {
+    if (!child.chain.some((sessionId) => gone.has(sessionId))) return true;
+    childIds.push(child.childId);
+    return false;
+  });
+  return { state: next, childIds };
+}
+
 /** Generation swap: retire live children into retained candidates (keyed by
  * their complete ancestor chain) and start a fresh live table. Lifetime
  * counters survive (per-root-chat, monotonic across generations). */

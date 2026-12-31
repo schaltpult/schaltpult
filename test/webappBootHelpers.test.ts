@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { SWITCH_TARGET_KEY, writeSwitchTarget } from "../src/client/switchTarget.js";
-import { bootTarget, clearBootAddress } from "../src/webapp/bootTarget.js";
+import { asksForProject, bootTarget, clearBootAddress } from "../src/webapp/bootTarget.js";
 import { RESUME_BEACON_PATH, resumeBeaconBody, sendResumeBeacon, type ResumeBeaconTransport } from "../src/webapp/resumeBeacon.js";
 
 function store() {
@@ -73,6 +73,12 @@ describe("boot target (S03-F1)", () => {
       fromAddress: false,
     });
     assert.equal(bootTarget("", "", storage).target, undefined);
+  });
+
+  it("knows an address that asks for the list of projects", () => {
+    assert.equal(asksForProject("?choose"), true);
+    assert.equal(asksForProject(""), false);
+    assert.equal(asksForProject("?project=choose"), false);
   });
 
   it("ignores a store that refuses reads", () => {

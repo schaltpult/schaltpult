@@ -17,10 +17,11 @@ export function readSessionCookie(header: string | undefined): SessionCookieRead
   return { kind: "one", secret: cookies[0]!.slice(SESSION_COOKIE_PREFIX.length) };
 }
 
-export function sessionSetCookie(secret: string): string {
-  return `${SESSION_COOKIE_NAME}=${secret}; HttpOnly; SameSite=Strict; Path=/`;
+/** `secure`: the browser came over https, through the proxy of the publicOrigin. */
+export function sessionSetCookie(secret: string, secure = false): string {
+  return `${SESSION_COOKIE_NAME}=${secret}; HttpOnly; SameSite=Strict; Path=/${secure ? "; Secure" : ""}`;
 }
 
-export function sessionClearCookie(): string {
-  return `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0`;
+export function sessionClearCookie(secure = false): string {
+  return `${SESSION_COOKIE_NAME}=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0${secure ? "; Secure" : ""}`;
 }

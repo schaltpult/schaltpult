@@ -115,7 +115,7 @@ describe("fork cursors", () => {
       [...cursors.placements(restored, { promptAfterNeighbour: false })].map(([row, point]) => [row, point.action]),
       [[pre[2]!.id, "edit"], [pre[3]!.id, "branch"]],
     );
-    assert.equal(cursors.rewindIndex(restored, "c1"), 0);
+    assert.deepEqual(cursors.rewindCut(restored, "c1"), { row: 0, child: 0 });
   });
 });
 

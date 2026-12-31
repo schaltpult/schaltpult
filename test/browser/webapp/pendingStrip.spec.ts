@@ -8,7 +8,7 @@ import { expect, type Page } from "@playwright/test";
 import { agentServer } from "./support/agentServer";
 import { join } from "node:path";
 import { sentFrames } from "./support/frames";
-import { openChat, openProject, launchSmokeRoot } from "./support/openChat";
+import { chooseUrl, openChat, openProject, launchSmokeRoot } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
 import { composer } from "./support/composer";
@@ -317,7 +317,7 @@ test("a snapshot removal of the focused row moves focus to the next Open, then N
     const other = await context.newPage();
     other.setDefaultTimeout(15_000);
     await other.bringToFront();
-    await other.goto(new URL(ctx.url).origin);
+    await other.goto(chooseUrl(new URL(ctx.url).origin));
     await expect(other.locator("#app")).toHaveAttribute("data-state", "authorized");
     await openProject(other, other.url(), ctx.project);
     if (await other.locator("#shell-drawer").isVisible()) await other.locator("#shell-drawer-close").click();

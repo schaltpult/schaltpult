@@ -8,6 +8,7 @@ import type { ClientHttp } from "../../client/ports.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
 import { confirmDialog } from "../confirmDialog.js";
 import { FORGET_PROJECT_IN_USE, forgetProjectCopy } from "../../presentation/forgetProjectCopy.js";
+import { CHOOSE_PATH } from "../bootTarget.js";
 import { compareRecents } from "../recentOrder.js";
 import { icon } from "../../webview/icons.js";
 import type { RecentRecord } from "../featurePorts.js";
@@ -45,7 +46,7 @@ export function createRecentProjectsView(ctx: RecentProjectsViewCtx): RecentProj
   projectsShell.hidden = true;
   const projectsLink = document.createElement("a");
   projectsLink.id = "projects-link";
-  projectsLink.href = "/";
+  projectsLink.href = CHOOSE_PATH;
   projectsLink.target = "_blank";
   projectsLink.rel = "noopener";
   projectsLink.textContent = SHARED_TERMS.panels.projects;

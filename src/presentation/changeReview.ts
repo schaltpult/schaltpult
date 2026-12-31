@@ -36,6 +36,8 @@ export type ChangedFile = {
   readonly path: string;
   /** Relative to the chat's directory where it lies inside. */
   readonly shownPath: string;
+  /** The worktree it is in, with the path within it, where that is not the project's directory. */
+  readonly group?: { readonly key: string; readonly title: string; readonly path: string };
   /** Added, Modified, Deleted, Moved, … */
   readonly kind: string;
   readonly edits: readonly FileEdit[];

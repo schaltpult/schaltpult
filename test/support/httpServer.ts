@@ -60,6 +60,7 @@ export type HttpServerOptions = {
   config?: ConfigSource;
   credential?: AuthCredential;
   webappMainPath?: string;
+  buildId?: string;
 };
 
 export type HttpServerHandle = {
@@ -77,6 +78,7 @@ export async function startHttpServer(options: HttpServerOptions): Promise<HttpS
     config: options.config ?? { kind: "path", path: join(options.root, "agents.json") },
     stateDir: join(options.root, "state"),
     ...(options.webappMainPath === undefined ? {} : { webappMainPath: options.webappMainPath }),
+    ...(options.buildId === undefined ? {} : { buildId: options.buildId }),
     ...(options.credential === undefined ? {} : { credential: options.credential }),
   });
   await new Promise<void>((resolve, reject) => {

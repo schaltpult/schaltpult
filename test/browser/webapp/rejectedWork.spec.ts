@@ -7,7 +7,7 @@ import { RECEIPT_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
-import { openChat as openChatShared } from "./support/openChat";
+import { chooseUrl, openChat as openChatShared } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { statusLine } from "../support/messageBar";
 import { typePrompt, composerButton } from "./support/composer";
@@ -38,7 +38,7 @@ const presentedTitle = (page: Page) => page.locator("#chat-region-title").textCo
 
 /** Open the same project in a second tab and present its live root. */
 async function joinExisting(page: Page, ctx: Ctx): Promise<void> {
-  await page.goto(new URL(ctx.server.url).origin);
+  await page.goto(chooseUrl(new URL(ctx.server.url).origin));
   await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
   if (await page.locator("#shell-drawer").isHidden()) await page.locator("#projects-toggle").click();
   await page.locator("#directory").fill(ctx.project);

@@ -18,6 +18,7 @@ import {
 import { createToolCallRecords } from "../toolCallRecords.js";
 import type { GitChange } from "../../wire/gitView.js";
 import { isPlainObject } from "../../util/guards.js";
+import { railSpace } from "../shellSplit.js";
 import { isNarrow, viewportWidth } from "../viewport.js";
 import type {
   ShellSessionPort,
@@ -269,7 +270,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
       projectId: null,
       storage: typeof sessionStorage === "undefined" ? null : sessionStorage,
       viewportWidth: viewportWidth(),
-      railWidth: shell.sizes().railWidth,
+      railWidth: railSpace(shell.sizes(), viewportWidth()),
       on: {
         onList: path => ctx.postToHost({ command: "files/list", path }),
         onRead: (path, line) => ctx.postToHost({ command: "files/read", path, ...(line === undefined ? {} : { line }) }),
@@ -300,7 +301,7 @@ export function createFilesFeature(ctx: FilesFeatureCtx): FilesFeature {
     });
     // The view owns the persisted width; shell gestures stage it here.
     shell.setFilesWidthOwner({
-      set: (pref, persistNow) => filesView.setWidth(pref, viewportWidth(), shell.sizes().railWidth, persistNow),
+      set: (pref, persistNow) => filesView.setWidth(pref, viewportWidth(), railSpace(shell.sizes(), viewportWidth()), persistNow),
     });
     shell.registerDrawer("files", COMMAND_COPY["panel.files"].label, shell.regions.files, {
       onOpen: () => { if (shell.rightTab() === "files") openInDrawer(); },

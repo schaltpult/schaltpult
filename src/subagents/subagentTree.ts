@@ -11,7 +11,7 @@
 
 import { createReplayLog, type ReplayLog } from "../timeline/replayLog.js";
 import type { GenerationOwner } from "../chat/chatTypes.js";
-import type { SessionTarget, Envelope, DirectedMessageItem, SessionMetaOp, TimelineBudget, TimelineOp } from "../timeline/types.js";
+import type { SessionTarget, Envelope, DirectedMessageItem, SessionMetaOp, TimelineBudget, TimelineItem, TimelineOp } from "../timeline/types.js";
 import type { TurnWatchdog } from "../host/turnWatchdog.js";
 import type { ProtocolVersion } from "../domain/agentProtocol.js";
 import { KEEP, type NormalizedForegroundState } from "../protocol/normalized.js";
@@ -23,6 +23,7 @@ import {
   bumpDiagnostic,
   createTreeState,
   REJECTION_MESSAGES,
+  removeSubtrees,
   retireGeneration,
   type ChildRecord,
   type DiagnosticEntry,
@@ -80,7 +81,10 @@ export type SubagentTreeCtx = {
   cancelCard(owner: GenerationOwner, card: PendingInteraction): void;
   /** Takes note of a child's reported state; answers the requests its work left behind. */
   abandonedBy(owner: GenerationOwner, childId: string, state: string): readonly PendingInteraction[];
-  readonly reducer: { applyDirectedMessage(item: DirectedMessageItem): Envelope | null };
+  readonly reducer: {
+    applyDirectedMessage(item: DirectedMessageItem): Envelope | null;
+    rows(): readonly TimelineItem[];
+  };
   emitOp(op: TimelineOp | SessionMetaOp): void;
 };
 
@@ -120,6 +124,12 @@ export type SubagentTree = {
     authoritative?: boolean,
   ): void;
   subagentTree(): SubagentTreeView;
+  /** The root rows from `index` on are about to go: so do the children first
+   * announced there, with their descendants. A child announced before stays,
+   * even when a removed message gave it more work. */
+  rewindTo(owner: GenerationOwner, index: number): void;
+  /** The root rows `removed` are gone; `previous` is the last one that stays. */
+  reanchor(removed: ReadonlySet<string>, previous: string | null): void;
   /** The session a tool call names, when it is one of this chat's. */
   sessionTarget(sessionId: string): SessionTarget | undefined;
   readonly rootDirected: ReturnType<typeof createDirectedMessageStore>;
@@ -137,6 +147,9 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
   // chat-lifetime; the live session table inside it is generation-scoped.
   let tree = createTreeState();
   const replayLogs = new Map<string, ReplayLog<ChildNode>>();
+  /** The root row each child of the root was first announced after (null: none
+   * yet): its place in the history, which a rewind cuts. */
+  const announcedAfter = new Map<string, string | null>();
   let childStaging: ChildStaging | undefined;
   function replayLogOf(childId: string): ReplayLog<ChildNode> {
     let log = replayLogs.get(childId);
@@ -146,6 +159,18 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       replayLogs.set(childId, log);
     }
     return log;
+  }
+  function forgetNode(node: ChildNode): void {
+    children.delete(node.childId);
+    replayLogs.delete(node.childId);
+    announcedAfter.delete(node.childId);
+    if (bySession.get(node.childSessionId) !== node) return;
+    bySession.delete(node.childSessionId);
+    for (const next of children.values()) {
+      if (next.childSessionId !== node.childSessionId) continue;
+      bySession.set(node.childSessionId, next);
+      break;
+    }
   }
   const childChanges = createChildChangeNotifier({
     chatId: ctx.chatId,
@@ -158,8 +183,9 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     chatId: ctx.chatId,
     deps: ctx.deps,
     children,
-    bySession,
     replayLogs,
+    announcedAfter,
+    forgetNode,
     replayLogOf,
     tree: () => tree,
     setTree: (next) => { tree = next; },
@@ -336,6 +362,10 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       }
     }
     const record = result.child;
+    // A replay that rebuilds the transcript also gives each child a new place in it.
+    if (enclosing === owner.sessionId && (!announcedAfter.has(record.childId) || (childStaging?.replace === true && result.kind !== "patched"))) {
+      announcedAfter.set(record.childId, ctx.reducer.rows().at(-1)?.id ?? null);
+    }
     const parentNode = parentEffectiveFor(owner, enclosing);
     const onInvalidDir = (field: "cwd" | "additionalDirectories") => {
       diagnose(owner, "invalid-directory", `subagent_update reported an invalid ${field} — previous effective value retained`);
@@ -421,6 +451,32 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
       owner.router.registerAnnouncement(effective.childSessionId, registrationNode);
     }
     scheduleChildChange(record.childId);
+  }
+  function rewindTo(owner: GenerationOwner, index: number): void {
+    const removed = new Set(ctx.reducer.rows().slice(index).map((row) => row.id));
+    const started = [...children.values()].filter((node) => {
+      const after = announcedAfter.get(node.childId);
+      return typeof after === "string" && removed.has(after);
+    });
+    if (started.length === 0) return;
+    const cut = removeSubtrees(tree, started.map((node) => node.childSessionId));
+    tree = cut.state;
+    for (const childId of cut.childIds) {
+      const node = children.get(childId);
+      if (node === undefined) continue;
+      // The agent ended its work before it reported the rewind; a card still open is moot.
+      cancellation.settleCancelledChild(owner, childId, "rewind-settle");
+      if (owner.router.announced().get(node.childSessionId) === node) owner.router.unregisterAnnouncement(node.childSessionId);
+      node.dispose();
+      node.restoreSnapshot({ ...node.snapshot(), items: [] }); // its images leave the shared budget
+      forgetNode(node);
+      scheduleChildChange(childId, { bulk: true });
+    }
+  }
+  function reanchor(removed: ReadonlySet<string>, previous: string | null): void {
+    for (const [childId, after] of announcedAfter) {
+      if (after !== null && removed.has(after)) announcedAfter.set(childId, previous);
+    }
   }
   function trackChildFrame(node: ChildNode, messageId: string | undefined, replay: (node: ChildNode) => void): void {
     replayLogOf(node.childId).track(messageId, replay);
@@ -557,6 +613,8 @@ export function createSubagentTree(ctx: SubagentTreeCtx): SubagentTree {
     cancelChildWork: cancellation.cancelChildWork,
     settleCancelledChild: cancellation.settleCancelledChild,
     subagentTree,
+    rewindTo,
+    reanchor,
     sessionTarget,
     rootDirected,
   };

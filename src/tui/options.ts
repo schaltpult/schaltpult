@@ -8,6 +8,8 @@ import { isLoopbackHost } from "../util/loopback.js";
 export const LOGIN_URL_VARIABLE = "SCHALTPULT_LOGIN_URL";
 
 export const USAGE = `Usage: schaltpult-tui [options]
+       schaltpult-tui --set-auth [--auth-file <path>] [--public-origin <url>]
+                       [--allowed-host <host:port>]... [--force]
 
 Terminal client for Schaltpult. Without --server it uses the server that
 already runs on this computer, or starts its own and stops it when you quit,
@@ -26,6 +28,22 @@ Options for the server this client starts:
   --port <n>         Port to bind (default: a free one)
   --config <path>    Agent definitions file
   --auth-file <path> Password credential file for sign-in in a browser
+                     (create it with --set-auth)
+
+Credential setup (--set-auth):
+  --set-auth         Prompt for a username and password, write the credential
+                     file, exit. It takes effect when a server starts.
+                     Default file: $SCHALTPULT_AUTH_FILE, else
+                     ~/.config/schaltpult/auth.json
+  --public-origin <url>
+                     Address of an HTTPS reverse proxy in front of the server,
+                     e.g. https://chat.example.com
+  --allowed-host <host:port>
+                     Host and port under which browsers reach the server
+                     directly over HTTP when --host opens it to the network;
+                     repeatable. The port must be that of --port
+  --force            Overwrite an existing credential file without asking
+
   -h, --help         Show this help and exit
 
 Only with bin/schaltpult-tui of the package:
@@ -42,7 +60,7 @@ export type LoginLink = { origin: string; token: string };
 export type Target =
   | { kind: "own"; serverArgs: readonly string[]; exposedHost?: string }
   | { kind: "remote"; origin: string; token?: string };
-export type Options = { kind: "help" } | { kind: "run"; target: Target; project?: string; choose?: boolean };
+export type Options = { kind: "help" } | { kind: "setAuth"; serverArgs: readonly string[] } | { kind: "run"; target: Target; project?: string; choose?: boolean };
 
 /** A sentence for the user; printed without a stack. */
 export class UsageError extends Error {}
@@ -71,7 +89,34 @@ function serverOrigin(text: string): string {
 
 const VALUE_OPTIONS: readonly string[] = ["--server", "--project", "--config", "--host", "--port", "--auth-file"];
 
+/** Options with a value that go only with `--set-auth`. */
+const SETUP_VALUE_OPTIONS: readonly string[] = ["--public-origin", "--allowed-host"];
+
+/** Options that only mean something when the client runs. */
+const isStartOption = (name: string): boolean => name === "--choose" || (name !== "--auth-file" && VALUE_OPTIONS.includes(name));
+
+/** `--set-auth` is the server's own setup; only its options go with it. */
+function parseSetAuth(args: readonly string[], cwd: string): Options {
+  const serverArgs: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const name = args[i]!;
+    if (name === "--help" || name === "-h") return { kind: "help" };
+    if (name === "--set-auth" || name === "--force") { serverArgs.push(name); continue; }
+    if (isStartOption(name)) {
+      const names = [...new Set(args.filter(isStartOption))].join(", ");
+      throw new UsageError(`--set-auth only writes the password file and exits, so it does not take ${names}. Run it without ${names} first, then start again without --set-auth, --public-origin, --allowed-host and --force.`);
+    }
+    // Never repeat an unknown argument: it may be a password.
+    if (name !== "--auth-file" && !SETUP_VALUE_OPTIONS.includes(name)) throw new UsageError("--set-auth only goes with --auth-file, --public-origin, --allowed-host and --force. You are asked for the username and password.");
+    const value = args[++i];
+    if (value === undefined || value === "") throw new UsageError(`${name} needs a value.`);
+    serverArgs.push(name, name === "--auth-file" ? resolve(cwd, value) : value);
+  }
+  return { kind: "setAuth", serverArgs };
+}
+
 export function parseOptions(args: readonly string[], env: NodeJS.ProcessEnv, cwd: string): Options {
+  if (args.includes("--set-auth")) return parseSetAuth(args, cwd);
   let server: string | undefined;
   let project: string | undefined;
   let choose = false;
@@ -81,6 +126,7 @@ export function parseOptions(args: readonly string[], env: NodeJS.ProcessEnv, cw
     const name = args[i]!;
     if (name === "--help" || name === "-h") return { kind: "help" };
     if (name === "--choose") { choose = true; continue; }
+    if (SETUP_VALUE_OPTIONS.includes(name) || name === "--force") throw new UsageError(`${name} only goes with --set-auth.`);
     if (!VALUE_OPTIONS.includes(name)) {
       throw new UsageError(name.includes("#") ? `Do not pass a login link as an argument. Put it in ${LOGIN_URL_VARIABLE}.` : `Unknown option: ${name}`);
     }

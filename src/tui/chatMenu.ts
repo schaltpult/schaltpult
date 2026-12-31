@@ -25,6 +25,8 @@ import { serverSettingsPage } from "./serverSettingsPage.js";
 import { agentDefinitionsPage } from "./agentDefinitions.js";
 import { savedPromptsPage } from "./savedPromptsPage.js";
 import { SAVED_PROMPTS_COPY } from "../presentation/savedPromptsView.js";
+import { WORKTREES_COPY } from "../presentation/worktrees.js";
+import { worktreesPage } from "./worktreesPage.js";
 import { continueWithPage } from "./continueWithPage.js";
 import { CONTINUE_WITH_COPY } from "../presentation/continueWith.js";
 import { CONTEXT_NOTICE_COPY } from "../presentation/contextNotice.js";
@@ -854,6 +856,9 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     }];
   }
 
+  const worktreeEntries = (): MenuEntry[] => !isChat() || !client.git.offered() ? []
+    : [{ id: "worktrees", label: WORKTREES_COPY.title, keywords: "git branch", open: () => worktreesPage(client, theme, host) }];
+
   const copyEntries = (): MenuEntry[] => feed.transcript.items().length === 0 ? [] : [{
     id: "copy", label: withEllipsis(COMMAND_COPY["transcript.copy"].label), open: () => copyPage(feed.transcript.items, host.copy),
   }];
@@ -1062,6 +1067,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     { id: "kept", group: "write", build: keptEntries, deeper: keptSearchLeaves },
     { id: "review", group: "project", build: reviewEntries },
     { id: "uncommitted", group: "project", build: uncommittedEntries },
+    { id: "worktrees", group: "project", build: worktreeEntries },
     { id: "history", group: "project", build: historyEntries },
     { id: "files", group: "project", build: filesEntries, deeper: filesSearchLeaves },
     { id: "next-input", group: "project", build: nextInputEntries },

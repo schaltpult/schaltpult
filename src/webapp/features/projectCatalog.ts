@@ -1,28 +1,21 @@
 // The Projects catalog projection: recents loading, the bound project's agent
-// catalog, the `?project=`/restart hints and the shared directory-form submit
+// catalog, the `?project=` hint and the shared directory-form submit
 // path's detail loads.
 
-import type { ClientHttp, KeyValueStore } from "../../client/ports.js";
+import type { ClientHttp } from "../../client/ports.js";
 import type { ViewSessionState } from "../../client/viewSessionState.js";
-import { readJson } from "../safeStorage.js";
 import { compareRecents } from "../recentOrder.js";
-import { fieldsOf } from "../../util/guards.js";
 import type { CatalogRecord } from "../../client/agentChoices.js";
 import type { RecentRecord } from "../featurePorts.js";
 import type { RecentProjectsView } from "./recentProjectsView.js";
 
 export type ProjectCatalogCtx = {
   readonly http: ClientHttp;
-  /** Tab-local hint storage; absent reads as no hint. */
-  readonly storage: KeyValueStore | undefined;
-  /** The tab-local last-project key; main owns the storage helper. */
-  readonly lastProjectKey: string;
   readonly session: Pick<ViewSessionState, "selection">;
   readonly view: RecentProjectsView;
   readonly message: HTMLElement;
   /** What an earlier app of this page had listed. */
   readonly knownRecents?: readonly RecentRecord[];
-  freshBootstrap(): boolean;
   bootProjectHint(): string | null;
   applyLauncherCatalog(projectId: string, entries: CatalogRecord[]): void;
   chatView(): { retire(): void } | undefined;
@@ -41,6 +34,8 @@ export type ProjectCatalog = {
   preselection(): { projectId: string; canonicalDir: string; displayName: string } | undefined;
   clearPreselection(): void;
   applyInitialHint(): void;
+  /** The project opened last, by any client, when its directory is there. */
+  lastOpened(): RecentRecord | undefined;
   loadRecents(): Promise<void>;
   renderRecents(): void;
   forgetRecord(projectId: string): void;
@@ -53,26 +48,17 @@ export function createProjectCatalog(ctx: ProjectCatalogCtx): ProjectCatalog {
   let initialHintApplied = false;
   /** A validated `?project=` stays a hint until the user opens it. */
   let preselection: { projectId: string; canonicalDir: string; displayName: string } | undefined;
-  /** The project a restarted server offers to reopen. */
-  let restartHintId: string | undefined;
   let launcherRequestSeq = 0;
   /** The effective catalog of the bound project (last successful load) —
    * one projection for the launcher options and the empty-state facts. */
   let catalogEntries: { projectId: string; entries: CatalogRecord[] } | undefined;
 
-  /** The hints on the rows on screen; the list is drawn again whenever it is
-   * read, and they hold until a project is open. */
+  /** The hint on the rows on screen; the list is drawn again whenever it is
+   * read, and it holds until a project is open. */
   function markHints(): void {
-    if (ctx.session.selection.kind === "present") return;
+    if (ctx.session.selection.kind === "present" || preselection === undefined) return;
     for (const row of Array.from(ctx.view.list.querySelectorAll<HTMLElement>("li[data-project-id]"))) {
-      if (preselection !== undefined) row.dataset.preselected = String(row.dataset.projectId === preselection.projectId);
-      if (row.dataset.projectId !== restartHintId || row.dataset.highlight === "true") continue;
-      row.dataset.highlight = "true";
-      const hint = document.createElement("span");
-      hint.className = "recents-hint";
-      hint.dataset.role = "recents-hint";
-      hint.textContent = "Last opened — reopen explicitly.";
-      row.append(hint);
+      row.dataset.preselected = String(row.dataset.projectId === preselection.projectId);
     }
   }
 
@@ -132,29 +118,16 @@ export function createProjectCatalog(ctx: ProjectCatalogCtx): ProjectCatalog {
     ctx.renderNoConversationSurface();
   }
 
-  /** After a restart the newest durable catalog record is the hint.
-   * sessionStorage is preferred only when this origin actually has it. */
-  function applyRestartHint(): void {
-    if (recentRecords.length === 0) return;
-    const parsed = readJson(ctx.storage, ctx.lastProjectKey, {} as Record<string, unknown>, fieldsOf);
-    const storedId = typeof parsed.projectId === "string" ? parsed.projectId : undefined;
-    const candidate = storedId !== undefined
-      ? recentRecords.find(record => record.id === storedId)
-      : [...recentRecords].sort(compareRecents)[0];
-    if (candidate === undefined) return;
-    restartHintId = candidate.id;
-    markHints();
+  function lastOpened(): RecentRecord | undefined {
+    const [last] = [...recentRecords].sort(compareRecents);
+    return last?.directory === "available" ? last : undefined;
   }
 
   function applyInitialHint(): void {
     if (initialHintApplied) return;
     initialHintApplied = true;
     const bootProjectHint = ctx.bootProjectHint();
-    if (bootProjectHint !== null) {
-      applyPreselect(bootProjectHint);
-      return;
-    }
-    if (ctx.freshBootstrap()) applyRestartHint();
+    if (bootProjectHint !== null) applyPreselect(bootProjectHint);
   }
 
   function applyCatalog(projectId: string, entries: CatalogRecord[]): void {
@@ -204,6 +177,7 @@ export function createProjectCatalog(ctx: ProjectCatalogCtx): ProjectCatalog {
     preselection: () => preselection,
     clearPreselection: () => { preselection = undefined; },
     applyInitialHint,
+    lastOpened,
     loadRecents,
     renderRecents: () => renderRecents(recentRecords),
     forgetRecord,

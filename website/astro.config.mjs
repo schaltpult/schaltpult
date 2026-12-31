@@ -82,7 +82,7 @@ export default defineConfig({
         },
         {
           label: 'Tutorials',
-          items: [{ label: 'VS Code', slug: 'tutorials/vscode' }, { label: 'Web app', slug: 'tutorials/webapp' }, { label: 'Terminal client', slug: 'tutorials/tui' }],
+          items: [{ label: 'VS Code', slug: 'tutorials/vscode' }, { label: 'Web app', slug: 'tutorials/webapp' }, { label: 'Terminal client', slug: 'tutorials/tui' }, { label: 'HTTPS with Caddy', slug: 'tutorials/https-caddy' }],
         },
         {
           label: 'Guides',

@@ -5,7 +5,7 @@
 import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect } from "@playwright/test";
 import { agentServer } from "./support/agentServer";
-import { openChat, openProject } from "./support/openChat";
+import { chooseUrl, openChat, openProject } from "./support/openChat";
 import { clickHeaderMenu } from "./support/headerMenu";
 import { test } from "./support/serverHarness";
 import { expectStatusNot } from "../support/messageBar";
@@ -140,7 +140,7 @@ test("a second connected view of the same project reaches and answers the pendin
     // same browser context: the authorized session cookie is shared
     const page2 = await page.context().newPage();
     try {
-      await page2.goto(ctx.server.url);
+      await page2.goto(chooseUrl(ctx.server.url));
       await expect(page2.locator("#app")).toHaveAttribute("data-state", "authorized");
       await openProject(page2, page2.url(), ctx.project);
       // selecting the same directory reuses the runtime (no new process) and

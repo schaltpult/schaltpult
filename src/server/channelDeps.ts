@@ -76,6 +76,8 @@ export type ViewChannelDeps = {
   networkExposed?: boolean;
   /** Exact Host allowlist for a network bind (replaces the port-only match). */
   allowedHosts?: readonly string[];
+  /** The https address of a proxy in front, from auth.json. */
+  publicOrigin?: string;
   /** The filesystem seam for the contained reader (tests count
    * opens/reads); production leaves it undefined and gets the default. */
   filesIo?: ProjectFilesIo;

@@ -1,5 +1,7 @@
-  body { min-height: 100vh; }
-  #app { display: flex; flex-direction: column; min-height: 80vh; }
+  /* dvh, not vh: on a phone or tablet vh counts the space behind the browser's bars, too,
+     and a page higher than what is visible can be moved up out of place. */
+  body { min-height: 100dvh; }
+  #app { display: flex; flex-direction: column; min-height: 80dvh; }
   #project-form { display: flex; flex-wrap: wrap; gap: var(--acp-2); align-items: center; margin: var(--acp-2) 0; }
   #directory { flex: 1 1 320px; }
   /* #select-project / #files-toggle / #projects-toggle / #stop-chat / #new-conversation / #duplicate-tab /
@@ -156,6 +158,11 @@
     grid-template-columns: var(--shell-rail-width) var(--shell-separator-size) minmax(0, 1fr) var(--shell-separator-size) var(--shell-files-width); }
   #shell-body[data-files="takeover"] {
     grid-template-columns: var(--shell-rail-width) var(--shell-separator-size) minmax(0, 1fr); }
+  /* A hidden left pane gives its place to the chat; it never lies over it. */
+  #shell-body[data-rail="hidden"] { grid-template-columns: minmax(0, 1fr); }
+  #shell-body[data-rail="hidden"][data-files="column"] {
+    grid-template-columns: minmax(0, 1fr) var(--shell-separator-size) var(--shell-files-width); }
+  #shell-body[data-rail="hidden"] > :is(#shell-rail, #rail-resize) { display: none; }
   #shell-body[data-files="takeover"] > #chat-region { display: none; }
   #shell-body[data-files="takeover"] > #files-region { border-left: 1px solid var(--vscode-panel-border); }
   #shell-body[data-files="closed"] > #files-region,

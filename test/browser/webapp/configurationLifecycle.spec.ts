@@ -7,7 +7,7 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { startServerWith, tempDir, test } from "./support/serverHarness";
 import { newProjectDir, openEditor, openManagement, openPanel, row, saved, selectProject } from "./support/configurationPage";
-import { openChat as openChatShared, openAuthorized, launchAgent } from "./support/openChat";
+import { chooseUrl, openChat as openChatShared, openAuthorized, launchAgent } from "./support/openChat";
 import { createMarkerReader } from "../../support/serverWaits.js";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
 import { clickHeaderMenu } from "./support/headerMenu";
@@ -255,7 +255,7 @@ test("configuration and consent survive a real server restart over one state roo
 
   const second = await startServerWith({ stateDir, env: { SCHALTPULT_CONFIG: configPath } });
   try {
-    await page.goto(second.url);
+    await page.goto(chooseUrl(second.url));
     await page.locator("#projects-toggle").click();
     await expect(page.locator(`#recents li[data-project-id="${projectId}"]`)).toHaveCount(1);
     await page.locator(`#recents li[data-project-id="${projectId}"] [data-role='open-recent']`).click();

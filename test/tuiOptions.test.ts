@@ -51,6 +51,20 @@ describe("terminal client options", () => {
     refused([], { [LOGIN_URL_VARIABLE]: "http://127.0.0.1:9/" }, /not a Schaltpult login link/);
   });
 
+  it("passes credential setup to the server and takes only its options", () => {
+    assert.deepEqual(parse(["--set-auth"]), { kind: "setAuth", serverArgs: ["--set-auth"] });
+    assert.deepEqual(parse(["--auth-file", "a.json", "--set-auth", "--public-origin", "https://box", "--allowed-host", "box:443", "--force"]), {
+      kind: "setAuth", serverArgs: ["--auth-file", "/work/a.json", "--set-auth", "--public-origin", "https://box", "--allowed-host", "box:443", "--force"],
+    });
+    refused(["--set-auth", "hunter2"], {}, /You are asked for/);
+    refused(["--set-auth", "--port", "1"], {}, /only writes the password file and exits, so it does not take --port\./);
+    refused(["--host", "0.0.0.0", "--port", "1", "--set-auth", "--force"], {}, /does not take --host, --port\. Run it without --host, --port first/);
+    refused(["--set-auth", "--auth-file"], {}, /needs a value/);
+    refused(["--force"], {}, /only goes with --set-auth/);
+    refused(["--allowed-host", "box:443"], {}, /only goes with --set-auth/);
+    refused(["--public-origin", "https://box"], {}, /only goes with --set-auth/);
+  });
+
   it("refuses what it cannot do", () => {
     refused(["--server", "https://box"], {}, /does not speak https/);
     refused(["--server", "http://me:hunter2@box"], {}, /username or password/);

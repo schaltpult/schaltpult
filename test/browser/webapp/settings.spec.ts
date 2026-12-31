@@ -7,7 +7,7 @@ import { expect } from "@playwright/test";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { startServerWith, test, tempDir } from "./support/serverHarness";
-import { openChat } from "./support/openChat";
+import { chooseUrl, openChat } from "./support/openChat";
 import { typePrompt } from "./support/composer";
 import {
   chooseScope,
@@ -182,7 +182,7 @@ test("a stale settings save keeps mine beside the current value and resolves onl
     const fixture = ctx.fixture;
 
       const second = await context.newPage();
-      await second.goto(fixture.server.url);
+      await second.goto(chooseUrl(fixture.server.url));
       await second.locator("#projects-toggle").click();
       await second.locator("#recents li [data-role='open-recent']").first().click();
       await expect(second.locator("#project-message")).toHaveAttribute("data-result", "selected");
@@ -243,7 +243,7 @@ test("a broadcast keeps a dirty draft and shows the settings-changed notice", as
     const fixture = ctx.fixture;
 
       const second = await context.newPage();
-      await second.goto(fixture.server.url);
+      await second.goto(chooseUrl(fixture.server.url));
       await second.locator("#projects-toggle").click();
       await second.locator("#recents li [data-role='open-recent']").first().click();
       await expect(second.locator("#project-message")).toHaveAttribute("data-result", "selected");
@@ -278,7 +278,7 @@ test("a project override shields its view from a global settings change while an
     await selectProject(page, one);
     await openSettings(page);
     const second = await context.newPage();
-    await second.goto(fixture.server.url);
+    await second.goto(chooseUrl(fixture.server.url));
     await selectProject(second, two);
     await openSettings(second);
 
@@ -333,7 +333,7 @@ test("settings.json and configuration.json survive a real server restart", async
 
   const second = await startServerWith({ stateDir, env: { SCHALTPULT_CONFIG: fixture.configPath } });
   try {
-    await page.goto(second.url);
+    await page.goto(chooseUrl(second.url));
     await page.locator("#projects-toggle").click();
     await expect(page.locator(`#recents li[data-project-id="${projectId}"]`)).toHaveCount(1);
     await page.locator(`#recents li[data-project-id="${projectId}"] [data-role='open-recent']`).click();
@@ -414,7 +414,7 @@ test("two tabs of the same root chat mirror the temporary approval override", as
       // restore a live chat, so the later same-directory select deterministically
       // re-presents the shared runtime.
       const second = await page.context().newPage();
-      await second.goto(fixture.server.url);
+      await second.goto(chooseUrl(fixture.server.url));
       await expect(second.locator("#app")).toHaveAttribute("data-state", "authorized");
       await expect(second.locator("#project-message")).toHaveCount(1);
 
@@ -574,7 +574,7 @@ test("saving a global log level persists and applies, and removing it restores t
     // Restart: the saved level applies after load with no level-change line.
     await fixture.server.dispose();
     second = await startServerWith({ stateDir, env: { SCHALTPULT_CONFIG: fixture.configPath } });
-    await page.goto(second.url);
+    await page.goto(chooseUrl(second.url));
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     await selectProject(page, project);
     await expect(page.locator("#app")).toHaveAttribute("data-project", projectId);
@@ -634,7 +634,7 @@ test("a broadcast refresh keeps focus, caret and draft of a focused number input
       await draft.evaluate(el => (el as HTMLInputElement).setSelectionRange(1, 3));
 
       const second = await context.newPage();
-      await second.goto(fixture.server.url);
+      await second.goto(chooseUrl(fixture.server.url));
       await selectProject(second, project);
       await openSettings(second);
       const valueB = row(second, "inactivityWarningSeconds").locator("[data-role='settings-value']");

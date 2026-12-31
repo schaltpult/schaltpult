@@ -2,8 +2,12 @@
 // removed by the helper, so a failure cannot leave directories behind.
 
 import { mkdtemp, realpath, rm } from "node:fs/promises";
+import type { RmOptions } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+/** A write that ends just now can put a file into the directory being removed. */
+const REMOVE: RmOptions = { recursive: true, force: true, maxRetries: 5, retryDelay: 50 };
 
 /** Create a temp root, run against it, and remove it even when `run` throws. */
 export async function withTempDir<T>(prefix: string, run: (dir: string) => Promise<T>): Promise<T> {
@@ -11,7 +15,7 @@ export async function withTempDir<T>(prefix: string, run: (dir: string) => Promi
   try {
     return await run(dir);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, REMOVE);
   }
 }
 
@@ -35,7 +39,7 @@ export function tempDirs(): TempDirs {
   const cleanup = async (): Promise<void> => {
     for (const root of [...roots]) {
       roots.delete(root);
-      await rm(root, { recursive: true, force: true });
+      await rm(root, REMOVE);
     }
   };
   return {

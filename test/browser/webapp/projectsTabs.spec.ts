@@ -5,7 +5,7 @@ import { readdir, realpath } from "node:fs/promises";
 import { basename } from "node:path";
 import { startServer, test, tempDir } from "./support/serverHarness";
 import { demoAgentServer } from "./support/demoAgentServer";
-import { openProject } from "./support/openChat";
+import { chooseUrl, openProject } from "./support/openChat";
 import { typePrompt } from "./support/composer";
 import { settleWindow } from "../support/waits.js";
 import { childPidsOf, launchChat, selectProject, smokeServer, spawnCount } from "./support/projectsFixture";
@@ -46,10 +46,10 @@ test("beside a live chat every other project can be opened here or in a new tab"
     await expect(page.locator("#directory")).toBeEditable();
     await expect(page.locator("#select-project")).toBeEnabled();
     await expect(page.locator("#recents [id]")).toHaveCount(0);
-    // The singleton shell Projects link opens `/` in a new tab.
+    // The singleton shell Projects link opens the list in a new tab.
     const link = page.locator("#projects-link");
     await expect(link).toHaveCount(1);
-    await expect(link).toHaveAttribute("href", "/");
+    await expect(link).toHaveAttribute("href", "/?choose");
     await expect(link).toHaveAttribute("target", "_blank");
 
     const target = rows.first().getAttribute("data-project-id");
@@ -95,7 +95,7 @@ test("two tabs on one project share its runtime while another project keeps its 
 
     // A tab on another project gets its own runtime, process and cwd.
     const otherProject = await context.newPage();
-    await otherProject.goto(ctx.server.url);
+    await otherProject.goto(chooseUrl(ctx.server.url));
     const secondId = await selectProject(otherProject, two);
     expect(secondId).not.toBe(firstId);
     await launchChat(otherProject);
@@ -129,7 +129,7 @@ test("two projects run concurrently without crossing and shutdown retires both",
     // Tab B joins the same browser context, so it inherits the session cookie
     // but owns its own project, runtime, process, consent and transcript.
     const second = await context.newPage();
-    await second.goto(ctx.server.url);
+    await second.goto(chooseUrl(ctx.server.url));
     await expect(second.locator("#app")).toHaveAttribute("data-state", "authorized");
     const secondId = await selectProject(second, two);
     expect(secondId).not.toBe(firstId);
@@ -240,9 +240,9 @@ test("reopening a recent updates the header and empty surface, not just the row"
     const projectId = (await page.locator("#app").getAttribute("data-project"))!;
     const canonical = await realpath(dir);
 
-    // A second tab has no sessionStorage hint: it starts genuinely unselected.
+    // A second tab has no sessionStorage hint: with `?choose` it starts unselected.
     const tab = await context.newPage();
-    await tab.goto(server.url);
+    await tab.goto(chooseUrl(server.url));
     await expect(tab.locator("#app")).toHaveAttribute("data-state", "authorized");
     await expect(tab.locator("#shell-project-name")).toHaveText("No project selected");
     await tab.locator("#projects-toggle").click();
@@ -270,7 +270,7 @@ test("the selection surface appears even when catalog and recents detail fail", 
     const projectId = (await page.locator("#app").getAttribute("data-project"))!;
 
     const tab = await context.newPage();
-    await tab.goto(server.url);
+    await tab.goto(chooseUrl(server.url));
     await expect(tab.locator("#app")).toHaveAttribute("data-state", "authorized");
     await tab.locator("#projects-toggle").click();
     const row = tab.locator(`#recents li[data-project-id="${projectId}"]`);
@@ -299,7 +299,7 @@ test("an open request shows progress before the server answers", async ({ page, 
     const projectId = (await page.locator("#app").getAttribute("data-project"))!;
 
     const tab = await context.newPage();
-    await tab.goto(server.url);
+    await tab.goto(chooseUrl(server.url));
     await expect(tab.locator("#app")).toHaveAttribute("data-state", "authorized");
     await tab.locator("#projects-toggle").click();
     const row = tab.locator(`#recents li[data-project-id="${projectId}"]`);

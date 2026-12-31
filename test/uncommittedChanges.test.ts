@@ -6,7 +6,7 @@ import { createProjectGit } from "../src/client/projectGit.js";
 import { fileTotals } from "../src/presentation/changeReview.js";
 import { lineDiff } from "../src/presentation/lineDiff.js";
 import { createReviewNotes } from "../src/presentation/reviewNotes.js";
-import { gitCounts, gitCountsInWords, gitLine, UNCOMMITTED_COPY, uncommittedNote, uncommittedReview } from "../src/presentation/uncommittedChanges.js";
+import { gitCounts, gitCountsInWords, gitLine, UNCOMMITTED_COPY, uncommittedList, uncommittedNote, uncommittedReview } from "../src/presentation/uncommittedChanges.js";
 import { shownFile, uncommittedPage } from "../src/tui/changesPage.js";
 import { createTheme } from "../src/tui/theme.js";
 import type { GitChanges, GitStatus } from "../src/wire/gitView.js";
@@ -37,6 +37,21 @@ describe("uncommitted changes in words", () => {
     assert.equal(uncommittedNote(changes), "1 changed file more is not listed.");
     assert.equal(uncommittedNote({ state: "failed" }), UNCOMMITTED_COPY.failed);
     assert.deepEqual(uncommittedReview({ state: "loading" }).files, []);
+  });
+
+  it("groups the files of a worktree and names those it cannot show", () => {
+    const tree = { name: "fix", path: "trees/fix", state: "ready", commits: 1, changed: 2 } as const;
+    const lost = { name: "lost", path: "trees/lost", state: "failed" } as const;
+    const file = { path: "a.txt", kind: "modified" } as const;
+    const all: GitChanges = { state: "ready", changed: 0, files: [], worktrees: [{ ...tree, files: [{ ...file, hunks: [] }] }, lost], skippedWorktrees: 2 };
+    const [shown] = uncommittedReview(all).files;
+    assert.deepEqual([shown?.shownPath, shown?.group], ["trees/fix/a.txt", { key: "trees/fix", title: "fix (worktree): 1 commit, 2 changed", path: "a.txt" }]);
+    assert.match(uncommittedNote(all), /1 changed file more in fix is not listed\. Could not read the worktree lost\. 2 more worktrees were not read\.$/);
+    assert.deepEqual(uncommittedList({ state: "ready", changed: 0, files: [], worktrees: [{ ...tree, files: [file] }, lost] }), {
+      fact: "none · 2 worktrees", files: [], more: 0, worktrees: [
+        { name: "fix", path: "trees/fix", fact: "1 commit, 2 changed", first: "trees/fix/a.txt" }, { name: "lost", path: "trees/lost", fact: "not available" },
+      ],
+    });
   });
 
   it("leaves the common ends out of a comparison without changing the numbers", () => {
@@ -119,6 +134,10 @@ describe("uncommitted changes in the terminal", () => {
     entries.at(-1)!.run!();
     assert.equal(shown.loads(), 2);
     assert.match(page.note!(), /^2 files \+1 -1 1 changed file more is not listed\./);
+    const tree = uncommittedPage(client({ state: "ready", changed: 0, files: [], worktrees: [{ name: "fix\x1b[2J", path: "trees/fix", state: "ready", commits: 2, changed: 1, files: changes.files.slice(0, 1) }] }).client, theme, host).entries()[0]!;
+    assert.deepEqual([tree.id, stripVTControlCharacters(tree.label)], ["trees/fix/a.txt", "a.txt  (Modified)"]);
+    assert.match(tree.detail!, /^fix.*\(worktree\): 2 commits, 1 changed$/);
+    assert.doesNotMatch(tree.detail!, /\x1b/);
     assert.ok(uncommittedPage(client({ state: "refused" }).client, theme, host).note!().startsWith(UNCOMMITTED_COPY.refused));
   });
 

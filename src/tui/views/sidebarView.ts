@@ -265,7 +265,7 @@ export class SidebarView implements Component, Focusable {
     ];
   }
 
-  private changes({ files, more }: NonNullable<ChatSidebar["changes"]>, width: number): Line[] {
+  private changes({ files, more, worktrees = [] }: NonNullable<ChatSidebar["changes"]>, width: number): Line[] {
     const { theme } = this.options;
     return [
       ...wrapTextWithAnsi(SHARED_TERMS.sidebar.changesScope, width).map(text => ({ text: theme.dim(text) })),
@@ -274,6 +274,10 @@ export class SidebarView implements Component, Focusable {
         entry: { id: `change:${path}`, open: { kind: "changes", path } },
       })),
       ...(more === 0 ? [] : [{ text: SHARED_TERMS.sidebar.moreFiles({ count: more }), entry: { id: "changes:more", open: { kind: "changes" } } } satisfies Line]),
+      ...worktrees.map(({ name, path, fact }): Line => ({
+        text: truncateToWidth(`${cleanLine(SHARED_TERMS.worktreeNamed({ name }))}  ${theme.dim(fact)}`, width, "…"),
+        entry: { id: `worktree:${path}`, open: { kind: "changes" } },
+      })),
     ];
   }
 

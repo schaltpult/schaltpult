@@ -95,6 +95,16 @@ describe("auth file parsing and hashing", () => {
       })), /unknown key extra/);
     });
 
+    it("takes a publicOrigin in canonical form and nothing but an https address", () => {
+      const base = { version: 1, username: "alice", passwordHash: `scrypt$${Buffer.alloc(16).toString("base64url")}$${Buffer.alloc(32).toString("base64url")}` };
+      const parse = (publicOrigin: unknown): string | undefined => parseAuthFile(JSON.stringify({ ...base, publicOrigin })).publicOrigin;
+      assert.equal(parse("https://Chat.Example:443/"), "https://chat.example");
+      assert.equal(parse("https://chat.example:8443"), "https://chat.example:8443");
+      for (const bad of ["http://chat.example", "chat.example", "https://chat.example/x", "https://chat.example/#t", "https://me:pw@chat.example", "https://", "https://chat.example:0", "", 3, null]) {
+        assert.throws(() => parse(bad), /publicOrigin must be an https address/, String(bad));
+      }
+    });
+
     it("rejects malformed allowedHosts shapes and entries", () => {
       const base = { version: 1, username: "alice", passwordHash: hash };
       for (const allowedHosts of ["x", {}, 3, null]) {

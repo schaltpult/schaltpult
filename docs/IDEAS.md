@@ -1,6 +1,7 @@
 # Ideas
 
 Features that were considered and not built. Nothing here is planned or decided.
+Bugs are in `docs/KNOWN-BUGS.md`.
 
 ## Diagrams and formulas in replies
 
@@ -89,17 +90,22 @@ comments back as line comments to accept or drop. *(Suggested 2026-12-25.)*
 - Matching free text to lines is the hard part.
 - "Review changes" does not hold what commands and subagents changed (D-62).
 
-## New chat in its own worktree
+## Git clones in "Uncommitted changes"
 
-Create a git worktree and start the agent there, so that several agents work on
-one repository without overwriting each other. *(Suggested 2026-12-25.)*
+Show clones of the project's repository like its linked worktrees (D-107), for
+agents that work in a clone instead of a worktree. *(User request 2026-12-31.)*
 
-- Schaltpult runs git only to read (D-103). Creating a worktree needs a new
-  decision.
-- To decide: where worktrees are kept, who removes them, and what happens to
-  uncommitted work in them.
-- Consent, permission rules and history belong to a directory, so each worktree
-  begins without them.
+- Git does not know its clones, so they have to be looked for. A first version
+  could look only inside the project's folder, with a limit on depth and time.
+  Such folders are often ignored by git, so `git status` does not name them.
+- Not every repository in there is a clone of the project: dependencies and
+  submodules have their own. A shared commit, or an `origin` that points to the
+  project, would tell.
+- A clone has its own git configuration, whose filters can run programs. To
+  decide: whether the approval of an agent for the project covers that (D-103).
+- Its commits are not in the project's repository. The commit where it began has
+  to be found in the clone, and the project's newest commits can be missing
+  there.
 
 ## More directories for a chat
 
@@ -163,70 +169,3 @@ nothing, while `Shift`+click opens it. *(Suggested 2026-12-27.)*
   selection, and `Shift`+click still opens the link through the terminal.
 - Keep mouse capture on: dragging still selects and copies text, and clicks
   elsewhere keep working.
-
-## Rewind removes child sessions announced after the cursor
-
-ACP v2 says `session_rewound` also removes each child session whose first
-`subagent_update` arrived after the cursor, with its descendants; a child
-announced before the cursor stays. Schaltpult removes only root timeline rows
-today, so subagents started by the removed history stay in the subagent tree.
-*(Noted 2026-12-30.)*
-
-- `applyRewound` in `src/chat/forkRewind.ts` cuts the timeline and invalidates
-  cursors; `historyCut` re-anchors interactions and clears record messages.
-  Nothing touches the `subagents` tree.
-- Needs each child's first-announcement position relative to the timeline so
-  only children announced after the cursor are pruned, and re-announcing a
-  removed child must work.
-- Also: when a `session_rewound` cursor cannot be placed, the RFD says the
-  Client SHOULD request a full replay; today it only warns
-  (`session.rewound-unplaced`).
-
-## The reading position is sometimes lost after a refresh
-
-`test/browser/webapp/reconnectRestore.spec.ts:28` ("a refresh restores the
-server-held draft, partial form and viewport from the stored token") fails now
-and then, also when it runs alone. The draft and the form come back, but the row
-that was on top of the view before the refresh is not in view 5 s later.
-*(Noted 2026-12-30.)*
-
-- Seen once in the full web app suite and in 1 of 3 runs alone; then in 1 of 12
-  runs on `d7d9df00` and in 0 of 12 with the pane
-  filter (`ae171f7b`). The cause is not known.
-- Find out first whether the test or the app is wrong. The transcript has 500
-  images, so rows can still change height after the position is restored. The
-  test also waits for any new `chat/anchor` frame, not for one that names the
-  row it reads afterwards.
-- If the app is wrong, a user loses their place in a long chat after a refresh.
-
-## The web app opened from the terminal is sometimes old or broken
-
-Opening the browser link from the terminal client sometimes shows an old or a
-broken web app. *(User report 2026-12-30: the client was started after the build,
-then "Continue in the browser". Not reproduced yet.)*
-
-- Probably not the browser's cache: the page and `main.js` are sent with
-  `no-store`.
-- Possible cause, but not when the client started its own server after the build:
-  the server reads `dist/webapp/main.js` from disk for every
-  request (`src/server/staticRoutes.ts`), but its own code is the one it was
-  started with. After a build, a server that still runs, also one kept running
-  after quitting or joined by the client, sends a new web app that does not match
-  it. While a build writes the file, it can be missing or incomplete.
-- Another cause until 2026-12-30: `build:tui` left an old web app beside a new
-  server. `build:standalone` builds both.
-- Every start takes another port, and to the browser that is another site: theme,
-  density, folds and the open right column are kept per address, so the web app
-  comes up with its defaults and can look like an older one. A fixed port
-  (`--port`) avoids that.
-- The session cookie has one name for all ports of a host. Signing in to a new
-  server replaces the cookie of an older one, whose open tabs then stop working.
-- Nothing compares the builds today. Give the server and the web app one build
-  id, and say so on the page and in the terminal client when they differ: restart
-  the server, or reload the page. The same check helps a tab that stays open
-  across a restart, and a client that joins an older server.
-- Or read `main.js` once at the start, so that a running server always sends the
-  web app it was started with.
-- To find out first: does it also happen with the package, where no build changes
-  the files, and what does "broken" look like (blank page, missing buttons, an
-  error)?

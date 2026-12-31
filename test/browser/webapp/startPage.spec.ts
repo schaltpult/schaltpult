@@ -6,6 +6,7 @@ import { agentServer } from "./support/agentServer";
 import { realpath, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { test, tempDir } from "./support/serverHarness";
+import { chooseUrl } from "./support/openChat";
 import { SHORT } from "./support/timeouts";
 
 // File-level Playwright timeout budget; per-test outliers keep a named override.
@@ -37,7 +38,7 @@ test("start page centres recent projects, opens one, and collapses the empty rai
   const ctx = await seededServer();
   try {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto(ctx.server.url);
+    await page.goto(chooseUrl(ctx.server.url));
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     const empty = page.locator("[data-role='chat-empty']");
     await expect(empty).toHaveAttribute("data-kind", "no-project");
@@ -98,7 +99,7 @@ test("start page inline open-folder form submits through the shared directory pa
   const ctx = await seededServer();
   const project2 = await realpath(await tempDir("acp-start-new-"));
   try {
-    await page.goto(ctx.server.url);
+    await page.goto(chooseUrl(ctx.server.url));
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     const empty = page.locator("[data-role='chat-empty']");
     await expect(empty).toHaveAttribute("data-kind", "no-project");

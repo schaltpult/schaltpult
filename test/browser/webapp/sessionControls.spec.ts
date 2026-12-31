@@ -6,7 +6,7 @@ import { expect } from "@playwright/test";
 import { mkdir, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test, tempDir } from "./support/serverHarness";
-import { openChat, startAgent } from "./support/openChat";
+import { chooseUrl, openChat, startAgent } from "./support/openChat";
 import { tokenColor } from "./support/styles";
 import { barLine } from "../support/messageBar";
 import { composer, typePrompt, composerButton } from "./support/composer";
@@ -357,7 +357,7 @@ test("favorite: another project never sees this project's starred model", async 
     await expect(star).toHaveAttribute("aria-pressed", "true", { timeout: 10_000 });
 
     const other = await context.newPage();
-    await other.goto(fixture.server.url);
+    await other.goto(chooseUrl(fixture.server.url));
     await openChat(other, fixture.server.url, otherProject);
     await typePrompt(other, "establish session");
     await expect(barPicker(other)).toHaveCount(1, { timeout: 20_000 });

@@ -5,7 +5,7 @@
 import { expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { openChat, openProjectTab } from "./support/openChat";
+import { chooseUrl, openChat, openProjectTab } from "./support/openChat";
 import {
   isRetired,
   openHistoryProject,
@@ -581,7 +581,7 @@ test("history expands after Open on a recent project, and without a project the 
     // A real chat records the capability and the durable consent.
     await openChat(page, ctx.server.url, ctx.project);
     await page.evaluate(() => sessionStorage.clear());
-    await page.reload();
+    await page.goto(chooseUrl(new URL(ctx.server.url).origin));
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
 
     await agentRow(page).click();

@@ -6,7 +6,7 @@
 import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { receivedFrames as sharedReceivedFrames, sentFrames } from "./support/frames";
-import { openChat, openProject } from "./support/openChat";
+import { chooseUrl, openChat, openProject } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { agentServer } from "./support/agentServer";
 import { expectNoStatus } from "../support/messageBar";
@@ -86,7 +86,7 @@ async function secondDocument(
   await prepare(second);
   collect(second);
   if (onPage !== undefined) await onPage(second);
-  await second.goto(`${new URL(url).origin}/`);
+  await second.goto(chooseUrl(`${new URL(url).origin}/`));
   await openProject(second, url, dir);
   return second;
 }

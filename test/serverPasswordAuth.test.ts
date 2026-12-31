@@ -411,6 +411,34 @@ describe("password auth HTTP surface", () => {
     });
   });
 
+  it("signs in through an https proxy that passes Host and Origin through, with a Secure cookie", async function () {
+    this.timeout(30_000);
+    const publicOrigin = "https://chat.example";
+    await withIsolatedStandalone({
+      port: 0,
+      config: { kind: "default" },
+      credential: { ...baseCredential(), publicOrigin },
+    }, async (runtime) => {
+      const port = portOf(runtime);
+      const login = (host: string, origin: string): Promise<HttpResult> => httpRequest(port, "/api/session/password", {
+        method: "POST", headers: { host, origin, "content-type": "application/json" }, body: JSON.stringify({ username: "alice", password: PASSWORD }),
+      });
+      const proxied = await login("chat.example", publicOrigin);
+      assert.equal(proxied.status, 200);
+      assert.equal(cookieAttributes(setCookieOf(proxied)), "HttpOnly; SameSite=Strict; Path=/; Secure");
+      const headers = { host: "chat.example", origin: publicOrigin, cookie: cookiePair(setCookieOf(proxied)) };
+      assert.equal((await wsConnectionStatus(port, headers)).status, 101);
+      const link = await httpRequest(port, "/api/session/link", { method: "POST", headers });
+      assert.deepEqual(parsed(link).origins, [publicOrigin]);
+
+      const direct = await login(`127.0.0.1:${port}`, originOf(runtime));
+      assert.equal(cookieAttributes(setCookieOf(direct)), "HttpOnly; SameSite=Strict; Path=/");
+      assert.equal((await login("chat.example", "https://evil.example")).status, 403);
+      const logout = await httpRequest(port, "/api/logout", { method: "POST", headers });
+      assert.match(setCookieOf(logout), /Max-Age=0; Secure$/);
+    });
+  });
+
   it("enforces allowedHosts on a network bind for every route before verification or the throttle", async function () {
     this.timeout(30_000);
     const port = await allocateFreePort("0.0.0.0");

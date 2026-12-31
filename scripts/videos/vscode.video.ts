@@ -79,7 +79,7 @@ for (const scheme of ["dark", "light"] as const) test(`vscode video (${scheme})`
     // The edited file open in the editor before the recording starts.
     await page.keyboard.press("Control+P");
     await page.locator(".quick-input-widget input").fill("client.ts");
-    await expect(page.locator(".quick-input-list .monaco-list-row").first()).toContainText("client.ts");
+    await expect(page.locator(".quick-input-list .monaco-list-row").first()).toContainText("client.ts", { timeout: 15_000 });
     await page.keyboard.press("Enter");
     await expect(page.locator(".editor-instance .monaco-editor")).toBeVisible();
 

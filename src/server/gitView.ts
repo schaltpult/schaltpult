@@ -6,8 +6,10 @@
 
 import { readProjectFile } from "../files/projectFiles.js";
 import { lineDiff } from "../presentation/lineDiff.js";
-import type { GitChange, GitChanges, GitDiffNote, GitFileDiff, GitProblem, GitStatus } from "../wire/gitView.js";
+import type { GitChange, GitChanges, GitDiffNote, GitFileDiff, GitProblem, GitStatus, GitWorktreeChanges, GitWorktreeStatus } from "../wire/gitView.js";
 import { createRunGit, type GitResult, type RunGit } from "./gitCommand.js";
+import { parseStatus, STATUS_ARGS, type ReadyStatus as ListedStatus, type StatusEntry } from "./gitStatus.js";
+import { PLACE_ARGS, placeOf, readWorktrees, type LinkedWorktree } from "./gitWorktrees.js";
 
 /** A status answers every client that asks within this time. */
 const FRESH_MS = 3_000;
@@ -24,75 +26,7 @@ const MAX_ALL_BYTES = 8 * 1024 * 1024;
 const MAX_ALL_LINES = 20_000;
 const MAX_LINE = 2_000;
 
-/** A change with what is needed to compare it. */
-export type StatusEntry = GitChange & {
-  /** The committed version; absent for a new file. */
-  readonly blob?: string;
-  readonly special?: "link" | "submodule";
-};
-
-type ReadyStatus = { readonly entries: readonly StatusEntry[]; readonly ahead?: number; readonly behind?: number };
-
-/** Splits off `fields` words; the rest is a path and can hold spaces. */
-function words(record: string, fields: number): { readonly head: readonly string[]; readonly path: string } | undefined {
-  const parts = record.split(" ");
-  return parts.length <= fields ? undefined : { head: parts.slice(0, fields), path: parts.slice(fields).join(" ") };
-}
-
-function specialOf(modes: readonly string[]): Pick<StatusEntry, "special"> {
-  return modes.includes("160000") ? { special: "submodule" } : modes.includes("120000") ? { special: "link" } : {};
-}
-
-function kindOf(xy: string): "added" | "modified" | "deleted" {
-  if (xy.includes("D")) return "deleted";
-  return xy.includes("A") ? "added" : "modified";
-}
-
-/** Output of `git status --porcelain=v2 --branch -z`. Its paths start at the
- * top of the repository; `prefix` is the project's directory in there. */
-export function parseStatus(output: string, prefix: string): ReadyStatus {
-  const entries = new Map<string, StatusEntry>();
-  let sync: { ahead: number; behind: number } | undefined;
-  const inside = (path: string): string | undefined => path.startsWith(prefix) && path.length > prefix.length ? path.slice(prefix.length) : undefined;
-  const add = (path: string, entry: Omit<StatusEntry, "path">): void => {
-    const shown = inside(path);
-    // A file that git forgot but that is still there is listed twice.
-    if (shown !== undefined && !entries.has(shown)) entries.set(shown, { path: shown, ...entry });
-  };
-  const records = output.split("\0");
-  for (let at = 0; at < records.length; at++) {
-    const record = records[at]!;
-    if (record.startsWith("# branch.ab ")) {
-      const match = /^# branch\.ab \+(\d+) -(\d+)$/.exec(record);
-      if (match !== null) sync = { ahead: Number(match[1]), behind: Number(match[2]) };
-    } else if (record.startsWith("? ")) {
-      add(record.slice(2), { kind: "untracked" });
-    } else if (record.startsWith("1 ")) {
-      const found = words(record, 8);
-      if (found === undefined) continue;
-      const [, xy = "", , mHead = "", mIndex = "", mWork = "", blob = ""] = found.head;
-      const kind = kindOf(xy);
-      add(found.path, { kind, ...(/^0+$/.test(blob) ? {} : { blob }), ...specialOf([mHead, mIndex, mWork]) });
-    } else if (record.startsWith("2 ")) {
-      const found = words(record, 9);
-      const from = records[++at];
-      if (found === undefined || from === undefined) continue;
-      const [, , , mHead = "", mIndex = "", mWork = "", blob = "", , score = ""] = found.head;
-      const oldPath = inside(from);
-      add(found.path, {
-        kind: score.startsWith("C") ? "added" : "moved", blob,
-        ...(oldPath === undefined || score.startsWith("C") ? {} : { oldPath }), ...specialOf([mHead, mIndex, mWork]),
-      });
-    } else if (record.startsWith("u ")) {
-      const found = words(record, 10);
-      if (found === undefined) continue;
-      // The second of the three versions is the user's own branch.
-      const blob = found.head[8] ?? "";
-      add(found.path, { kind: "conflict", ...(/^0*$/.test(blob) ? {} : { blob }), ...specialOf(found.head.slice(3, 7)) });
-    }
-  }
-  return { entries: [...entries.values()], ...sync };
-}
+type ReadyStatus = ListedStatus & { readonly worktrees: readonly LinkedWorktree[]; readonly skipped: number };
 
 /** The blobs of one `git cat-file --batch`, by id. */
 export function parseBlobs(output: Buffer): Map<string, Buffer> {
@@ -121,12 +55,26 @@ function problemOf(result: Exclude<GitResult, { kind: "ok" }>): GitProblem {
 
 const changeOf = ({ path, oldPath, kind }: StatusEntry): GitChange => ({ path, kind, ...(oldPath === undefined ? {} : { oldPath }) });
 
-function statusOf({ entries, ahead, behind }: ReadyStatus): GitStatus {
+const skippedOf = ({ skipped }: ReadyStatus): { skippedWorktrees?: number } => skipped === 0 ? {} : { skippedWorktrees: skipped };
+
+function statusOf(status: ReadyStatus): GitStatus {
+  const { entries, ahead, behind } = status;
+  let room = MAX_LISTED - entries.length;
+  const worktrees = status.worktrees.map(({ name, path, found }): GitWorktreeStatus => {
+    if (found === undefined) return { name, path, state: "failed" };
+    const files = found.entries.slice(0, Math.max(0, room)).map(changeOf);
+    room -= files.length;
+    return { name, path, state: "ready", commits: found.commits, changed: found.entries.length, files };
+  });
   return {
     state: "ready", changed: entries.length, files: entries.slice(0, MAX_LISTED).map(changeOf),
     ...(ahead === undefined || behind === undefined ? {} : { ahead, behind }),
+    ...(worktrees.length === 0 ? {} : { worktrees }), ...skippedOf(status),
   };
 }
+
+/** What is left for one answer; the worktrees share it with the project. */
+type Room = { files: number; bytes: number; lines: number };
 
 type Project = {
   asking?: Promise<ReadyStatus | GitProblem>;
@@ -188,15 +136,16 @@ export function createGitView(deps: {
       return answer.state === "unavailable" ? { answer }
         : { answer, why: result.kind === "limit" ? "git status took too long or listed too much" : `git status failed: ${result.stderr.trim()}` };
     };
-    const place = await run(directory, ["rev-parse", "--show-prefix"]);
+    const place = await run(directory, PLACE_ARGS);
     if (place.kind !== "ok") return failed(place);
-    const prefix = place.out.toString("utf8").replace(/\n$/, "");
-    const listed = await run(directory, [
-      "-c", "status.renames=true", "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all",
-      // Whether a submodule has changes of its own is not asked: git would run in it.
-      "--ignore-submodules=dirty", "--", ".",
-    ]);
-    return listed.kind === "ok" ? { answer: parseStatus(listed.out.toString("utf8"), prefix) } : failed(listed);
+    const repository = placeOf(directory, place.out);
+    const listed = await run(directory, ["-c", "status.renames=true", ...STATUS_ARGS]);
+    if (listed.kind !== "ok") return failed(listed);
+    const status = parseStatus(listed.out.toString("utf8"), repository.prefix);
+    const { linked, skipped, folders } = await readWorktrees(run, repository, now);
+    // Git lists a worktree within the project as one new folder.
+    const entries = status.entries.filter(entry => entry.kind !== "untracked" || !folders.has(entry.path));
+    return { answer: { ...status, entries, worktrees: linked, skipped } };
   }
 
   function ask(projectId: string, directory: string): Promise<ReadyStatus | GitProblem> {
@@ -220,19 +169,18 @@ export function createGitView(deps: {
 
   const mayRun = (projectId: string): boolean => deps.approved(projectId) && now() >= missingUntil;
 
-  async function blobsOf(directory: string, entries: readonly StatusEntry[]): Promise<Map<string, Buffer | "too-large"> | undefined> {
+  async function blobsOf(directory: string, entries: readonly StatusEntry[], room: Room): Promise<Map<string, Buffer | "too-large"> | undefined> {
     const ids = [...new Set(entries.flatMap(entry => entry.blob === undefined || entry.special !== undefined ? [] : [entry.blob]))];
     if (ids.length === 0) return new Map();
     const sizes = await run(directory, ["cat-file", "--batch-check"], { input: `${ids.join("\n")}\n` });
     if (sizes.kind !== "ok") return undefined;
     const found = new Map<string, Buffer | "too-large">();
-    let total = 0;
     const wanted: string[] = [];
     for (const line of sizes.out.toString("latin1").split("\n")) {
       const [id = "", type, size] = line.split(" ");
       if (type !== "blob") continue;
-      if (Number(size) > MAX_BLOB_BYTES || total + Number(size) > MAX_ALL_BYTES) found.set(id, "too-large");
-      else { total += Number(size); wanted.push(id); }
+      if (Number(size) > MAX_BLOB_BYTES || Number(size) > room.bytes) found.set(id, "too-large");
+      else { room.bytes -= Number(size); wanted.push(id); }
     }
     if (wanted.length === 0) return found;
     const read = await run(directory, ["cat-file", "--batch"], { input: `${wanted.join("\n")}\n`, maxBytes: 2 * MAX_ALL_BYTES });
@@ -272,19 +220,33 @@ export function createGitView(deps: {
     await projectOf(projectId).asking?.catch(() => undefined);
     const status = await ask(projectId, directory);
     if (!("entries" in status)) return status;
-    const compared = status.entries.slice(0, MAX_COMPARED);
-    const blobs = await blobsOf(directory, compared);
-    if (blobs === undefined) return { state: "failed" };
+    const room: Room = { files: MAX_COMPARED, bytes: MAX_ALL_BYTES, lines: MAX_ALL_LINES };
+    const files = await compareEntries(directory, status.entries, room);
+    if (files === undefined) return { state: "failed" };
+    const worktrees: GitWorktreeChanges[] = [];
+    for (const { name, path, directory: own, found } of status.worktrees) {
+      const compared = found === undefined ? undefined : await compareEntries(own, found.entries, room);
+      worktrees.push(found === undefined || compared === undefined ? { name, path, state: "failed" }
+        : { name, path, state: "ready", commits: found.commits, changed: found.entries.length, files: compared });
+    }
+    return { state: "ready", changed: status.entries.length, files, ...(worktrees.length === 0 ? {} : { worktrees }), ...skippedOf(status) };
+  }
+
+  /** Undefined when git could not give the versions to compare with. */
+  async function compareEntries(directory: string, entries: readonly StatusEntry[], room: Room): Promise<GitFileDiff[] | undefined> {
+    const compared = entries.slice(0, room.files);
+    room.files -= compared.length;
+    const blobs = await blobsOf(directory, compared, room);
+    if (blobs === undefined) return undefined;
     const files: GitFileDiff[] = [];
-    let lines = 0;
     for (const entry of compared) {
-      const diff = lines >= MAX_ALL_LINES ? { hunks: [], note: "not-loaded" as const } : await compare(directory, entry, blobs);
+      const diff = room.lines <= 0 ? { hunks: [], note: "not-loaded" as const } : await compare(directory, entry, blobs);
       // A large comparison takes a moment; other requests come between two files.
       await new Promise(resolve => setImmediate(resolve));
-      lines += diff.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0);
+      room.lines -= diff.hunks.reduce((sum, hunk) => sum + hunk.lines.length, 0);
       files.push({ ...changeOf(entry), ...diff });
     }
-    return { state: "ready", changed: status.entries.length, files };
+    return files;
   }
 
   return {

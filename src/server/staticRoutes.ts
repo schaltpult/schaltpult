@@ -9,6 +9,7 @@ import { WEBAPP_CSP_IMG_SRC } from "../webview/csp.js";
 import { STANDALONE_STYLESHEET } from "../webview/standaloneStyles.js";
 import { THEMES } from "../presentation/themes.js";
 import { themeBootstrapScript } from "../presentation/themeBootstrap.js";
+import { acceptsGzip, createCompressedAsset, matchesEtag } from "./compressedAsset.js";
 import type { Access } from "./authorize.js";
 import type { RouteHandler } from "./projectRoutes.js";
 
@@ -52,8 +53,24 @@ export function createStaticRoutes(deps: {
     send(200, `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Schaltpult</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><script nonce="${nonce}">${themeBootstrap}</script><link rel="stylesheet" href="/styles.css"></head><body><main id="app"></main><script nonce="${nonce}" src="/main.js"></script></body></html>`, "text/html; charset=utf-8");
     return;
   } };
-  routes["GET /main.js"] = { access: "public", handler: async ({ send }) => {
-    try { send(200, await readFile(webappMainPath ?? join(__dirname, "../webapp/main.js"), "utf8"), "text/javascript; charset=utf-8"); } catch { send(404, '{"error":"not found"}'); }
+  // Read now: after a later build this server would send an app that does not match it.
+  const mainScript = createCompressedAsset(webappMainPath ?? join(webappDir, "main.js"));
+  routes["GET /main.js"] = { access: "public", handler: async ({ req, res, send }) => {
+    try {
+      const { plain, gzipped, etag } = await mainScript();
+      // `no-cache` keeps the copy but asks on every load, so an updated server shows at once.
+      const caching = { "Cache-Control": "no-cache", "ETag": etag, "Vary": "Accept-Encoding" };
+      if (matchesEtag(req.headers["if-none-match"], etag)) { res.writeHead(304, caching); res.end(); return; }
+      const compress = acceptsGzip(req.headers["accept-encoding"]?.toString());
+      const body = compress ? gzipped : plain;
+      res.writeHead(200, {
+        ...caching,
+        "Content-Type": "text/javascript; charset=utf-8",
+        "Content-Length": body.length,
+        ...(compress ? { "Content-Encoding": "gzip" } : {}),
+      });
+      res.end(body);
+    } catch { send(404, '{"error":"not found"}'); }
     return;
   } };
   routes["GET /styles.css"] = { access: "public", handler: ({ send }) => {

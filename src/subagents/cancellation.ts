@@ -153,6 +153,7 @@ export const CHILD_INTERACTION_MUTATION_PATHS = [
   "direct-cancel-settle", // Host-sent session/cancel for this child
   "cancelled-idle-settle", // This child reported idle stopReason cancelled
   "abandoned-idle-settle", // This child was blocked on the request and went idle
+  "rewind-settle", // The history that started this child was rewound
   "tree-retirement", // Generation retire/loss tears the tree down wholesale
 ] as const;
 

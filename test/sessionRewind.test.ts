@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { createV1TimelineReducer } from "./support/v1Updates.js";
 import { join } from "node:path";
+import { flattenSubagentRows } from "../src/agentOverview/treeProjection.js";
 import { createChatAggregate } from "../src/chat/chatAggregate.js";
 import type { ChatAggregate, ChatHooks, OutEnvelope } from "../src/chat/chatTypes.js";
 import type { PeerCapabilities } from "../src/connection/initializeTypes.js";
@@ -51,8 +52,8 @@ describe("chat aggregate rewind", () => {
     let opens = 0;
     let hooks!: ChatHooks;
     const version = options.version ?? 2;
-    const update = (value: unknown) => {
-      for (const item of version === 2 ? normalizeV2Update(value) : normalizeV1Update(value)) hooks.onUpdate({ sessionId: "s1", update: item });
+    const update = (value: unknown, sessionId = "s1") => {
+      for (const item of version === 2 ? normalizeV2Update(value) : normalizeV1Update(value)) hooks.onUpdate({ sessionId, update: item });
     };
     const peer = fakePeer(version, {
       forkSession: (params) => options.fork?.(params) ?? Promise.resolve("s1-fork"),
@@ -92,7 +93,7 @@ describe("chat aggregate rewind", () => {
       },
     });
     open.push(chat);
-    return { chat, rewinds, prompts, cancels, envelopes, update, spawned };
+    return { chat, rewinds, prompts, cancels, envelopes, update, spawned, opens: () => opens };
   }
   const texts = (chat: ChatAggregate) => chat.snapshot().items.map((item) =>
     item.type === "tool" ? `tool:${item.toolCallId}` : "text" in item ? item.text : item.type);
@@ -141,12 +142,83 @@ describe("chat aggregate rewind", () => {
     assert.deepEqual(texts(f.chat), ["first", "reply one"]);
   });
 
-  it("says so when the removed position is not in the chat", async () => {
+  it("loads the transcript again when the removed position is not in the chat", async () => {
     const f = chatWith();
     await f.chat.loadExisting("s1");
+    f.update(chunk("user", "m9", "only in this client"));
     f.update(rewound("unknown"));
-    assert.equal(texts(f.chat).length, 6);
+    await until(() => f.opens() === 2 && f.chat.state().binding.state === "established");
+    assert.deepEqual(texts(f.chat), ["first", "reply one", "second", "tool:t1", "reply two"]);
+    assert.deepEqual(offers(f.chat).at(-1), ["second", "offered"]);
+    await f.chat.prompt("still works");
+    assert.deepEqual(f.prompts, ["still works"]);
+  });
+
+  it("only says so while the agent works, and keeps the chat", async () => {
+    const f = chatWith();
+    await f.chat.loadExisting("s1");
+    f.update(running);
+    f.update(rewound("unknown"));
+    await until(() => texts(f.chat).length === 6);
     assert.match(texts(f.chat).at(-1)!, /Reopen the chat/);
+    assert.equal(f.opens(), 1);
+  });
+
+  describe("subagents", () => {
+    const child = (id: string, title: string) => ({ sessionUpdate: "subagent_update", sessionId: id, title });
+    const start = async (replay: readonly unknown[]) => {
+      const f = chatWith({ replay });
+      await f.chat.loadExisting("s1");
+      return f;
+    };
+    const names = (chat: ChatAggregate) => chat.childNodes().map((node) => node.childSessionId);
+    const rows = (chat: ChatAggregate) => flattenSubagentRows(chat.subagentTree()).length;
+    const [first, second] = [HISTORY.slice(0, 4), HISTORY.slice(4)];
+
+    it("removes a child announced after the cursor with its descendants, and keeps an earlier one", async () => {
+      const f = await start([...first, child("early", "Early"), ...second, child("late", "Late")]);
+      f.update(child("grandchild", "Grandchild"), "late");
+      f.update(child("early-child", "Early child"), "early");
+      assert.equal(rows(f.chat), 4);
+      f.update(rewound("c2"));
+      // Work inside a child that stays is no part of this session's history.
+      assert.deepEqual(names(f.chat), ["early", "early-child"]);
+      assert.equal(rows(f.chat), 2);
+    });
+
+    it("keeps an earlier child that a removed message gave more work", async () => {
+      const f = await start([...first, child("early", "Early"), ...second]);
+      f.update(child("early", "Early, again"));
+      f.update(rewound("c2"));
+      assert.deepEqual(names(f.chat), ["early"]);
+    });
+
+    it("counts a child right behind the entity as after a cursor that follows it", async () => {
+      const f = await start([...first, child("behind", "Behind"), ...second]);
+      f.update(rewound("e1"));
+      assert.deepEqual(names(f.chat), []);
+    });
+
+    it("lets the agent announce a removed child again, as a new one", async () => {
+      const f = await start([...HISTORY, child("late", "Late")]);
+      const before = f.chat.childNodes()[0]!.childId;
+      f.update(chunk("agent", "x1", "old work"), "late");
+      f.update(rewound("c2"));
+      f.update(child("late", "Late"));
+      f.update(chunk("agent", "x2", "new work"), "late");
+      const [node, ...others] = f.chat.childNodes();
+      assert.deepEqual(others, []);
+      assert.notEqual(node!.childId, before);
+      assert.deepEqual(node!.snapshot().items.map((item) => "text" in item ? item.text : item.type), ["new work"]);
+    });
+
+    it("keeps the place of each child across a reconnect that replays", async () => {
+      const f = await start([...first, child("early", "Early"), ...second, child("late", "Late")]);
+      await f.chat.reconnect();
+      assert.deepEqual(names(f.chat), ["early", "late"]);
+      f.update(rewound("c2"));
+      assert.deepEqual(names(f.chat), ["early"]);
+    });
   });
 
   it("removes the history when the agent answers without the update", async () => {

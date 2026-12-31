@@ -42,12 +42,12 @@ test("a refresh restores the server-held draft, partial form and viewport from t
     // viewport. Both text values must stay out of sessionStorage.
     await noteField(page).fill(FORM_VALUE);
     await composer(page).fill(DRAFT);
-    const anchorFramesBefore = frames.filter(f => f.command === "chat/anchor").length;
     await timeline(page).evaluate(el => { el.scrollTop = Math.floor((el.scrollHeight - el.clientHeight) / 2); });
     // The draft reached the host (the only storage the refresh may restore from).
     await expect.poll(() => frames.some(f => f.command === "chat/draft" && f.text === DRAFT)).toBe(true);
-    // Trailing scroll idle (ANCHOR_IDLE_MS 200) must reach the host.
-    await expect.poll(() => frames.filter(f => f.command === "chat/anchor").length).toBeGreaterThan(anchorFramesBefore);
+    // Trailing scroll idle (ANCHOR_IDLE_MS 200) must reach the host. A report from
+    // the end of the transcript, where the reader was before, can still come first.
+    await expect.poll(() => frames.some(f => f.command === "chat/anchor" && f.pinned === false)).toBe(true);
     const anchorBefore = await topRowId(page);
     expect(anchorBefore).not.toBeNull();
 
@@ -81,6 +81,29 @@ test("a refresh restores the server-held draft, partial form and viewport from t
     expect(stored.some(value => value.includes(DRAFT) || value.includes(FORM_VALUE) || value.includes("after refresh"))).toBe(false);
     // The stored resume token is the only resume state.
     expect(stored.some(value => value.includes("schaltpult.resume"))).toBe(true);
+  } finally { await ctx.dispose(); }
+});
+
+test("a refresh right after a scroll keeps the new place", async ({ page }) => {
+  const ctx = await resumeServer();
+  try {
+    await openChatShared(page, ctx.server.url, ctx.project);
+    await typePrompt(page, "bulk: reconnect transcript");
+    await expect(page.locator("#app .row.image img.image-frame")).toHaveCount(500, { timeout: 60_000 });
+    await expect(composerButton(page)).toHaveText("Send", { timeout: 30_000 });
+    // Reloads in the same task: the scroll never comes to rest.
+    const loaded = page.waitForEvent("load");
+    const anchorBefore = await timeline(page).evaluate(el => {
+      el.scrollTop = Math.floor((el.scrollHeight - el.clientHeight) / 2);
+      const top = el.getBoundingClientRect().top;
+      const row = Array.from(el.querySelectorAll<HTMLElement>("[data-id]")).find(entry => entry.getBoundingClientRect().bottom > top + 1);
+      location.reload();
+      return row?.dataset.id ?? null;
+    });
+    expect(anchorBefore).not.toBeNull();
+    await loaded;
+    await expect(page.locator("#app .row.image img.image-frame")).toHaveCount(500, { timeout: 30_000 });
+    await expect.poll(() => rowVisible(page, anchorBefore!)).toBe(true);
   } finally { await ctx.dispose(); }
 });
 

@@ -7,6 +7,9 @@ import { chatMenuActions } from "./chatActions.js";
 import { createPromptSearchPanel } from "./promptSearchPanel.js";
 import { createOwnPromptsPanel } from "./ownPromptsPanel.js";
 import { createSavedPromptsPanel } from "./savedPromptsPanel.js";
+import { hasMessages } from "../presentation/chatMarkdown.js";
+import { worktreeTitle } from "../presentation/worktrees.js";
+import { createWorktreesPanel } from "./worktreesPanel.js";
 import { createContinueWithPanel } from "./continueWithPanel.js";
 import { createContextNoticeBar } from "./contextNoticeBar.js";
 import { createQuoteButton } from "./quoteButton.js";
@@ -214,6 +217,17 @@ function chatShell(
       sessionState: () => ({ agentName: ctx.viewState.session.sessionAgentName, ready: ctx.viewState.session.sessionReady }),
       mountRootPanels: ({ middle, timeline, restoreFocus }) => {
         mountUncommitted(ctx, { middle, timeline, restoreFocus, comments: reviewComments });
+        const { worktrees } = ctx.capabilities;
+        if (worktrees !== undefined) {
+          ctx.viewState.handles.worktrees = createWorktreesPanel(middle, {
+            worktrees, transcript: timeline, restoreFocus,
+            begin(made, words) {
+              // A chat with a history keeps its name.
+              if (!hasMessages(ctx.viewState.handles.timelineView?.items() ?? [])) worktrees.rename(chatId, worktreeTitle(made));
+              return ctx.viewState.compose.handle?.append(words) === true;
+            },
+          });
+        }
         ctx.viewState.handles.promptSearch = createPromptSearchPanel(middle, {
           request: () => {
             if (!ctx.chatConnectionLive()) return false;

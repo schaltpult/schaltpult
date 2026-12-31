@@ -1,4 +1,5 @@
 // 41-06: Forget in the Projects drawer — real server, real Chromium.
+import { chooseUrl } from "./support/openChat";
 import { expect } from "@playwright/test";
 import { readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -26,7 +27,7 @@ test("an available row offers Forget, asks first, and disappears only after a su
   await seedProject(stateDir, id, dir);
   const server = await startServerWith({ stateDir });
   try {
-    await page.goto(server.url);
+    await page.goto(chooseUrl(server.url));
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     await page.locator("#projects-toggle").click();
     const row = page.locator(`#recents li[data-project-id="${id}"]`);
@@ -65,7 +66,7 @@ test("a missing row still offers Forget and carries the missing badge", async ({
   await rm(dir, { recursive: true, force: true });
   const server = await startServerWith({ stateDir });
   try {
-    await page.goto(server.url);
+    await page.goto(chooseUrl(server.url));
     await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
     await page.locator("#projects-toggle").click();
     const row = page.locator(`#recents li[data-project-id="${id}"]`);
@@ -79,7 +80,7 @@ test("Forget on the current row is disabled with the in-use reason and the API r
   const server = await startServer();
   const dir = await tempDir("acp-project-");
   try {
-    await page.goto(server.url);
+    await page.goto(chooseUrl(server.url));
     const id = await selectProject(page, dir);
     await page.locator("#projects-toggle").click();
     const row = page.locator(`#recents li[data-project-id="${id}"]`);
@@ -104,10 +105,10 @@ test("Forget refused by another live tab is shown on the message line and keeps 
   const dir = await tempDir("acp-project-");
   const origin = new URL(server.url).origin;
   try {
-    await page.goto(server.url);
+    await page.goto(chooseUrl(server.url));
     const id = await selectProject(page, dir);
     const other = await context.newPage();
-    await other.goto(`${origin}/`);
+    await other.goto(chooseUrl(`${origin}/`));
     await expect(other.locator("#app")).toHaveAttribute("data-state", "authorized");
     await other.locator("#projects-toggle").click();
     const row = other.locator(`#recents li[data-project-id="${id}"]`);

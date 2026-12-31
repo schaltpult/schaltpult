@@ -182,6 +182,8 @@ test("newer child content returns the dot and a root display never clears the ch
     // (4) A root display and a root interaction never clear the child.
     const rootAcksBefore = sent.filter(frame => frame.command === "roots/ack" && typeof frame.childId !== "string").length;
     await backToRoot(page);
+    // Only what was painted can be acknowledged, and the root has just come back.
+    await nextFrames(page, 2);
     await interact(page);
     // The root interaction acks the root's own revision space; wait for that
     // explicit frame before reading the child's retained unread row.

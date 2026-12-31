@@ -12,6 +12,7 @@ export const LOCAL_KEYS = {
   connection: "connection:local",
   reconnecting: "connection:local:reconnecting",
   unreachable: "connection:local:unreachable",
+  build: "connection:local:build",
   clone: "ticket:local:clone",
   duplicate: "ticket:local:duplicate",
   /** Shell-level slots: the pending chat switch, the Running announcement

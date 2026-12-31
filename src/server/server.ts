@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes } from "node:crypto";
 import { runtimeTagOf } from "../application/byteOwnership.js";
 import { RUNTIME_TAG_HEADER } from "../wire/resetPhrase.js";
+import { BUILD_ID, BUILD_ID_HEADER } from "../wire/buildId.js";
 import { createRuntimeAuthorization, type AuthHandoff } from "./auth.js";
 import { type AuthCredential } from "./authFile.js";
 import { createLoginThrottle } from "./passwordLogin.js";
@@ -49,6 +50,7 @@ import { isAuthIntent } from "../util/errors.js";
 import { agentProtocolFingerprint } from "../protocol/negotiate.js";
 import { createProjectRoutes, type RouteHandler } from "./projectRoutes.js";
 import { createGitView } from "./gitView.js";
+import { createWorktreeManager } from "./worktreeManager.js";
 import { createStaticRoutes } from "./staticRoutes.js";
 import { createAuthRoutes } from "./authRoutes.js";
 import { createLevelledLog } from "../util/log.js";
@@ -75,6 +77,8 @@ export interface ServerOptions {
   /** The built browser bundle path. The shipped server serves its own
    * emitted bundle; the test-only probe points at `dist/webapp/main.js`. */
   webappMainPath?: string;
+  /** The build this server names to its clients; a test seam. */
+  buildId?: string;
   /** Clone ticket lifetime — the test/evidence seam.
    * Default 60 s (RESEARCH §2.1). */
   cloneTicketTtlMs?: number;
@@ -135,7 +139,7 @@ export type StandaloneServer = Server & {
   agentInfo: ReturnType<typeof createAgentInfoStore>;
 };
 
-export function createStandaloneServer(options: Pick<ServerOptions, "host" | "config" | "clientVersion" | "stateDir" | "support" | "webappMainPath" | "cloneTicketTtlMs" | "maxPromptFrameBytes" | "uploadYield" | "authHandoff" | "credential" | "now" | "resetHooks"> = { config: { kind: "default" } }): StandaloneServer {
+export function createStandaloneServer(options: Pick<ServerOptions, "host" | "config" | "clientVersion" | "stateDir" | "support" | "webappMainPath" | "buildId" | "cloneTicketTtlMs" | "maxPromptFrameBytes" | "uploadYield" | "authHandoff" | "credential" | "now" | "resetHooks"> = { config: { kind: "default" } }): StandaloneServer {
   const credential = options.credential ?? options.authHandoff?.credential;
   const auth = createRuntimeAuthorization(options.authHandoff, credential);
   const loginThrottle = createLoginThrottle(options.now ?? Date.now);
@@ -288,11 +292,13 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
   // Exact routes by `METHOD pathname`; each row carries its required access
   // and handler together. The regex project reads stay explicit in
   // handleRequest, in their original order.
-  const gitView = createGitView({
-    approved: projectId => consent.store(projectId).grants().length > 0,
-    note: (projectId, text) => { ports.diagnostics.record(projectId, { kind: "lifecycle", outcome: text }); },
-  });
-  const projectRoutes = createProjectRoutes({ catalog, projects, historyDocuments, agentDefinitions, gitView });
+  const git = {
+    approved: (projectId: string) => consent.store(projectId).grants().length > 0,
+    note: (projectId: string, text: string) => { ports.diagnostics.record(projectId, { kind: "lifecycle", outcome: text }); },
+  };
+  const gitView = createGitView(git);
+  const worktrees = createWorktreeManager(git);
+  const projectRoutes = createProjectRoutes({ catalog, projects, historyDocuments, agentDefinitions, gitView, worktrees });
   const staticRoutes = createStaticRoutes({
     webappDir,
     ...(options.webappMainPath === undefined ? {} : { webappMainPath: options.webappMainPath }),
@@ -310,9 +316,11 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
   for (const [route, handler] of Object.entries(projectRoutes.routes)) {
     routes[route] = { access: "session", handler };
   }
+  const buildId = options.buildId ?? BUILD_ID;
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     // Names this process so a tab can tell a restarted server from the dying one.
     res.setHeader(RUNTIME_TAG_HEADER, runtimeTagOf(runtimeId));
+    if (buildId !== undefined) res.setHeader(BUILD_ID_HEADER, buildId);
     const url = req.url ?? "/";
     // Routing matches the pathname only; a query string is never a route.
     const pathname = url.split("?")[0];
@@ -327,7 +335,7 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     if (entry === undefined && projectRead === undefined) { send(404, '{"error":"not found"}'); return; }
     const address = server.address();
     if (!address || typeof address === "string") { send(403, '{"error":"forbidden"}'); return; }
-    const verdict = authorize(req, address.port, access ?? "session", auth, networkExposed, credential?.allowedHosts);
+    const verdict = authorize(req, address.port, access ?? "session", auth, networkExposed, credential?.allowedHosts, credential?.publicOrigin);
     if (verdict !== 200) { send(verdict, verdict === 401 ? '{"error":"unauthorized"}' : '{"error":"forbidden"}'); return; }
     if (entry !== undefined) { await entry.handler({ req, res, send }); return; }
     // The project reads below.
@@ -424,6 +432,7 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     runtimeId,
     networkExposed,
     ...(credential?.allowedHosts === undefined ? {} : { allowedHosts: credential.allowedHosts }),
+    ...(credential?.publicOrigin === undefined ? {} : { publicOrigin: credential.publicOrigin }),
     catalogFor: projectId => agentDefinitions.forSpawn(projectId),
     saveAgentDefinition: request => agentDefinitions.save(request),
     removeAgentDefinition: request => agentDefinitions.remove(request),

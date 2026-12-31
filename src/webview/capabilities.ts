@@ -1,11 +1,19 @@
 // What the host of a chat mount offers. Shared by every webview component.
 
 import type { ProjectGit } from "../client/projectGit.js";
+import type { ProjectWorktrees } from "../client/projectWorktrees.js";
 
 /** The uncommitted changes of the project, where the host can read them. */
 export type UncommittedChanges = Pick<ProjectGit, "offered" | "changes" | "loading" | "load"> & {
   /** Runs after each change of any of these; returns how to end that. */
   subscribe(run: () => void): () => void;
+};
+
+/** The worktrees of the project, where the host can make them. */
+export type WorktreesAccess = ProjectWorktrees & {
+  offered(): boolean;
+  subscribe(run: () => void): () => void;
+  rename(chatId: string, title: string): void;
 };
 
 /** Host-advertised interaction affordances. Omitted = supported (native). */
@@ -50,6 +58,8 @@ export interface InteractionCapabilities {
   newChat?: (chatId: string) => void;
   /** VS Code omits it: it has a Source Control view of its own. */
   uncommitted?: UncommittedChanges;
+  /** VS Code omits it. */
+  worktrees?: WorktreesAccess;
   /** The host can open the message in an editor tab (VS Code). */
   messageEditor?: boolean;
 }

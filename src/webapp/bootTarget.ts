@@ -33,6 +33,12 @@ export function bootTarget(search: string, hash: string, storage: KeyValueStore)
   };
 }
 
+/** `/?choose`: begin with the list of projects, as `--choose` of the terminal client. */
+export const CHOOSE_PATH = "/?choose";
+export function asksForProject(search: string): boolean {
+  return new URLSearchParams(search).has("choose");
+}
+
 /** Drop the boot query; the fragment (a sign-in token or a clone ticket) stays. */
 export function clearBootAddress(
   history: Pick<History, "replaceState">,

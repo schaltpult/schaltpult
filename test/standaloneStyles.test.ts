@@ -41,6 +41,10 @@ describe("standalone stylesheet token resolution", () => {
 });
 
 describe("standalone stylesheet composition", () => {
+  it("gives the page no height behind the browser's bars", () => {
+    assert.deepEqual([...STANDALONE_STYLESHEET.matchAll(/min-height:[^;}]*[0-9]vh/g)].map(match => match[0]), []);
+  });
+
   it("places the shell body padding reset after the PANEL_STYLES body gutter", () => {
     const reset = "html body:has(#app[data-shell]) { padding: 0;";
     const resetAt = STANDALONE_STYLESHEET.indexOf(reset);

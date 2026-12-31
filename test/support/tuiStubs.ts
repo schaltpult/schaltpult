@@ -141,6 +141,7 @@ export function tuiClientStub(overrides: TuiClientStubOverrides = {}): TuiClient
     agentProjects: agentProjectsStub(),
     branch: () => undefined,
     git: { status: () => undefined, offered: () => false, changes: () => ({ state: "loading" }), loading: () => false, load: async () => {} },
+    worktrees: { answer: () => undefined, busy: () => false, load: async () => {}, create: async () => undefined, remove: async () => {} },
     projectCommand: () => true,
     markAllRead: () => {},
     dismiss: () => {},

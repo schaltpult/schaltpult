@@ -38,7 +38,8 @@ import type { ChatAggregate, ChatHooks, ChatRuntime, GenerationOwner } from "./c
 import type { TurnIdentity, TurnState } from "../domain/turn.js";
 import type { ChatDiagnosticKind } from "../subagents/diagnostic.js";
 import { errorMessage } from "../util/errorMessage.js";
-import { connectedOwner, liveOwner } from "./ownerFacts.js";
+import { connectedOwner, liveOwner, readyEstablished } from "./ownerFacts.js";
+import { canReplay } from "../protocol/peer.js";
 import { chatStateProjection } from "./chatState.js";
 
 /** Every non-lifecycle aggregate fact the moved bodies read. Functions that
@@ -154,6 +155,10 @@ type ChatLifecycle = {
   noteBackground(list: readonly unknown[]): boolean;
   /** `replay_complete` ends the restore window; true when one was open. */
   endRestoreInFlight(): boolean;
+  /** Loads the transcript again on the live connection, because this client no
+   * longer knows what the session holds. False when that is not possible now: the
+   * agent cannot replay, works, or waits for an answer that a replay would cancel. */
+  replaySession(owner: GenerationOwner): Promise<boolean>;
   teardown(cancel?: boolean, reason?: RetirementReason): Promise<void>;
   readonly api: Pick<
     ChatAggregate,
@@ -531,6 +536,16 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
     })().then(resolve, reject);
     return closing;
   }
+  async function replaySession(owner: GenerationOwner): Promise<boolean> {
+    await Promise.resolve(); // out of the update that asked for it
+    const facts = { ...ownerRuntime, lifecycle: () => lifecycle, binding: () => binding };
+    if (!readyEstablished(facts, owner) || !canReplay(owner.capabilities)) return false;
+    if (turn.phase !== "idle" || owner.operation !== undefined || owner.interactions.length > 0) return false;
+    chatLog(deps, owner.identity, "info", "loading the transcript again: the agent rewound to a position this chat does not hold");
+    await restoration.restore(owner, { mode: "load", sessionId: owner.sessionId!, intent: { kind: "reconnect-restore" } });
+    if (owns(owner)) promptDelivery.scheduleQueueDrain(owner);
+    return true; // a failure has its own row and recovery card
+  }
   function forgetUnsentFirstSend(): void {
     if (binding.state === "failed-open" && binding.intent.kind === "first-send" && binding.sessionId === undefined) {
       setBinding(provisionalBinding());
@@ -734,6 +749,7 @@ export function createChatLifecycle(ctx: ChatLifecycleCtx): ChatLifecycle {
       return JSON.stringify(list) !== JSON.stringify(previous);
     },
     endRestoreInFlight: () => restoration.replayEnded(),
+    replaySession,
     teardown,
     api,
   };

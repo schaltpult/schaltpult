@@ -183,7 +183,7 @@ export function createChatSidebarView(root: HTMLElement, on: ChatSidebarHandlers
     ];
   }
 
-  function changesBody({ files, more }: NonNullable<ChatSidebar["changes"]>): HTMLElement[] {
+  function changesBody({ files, more, worktrees = [] }: NonNullable<ChatSidebar["changes"]>): HTMLElement[] {
     const list = h("ul", "chat-sidebar-work chat-sidebar-changes");
     const add = (node: HTMLElement): void => { const row = h("li", ""); row.append(node); list.append(row); };
     for (const { path, name, about, letter, kind } of files) {
@@ -198,6 +198,13 @@ export function createChatSidebarView(root: HTMLElement, on: ChatSidebarHandlers
       const all = button("chat-sidebar-file", "changes:more", () => on.onOpen({ kind: "changes" }));
       all.textContent = SHARED_TERMS.sidebar.moreFiles({ count: more });
       add(all);
+    }
+    for (const { name, path, fact, first } of worktrees) {
+      const open = button("chat-sidebar-file", `worktree:${path}`, () => on.onOpen({ kind: "changes", ...(first === undefined ? {} : { path: first }) }));
+      open.dataset.role = "worktree";
+      open.title = path;
+      open.append(text("span", "chat-sidebar-file-name", SHARED_TERMS.worktreeNamed({ name })), text("span", "chat-sidebar-job-about", fact));
+      add(open);
     }
     return [text("div", "chat-sidebar-about", SHARED_TERMS.sidebar.changesScope), list];
   }

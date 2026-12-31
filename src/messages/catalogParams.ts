@@ -55,6 +55,8 @@ export interface CatalogParams {
   "connection.disconnected": undefined;
   "connection.reconnecting": undefined;
   "connection.unreachable": undefined;
+  "connection.page-other-build": undefined;
+  "connection.client-other-build": undefined;
   "clone.used": undefined;
   "clone.expired": undefined;
   "duplicate.opening": undefined;

@@ -18,7 +18,33 @@ export type GitProblem =
   /** Too slow, too much, or an error of git. */
   | { readonly state: "failed" };
 
-export type GitStatus = GitProblem | {
+type WorktreeOf<File> = {
+  /** Its branch, or its folder's name without one. */
+  readonly name: string;
+  /** From the project's directory, or absolute when it lies outside; with `/`. */
+  readonly path: string;
+} & (
+  | { readonly state: "failed" }
+  | {
+    readonly state: "ready";
+    /** Commits that the project's branch does not have. */
+    readonly commits: number;
+    /** Files that differ from where it left the project's branch, committed or not. */
+    readonly changed: number;
+    /** Paths within the worktree; can be cut. */
+    readonly files: readonly File[];
+  });
+
+type WithWorktrees<File> = {
+  /** Linked worktrees of the repository that differ from the project's branch. */
+  readonly worktrees?: readonly WorktreeOf<File>[];
+  /** Worktrees that were not looked at, because there are too many. */
+  readonly skippedWorktrees?: number;
+};
+
+export type GitWorktreeStatus = WorktreeOf<GitChange>;
+
+export type GitStatus = GitProblem | WithWorktrees<GitChange> & {
   readonly state: "ready";
   /** All changed files; `files` can be cut. */
   readonly changed: number;
@@ -39,7 +65,9 @@ export type GitFileDiff = GitChange & {
   readonly note?: GitDiffNote;
 };
 
-export type GitChanges = GitProblem | { readonly state: "ready"; readonly changed: number; readonly files: readonly GitFileDiff[] };
+export type GitWorktreeChanges = WorktreeOf<GitFileDiff>;
+
+export type GitChanges = GitProblem | WithWorktrees<GitFileDiff> & { readonly state: "ready"; readonly changed: number; readonly files: readonly GitFileDiff[] };
 
 const count = (value: unknown): number | undefined => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 
@@ -54,6 +82,28 @@ function problem(raw: Record<string, unknown>): GitProblem {
   return raw.state === "refused" ? { state: "refused" } : raw.state === "failed" ? { state: "failed" } : { state: "unavailable" };
 }
 
+function worktreesOf<File>(raw: Record<string, unknown>, fileOf: (file: Record<string, unknown>) => File[]): WithWorktrees<File> {
+  const worktrees = recordList(raw.worktrees).flatMap((each): WorktreeOf<File>[] => {
+    const { name, path } = each;
+    if (typeof name !== "string" || typeof path !== "string" || path === "") return [];
+    const commits = count(each.commits);
+    const changed = count(each.changed);
+    return [each.state !== "ready" || commits === undefined || changed === undefined ? { name, path, state: "failed" }
+      : { name, path, state: "ready", commits, changed, files: recordList(each.files).flatMap(fileOf) }];
+  });
+  const skipped = count(raw.skippedWorktrees);
+  return { ...(worktrees.length === 0 ? {} : { worktrees }), ...(skipped === undefined || skipped === 0 ? {} : { skippedWorktrees: skipped }) };
+}
+
+function fileDiff(file: Record<string, unknown>): GitFileDiff[] {
+  return change(file).map(known => {
+    const note = GIT_DIFF_NOTES.find(each => each === file.note);
+    // The lines are checked where they are drawn (`structuredFiles`).
+    const hunks = Array.isArray(file.hunks) ? file.hunks.filter(isPlainObject) as unknown as GitFileDiff["hunks"] : [];
+    return { ...known, hunks, ...(note === undefined ? {} : { note }) };
+  });
+}
+
 export function decodeGitStatus(value: unknown): GitStatus {
   const raw = fieldsOf(value);
   const changed = count(raw.changed);
@@ -63,6 +113,7 @@ export function decodeGitStatus(value: unknown): GitStatus {
   return {
     state: "ready", changed, files: recordList(raw.files).flatMap(change),
     ...(ahead === undefined || behind === undefined ? {} : { ahead, behind }),
+    ...worktreesOf(raw, change),
   };
 }
 
@@ -70,13 +121,5 @@ export function decodeGitChanges(value: unknown): GitChanges {
   const raw = fieldsOf(value);
   const changed = count(raw.changed);
   if (raw.state !== "ready" || changed === undefined) return problem(raw);
-  return {
-    state: "ready", changed,
-    files: recordList(raw.files).flatMap(file => change(file).map((known): GitFileDiff => {
-      const note = GIT_DIFF_NOTES.find(each => each === file.note);
-      // The lines are checked where they are drawn (`structuredFiles`).
-      const hunks = Array.isArray(file.hunks) ? file.hunks.filter(isPlainObject) as unknown as GitFileDiff["hunks"] : [];
-      return { ...known, hunks, ...(note === undefined ? {} : { note }) };
-    })),
-  };
+  return { state: "ready", changed, files: recordList(raw.files).flatMap(fileDiff), ...worktreesOf(raw, fileDiff) };
 }

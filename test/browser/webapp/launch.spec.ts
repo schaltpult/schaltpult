@@ -5,7 +5,7 @@
 // with zero session/new. Decline and identity change leave state unchanged.
 import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect } from "@playwright/test";
-import { launchAgent, openProject } from "./support/openChat";
+import { chooseUrl, launchAgent, openProject } from "./support/openChat";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "./support/serverHarness";
@@ -137,7 +137,7 @@ test("two views of one project cannot spawn two agents from the launcher", async
   const other = await context.newPage();
   try {
     for (const view of [page, other]) {
-      await view.goto(ctx.server.url);
+      await view.goto(chooseUrl(ctx.server.url));
       await expect(view.locator("#app")).toHaveAttribute("data-state", "authorized");
       await selectProject(view, ctx.project);
     }

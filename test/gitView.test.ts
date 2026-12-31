@@ -7,7 +7,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { chmod, mkdir, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createRunGit, type GitResult, type RunGit } from "../src/server/gitCommand.js";
-import { createGitView, parseStatus } from "../src/server/gitView.js";
+import { parseStatus } from "../src/server/gitStatus.js";
+import { createGitView } from "../src/server/gitView.js";
+import { joinChanges } from "../src/server/gitWorktrees.js";
 import { decodeGitChanges, decodeGitStatus, type GitChanges, type GitFileDiff } from "../src/wire/gitView.js";
 import { tempDirs } from "./support/tempDir.js";
 
@@ -125,6 +127,65 @@ describe("the git view of a real repository", function () {
     git("init", "-q");
     await put("x", "x\n");
     assert.deepEqual(await view().status("p", repo), { state: "ready", changed: 1, files: [{ path: "x", kind: "untracked" }] });
+  });
+
+  it("shows a worktree with its commits and what is not committed, and not as a new folder", async () => {
+    const main = repo;
+    git("worktree", "add", "-q", "-b", "idle", join(main, "trees/idle"));
+    git("worktree", "add", "-q", "-b", "fix", join(main, "trees/fix"));
+    repo = join(main, "trees/fix");
+    await put("a.txt", "one\n2\n");
+    await put("sub/new.txt", "n\n");
+    await put("brief.txt", "x\n");
+    git("add", ".");
+    git("commit", "-qm", "work");
+    await rm(join(repo, "brief.txt"));
+    await put("a.txt", "one\n3\n");
+    await put("sub/b.txt", "bb\n");
+    const index = readFileSync(join(main, ".git/worktrees/fix/index"));
+    repo = main;
+    await put("gone.txt", "later\n");
+    git("commit", "-qam", "main went on");
+
+    const changes = await view().changes("p", repo);
+    assert.ok(changes.state === "ready");
+    assert.equal(changes.changed, 0, "neither worktree is an untracked folder");
+    const [tree, ...others] = changes.worktrees ?? [];
+    assert.equal(others.length, 0, "one without a difference is left out");
+    assert.ok(tree?.state === "ready");
+    assert.deepEqual([tree.name, tree.path, tree.commits, tree.changed], ["fix", "trees/fix", 1, 3]);
+    assert.deepEqual(tree.files.map(file => [file.path, file.kind, lines(file)]).sort(), [
+      ["a.txt", "modified", [" one", "-two", "+3"]], ["sub/b.txt", "modified", ["-b", "+bb"]], ["sub/new.txt", "added", ["+n"]],
+    ], "compared with where it began, not with what main did later");
+    assert.deepEqual(decodeGitChanges(JSON.parse(JSON.stringify(changes))), changes, "the wire keeps it");
+    assert.deepEqual(readFileSync(join(main, ".git/worktrees/fix/index")), index);
+
+    const below = await view().status("p", join(main, "sub"));
+    assert.ok(below.state === "ready" && below.worktrees?.[0]?.state === "ready");
+    assert.deepEqual(below.worktrees[0].files.map(file => file.path).sort(), ["b.txt", "new.txt"], "a project in a folder sees that folder");
+    const own = await view().status("p", join(main, "trees/fix"));
+    assert.ok(own.state === "ready" && own.worktrees === undefined, "a worktree opened as a project shows itself only");
+
+    git("merge", "-q", "--no-edit", "fix");
+    await rm(join(main, "trees/fix/.git"));
+    const lost = await view().status("p", repo);
+    assert.ok(lost.state === "ready");
+    assert.deepEqual(lost.worktrees ?? [], [], "a worktree whose link is gone is prunable");
+    await mkdir(join(main, "trees/fix/.git"), { recursive: true });
+    repo = join(main, "trees/fix");
+    git("init", "-q");
+    repo = main;
+    const other = await view().status("p", repo);
+    assert.deepEqual(other.state === "ready" && other.worktrees?.filter(each => each.state === "ready"), other.state === "ready" && other.worktrees === undefined ? undefined : [], "another repository in its place is not read");
+  });
+
+  it("joins what was committed with what was not", () => {
+    const blob = "b".repeat(40);
+    const later = "c".repeat(40);
+    assert.deepEqual(joinChanges(
+      [{ path: "new", kind: "added" }, { path: "gone", kind: "deleted", blob }, { path: "brief", kind: "added" }, { path: "both", kind: "modified", blob }],
+      [{ path: "gone", kind: "untracked" }, { path: "brief", kind: "deleted", blob: later }, { path: "both", kind: "deleted", blob: later }, { path: "new", kind: "modified", blob: later }],
+    ), [{ path: "new", kind: "added" }, { path: "gone", kind: "modified", blob }, { path: "both", kind: "deleted", blob }]);
   });
 
   it("compares a long file with a small change, and leaves out what has no lines", async () => {

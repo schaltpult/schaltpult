@@ -277,6 +277,20 @@ describe("set-webapp-auth setup command", () => {
     });
   });
 
+  it("writes the public origin, and refuses a wrong one before prompting without repeating it", async function () {
+    this.timeout(30_000);
+    await withTempRoot(async root => {
+      const path = join(root, "auth.json");
+      const refused = await runScripted({ path, publicOrigin: "http://secret.example" }, []);
+      assert.equal(refused.outcome.ok, false);
+      assert.equal(refused.output, "");
+      assert.doesNotMatch(String((refused.outcome as { error: unknown }).error), /secret/);
+      const { outcome } = await runScripted({ path, publicOrigin: "https://Chat.example/" }, happySteps());
+      assert.deepEqual(outcome, { ok: true, result: true });
+      assert.equal((await readAuthFile(path)).publicOrigin, "https://chat.example");
+    });
+  });
+
   it("rejects malformed allowedHosts before prompting or writing", async function () {
     await withTempRoot(async root => {
       const path = join(root, "auth.json");

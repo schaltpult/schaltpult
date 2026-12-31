@@ -28,6 +28,7 @@ import { createDuplicateFeature } from "./features/duplicateFeature.js";
 import { createDisplayModesFeature } from "./features/displayModesFeature.js";
 import { createFailedWorkFeature } from "./features/failedWorkFeature.js";
 import { createChatSidebarFeature, type ChatSidebarFeature } from "./features/chatSidebarFeature.js";
+import { mountLeftPaneFeature } from "./features/leftPaneFeature.js";
 import { createFilesFeature } from "./features/filesFeature.js";
 import { createSettingsFeature } from "./features/settingsFeature.js";
 import { createResetFeature } from "./features/resetFeature.js";
@@ -49,7 +50,7 @@ import { icon } from "../webview/icons.js";
 import { readResumeToken } from "../client/resumeToken.js";
 import type { SwitchTarget } from "../client/switchTarget.js";
 import { clearChatHint, clearProjectHint, writeChatHint, writeProjectHint } from "../client/tabHints.js";
-import { bootTarget, clearBootAddress } from "./bootTarget.js";
+import { asksForProject, bootTarget, clearBootAddress } from "./bootTarget.js";
 import { resumeBeaconBody, sendResumeBeacon, type ResumeBeaconTransport } from "./resumeBeacon.js";
 import { safeGet, safeSet } from "./safeStorage.js";
 import { createProjectSwitchFeature } from "./features/projectSwitchFeature.js";
@@ -64,6 +65,7 @@ import { otherProjects } from "../agentOverview/agentGroups.js";
 import { projectDisplayName } from "./projectName.js";
 import { createAgentProjects, createAgentsMemory } from "../client/agentProjects.js";
 import { createProjectBranch } from "../client/projectBranch.js";
+import { createProjectWorktrees } from "../client/projectWorktrees.js";
 import { createProjectGit } from "../client/projectGit.js";
 import { gitCountsInWords, gitLine } from "../presentation/uncommittedChanges.js";
 import { createProjectFeed } from "../client/projectFeed.js";
@@ -82,6 +84,7 @@ import { messageText } from "../messages/catalog.js";
 import { createMessagePointers, type MessagePointers } from "./messagePointers.js";
 import { createSectionMessages } from "./sectionMessages.js";
 import { createLocalStatus, LOCAL_KEYS } from "../client/localMessages.js";
+import { withBuildCheck } from "../client/buildCheck.js";
 import { fieldsOf } from "../util/guards.js";
 import type { ViewSessionState } from "../client/viewSessionState.js";
 import type { CatalogPort, ConnectionPort, DrawerPort, HostPort, ViewPort } from "./featurePorts.js";
@@ -223,11 +226,14 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   const hostMessages = createHostMessageFeed(shell.messages, () => Date.now());
   /** The browser's own facts (connection, the local clone ticket) raise here (4C). */
   const localStatus = createLocalStatus(shell.messages);
+  /** Every request of this app also tells whether the server is of its build. */
+  const http = withBuildCheck(scope.http, { localStatus, code: "connection.page-other-build" });
   /** The one `Reconnecting…` sentence (the reconnect machine owns its line). */
   const RECONNECTING_STATUS = messageText("connection.reconnecting");
   // One thin strip above the transcript while the socket is held for
   // a retry. The shell root already carries `data-connection`; CSS owns the
   // visibility, so the strip cannot disagree with the reconnect machine.
+  mountLeftPaneFeature({ shell, storage: browserStorage(), signal: scope.signal });
   const connectionStrip = document.createElement("div");
   connectionStrip.className = "connection-strip";
   connectionStrip.dataset.role = "connection-strip";
@@ -384,6 +390,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   // The address names a project, and maybe a chat of it. With a chat, or in a
   // sign-in link, that is where to go; otherwise the project is only suggested.
   const boot = bootTarget(location.search, location.hash, sessionStorage);
+  const choosesProject = asksForProject(location.search);
   const switchTarget = boot.target;
   if (boot.fromAddress) clearBootAddress(history, location);
   // Answer authority learned from the host's interaction facts — the
@@ -672,13 +679,13 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     memory: agentsMemory,
     isOwnReady: () => attached && connectionPort.connectionIsUsable(),
     sendOwn: postToHost,
-    http: scope.http, timers: scope.timers, openSocket: scope.openSocket,
+    http, timers: scope.timers, openSocket: scope.openSocket,
     openProjectId: () => session.selection.kind === "present" ? session.selection.projectId : opening?.projectId,
     changed: agentsChanged,
     opened: target => goToProject(target),
   });
   const watchedProject = {
-    http: scope.http, timers: scope.timers,
+    http, timers: scope.timers,
     projectId: () => session.selection.kind === "present" && document.visibilityState === "visible" ? session.selection.projectId : undefined,
   };
   const showBranch = (): void => {
@@ -696,6 +703,13 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
       gitListeners.emit();
       sidebar?.refresh();
     },
+  });
+  const worktreeListeners = createEmitter<[]>();
+  const projectWorktrees = createProjectWorktrees({
+    http,
+    // Also while the tab is hidden: the answer belongs to what the user asked before.
+    projectId: () => session.selection.kind === "present" ? session.selection.projectId : undefined,
+    changed: () => worktreeListeners.emit(),
   });
   const projectBranch = createProjectBranch({ ...watchedProject, changed: () => { showBranch(); sidebar?.refresh(); } });
   sidebar = createChatSidebarFeature({
@@ -885,6 +899,14 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     setDisplay,
     openLauncher: sourceChatId => launcher.open(sourceChatId),
     uncommitted: { ...projectGit, subscribe: run => gitListeners.on(run) },
+    worktrees: {
+      ...projectWorktrees, offered: projectGit.offered,
+      subscribe(run) {
+        const ends = [gitListeners.on(run), worktreeListeners.on(run)];
+        return () => { for (const end of ends) end(); };
+      },
+      rename: (chatId, title) => hostPort.postToHost({ command: "overview/rename", chatId, title }),
+    },
     localStatus,
     storage: browserStorage(),
     decorateHostFrame: displayModes.stamp,
@@ -919,7 +941,8 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
    * surface for a truthful no-target next-input result. */
   function announceOverview(text: string): void {
     const status = shell.regions.runningMount.querySelector<HTMLElement>("[data-role='overview-status']");
-    if (status !== null) status.textContent = text;
+    // Nothing in a hidden pane is read out.
+    if (status !== null && !shell.sizes().railHidden) status.textContent = text;
     else localStatus.raise("overview.announcement", { kind: "app" }, { text }, { key: LOCAL_KEYS.overview });
   }
 
@@ -948,7 +971,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     };
   }
   const projectSwitch = createProjectSwitchFeature({
-    http: scope.http,
+    http,
     storage: sessionStorage,
     session,
     connectionIsUsable: connectionPort.connectionIsUsable,
@@ -985,7 +1008,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     ...hostPort,
     ...connectionPort,
     ...drawerPort,
-    http: scope.http,
+    http,
     localStatus,
     drawerHome,
     root: appRoot,
@@ -1007,10 +1030,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     setDisplay,
     clearLoadingConversation,
     rememberProject,
-    lastProjectKey: LAST_PROJECT_KEY,
-    storage: sessionStorage,
     relativeTimeLabel,
-    freshBootstrap: () => tabLifecycle.freshBootstrap(),
     bootProjectHint: () => bootProjectHint,
     ...(handover === undefined ? {} : { knownRecents: handover.recents }),
   });
@@ -1020,7 +1040,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     ...viewPort,
     ...hostPort,
     ...drawerPort,
-    http: scope.http,
+    http,
     drawerHome,
     showRefusal: reason => projects.showRefusal(reason),
     refreshLauncher: () => projects.refreshLauncher(),
@@ -1046,7 +1066,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   /** N-7: boot, the refresh restore, the clone-ticket and resume state, the
    * authorized handshake and the `tab/*` lifecycle frames. */
   const tabLifecycle = createTabLifecycleFeature({
-    http: scope.http,
+    http,
     timers: scope.timers,
     sessionStorage,
     bootFragment: () => location.hash.slice(1),
@@ -1070,6 +1090,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
       projectFeed.connected(ws, features);
       agentProjects.connected(features);
     },
+    openLastProject: choosesProject ? () => {} : () => { void recentsListed.then(projects.openLast); },
     onAttached: () => { attached = true; agentProjects.ownReady(); },
     lastChatKey: LAST_CHAT_KEY,
     lastProjectKey: LAST_PROJECT_KEY,
@@ -1116,7 +1137,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
   /** Username/password sign-in (standalone only): success re-enters the same
    * authorized boot as a token redemption. */
   const login = createLoginFeature({
-    http: scope.http,
+    http,
     shell,
     onSignedIn: () => {
       show("connecting");
@@ -1193,6 +1214,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     clearLoadingConversation();
   }
 
+  let recentsListed: Promise<void> = Promise.resolve();
   function show(state: SurfaceState) {
     connection.state = state;
     if (state === "unauthorized" || state === "disconnected") settlePresented();
@@ -1211,7 +1233,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
       // switch sets its own truthful status afterwards.
       localStatus.clear(LOCAL_KEYS.connection);
       welcome();
-      void projects.loadRecents().then(projects.applyInitialHint);
+      recentsListed = projects.loadRecents().then(projects.applyInitialHint);
     }
     else {
       const passwordLogin = state === "unauthorized" && tabLifecycle.canPasswordLogin();
@@ -1277,6 +1299,9 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
       agentsBridge.dispose();
       agentsMount.dispose();
     }
+    // A scroll is reported when it comes to rest; a refresh right after it would
+    // bring back the place before.
+    chatView?.flushAnchor();
     markResumable();
   }, { signal: scope.signal });
   function markResumable(): void {
@@ -1322,7 +1347,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     shell,
     session,
     connection,
-    http: scope.http,
+    http,
     timers: scope.timers,
     openClientSocket: scope.openSocket,
     composerPresented: () => presentedComposer() !== null,

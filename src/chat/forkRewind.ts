@@ -41,7 +41,10 @@ type ForkRewindCtx = Pick<
   pauseQueue(owner: GenerationOwner): void;
   drainQueue(owner: GenerationOwner): void;
   /** The agent went back to a position this chat does not hold. */
-  unplaced(): void;
+  unplaced(owner: GenerationOwner): void;
+  /** Subagents first announced after this row, or after a later one, are gone.
+   * Runs while the rows are still there. */
+  childrenCut(owner: GenerationOwner, index: number): void;
   /** These rows are gone; `previous` is the last one that stays. */
   historyCut(owner: GenerationOwner, removed: ReadonlySet<string>, previous: string | null): void;
   /** The rows and their actions are up to date again. */
@@ -111,13 +114,15 @@ export function createForkRewind(ctx: ForkRewindCtx): ForkRewind {
     if (cursorId === lastRewound) return;
     lastRewound = cursorId;
     const timeline = cursorTimeline();
-    const index = forkCursors.rewindIndex(timeline, cursorId);
-    if (index === undefined) {
+    const cut = forkCursors.rewindCut(timeline, cursorId);
+    if (cut === undefined) {
       forkCursors.rewound(timeline, cursorId, new Set());
       deps.log.warn(`[chat=${chatId}] chatAggregate: session_rewound names a position this chat does not hold`);
-      ctx.unplaced();
+      ctx.unplaced(owner);
       return;
     }
+    const index = cut.row;
+    ctx.childrenCut(owner, cut.child);
     const previous = index > 0 ? timeline.rows[index - 1]!.id : null;
     forkCursors.rewound(timeline, cursorId, new Set(timeline.rows.slice(index).map((row) => row.id)));
     const ops = reducer.rewindTo(index);

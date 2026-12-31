@@ -9,7 +9,7 @@ import { RECEIPT_AGENT_NAME, SMOKE_AGENT_NAME } from "../support/agents.js";
 import { expect, type Page, type WebSocketRoute } from "@playwright/test";
 import { join } from "node:path";
 import { agentServer } from "./support/agentServer";
-import { openChat, openProject } from "./support/openChat";
+import { chooseUrl, openChat, openProject } from "./support/openChat";
 import { startServerWith, test } from "./support/serverHarness";
 import { barEntry, expectNoStatus, expireTransient, openMessages, statusLine } from "../support/messageBar";
 import { SMOKE_AGENT } from "../../support/smokeAgents.js";
@@ -123,7 +123,7 @@ test("a tab notice takes the line for 8 s and then waits in Recent", async ({ pa
     await openProject(page, ctx.server.url, ctx.project);
     const beside = await context.newPage();
     await beside.clock.install();
-    await beside.goto(new URL(ctx.server.url).origin);
+    await beside.goto(chooseUrl(new URL(ctx.server.url).origin));
     await openProject(beside, ctx.server.url, ctx.project);
 
     if (await page.locator("#shell-drawer").isVisible()) await page.locator("#shell-drawer-close").click();

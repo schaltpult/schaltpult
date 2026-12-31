@@ -666,6 +666,8 @@ not — reopening a session re-establishes it through the agent's load/resume.
   and queued prompts stay paused. An agent-initiated `session_rewound` is
   applied once too. A failed rewind keeps the chat and the offer; a cursor
   rejected with `-32602` loses only its rewind offer (it may still offer fork).
+  Subagents first announced after the position go too, with their own subagents.
+  A position this chat does not hold makes it load the transcript again.
 - **Background tasks (ACP v2).** The agent's `state_update.background` list is
   joined with live facts and shown as a `N background tasks` indicator in the
   banner and status bar. The indicator opens a list of the reported tool

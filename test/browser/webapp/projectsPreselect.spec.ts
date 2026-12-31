@@ -27,10 +27,10 @@ test("a ?project= URL preselects a saved project with zero runtime", async ({ pa
   }));
   const server = await demoAgentServer({ stateDir });
   try {
-    // First page redeems the bootstrap token and carries the session cookie.
-    await page.goto(server.url);
-    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-    const second = await context.newPage();
+    // Redeemed without a page: one would open the saved project by itself.
+    const { origin, hash } = new URL(server.url);
+    expect((await context.request.post(`${origin}/api/session`, { headers: { origin }, data: { token: hash.slice(1) } })).status()).toBe(200);
+    const second = page;
     await second.goto(`${new URL(server.url).origin}/?project=${encodeURIComponent(id)}`);
     const app = second.locator("#app");
     await expect(app).toHaveAttribute("data-state", "authorized");
@@ -90,12 +90,11 @@ test("an unknown ?project= refuses explicitly and leaves the launcher usable", a
   } finally { await server.dispose(); }
 });
 
-test("a restarted server highlights the newest catalog project without auto-opening", async ({ page }) => {
+test("after a restart a page opens the project opened last and starts no agent", async ({ page }) => {
   const stateDir = await tempDir("acp-state-");
   const olderDir = await realpath(await tempDir("acp-project-"));
   const dir = await realpath(await tempDir("acp-project-"));
-  // An older catalog record proves the highlight comes from the catalog's
-  // newest lastOpenedAt, not from array order or sessionStorage.
+  // The newest lastOpenedAt decides, not the order of the file.
   await writeFile(join(stateDir, "projects.json"), JSON.stringify({
     version: 1,
     projects: [{
@@ -109,9 +108,7 @@ test("a restarted server highlights the newest catalog project without auto-open
   }));
   const first = await demoAgentServer({ stateDir });
   let id = "";
-  const canonical = dir;
   try {
-    await page.goto(first.url);
     await openProject(page, first.url, dir);
     id = (await page.locator("#app").getAttribute("data-project"))!;
   } finally { await first.dispose(); }
@@ -119,23 +116,31 @@ test("a restarted server highlights the newest catalog project without auto-open
   const second = await demoAgentServer({ stateDir });
   try {
     await page.goto(second.url);
-    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
-    await page.locator("#projects-toggle").click();
-    const row = page.locator(`#recents li[data-project-id="${id}"]`);
-    await expect(row).toHaveAttribute("data-highlight", "true");
-    await expect(row.locator("[data-role='recents-hint']")).toContainText(/reopen/i);
-    await expect(page.locator('#recents li[data-project-id="project-older"]')).not.toHaveAttribute("data-highlight", "true");
-    // a fresh origin has no sessionStorage: the hint is durable catalog state
-    expect(await page.evaluate(() => sessionStorage.getItem("schaltpult.lastProject"))).toBeNull();
-    // no auto-open, no spawn
-    await expect(page.locator("#canonical-dir")).toBeEmpty();
-    await expect(page.locator("[data-agent], [data-chat], [data-session]")).toHaveCount(0);
-    // reopening is explicit
-    await row.locator("[data-role='open-recent']").click();
-    await expect(page.locator("#project-message")).toHaveAttribute("data-result", "selected");
-    await expect(page.locator("#canonical-dir")).toHaveText(canonical);
-    await expect(page.locator("#launcher-agent option[value='demo-agent']")).toHaveCount(1);
+    await expect(page.locator("#app")).toHaveAttribute("data-project", id);
+    await expect(page.locator("#shell-project-name")).toHaveText(basename(dir));
+    await expect(page.locator("[data-role='chat-empty']")).toHaveAttribute("data-kind", "no-selection");
+    // Opening a project starts nothing.
+    await settleWindow(page, 200, "opening the last project starts no agent");
     await expect(page.locator("[data-agent], [data-chat], [data-session]")).toHaveCount(0);
     expect(second.stderr().filter(line => /spawned agent/.test(line))).toEqual([]);
   } finally { await second.dispose(); }
+});
+
+test("a project whose directory is gone is not opened by itself", async ({ page }) => {
+  const stateDir = await tempDir("acp-state-");
+  await writeFile(join(stateDir, "projects.json"), JSON.stringify({
+    version: 1,
+    projects: [{
+      id: "project-gone", displayName: "gone", chosenPath: "/nonexistent/gone", canonicalDir: "/nonexistent/gone",
+      createdAt: "2026-01-01T00:00:00.000Z", lastOpenedAt: "2026-01-01T00:00:00.000Z",
+    }],
+  }));
+  const server = await demoAgentServer({ stateDir });
+  try {
+    await page.goto(server.url);
+    await expect(page.locator("#recents li[data-project-id]")).toHaveCount(1);
+    await settleWindow(page, 200, "a missing directory is not opened");
+    await expect(page.locator("#app")).not.toHaveAttribute("data-project", /.+/);
+    await expect(page.locator("#project-message")).not.toHaveAttribute("data-result", "refused");
+  } finally { await server.dispose(); }
 });

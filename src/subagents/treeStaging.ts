@@ -22,14 +22,18 @@ export type ChildStaging = {
   replace: boolean;
   snapshots: Map<string, ChildSnapshot>;
   created: Map<string, ChildSnapshot>;
+  /** The announcement positions before the request. */
+  announcedAfter: ReadonlyMap<string, string | null>;
 };
 
 export type TreeStagingPorts = {
   readonly chatId: string;
   readonly deps: { readonly log: Log };
   readonly children: Map<string, ChildNode>;
-  readonly bySession: Map<string, ChildNode>;
   readonly replayLogs: Map<string, ReplayLog<ChildNode>>;
+  /** The root row each child was first announced after, by child id. */
+  readonly announcedAfter: Map<string, string | null>;
+  forgetNode(node: ChildNode): void;
   replayLogOf(childId: string): ReplayLog<ChildNode>;
   tree(): TreeState;
   setTree(next: TreeState): void;
@@ -48,12 +52,12 @@ export type TreeStaging = {
 };
 
 export function createTreeStaging(ports: TreeStagingPorts): TreeStaging {
-  const { chatId, deps, children, bySession, replayLogs, replayLogOf, scheduleChildChange } = ports;
+  const { chatId, deps, children, replayLogs, announcedAfter, forgetNode, replayLogOf, scheduleChildChange } = ports;
 
   /** Captures every child before the load/resume request, as the restoration
    * does for the root. */
   function beginStaging(replace: boolean): void {
-    ports.setStaging({ tree: ports.tree(), replace, snapshots: new Map([...children.values()].map((node) => [node.childId, node.snapshot()])), created: new Map() });
+    ports.setStaging({ tree: ports.tree(), replace, snapshots: new Map([...children.values()].map((node) => [node.childId, node.snapshot()])), created: new Map(), announcedAfter: new Map(announcedAfter) });
     for (const childId of children.keys()) replayLogOf(childId).begin();
   }
   function endStaging(): void {
@@ -68,6 +72,8 @@ export function createTreeStaging(ports: TreeStagingPorts): TreeStaging {
     const staging = ports.staging();
     ports.setStaging(undefined);
     if (staging === undefined) return;
+    // The old rows come back, and the positions name rows.
+    if (staging.replace) for (const [childId, rowId] of staging.announcedAfter) announcedAfter.set(childId, rowId);
     /** Children that got messages the restore did not replay. */
     const continued: string[] = [];
     for (const [childId, pre] of [...staging.snapshots, ...staging.created]) {
@@ -102,19 +108,7 @@ export function createTreeStaging(ports: TreeStagingPorts): TreeStaging {
       for (const [sid, node] of owner.router.announced()) {
         if (!ports.tree().children.has(sid)) {
           owner.router.unregisterAnnouncement(sid);
-          if (!staging.snapshots.has(node.childId)) {
-            children.delete(node.childId);
-            replayLogs.delete(node.childId);
-            if (bySession.get(node.childSessionId) === node) {
-              bySession.delete(node.childSessionId);
-              for (const next of children.values()) {
-                if (next.childSessionId === node.childSessionId) {
-                  bySession.set(node.childSessionId, next);
-                  break;
-                }
-              }
-            }
-          }
+          if (!staging.snapshots.has(node.childId)) forgetNode(node);
         }
       }
     }

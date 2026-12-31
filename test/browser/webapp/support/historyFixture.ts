@@ -6,7 +6,7 @@ import { expect, type Page } from "@playwright/test";
 import { mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { closeDrawer } from "./agentsRegion";
-import { openChat, openProject } from "./openChat";
+import { chooseUrl, openChat, openProject } from "./openChat";
 import { startServerWith, tempDir } from "./serverHarness";
 import { createMarkerReader, createWaitForMarker, pidsOf } from "../../../support/serverWaits.js";
 import { alive } from "../../../support/pids.js";
@@ -256,7 +256,7 @@ export async function seededHistoryScene(page: Page, args: {
     ctx,
     projectId,
     async open(target: Page) {
-      await target.goto(ctx.server.url);
+      await target.goto(chooseUrl(ctx.server.url));
       await openHistoryProject(target, ctx.server.url, ctx.project);
     },
     async dispose() {

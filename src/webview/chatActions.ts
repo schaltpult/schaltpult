@@ -9,6 +9,7 @@ import { COMMAND_COPY, surfaceLabel, withEllipsis } from "../presentation/comman
 import { OWN_PROMPTS_COPY } from "../presentation/ownPrompts.js";
 import { PROMPT_SEARCH_COPY } from "../presentation/promptSearch.js";
 import { SAVED_PROMPTS_COPY } from "../presentation/savedPromptsView.js";
+import { WORKTREES_COPY } from "../presentation/worktrees.js";
 import { CONTINUE_WITH_COPY } from "../presentation/continueWith.js";
 import type { ViewMenuAction } from "./bannerControls.js";
 import type { ChatViewState } from "./chatViewState.js";
@@ -20,6 +21,7 @@ import { keyText, onMac, pressed } from "./shortcuts.js";
 function closePanels(viewState: ChatViewState): void {
   viewState.handles.reviewPanel?.close();
   viewState.handles.uncommitted?.close();
+  viewState.handles.worktrees?.close();
   viewState.handles.promptSearch?.close();
   viewState.handles.savedPrompts?.close();
   viewState.handles.continueWith?.close();
@@ -41,6 +43,12 @@ export function openUncommitted(viewState: ChatViewState, path?: string): void {
   if (viewState.handles.uncommitted === null) return;
   if (!viewState.handles.uncommitted.isOpen()) closePanels(viewState);
   viewState.handles.uncommitted.open(path);
+}
+
+export function openWorktrees(viewState: ChatViewState): void {
+  if (viewState.handles.worktrees === null) return;
+  if (!viewState.handles.worktrees.isOpen()) closePanels(viewState);
+  viewState.handles.worktrees.open();
 }
 
 export function openPromptSearch(viewState: ChatViewState): void {
@@ -98,6 +106,11 @@ export function chatMenuActions(ctx: {
       role: "uncommitted-changes", label: COMMAND_COPY["transcript.uncommittedChanges"].label, help: COMMAND_COPY["transcript.uncommittedChanges"].help,
       opens: true, offer: { now: capabilities.uncommitted.offered, subscribe: capabilities.uncommitted.subscribe },
       run: () => openUncommitted(viewState),
+    }]),
+    ...(capabilities.worktrees === undefined ? [] : [{
+      role: "worktrees", label: WORKTREES_COPY.title, help: WORKTREES_COPY.help, opens: true,
+      offer: { now: capabilities.worktrees.offered, subscribe: capabilities.worktrees.subscribe },
+      run: () => openWorktrees(viewState),
     }]),
     { role: "previous-message", label: COMMAND_COPY["transcript.previousMessage"].label, help: keyText("previousMessage"), run: () => jumpToMessage(viewState, "previous") },
     { role: "next-message", label: COMMAND_COPY["transcript.nextMessage"].label, help: keyText("nextMessage"), run: () => jumpToMessage(viewState, "next") },

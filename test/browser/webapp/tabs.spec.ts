@@ -7,7 +7,7 @@ import { SMOKE_AGENT_NAME } from "../support/agents.js";
 import { announcer, statusLine, tabNotices } from "../support/messageBar";
 import { expect, type Page } from "@playwright/test";
 import { agentServer } from "./support/agentServer";
-import { launchAgent, launchSmokeRoot, openProject, presentRoot, startAgent } from "./support/openChat";
+import { chooseUrl, launchAgent, launchSmokeRoot, openProject, presentRoot, startAgent } from "./support/openChat";
 import { test } from "./support/serverHarness";
 import { ROOT_TIMELINE, rowOffsetFromTop, scrollRowToTop } from "./support/timelineScroll";
 import { topRowId } from "./support/readPosition";
@@ -44,7 +44,7 @@ async function launcherTab(page: Page, url: string, dir: string): Promise<void> 
 /** A second tab on the same cookie, holding the same project. */
 async function secondTab(context: { newPage(): Promise<Page> }, server: { url: string }, dir: string): Promise<Page> {
   const second = await context.newPage();
-  await second.goto(`${originOf(server.url)}/`);
+  await second.goto(chooseUrl(`${originOf(server.url)}/`));
   await openProject(second, server.url, dir);
   return second;
 }

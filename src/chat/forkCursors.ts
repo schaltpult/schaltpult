@@ -82,22 +82,23 @@ export function createForkCursors() {
       }
     },
     has: (cursorId: string): boolean => cursors.has(cursorId),
-    /** The index of the first row a rewind to this cursor removes; undefined = the
-     * position is not in this timeline. Host rows right after the anchor stay. */
-    rewindIndex(timeline: CursorTimeline, cursorId: string): number | undefined {
+    /** Where a rewind to this cursor cuts; undefined = the position is not in this
+     * timeline. `row` is the first row that goes: host rows right after the anchor
+     * stay. `child`: a subagent first announced after this row, or a later one, goes. */
+    rewindCut(timeline: CursorTimeline, cursorId: string): { row: number; child: number } | undefined {
       const anchor = cursors.get(cursorId)?.anchor;
       if (anchor === undefined) return undefined;
       const { rows } = timeline;
       const before = anchor.position === "before";
-      const rowId = before
-        ? (timeline.firstRowOf?.(anchor.type, anchor.id) ?? timeline.rowOf(anchor.type, anchor.id))
-        : (timeline.lastRowOf?.(anchor.type, anchor.id) ?? timeline.rowOf(anchor.type, anchor.id));
-      const index = rowId === undefined ? -1 : rows.findIndex((row) => row.id === rowId);
-      if (index < 0) return undefined;
-      if (before) return index;
+      const indexOf = (rowId: string | undefined): number => rowId === undefined ? -1 : rows.findIndex((row) => row.id === rowId);
+      const only = timeline.rowOf(anchor.type, anchor.id);
+      const child = indexOf(timeline.firstRowOf?.(anchor.type, anchor.id) ?? only);
+      const index = before ? child : indexOf(timeline.lastRowOf?.(anchor.type, anchor.id) ?? only);
+      if (index < 0 || child < 0) return undefined;
+      if (before) return { row: index, child };
       let next = index + 1;
       while (next < rows.length && isHostRow(rows[next]!)) next++;
-      return next;
+      return { row: next, child };
     },
     /** A rewind ends its own cursor and every cursor anchored to a removed row. Call it
      * before the rows go. */

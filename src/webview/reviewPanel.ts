@@ -72,6 +72,8 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
   /** What the user chose, by file; it outlives closing the panel. */
   const choices = new Map<string, boolean>();
   let sections = new Map<string, Section>();
+  /** The headings of the worktrees, by their key. */
+  let groups = new Map<string, HTMLElement>();
   /** The file to go to; the list can still be on its way. */
   let wanted: string | undefined;
   const comments = env.comments === undefined ? undefined : createReviewComments(env.comments.notes, notesChanged);
@@ -153,7 +155,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
   function section(file: ChangedFile, open: boolean): { node: HTMLElement; isOpen(): boolean; unfold(): void; restoreFocus(): boolean } {
     const el = h("section", "review-file");
     el.dataset.path = file.shownPath;
-    const heading = h("h3", "review-file-heading");
+    const heading = h(file.group === undefined ? "h3" : "h4", "review-file-heading");
     const toggle = h("button", "review-file-toggle");
     toggle.type = "button";
     const mark = h("span", "review-file-mark");
@@ -161,7 +163,7 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     const kind = h("span", "review-file-kind");
     kind.textContent = file.kind;
     const path = h("span", "mono review-file-path");
-    path.textContent = file.shownPath;
+    path.textContent = file.group?.path ?? file.shownPath;
     path.title = file.path;
     toggle.append(mark, path, kind, counts(fileTotals(file)));
     heading.append(toggle);
@@ -223,16 +225,35 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
       const built = section(file, choices.get(file.shownPath) ?? (known?.isOpen() === true || review.files.length <= OPEN_FILES));
       const node = built.node;
       if (known !== undefined) known.root.replaceWith(node);
-      else refs.list.append(node);
       const restored = built.restoreFocus();
       if (hadFocus && !restored) node.querySelector<HTMLElement>(".review-file-toggle")?.focus();
       next.set(file.shownPath, { root: node, signature, isOpen: built.isOpen, unfold: built.unfold });
     }
     for (const [path, old] of sections) if (!next.has(path)) old.root.remove();
     sections = next;
+    arrange(refs.list, review.files);
     refs.list.dataset.empty = String(review.files.length === 0);
     syncComments();
     goToWanted();
+  }
+
+  /** Puts the files in their order, below the heading of their worktree. A
+   * node in its place is not touched, for moving it would lose the focus. */
+  function arrange(list: HTMLElement, files: readonly ChangedFile[]): void {
+    const used = new Map<string, HTMLElement>();
+    const order: HTMLElement[] = [];
+    for (const { group, shownPath } of files) {
+      if (group !== undefined && !used.has(group.key)) {
+        const heading = groups.get(group.key) ?? h("h3", "review-group");
+        if (heading.textContent !== group.title) heading.textContent = group.title;
+        used.set(group.key, heading);
+        order.push(heading);
+      }
+      order.push(sections.get(shownPath)!.root);
+    }
+    for (const [key, heading] of groups) if (!used.has(key)) heading.remove();
+    groups = used;
+    order.forEach((node, at) => { if (list.children[at] !== node) list.insertBefore(node, list.children[at] ?? null); });
   }
 
   function goToWanted(): void {
@@ -242,7 +263,8 @@ export function createReviewPanel(container: HTMLElement, env: ReviewPanelEnv): 
     if (found !== undefined || env.source?.refresh.busy() !== true) wanted = undefined;
     if (found === undefined) return;
     found.unfold();
-    found.root.scrollIntoView({ block: "start" });
+    const before = found.root.previousElementSibling;
+    (before?.classList.contains("review-group") === true ? before : found.root).scrollIntoView({ block: "start" });
     found.root.querySelector<HTMLElement>(".review-file-toggle")?.focus({ preventScroll: true });
   }
 

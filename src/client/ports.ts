@@ -34,6 +34,7 @@ export type KeyValueStore = {
 export type ClientResponse = {
   readonly ok: boolean;
   readonly status: number;
+  readonly headers?: { get(name: string): string | null };
   json(): Promise<unknown>;
 };
 
