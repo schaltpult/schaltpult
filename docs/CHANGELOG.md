@@ -7,6 +7,15 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+## [0.21.0] - 2027-01-02
+
+### Changed
+
+- Updated the Markdown parser to 18.4.5, the terminal client's rendering
+  library to 1.12, the bundled fonts to 6.0.3, and the build, test and website
+  tools to their current versions. The security advisories in the build and
+  website dependencies are fixed.
+
 ## [0.20.0] - 2027-01-02
 
 ### Added
@@ -957,7 +966,8 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 - VS Code: chat in the sidebar or an editor tab, display modes, traffic log, and
   inactivity warning settings.
 
-[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.20.0...main
+[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.21.0...main
+[0.21.0]: https://github.com/schaltpult/schaltpult/compare/0.20.0...0.21.0
 [0.20.0]: https://github.com/schaltpult/schaltpult/compare/0.19.0...0.20.0
 [0.19.0]: https://github.com/schaltpult/schaltpult/compare/0.18.0...0.19.0
 [0.18.0]: https://github.com/schaltpult/schaltpult/compare/0.17.0...0.18.0

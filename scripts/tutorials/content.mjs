@@ -160,7 +160,7 @@ export const TUTORIALS = {
     description:
       "A step-by-step tour of the Schaltpult web app: open a project, start an agent, review its edits and answer its requests.",
     intro:
-      "This tour walks through a conversation with an Agent Client Protocol (ACP) agent in the standalone web app. For installation and server options, see [Getting started](/getting-started/#standalone-web-app).",
+      "This tour walks through a conversation with an Agent Client Protocol (ACP) agent in the standalone web app. For installation and server options, see [Getting started](/getting-started/#web-app).",
     outro:
       "The [Web app guide](/guides/webapp/) covers parallel chats, multiple tabs, attachments, history, subagents and diagnostics.",
     steps: [

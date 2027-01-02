@@ -1,6 +1,6 @@
 ---
 title: Getting started
-description: Install the VS Code extension, or start the standalone web app or the terminal client.
+description: Install the standalone package with the web app and the terminal client, or the VS Code extension.
 ---
 
 import { Aside, Steps } from '@astrojs/starlight/components';
@@ -10,7 +10,7 @@ import StoreLinks from '../../components/StoreLinks.astro';
 import NoOpenPort from '../../components/docs/NoOpenPort.astro';
 import { RELEASES } from '../../lib/links';
 
-Schaltpult runs as a VS Code extension, as a standalone web app and as a [terminal client](#terminal-client). Pick one, or use them together.
+Schaltpult runs as a standalone package with a web app and a terminal client, or as a VS Code extension. Pick one, or use them together.
 
 New to ACP agents? [ACP agent configuration](/guides/agent-configuration/) has ready-made definitions for Claude Code, Codex, OpenCode 2 and other popular agents.
 
@@ -18,23 +18,45 @@ New to ACP agents? [ACP agent configuration](/guides/agent-configuration/) has r
 Agents are real processes that run under your user account and credentials. Read [Security and sandboxing](/security/) before you start.
 </Aside>
 
-## Standalone web app
+## Standalone package
 
-<HostBadge host="webapp" />
+The same agent chats in a browser and in a terminal. One package holds the server and both clients; the server spawns the agent child processes, and both clients show its live chats.
 
-The same agent chats in a browser: a local server serves the app over loopback HTTP and WebSocket and spawns the same agent child processes.
-
-**Requirements:** Node 24 or newer (recommended) or Bun 1.5 or newer, and a modern browser.
+**Requirements:** Node 24 or newer (recommended) or Bun 1.5 or newer, and a modern browser for the web app.
 
 <Steps>
 
-1. Download `schaltpult-standalone-<version>.tar.gz` from <a href={RELEASES}>GitHub releases</a> and extract it. It holds the web app and the [terminal client](#terminal-client); there is nothing to build.
+1. Download `schaltpult-standalone-<version>.tar.gz` from <a href={RELEASES}>GitHub releases</a> and extract it. There is nothing to build.
 
    ```bash
    tar -xzf schaltpult-standalone-<version>.tar.gz
    ```
 
-2. Start the server:
+2. Define at least one agent: write `~/.config/schaltpult/agents.json` (or the file named by `SCHALTPULT_CONFIG`), or open **Agent definitions** from the header menu of the web app. The server reads the file at startup, so restart it after editing the file by hand. For example:
+
+   ```json
+   { "my-agent": { "command": "my-agent", "args": ["--acp"] } }
+   ```
+
+   The agent must speak ACP over stdio.
+
+</Steps>
+
+Then start the [web app](#web-app) or the [terminal client](#terminal-client).
+
+### Platforms
+
+- **Linux** is the developed and tested platform.
+- **macOS** will probably work but is untested.
+- **Windows:** use **WSL2**. Run the server and its agents inside WSL2, which doubles as the recommended sandbox, and open the printed `127.0.0.1` URL in the Windows browser. A native Windows server is not recommended.
+
+## Web app
+
+<HostBadge host="webapp" />
+
+<Steps>
+
+1. Start the server from the extracted package:
 
    ```bash
    cd schaltpult-standalone-<version>
@@ -43,17 +65,9 @@ The same agent chats in a browser: a local server serves the app over loopback H
 
    It uses Node, or Bun when Node is not installed. To choose the runtime yourself, add `--node` or `--bun`. Server options work too, for example `--port 8080`; `--help` lists them.
 
-3. The server prints one line with a loopback URL, for example `http://127.0.0.1:41234/#<one-time-token>`. Open it in a browser on the same machine. The URL is the only place the token appears, and it still works once per runtime when password sign-in is configured.
+2. The server prints one line with a loopback URL, for example `http://127.0.0.1:41234/#<one-time-token>`. Open it in a browser on the same machine. The URL is the only place the token appears, and it still works once per runtime when password sign-in is configured.
 
-4. The page exchanges the one-time fragment token for a session cookie and clears it from the address bar. Additional tabs and refreshes reuse the cookie. When password sign-in is configured, a browser without a valid session shows a **Sign in** form (username and password) instead; signing in enters the same authorized flow.
-
-5. Define at least one agent: open **Agent definitions** from the header menu, or write `~/.config/schaltpult/agents.json` (or the file named by `SCHALTPULT_CONFIG`). The server reads this file at startup, so restart it after editing the file by hand. For example:
-
-   ```json
-   { "my-agent": { "command": "my-agent", "args": ["--acp"] } }
-   ```
-
-   The agent must speak ACP over stdio.
+3. The page exchanges the one-time fragment token for a session cookie and clears it from the address bar. Additional tabs and refreshes reuse the cookie. When password sign-in is configured, a browser without a valid session shows a **Sign in** form (username and password) instead; signing in enters the same authorized flow.
 
 </Steps>
 
@@ -76,12 +90,6 @@ This prompts for a username and a hidden password (at least 16 characters, or le
 Binding a non-loopback address is explicit network exposure. <NoOpenPort as="span" /> See [Security and sandboxing](/security/).
 </Aside>
 
-### Platforms
-
-- **Linux** is the developed and tested platform.
-- **macOS** will probably work but is untested.
-- **Windows:** use **WSL2**. Run the server and its agents inside WSL2, which doubles as the recommended sandbox, and open the printed `127.0.0.1` URL in the Windows browser. A native Windows server is not recommended.
-
 ### Browsers
 
 Development and the automated tests use **Chromium**. **Firefox**, **Safari** and other modern browsers are expected to work, but they are not covered by the test suite.
@@ -93,6 +101,28 @@ At widths of 600 px or less the web app switches to its phone layout: the rail c
 The server still runs on your computer. To use it from a phone, connect the phone and the server over a VPN — **WireGuard in particular** — and reach the server through the tunnel, bound to loopback or its WireGuard address. <NoOpenPort as="span" /> See [Security and sandboxing](/security/).
 
 Continue with the [Web app guide](/guides/webapp/).
+
+## Terminal client
+
+<HostBadge host="tui" />
+
+The client joins the server that already runs on this computer, or starts its own.
+
+<Steps>
+
+1. Run it from the extracted package:
+
+   ```bash
+   schaltpult-standalone-<version>/bin/schaltpult-tui
+   ```
+
+   It uses Node, or Bun when Node is not installed. To choose the runtime yourself, add `--node` or `--bun`.
+
+2. Choose a project, press <Kbd>F4</Kbd> and pick an agent. The first line shows which project you are in; <Kbd>F3</Kbd> opens another, and **Add project…** in that list adds one.
+
+</Steps>
+
+Keys, options and limits are in the [Terminal client guide](/guides/tui/).
 
 ## VS Code extension
 
@@ -131,36 +161,6 @@ The extension targets VS Code `^1.125.0`.
 </Steps>
 
 Agents are configured as a literal command plus arguments and must speak ACP over stdio. See [Configuration](/reference/configuration/) to add agents and [VS Code settings and commands](/reference/vscode/) for the full list.
-
-## Terminal client
-
-<HostBadge host="tui" />
-
-The same agent chats in a terminal. The client joins the server that already runs on this computer, or starts its own.
-
-**Requirements:** Node 24 or newer (recommended) or Bun 1.5 or newer. Linux is the tested platform; macOS is expected to work but untested; on Windows, use WSL2.
-
-<Steps>
-
-1. Download `schaltpult-standalone-<version>.tar.gz` from <a href={RELEASES}>GitHub releases</a> and extract it. It is the same package as for the [web app](#standalone-web-app).
-
-   ```bash
-   tar -xzf schaltpult-standalone-<version>.tar.gz
-   ```
-
-2. Run it:
-
-   ```bash
-   schaltpult-standalone-<version>/bin/schaltpult-tui
-   ```
-
-   It uses Node, or Bun when Node is not installed. To choose the runtime yourself, add `--node` or `--bun`.
-
-3. Choose a project, press <Kbd>F4</Kbd> and pick an agent. Agents are defined as for the web app, in `~/.config/schaltpult/agents.json`. The first line shows which project you are in; <Kbd>F3</Kbd> opens another, and **Add project…** in that list adds one.
-
-</Steps>
-
-Keys, options and limits are in the [Terminal client guide](/guides/tui/).
 
 ## Build from source
 
