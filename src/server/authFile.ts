@@ -10,7 +10,7 @@ import { defaultConfigPath } from "./config.js";
 import { writeAtomicFile } from "../storage/atomicDocumentFile.js";
 import { isPlainObject } from "../util/guards.js";
 
-export type AuthCredential = { username: string; passwordHash: string; allowedHosts?: string[]; publicOrigin?: string };
+export type AuthCredential = { username: string; passwordHash: string; allowedHosts?: string[]; publicOrigins?: string[] };
 
 /** Shared username bound for setup and login; longer values are refused. */
 export const USERNAME_MAX_LENGTH = 256;
@@ -124,11 +124,22 @@ export function parsePublicOrigin(value: string): string | undefined {
   return new URL(`https://${authority}`).origin;
 }
 
-export function validatePublicOrigin(value: string): string {
-  const origin = parsePublicOrigin(value);
+/** Canonical addresses without repeats; undefined when one is malformed or there is none. */
+function canonicalizePublicOrigins(values: readonly unknown[]): string[] | undefined {
+  const origins = new Set<string>();
+  for (const value of values) {
+    const origin = typeof value === "string" ? parsePublicOrigin(value) : undefined;
+    if (origin === undefined) return undefined;
+    origins.add(origin);
+  }
+  return origins.size === 0 ? undefined : [...origins];
+}
+
+export function validatePublicOrigins(values: readonly string[], option = "--public-origin"): string[] {
+  const origins = canonicalizePublicOrigins(values);
   // Never repeat the value: it may be a login link or hold a password.
-  if (origin === undefined) throw new Error("--public-origin needs an https address without a path, such as https://chat.example.com");
-  return origin;
+  if (origins === undefined) throw new Error(`${option} needs an https address without a path, such as https://chat.example.com`);
+  return origins;
 }
 
 function canonicalizeAllowedHosts(
@@ -183,16 +194,17 @@ export function parseAuthFile(text: string, path?: string): AuthCredential {
     }
     allowedHosts = canonicalizeAllowedHosts(raw, (_entry, index) => `${label}: allowedHosts[${index}] is not a valid host:port`);
   }
-  let publicOrigin: string | undefined;
+  let publicOrigins: string[] | undefined;
   if ("publicOrigin" in parsed) {
-    publicOrigin = typeof parsed.publicOrigin === "string" ? parsePublicOrigin(parsed.publicOrigin) : undefined;
-    if (publicOrigin === undefined) throw new Error(`${label}: publicOrigin must be an https address without a path`);
+    const raw = parsed.publicOrigin;
+    publicOrigins = canonicalizePublicOrigins(Array.isArray(raw) ? raw : [raw]);
+    if (publicOrigins === undefined) throw new Error(`${label}: publicOrigin must be an https address without a path, or a non-empty list of them`);
   }
   return {
     username: parsed.username,
     passwordHash: parsed.passwordHash,
     ...(allowedHosts === undefined ? {} : { allowedHosts }),
-    ...(publicOrigin === undefined ? {} : { publicOrigin }),
+    ...(publicOrigins === undefined ? {} : { publicOrigins }),
   };
 }
 
@@ -244,7 +256,10 @@ function serializeAuthFile(credential: AuthCredential): string {
     ...(credential.allowedHosts !== undefined && credential.allowedHosts.length > 0
       ? { allowedHosts: credential.allowedHosts }
       : {}),
-    ...(credential.publicOrigin === undefined ? {} : { publicOrigin: credential.publicOrigin }),
+    // One address stays a plain string, which versions before the list read, too.
+    ...(credential.publicOrigins === undefined || credential.publicOrigins.length === 0
+      ? {}
+      : { publicOrigin: credential.publicOrigins.length === 1 ? credential.publicOrigins[0] : credential.publicOrigins }),
   }, null, 2)}\n`;
 }
 

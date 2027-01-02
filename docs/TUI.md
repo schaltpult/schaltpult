@@ -54,12 +54,13 @@ Under Bun the launchers turn off loading `bunfig.toml`, which can run code, and
 
 | Option or variable | Meaning |
 |---|---|
-| `--server <url>` | Connect to this server. Only the address: a login link is refused as an argument, because other users can read process arguments. |
+| `--server <url>` | Connect to this server, over `http://` or `https://` (an HTTPS reverse proxy). Only the address: a login link is refused as an argument, because other users can read process arguments. |
 | `--project <dir>` | Open this directory without asking. A relative path is resolved here for a local server and by the server for a remote one. |
 | `--choose` | Begin with the list of projects, not where you were the last time. |
 | `--host <addr>`, `--port <n>` | Address and port of the server that the client starts (default `127.0.0.1` and a free port), as for the standalone server. `0.0.0.0` opens it to the network over plain HTTP; the client says so. |
 | `--auth-file <path>` | Password file of the server that the client starts. `--set-auth` creates it. |
-| `--set-auth` | Ask for a username and password, write the password file and exit. It is the server's own `--set-auth` ([WEBAPP.md](WEBAPP.md#optional-password-sign-in)) and takes `--auth-file`, `--public-origin <url>` (an [HTTPS reverse proxy](WEBAPP.md#behind-an-https-reverse-proxy) in front), `--allowed-host <host:port>` and `--force`. A server reads the file when it starts. |
+| `--set-auth` | Ask for a username and password, write the password file and exit. It is the server's own `--set-auth` ([WEBAPP.md](WEBAPP.md#optional-password-sign-in)) and takes `--auth-file`, `--public-origin <url>` (an [HTTPS reverse proxy](WEBAPP.md#behind-an-https-reverse-proxy) in front; repeatable), `--allowed-host <host:port>` and `--force`. A server reads the file when it starts. |
+| `--add-public-origin <url>`, `--remove-public-origin <url>` | Change the addresses in an existing password file, keep the password and exit. Repeatable; only `--auth-file` goes with them. |
 | `--config <path>` | Agent definitions for the server that the client starts. This, `--host`, `--port` and `--auth-file` are refused with `--server`, and when a running server is joined. |
 | `-h`, `--help` | Print the options and exit. |
 | `SCHALTPULT_LOGIN_URL` | A login link printed by the server. It is removed from the environment before any child process starts. |
@@ -101,8 +102,10 @@ With `--server` the client asks for a user name and password, or for a login
 link. The password is not shown while it is typed. Session cookie, password and
 token are kept in memory only.
 
-**The connection is plain HTTP.** For a server on another computer use an SSH
-tunnel or a VPN; the rules in `docs/WEBAPP.md` (**Authorization**) apply.
+**The connection is plain HTTP** unless the address is `https://`, as offered
+by a server behind an HTTPS reverse proxy with `--public-origin` ([WEBAPP.md](WEBAPP.md#behind-an-https-reverse-proxy)).
+For a plain HTTP server on another computer use an SSH tunnel or a VPN; the
+rules in `docs/WEBAPP.md` (**Authorization**) apply.
 
 ## Projects
 
@@ -630,6 +633,12 @@ mine with current revision** or **Use current**. Saved messages and Unsent
 messages are the same two server settings as in the web app; there are no
 separate message-saving toggles in the terminal client.
 
+### Signed-in devices
+
+**Signed-in devices** in the menu lists the browsers and terminals that are signed
+in to the server, and signs one out after a question. It is the list of the web
+app's settings ([WEBAPP.md](WEBAPP.md#optional-password-sign-in)).
+
 ## Subagents
 
 Open a subagent from the chat list or from "Background tasks" in the menu. Its
@@ -747,7 +756,7 @@ chat state, submission and formatting are shared with the web app in
 - OSC 5522 was tested against its specification, not with a real kitty.
 - Themes were tested with an emulated terminal, not with each real one.
 - Images are shown as text. Files cannot be dropped on the terminal.
-- HTTP only; no TLS.
+- The client speaks HTTPS only to a reverse proxy that terminates TLS; the server itself speaks plain HTTP.
 - A client that joined the server of another terminal client loses it when that
   client quits. Start it again to continue.
 - A server from a version without `server.json` cannot be found; use

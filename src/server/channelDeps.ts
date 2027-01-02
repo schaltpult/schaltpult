@@ -2,6 +2,7 @@
 // per-connection modules that receive slices of the port do not import the
 // 1,600-line channel module back.
 
+import type { RefusedAddressLog } from "./refusedAddressLog.js";
 import type { CatalogEntry, EffectiveAgentDefinition } from "../discovery/catalog.js";
 import type { CapturedBodyStore } from "../host/capturedBodyStore.js";
 import type { Log } from "../util/log.js";
@@ -76,8 +77,10 @@ export type ViewChannelDeps = {
   networkExposed?: boolean;
   /** Exact Host allowlist for a network bind (replaces the port-only match). */
   allowedHosts?: readonly string[];
-  /** The https address of a proxy in front, from auth.json. */
-  publicOrigin?: string;
+  /** The https addresses of a proxy in front, from auth.json. */
+  publicOrigins?: readonly string[];
+  /** Logs a refused upgrade, in one limit with the refused requests. */
+  refusedAddress?: RefusedAddressLog;
   /** The filesystem seam for the contained reader (tests count
    * opens/reads); production leaves it undefined and gets the default. */
   filesIo?: ProjectFilesIo;

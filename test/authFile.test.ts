@@ -97,10 +97,11 @@ describe("auth file parsing and hashing", () => {
 
     it("takes a publicOrigin in canonical form and nothing but an https address", () => {
       const base = { version: 1, username: "alice", passwordHash: `scrypt$${Buffer.alloc(16).toString("base64url")}$${Buffer.alloc(32).toString("base64url")}` };
-      const parse = (publicOrigin: unknown): string | undefined => parseAuthFile(JSON.stringify({ ...base, publicOrigin })).publicOrigin;
-      assert.equal(parse("https://Chat.Example:443/"), "https://chat.example");
-      assert.equal(parse("https://chat.example:8443"), "https://chat.example:8443");
-      for (const bad of ["http://chat.example", "chat.example", "https://chat.example/x", "https://chat.example/#t", "https://me:pw@chat.example", "https://", "https://chat.example:0", "", 3, null]) {
+      const parse = (publicOrigin: unknown): string[] | undefined => parseAuthFile(JSON.stringify({ ...base, publicOrigin })).publicOrigins;
+      assert.deepEqual(parse("https://Chat.Example:443/"), ["https://chat.example"]);
+      assert.deepEqual(parse("https://chat.example:8443"), ["https://chat.example:8443"]);
+      assert.deepEqual(parse(["https://A.example", "https://b.example:8443", "https://a.example/"]), ["https://a.example", "https://b.example:8443"]);
+      for (const bad of ["http://chat.example", "chat.example", "https://chat.example/x", "https://chat.example/#t", "https://me:pw@chat.example", "https://", "https://chat.example:0", "", 3, null, [], ["https://a.example", "http://b.example"], [["https://a.example"]]]) {
         assert.throws(() => parse(bad), /publicOrigin must be an https address/, String(bad));
       }
     });

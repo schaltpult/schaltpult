@@ -56,7 +56,7 @@ Every HTTP request and WebSocket upgrade runs `authorize()` before routing.
 4. `Sec-Fetch-Site`, when present, must be `same-origin`, except an
    address-bar navigation (`GET /`, `Sec-Fetch-Site: none`,
    `Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`).
-5. A duplicate `schaltpult_session` cookie → `403`.
+5. A duplicate session cookie of this server → `403`. Cookies of other servers are ignored.
 
 Route access levels:
 
@@ -64,7 +64,7 @@ Route access levels:
 | --- | --- |
 | `public` | No cookie. Static app assets and fonts only. |
 | `bootstrap` | Steps 1–5 above, no session required. Login routes and the local-key join. |
-| `session` | Steps 1–5 plus exactly one valid `schaltpult_session` cookie; otherwise `401`. |
+| `session` | Steps 1–5 plus exactly one valid session cookie; otherwise `401`. |
 
 Routing matches the exact `METHOD` and pathname; query strings are ignored.
 Unknown routes answer `404 {"error":"not found"}`. Every HTTP response (not the
@@ -74,11 +74,14 @@ restarted server process from the dying one (reset-all uses it).
 
 ### 1.3 Session cookie
 
-- Name: `schaltpult_session`.
-- `Set-Cookie: schaltpult_session=<secret>; HttpOnly; SameSite=Strict; Path=/`.
+- Name: `schaltpult_session_<12 hex digits>`, different for each computer and state
+  directory and the same after a restart. A client keeps the cookie that the
+  server set.
+- `Set-Cookie: schaltpult_session_<…>=<secret>; HttpOnly; SameSite=Strict; Path=/`.
 - Cleared with `Max-Age=0`.
 - Secret values are 32 random bytes, base64url (43 characters). Up to 16
-  in-memory sessions exist; the oldest is evicted beyond that. There is no
+  in-memory sessions exist; the oldest is evicted beyond that and its
+  sockets are closed with `1008`. There is no
   time-based expiry.
 - A logout revokes every session and the bootstrap token and closes every
   socket with code `1008`. A full server stop/start loses the in-memory set.
@@ -94,6 +97,8 @@ restarted server process from the dying one (reset-all uses it).
 | `POST /api/session/password` | bootstrap | Strict JSON `{"username","password"}` (content type validated), body ≤ 4096 bytes. Registered only when a credential is configured. | `200 {"ok":true}` + `Set-Cookie`; wrong credentials `401`; bad request `400`; throttled `429 {"error":"rate-limited","retryAfterMs":<n>}`. The throttle is keyed by the TCP peer address (IPv6: its /64 network), never `X-Forwarded-For`; more than two password checks at the same time answer `429` too. |
 | `POST /api/session/local` | bootstrap | Strict JSON `{"nonce":"<43 b64url>","proof":"<base64url>"}`, body ≤ 1024 bytes. | Same-user join through `server.json`: verifies the HMAC proof described in §1.5, sets a shared local session cookie, answers `200 {"ok":true,"proof":"<server proof>"}`; otherwise `401`. |
 | `POST /api/session/link` | session | — | A one-time token for another browser: `200 {"token":"<43 b64url>","expiresInMs":300000,"origins":[...]}`. `origins` are the addresses where other computers reach the server, empty on loopback. `POST /api/session` accepts it once until it expires, a logout or a restart. At most 8 are open; a new one replaces the oldest. |
+| `GET /api/devices` | session | — | `{"devices":[{"id","userAgent","local","current","connected","signedInAt","lastActiveAt"}]}`; times in ms since 1970. `id` names the sign-in and is no secret. `local` is the sign-in that all clients of `POST /api/session/local` share. |
+| `POST /api/devices/sign-out` | session | JSON `{"id":"<id>"}`, body ≤ 256 bytes. | Ends one sign-in, its sockets (`1008`) and the unused links it made: the remaining `{"devices":[...]}`, also when it was gone already. For the asking device: clears the cookie, `{"devices":[]}`. The local sign-in → `409 {"error":"local-device"}`. |
 | `POST /api/logout` | session | — | Revokes every session and the bootstrap token, closes all sockets (`1008`), clears the cookie, `200 {"ok":true}`. |
 | `GET /api/projects` | session | — | `{"catalog": <catalog state>, "projects": [...]}`; each saved project carries `directory` state, `selected`, `active`, `liveChats`. |
 | `POST /api/projects/select` | session | Strict JSON `{"directory":"<absolute path>"}`, body ≤ 4096 bytes. | Adds or reopens a saved project: `{"projectId","canonicalDir","existed"}`. Invalid path/dir → `400 {"error":"<reason>"}`; catalog failure → `500`. |
@@ -1138,7 +1143,7 @@ The TUI is a Node process that uses the same client core over Node ports
 
 - **Transport.** `createServerLink(origin)` uses `fetch` for HTTP and the `ws`
   package for `/api/stream`, always sending `Origin: <origin>` and the stored
-  `schaltpult_session` cookie. Missing cookies or fetch/HTTP failures are
+  session cookie. Missing cookies or fetch/HTTP failures are
   ordinary non-live states. TUI never speaks HTTPS.
 - **Resume storage.** `createMemoryStore()` keeps resume tokens and pending
   action ids in memory for the process lifetime. A reconnect within the same

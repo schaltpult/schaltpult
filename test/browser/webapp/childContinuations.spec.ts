@@ -67,7 +67,7 @@ async function expandRow(page: Page, title: string): Promise<void> {
 
 /** A detached socket authorized for the same project (a forged control path). */
 async function controlSocket(page: Page) {
-  const cookie = (await page.context().cookies()).find(entry => entry.name === "schaltpult_session");
+  const cookie = (await page.context().cookies()).find(entry => entry.name.startsWith("schaltpult_session_"));
   const origin = new URL(page.url()).origin;
   const ws = new WebSocket(`${origin.replace("http:", "ws:")}/api/stream`, {
     headers: { origin, cookie: `${cookie!.name}=${cookie!.value}` },

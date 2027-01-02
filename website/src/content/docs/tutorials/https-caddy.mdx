@@ -136,7 +136,7 @@ Open `https://schaltpult.example.com:8443` and sign in with the user name and pa
 
 The page opens the project you used last, with its latest running chat.
 
-Several devices can be signed in at the same time. Signing out signs all of them out.
+Several devices can be signed in at the same time. **Settings** lists them under **Signed-in devices**, where you can sign out a single one.
 
 ## 7. Optional: a second password in Caddy
 
@@ -170,7 +170,7 @@ This works in Chrome and Firefox. It is not tested in Safari: if the page loads 
 
 | What you see | What to do |
 | --- | --- |
-| `{"error":"forbidden"}` | The address in the browser is not the saved one. Name, port and `https` must all match: `schaltpult` is not `schaltpult.example.com`. Correct `publicOrigin` in `auth.json` and restart Schaltpult. Also remove `header_up` lines for `Host` or `Origin` from the Caddyfile. |
+| `{"error":"forbidden"}` | The address in the browser is not a saved one. The terminal of Schaltpult shows the address it received and the ones it accepts. Name, port and `https` must all match: `schaltpult` is not `schaltpult.example.com`. Correct it as shown below and restart Schaltpult. Also remove `header_up` lines for `Host` or `Origin` from the Caddyfile. |
 | `{"error":"forbidden"}` at `http://…:8080` | That goes past Caddy. Use the HTTPS address. |
 | Error 502, or an empty page | Caddy does not reach Schaltpult. Check that it runs, and that the name and port after `reverse_proxy` are right. |
 | The browser cannot make a secure connection | The name in the browser is not the one in the Caddyfile. |
@@ -179,17 +179,17 @@ This works in Chrome and Firefox. It is not tested in Safari: if the page loads 
 | No sign-in form with a password | Schaltpult was started before the password was set. Restart it. |
 | Schaltpult reports `unknown key publicOrigin` | This version is too old for `--public-origin`. Update it. |
 
-To see what is saved, open `~/.config/schaltpult/auth.json`. You can change the address there without setting a new password:
+To correct the saved address without setting a new password, add the right one and remove the wrong one, then restart Schaltpult:
 
-```json title="~/.config/schaltpult/auth.json"
-"publicOrigin": "https://schaltpult.example.com:8443"
+```sh
+bin/schaltpult-web --add-public-origin https://schaltpult.example.com:8443 --remove-public-origin https://wrong.example.com
 ```
 
-If you run `--set-auth` again, give `--public-origin` again, too: it writes the whole file anew.
+The command shows what is saved afterwards. If you run `--set-auth` again instead, give `--public-origin` again, too: it writes the whole file anew.
 
 ## Good to know
 
-- Only one public address can be saved.
+- Several public addresses can be saved, such as a name at home and the address in a VPN: repeat `--public-origin`, or add one later with `--add-public-origin`. List the same addresses in the `Caddyfile`, separated by a comma and a space. Versions before this option could be repeated accept only one.
 - With a public address, a server started with `--host` no longer answers to its own network address over plain HTTP. `--allowed-host <host:port>` allows one again.
 - Behind Caddy, all devices look like one to Schaltpult. After a wrong password, the others may have to wait up to 30 seconds before they can sign in, too. Devices that are signed in are not affected.
 - Other reverse proxies work as well if they pass `Host` and `Origin` through unchanged and support WebSockets. Schaltpult ignores `X-Forwarded-*` headers.

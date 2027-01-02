@@ -84,7 +84,7 @@ export async function selectProject(page: Page, dir: string): Promise<string> {
 export async function openSettings(page: Page): Promise<void> {
   if (await page.locator("#settings-panel").isHidden()) await clickHeaderMenu(page, "Settings");
   await expect(page.locator("#settings-panel")).toBeVisible();
-  await expect(page.locator("#settings-list li.settings-row")).toHaveCount(6);
+  await expect(page.locator("#settings-list li.settings-row[data-key]")).toHaveCount(6);
 }
 
 export type SettingsPageContext = {

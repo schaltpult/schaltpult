@@ -10,6 +10,8 @@ import type { Server } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { authorize } from "./authorize.js";
 import type { createRuntimeAuthorization } from "./auth.js";
+import { readSessionCookie } from "./sessionCookie.js";
+import { AUTH_CLOSE_CODE } from "../client/reconnect.js";
 import type { ActivationPorts, ProjectRuntime } from "./projectTypes.js";
 import { runtimeTagOf } from "../application/byteOwnership.js";
 import { createChatViewPresenter } from "../presentation/chatViewPresenter.js";
@@ -97,6 +99,18 @@ import { errorMessage } from "../util/errorMessage.js";
 // re-exported here for existing importers.
 export { sameAgentRemovalPlan };
 
+/** How long a client may take to answer the close before it is cut off. */
+const CLOSE_GRACE_MS = 1_000;
+
+/** Closes a connection whose sign-in ended. Nothing it still sends counts, even
+ * if the client does not answer the close. */
+function endAuthorization(ws: WebSocket): void {
+  ws.removeAllListeners("message");
+  ws.close(AUTH_CLOSE_CODE, "Unauthorized");
+  const cut = setTimeout(() => ws.terminate(), CLOSE_GRACE_MS);
+  ws.once("close", () => clearTimeout(cut));
+}
+
 export function createViewChannel(server: Server, auth: ReturnType<typeof createRuntimeAuthorization>, deps: ViewChannelDeps) {
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 * 1024 });
   // One store per server — tickets are never module-global,
@@ -111,14 +125,27 @@ export function createViewChannel(server: Server, auth: ReturnType<typeof create
     displayNameFor: (projectId, agentName) => entryFor(deps.catalogFor(projectId), agentName)?.agentDefinition.displayName,
     log: deps.log,
   });
+  /** The sign-in of each open connection. */
+  const signIns = new Map<WebSocket, string>();
+  auth.onSessionEnd(id => {
+    for (const [ws, signIn] of signIns) if (signIn === id) endAuthorization(ws);
+  });
   server.on("upgrade", (req, socket, head) => {
     if (req.url !== "/api/stream") { socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n"); return; }
     const address = server.address();
     if (!address || typeof address === "string") { socket.destroy(); return; }
-    const status = !req.headers.origin ? 403 : authorize(req, address.port, "session", auth, deps.networkExposed ?? false, deps.allowedHosts, deps.publicOrigin);
+    const status = !req.headers.origin ? 403 : authorize(req, address.port, "session", auth, deps.networkExposed ?? false, deps.allowedHosts, deps.publicOrigins);
+    if (status === 403) deps.refusedAddress?.(req, address.port);
     if (status !== 200) { socket.end(`HTTP/1.1 ${status} ${status === 401 ? "Unauthorized" : "Forbidden"}\r\nConnection: close\r\n\r\n`); return; }
+    const cookie = readSessionCookie(req.headers.cookie, auth.cookieName);
+    const signIn = cookie.kind === "one" ? auth.sessionId(cookie.secret) : undefined;
     sockets.handleUpgrade(req, socket, head, ws => {
       ws.on("error", () => {});
+      if (signIn !== undefined) {
+        signIns.set(ws, signIn);
+        auth.connected(signIn);
+        ws.on("close", () => { signIns.delete(ws); auth.disconnected(signIn); });
+      }
       deps.log.debug(`channel: browser tab connected (open=${sockets.clients.size})`);
       ws.on("close", (code) => deps.log.debug(`channel: browser tab disconnected (code=${code}, open=${sockets.clients.size})`));
       attachView(ws, deps, cloneTickets, capturedStore, projectFeed);
@@ -144,7 +171,7 @@ export function createViewChannel(server: Server, auth: ReturnType<typeof create
   }
   return {
     broadcastReset,
-    revoke() { for (const ws of sockets.clients) ws.close(1008, "Unauthorized"); },
+    revoke() { for (const ws of sockets.clients) endAuthorization(ws); },
     dispose() { for (const ws of sockets.clients) ws.terminate(); cloneTickets.dispose(); projectFeed.dispose(); sockets.close(); },
   };
 }

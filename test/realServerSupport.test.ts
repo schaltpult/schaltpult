@@ -79,7 +79,7 @@ describe("support/isolatedServer", () => {
     const client = await startIsolatedClient({ port: 0, agents: () => ({}), projectDir: true });
     const root = client.runtime.root;
     try {
-      assert.match(client.cookie, /^schaltpult_session=/);
+      assert.match(client.cookie, /^schaltpult_session_[0-9a-f]{12}=/);
       assert.ok(client.projectId);
       assert.equal(client.project?.projectId, client.projectId);
       const socket = await client.connect();
@@ -151,7 +151,7 @@ describe("support/standaloneApi", () => {
     try {
       const origin = new URL(first.url).origin;
       const cookie = await loginCookie(origin, first.url);
-      assert.match(cookie, /^schaltpult_session=/);
+      assert.match(cookie, /^schaltpult_session_[0-9a-f]{12}=/);
       const session = await fetch(`${origin}/api/session`, { headers: { cookie } });
       assert.equal(session.status, 200);
 
@@ -169,7 +169,7 @@ describe("support/standaloneApi", () => {
     try {
       const host = await openHostSession(second);
       assert.equal(host.origin, new URL(second.url).origin);
-      assert.match(host.cookie, /^schaltpult_session=/);
+      assert.match(host.cookie, /^schaltpult_session_[0-9a-f]{12}=/);
       const socket = await host.connect();
       try {
         assert.match(socket.tabId, /^[0-9a-f]{16}$/, "connect waits for the authorized session/status frame");
@@ -280,7 +280,7 @@ describe("support/httpServer", () => {
       try {
         assert.equal(handle.origin, `http://127.0.0.1:${handle.port}`);
         const cookie = await redeemCookie(handle.port, handle.server.bootstrapToken);
-        assert.match(cookie, /^schaltpult_session=/);
+        assert.match(cookie, /^schaltpult_session_[0-9a-f]{12}=/);
         const shell = await request(handle.port, { path: "/" });
         assert.equal(shell.status, 200);
         const anonymous = await request(handle.port, { method: "POST", path: "/api/projects/select", headers: { origin: handle.origin, "content-type": "application/json" }, body: JSON.stringify({ directory: root }) });

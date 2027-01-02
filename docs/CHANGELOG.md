@@ -7,6 +7,48 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 
 ## [Unreleased]
 
+## [0.20.0] - 2027-01-02
+
+### Added
+
+- Web app and terminal client: "Signed-in devices" (in Settings, and in the
+  terminal menu) lists the browsers and terminals that are signed in to the
+  server and signs one of them out at once.
+- `--add-public-origin <url>` and `--remove-public-origin <url>` change the
+  addresses in the password file and keep the password.
+- Web app and terminal client: `--set-auth` takes `--public-origin` several
+  times, for a server that browsers reach under more than one HTTPS address, such
+  as a name at home and an address in a VPN. Versions before this one do not
+  start with an `auth.json` that holds more than one.
+- Web app: when the server refuses a request because of its address, its log names
+  the address it received and the ones it accepts.
+- Terminal client: `--server`, `SCHALTPULT_LOGIN_URL` and a pasted login link
+  accept `https://` addresses of an HTTPS reverse proxy (`--public-origin`).
+  Sign-in, the session cookie and the WebSocket work through it.
+
+### Fixed
+
+- Web app: signing in to a second server on the same host name no longer signs
+  the tabs of the first one out. Each server has its own cookie name now.
+- Web app: when a 17th device signs in, the oldest one is disconnected at once;
+  its open page stayed connected until the next reconnect.
+- Web app: on phones the header no longer scrolls away with the page while the
+  browser's bars are shown. The document now follows the visible viewport, not
+  the space behind the bars.
+- Worktrees: `@{-1}` and other ref names git expands are refused as branch
+  names, and a failed add no longer deletes another branch.
+- Worktrees: git before 2.36 (no `worktree list -z`) lists worktrees, and a
+  failed list is reported instead of looking like none.
+- Worktrees: the new worktree is reported even when the displayed list is
+  limited to 20 or times out; removing one looks through all worktrees.
+- Worktrees: a failing post-checkout hook counts the worktree as created and
+  shows git's warning in the terminal client and the web app.
+- A subagent announced right after a plan or message row that is removed later
+  goes with a rewind to before that prompt; permission cards follow the row before
+  the removed one.
+- Terminal client: creating or removing a worktree while the list is loading
+  waits for the load instead of doing nothing and losing the typed branch name.
+
 ## [0.19.0] - 2026-12-31
 
 ### Changed
@@ -915,7 +957,8 @@ and this project (loosely) adheres to [Semantic Versioning](https://semver.org/s
 - VS Code: chat in the sidebar or an editor tab, display modes, traffic log, and
   inactivity warning settings.
 
-[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.19.0...main
+[Unreleased]: https://github.com/schaltpult/schaltpult/compare/0.20.0...main
+[0.20.0]: https://github.com/schaltpult/schaltpult/compare/0.19.0...0.20.0
 [0.19.0]: https://github.com/schaltpult/schaltpult/compare/0.18.0...0.19.0
 [0.18.0]: https://github.com/schaltpult/schaltpult/compare/0.17.0...0.18.0
 [0.17.0]: https://github.com/schaltpult/schaltpult/compare/0.16.0...0.17.0

@@ -37,7 +37,8 @@ The token, cookie and optional password gate are **transport access control, not
 - Keep the server bound to loopback. Do not bind it directly to public or shared-network addresses.
 - **Plain HTTP.** The server speaks plain HTTP. Password sign-in is safe over loopback, inside a VPN such as WireGuard, or over an SSH-forwarded port; on any other network path the password is visible. There is no automatic TLS, and a non-loopback bind prints a stderr warning.
 - **DNS rebinding on network binds.** Binding a non-loopback `--host` relaxes the `Host` check from the exact loopback allowlist to a port match. Set `allowedHosts` in `auth.json` (canonical `host:port` entries via `--allowed-host`, requiring an explicit `--port`) to apply an exact `Host` list to every route and reject any other `Host` with 403 before credentials; loopback names for the bound port stay accepted. A `publicOrigin` (`--public-origin`) also ends the port match. With neither, startup warns and the residual risk is bounded by the enforced ≥16-character password plus a per-client capped exponential sign-in delay keyed by the remote socket address (0, 1, 2, 4, 8, then 30 s per failed attempt; one verification in flight per client; bounded idle-expiring map; no persistent lockout; a restart resets it). One client's failures make only that client wait up to 30 s on 429; they cannot lock out another client, and already signed-in devices are unaffected.
-- **Cookie scope.** Browsers ignore ports for cookies, so two Schaltpult servers on one host share `schaltpult_session`; run one server per host or use distinct hostnames.
+- **Signed-in devices.** **Settings** in the web app and the menu of the terminal client list every browser and terminal that is signed in, and sign one of them out at once. Signing out does not change the password: if a device is lost, set a new password as well and restart the server.
+- **Cookie name.** Browsers ignore ports for cookies, so each server uses a cookie name of its own. Several servers on one host name do not sign each other out.
 - **Non-goals.** No multiple accounts, per-user project/consent isolation, password reset flows, session TTL UI, TLS termination or logout button UI. Passwords, hashes and request bodies are never logged.
 
 ## Remote access
@@ -50,7 +51,7 @@ For remote access — including from a phone — put the phone and the server on
 
 Keep the server on loopback or on the WireGuard interface address (`--host`), or use one of:
 
-- an **authenticating reverse proxy** in front of it. Name its HTTPS address once with `--set-auth --public-origin <url>`; the server then accepts exactly that `Host` with that `https` `Origin`. There is no `X-Forwarded-*` support. The [HTTPS with Caddy tutorial](/tutorials/https-caddy/) shows every step.
+- an **authenticating reverse proxy** in front of it. Name its HTTPS address once with `--set-auth --public-origin <url>`; the server then accepts exactly that `Host` with that `https` `Origin`. Repeat the option for further addresses. There is no `X-Forwarded-*` support. The [HTTPS with Caddy tutorial](/tutorials/https-caddy/) shows every step.
 - a **single forwarded port over SSH**, for example `ssh -L 41234:127.0.0.1:41234 <vm>`.
 
 A phone browser on the same LAN without a VPN only reaches the server with a non-loopback `--host` bind, which exposes the server to every host on that network (the optional password gate still speaks plain HTTP). Avoid it and use a VPN such as WireGuard instead.

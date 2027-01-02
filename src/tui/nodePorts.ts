@@ -7,6 +7,10 @@ import type { ClientHttp, ClientTimers, KeyValueStore, OpenClientSocket } from "
 
 const HANDSHAKE_TIMEOUT_MS = 10_000;
 
+/** What "Signed-in devices" names this client by; browsers use the same words. */
+const SYSTEM: Partial<Record<NodeJS.Platform, string>> = { linux: "Linux", darwin: "Mac OS X", win32: "Windows" };
+const USER_AGENT = `schaltpult-tui (${SYSTEM[process.platform] ?? process.platform})`;
+
 /** Keeps the session cookie this process was given: in memory, never logged. */
 export type ServerLink = {
   readonly origin: string;
@@ -19,15 +23,15 @@ export type ServerLink = {
 function sessionCookieOf(headers: Headers): string | undefined {
   for (const line of headers.getSetCookie()) {
     const pair = line.split(";", 1)[0]!.trim();
-    if (pair.startsWith(`${SESSION_COOKIE_NAME}=`)) return pair;
+    if (pair.startsWith(`${SESSION_COOKIE_NAME}_`)) return pair;
   }
   return undefined;
 }
 
-/** `origin` is `http://host[:port]`; the server compares it with the host. */
+/** `origin` is `http://host[:port]`, or `https://…` behind a reverse proxy. */
 export function createServerLink(origin: string): ServerLink {
   let cookie: string | undefined;
-  const headers = (): Record<string, string> => ({ Origin: origin, ...(cookie === undefined ? {} : { Cookie: cookie }) });
+  const headers = (): Record<string, string> => ({ Origin: origin, "User-Agent": USER_AGENT, ...(cookie === undefined ? {} : { Cookie: cookie }) });
 
   return {
     origin,

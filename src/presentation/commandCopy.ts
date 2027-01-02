@@ -530,6 +530,15 @@ export const COMMAND_COPY = {
     label: "Server settings",
     title: "Server settings",
   },
+  "panel.signedInDevices": {
+    label: "Signed-in devices",
+  },
+  "device.signOut": {
+    label: "Sign out",
+    question: ({ name }: { name: string }) => `Sign out ${name}?`,
+    cancel: "Keep signed in",
+    confirm: "Sign out",
+  },
   "panel.sidebar": {
     label: "Sidebar: context, plan, running and queued work",
   },

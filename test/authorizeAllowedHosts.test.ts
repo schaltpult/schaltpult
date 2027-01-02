@@ -168,7 +168,7 @@ describe("authorize with the public origin of a proxy", () => {
   const cookie = `schaltpult_session=${auth.mintSession()}`;
   const post = { method: "POST", url: "/api/session/password" };
   const verdict = (headers: Record<string, string>, publicOrigin: string, exposed: boolean): number =>
-    authorize(request(headers, post), PORT, "bootstrap", auth, exposed, undefined, publicOrigin);
+    authorize(request(headers, post), PORT, "bootstrap", auth, exposed, undefined, [publicOrigin]);
 
   it("accepts exactly its Host with its https Origin, on every bind", () => {
     const origin = "https://chat.example";
@@ -191,10 +191,21 @@ describe("authorize with the public origin of a proxy", () => {
     }
   });
 
+  it("accepts each of several public origins, but never the Host of one with the Origin of another", () => {
+    const home = "https://box.local:8443";
+    const vpn = "https://10.0.0.5:8443";
+    const check = (headers: Record<string, string>): number => authorize(request(headers, post), PORT, "bootstrap", auth, true, undefined, [home, vpn]);
+    assert.equal(check({ host: "box.local:8443", origin: home }), 200);
+    assert.equal(check({ host: "10.0.0.5:8443", origin: vpn }), 200);
+    assert.equal(check({ host: "box.local:8443", origin: vpn }), 403);
+    assert.equal(check({ host: "10.0.0.5:8443", origin: home }), 403);
+    assert.equal(check({ host: "evil.example:8443", origin: "https://evil.example:8443" }), 403);
+  });
+
   it("closes the port-only Host match of a network bind and admits the stream", () => {
     const origin = "https://chat.example";
     assert.equal(verdict({ host: `10.8.0.2:${PORT}`, origin: `http://10.8.0.2:${PORT}` }, origin, true), 403);
-    assert.equal(authorize(request({ host: "chat.example", origin, cookie }, { url: "/api/stream" }), PORT, "session", auth, false, undefined, origin), 200);
-    assert.equal(authorize(request({ host: "chat.example", origin }, { url: "/api/stream" }), PORT, "session", auth, false, undefined, origin), 401);
+    assert.equal(authorize(request({ host: "chat.example", origin, cookie }, { url: "/api/stream" }), PORT, "session", auth, false, undefined, [origin]), 200);
+    assert.equal(authorize(request({ host: "chat.example", origin }, { url: "/api/stream" }), PORT, "session", auth, false, undefined, [origin]), 401);
   });
 });

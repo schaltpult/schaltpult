@@ -1,4 +1,5 @@
-  html, body { height: 100%; }
+  /* dvh, not 100%: a root percentage height is the layout viewport, which keeps the space behind mobile browser bars; the document would then scroll the shell's header off screen. */
+  html, body { height: 100dvh; }
   html body:has(#app[data-shell]) { padding: 0; overflow: hidden; }
   #app[data-shell="ready"] {
     --shell-bar-height: 28px;

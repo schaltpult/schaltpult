@@ -1,6 +1,7 @@
 import { strict as assert } from "node:assert";
 import { createServer as createNetServer, type AddressInfo } from "node:net";
 import { hashPassword, type AuthCredential } from "../src/server/authFile.js";
+import { withTempDir } from "./support/tempDir.js";
 import { withIsolatedStandalone, type IsolatedServer } from "./support/isolatedServer.js";
 import { httpRequest, wsConnectionStatus, wsUpgradeStatus, type HttpRequestOptions, type HttpResult } from "./support/httpProbe.js";
 
@@ -130,7 +131,7 @@ describe("password auth HTTP surface", () => {
       assert.equal(signedIn.status, 200);
       assert.deepEqual(parsed(signedIn), { ok: true });
       const cookieHeader = setCookieOf(signedIn);
-      assert.match(cookieHeader, /^schaltpult_session=[A-Za-z0-9_-]{43}; /);
+      assert.match(cookieHeader, /^schaltpult_session_[0-9a-f]{12}=[A-Za-z0-9_-]{43}; /);
       assert.equal(cookieAttributes(cookieHeader), "HttpOnly; SameSite=Strict; Path=/");
       assert.doesNotMatch(cookieHeader, /Domain=/i);
       const cookie = cookiePair(cookieHeader);
@@ -173,7 +174,7 @@ describe("password auth HTTP surface", () => {
       const logout = await httpRequest(port, "/api/logout", { method: "POST", headers: { origin, cookie: cookieOne } });
       assert.equal(logout.status, 200);
       const cleared = setCookieOf(logout);
-      assert.match(cleared, /^schaltpult_session=; /);
+      assert.match(cleared, /^schaltpult_session_[0-9a-f]{12}=; /);
       assert.match(cleared, /Max-Age=0/);
       assert.match(cleared, /HttpOnly/);
       assert.match(cleared, /SameSite=Strict/);
@@ -414,10 +415,11 @@ describe("password auth HTTP surface", () => {
   it("signs in through an https proxy that passes Host and Origin through, with a Secure cookie", async function () {
     this.timeout(30_000);
     const publicOrigin = "https://chat.example";
+    const second = "https://10.0.0.5:8443";
     await withIsolatedStandalone({
       port: 0,
       config: { kind: "default" },
-      credential: { ...baseCredential(), publicOrigin },
+      credential: { ...baseCredential(), publicOrigins: [publicOrigin, second] },
     }, async (runtime) => {
       const port = portOf(runtime);
       const login = (host: string, origin: string): Promise<HttpResult> => httpRequest(port, "/api/session/password", {
@@ -429,7 +431,20 @@ describe("password auth HTTP surface", () => {
       const headers = { host: "chat.example", origin: publicOrigin, cookie: cookiePair(setCookieOf(proxied)) };
       assert.equal((await wsConnectionStatus(port, headers)).status, 101);
       const link = await httpRequest(port, "/api/session/link", { method: "POST", headers });
-      assert.deepEqual(parsed(link).origins, [publicOrigin]);
+      assert.deepEqual(parsed(link).origins, [publicOrigin, second]);
+      const other = await login("10.0.0.5:8443", second);
+      assert.equal(other.status, 200);
+      assert.match(setCookieOf(other), /; Secure$/);
+      const lines: string[] = [];
+      const original = console.error;
+      console.error = (line: unknown) => { lines.push(String(line)); };
+      try {
+        assert.equal((await login("10.0.0.5:8443", publicOrigin)).status, 403);
+        assert.equal((await wsUpgradeStatus(port, { ...headers, origin: second })), 403);
+      } finally { console.error = original; }
+      const refusals = lines.filter(line => line.includes("refused a request"));
+      assert.equal(refusals.length, 1, "requests and upgrades share one limit");
+      assert.match(refusals[0]!, /Host 10\.0\.0\.5:8443 and Origin https:\/\/chat\.example; accepted addresses: https:\/\/chat\.example, https:\/\/10\.0\.0\.5:8443/);
 
       const direct = await login(`127.0.0.1:${port}`, originOf(runtime));
       assert.equal(cookieAttributes(setCookieOf(direct)), "HttpOnly; SameSite=Strict; Path=/");
@@ -566,10 +581,10 @@ describe("password auth HTTP surface", () => {
 });
 
 describe("password auth across a reset restart handoff", () => {
-  it("carries the credential and sessions to a server started with only the handoff", async () => {
+  it("carries the credential and sessions to a server started with only the handoff", () => withTempDir("acp-handoff-", async root => {
     let handoff!: ReturnType<IsolatedServer["server"]["authHandoff"]>;
     let cookie: string;
-    await withIsolatedStandalone({ port: 0, config: { kind: "default" }, credential: baseCredential(), now: fastClock() }, async (first) => {
+    await withIsolatedStandalone({ root, port: 0, config: { kind: "default" }, credential: baseCredential(), now: fastClock() }, async (first) => {
       const firstOrigin = originOf(first);
       const signedIn = await httpRequest(portOf(first), "/api/session/password", {
         method: "POST",
@@ -581,10 +596,10 @@ describe("password auth across a reset restart handoff", () => {
       cookie = cookiePair(setCookie);
       handoff = first.server.authHandoff();
       assert.deepEqual(handoff.credential, baseCredential());
-      assert.equal(handoff.sessions?.includes(cookie.slice("schaltpult_session=".length)), true);
+      assert.equal(handoff.sessions?.includes(cookie.slice(cookie.indexOf("=") + 1)), true);
     });
 
-    await withIsolatedStandalone({ port: 0, config: { kind: "default" }, authHandoff: handoff }, async (second) => {
+    await withIsolatedStandalone({ root, port: 0, config: { kind: "default" }, authHandoff: handoff }, async (second) => {
       const port = portOf(second);
       const origin = originOf(second);
       const unauthenticated = await httpRequest(port, "/api/session");
@@ -613,7 +628,7 @@ describe("password auth across a reset restart handoff", () => {
       assert.equal((await httpRequest(port, "/api/session", { headers: { cookie: newCookie } })).status, 200);
       assert.equal((await httpRequest(port, "/api/session", { headers: { cookie } })).status, 200);
     });
-  });
+  }));
 
   it("preserves a revoked token and dead sessions across restart while password sign-in still works", async () => {
     let handoff!: ReturnType<IsolatedServer["server"]["authHandoff"]>;

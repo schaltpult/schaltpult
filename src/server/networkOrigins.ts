@@ -9,11 +9,11 @@ function interfaceAddresses(): string[] {
     .filter(address => !address.internal && address.family === "IPv4").map(address => address.address));
 }
 
-/** Empty on loopback without a `publicOrigin`. With one, or with `allowedHosts`, the server answers to those names only. */
-export function networkOrigins(bindHost: string, port: number, names: { allowedHosts?: readonly string[]; publicOrigin?: string } = {}, addresses = interfaceAddresses): string[] {
-  const { allowedHosts, publicOrigin } = names;
-  const proxied = publicOrigin === undefined ? [] : [publicOrigin];
+/** Empty on loopback without `publicOrigins`. With them, or with `allowedHosts`, the server answers to those names only. */
+export function networkOrigins(bindHost: string, port: number, names: { allowedHosts?: readonly string[]; publicOrigins?: readonly string[] } = {}, addresses = interfaceAddresses): string[] {
+  const { allowedHosts, publicOrigins } = names;
+  const proxied = [...(publicOrigins ?? [])];
   if (isLoopbackHost(bindHost)) return proxied;
-  if (allowedHosts !== undefined || publicOrigin !== undefined) return [...proxied, ...(allowedHosts ?? []).map(entry => new URL(`http://${entry}`).origin)];
+  if (allowedHosts !== undefined || publicOrigins !== undefined) return [...proxied, ...(allowedHosts ?? []).map(entry => new URL(`http://${entry}`).origin)];
   return (isWildcardHost(bindHost) ? addresses() : [bindHost]).map(host => httpOrigin(host, port));
 }

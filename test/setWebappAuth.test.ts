@@ -281,13 +281,15 @@ describe("set-webapp-auth setup command", () => {
     this.timeout(30_000);
     await withTempRoot(async root => {
       const path = join(root, "auth.json");
-      const refused = await runScripted({ path, publicOrigin: "http://secret.example" }, []);
+      const refused = await runScripted({ path, publicOrigins: ["https://chat.example", "http://secret.example"] }, []);
       assert.equal(refused.outcome.ok, false);
       assert.equal(refused.output, "");
       assert.doesNotMatch(String((refused.outcome as { error: unknown }).error), /secret/);
-      const { outcome } = await runScripted({ path, publicOrigin: "https://Chat.example/" }, happySteps());
+      const { outcome } = await runScripted({ path, publicOrigins: ["https://Chat.example/"] }, happySteps());
       assert.deepEqual(outcome, { ok: true, result: true });
-      assert.equal((await readAuthFile(path)).publicOrigin, "https://chat.example");
+      assert.equal(JSON.parse(await readFile(path, "utf8")).publicOrigin, "https://chat.example", "one address stays a string");
+      await runScripted({ path, force: true, publicOrigins: ["https://chat.example", "https://10.0.0.5:8443"] }, happySteps());
+      assert.deepEqual((await readAuthFile(path)).publicOrigins, ["https://chat.example", "https://10.0.0.5:8443"]);
     });
   });
 

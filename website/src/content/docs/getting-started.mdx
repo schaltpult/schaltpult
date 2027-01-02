@@ -65,7 +65,7 @@ Optional. The setup script is part of the source, so run it from a [checkout](#b
 npm run set-webapp-auth
 ```
 
-This prompts for a username and a hidden password (at least 16 characters, or leave it empty to generate a 128-bit one) and writes `~/.config/schaltpult/auth.json` (mode `0600`). `--public-origin <url>` names the address of an HTTPS reverse proxy in front of the server (see the [HTTPS with Caddy tutorial](/tutorials/https-caddy/)); `--allowed-host <host:port>` (repeatable) restricts the accepted `Host` header for network binds; `--auth-file <path>` changes the path. Skip this to keep token-only access.
+This prompts for a username and a hidden password (at least 16 characters, or leave it empty to generate a 128-bit one) and writes `~/.config/schaltpult/auth.json` (mode `0600`). `--public-origin <url>` (repeatable) names the address of an HTTPS reverse proxy in front of the server (see the [HTTPS with Caddy tutorial](/tutorials/https-caddy/)); `--allowed-host <host:port>` (repeatable) restricts the accepted `Host` header for network binds; `--auth-file <path>` changes the path. Skip this to keep token-only access.
 
 ### Port and host
 

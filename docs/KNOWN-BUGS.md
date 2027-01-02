@@ -3,16 +3,6 @@
 Bugs that are known and not fixed. Remove an entry when it is fixed; the
 changelog names the fix.
 
-## Signing in to a second server signs the tabs of the first one out
-
-The session cookie has one name for all ports of a host. Signing in to a new
-server replaces the cookie of an older one, whose open tabs then stop working.
-*(Noted 2026-12-30.)*
-
-- Browsers do not separate cookies by port. A name with the port in it would
-  keep them apart; behind a proxy the server does not know the port the browser
-  uses, but any name that differs by server does.
-
 ## The web app opened from the terminal is sometimes old or broken
 
 Opening the browser link from the terminal client sometimes showed an old or a

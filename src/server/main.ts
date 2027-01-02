@@ -28,6 +28,7 @@ import { redactTrafficFrameText } from "../util/logging.js";
 import { secretRedactor } from "../util/secretRedactor.js";
 import type { AgentDefinition } from "../connection/spawnTypes.js";
 import { errorMessage } from "../util/errorMessage.js";
+import { editPublicOrigins } from "./publicOriginEdit.js";
 
 /** Process-level lines stay raw and unfiltered (no levels, timestamps). */
 const rawProcessLog: Log = {
@@ -38,8 +39,10 @@ const rawProcessLog: Log = {
 };
 
 const USAGE = `Usage: node dist/server/main.js [options]
-       node dist/server/main.js --set-auth [--auth-file <path>] [--public-origin <url>]
+       node dist/server/main.js --set-auth [--auth-file <path>] [--public-origin <url>]...
                                          [--allowed-host <host:port>]... [--force]
+       node dist/server/main.js --add-public-origin <url> | --remove-public-origin <url>
+                                         [--auth-file <path>]
 
 Starts the Schaltpult web app server. On startup it prints a login URL carrying
 a one-time token on stdout (one line per address for a wildcard bind).
@@ -60,12 +63,18 @@ Server options:
 Credential setup (--set-auth):
   --set-auth              Prompt for a username and password, write the auth file, exit
   --public-origin <url>   Address of an HTTPS reverse proxy in front of the server,
-                          e.g. https://chat.example.com. With it, a non-loopback
-                          bind accepts only this address, --allowed-host and loopback
+                          e.g. https://chat.example.com; repeatable. With it, a
+                          non-loopback bind accepts only these addresses,
+                          --allowed-host and loopback
   --allowed-host <h:p>    Host and port under which browsers reach a non-loopback
                           bind directly over HTTP; repeatable. The port must be
                           that of --port. Not for a reverse proxy
   --force                 Overwrite an existing auth file
+
+Change the public addresses in an existing auth file and exit, with the password
+kept. Both are repeatable and take effect on the next server start:
+  --add-public-origin <url>
+  --remove-public-origin <url>
 
   -h, --help              Show this help and exit
 
@@ -111,7 +120,9 @@ async function main(args = process.argv.slice(2), env = process.env) {
   let authFilePath: string | undefined;
   let setAuth = false;
   const allowedHosts: string[] = [];
-  let publicOrigin: string | undefined;
+  const publicOrigins: string[] = [];
+  const addOrigins: string[] = [];
+  const removeOrigins: string[] = [];
   let force = false;
   let config: ConfigSource = env.SCHALTPULT_CONFIG ? { kind: "path", path: env.SCHALTPULT_CONFIG } : { kind: "default" };
   // Evidence seam: pass an explicit support matrix through the same
@@ -125,7 +136,13 @@ async function main(args = process.argv.slice(2), env = process.env) {
     else if (args[i] === "--auth-file") { const value = args[++i]; if (value === undefined || value.length === 0) throw new Error("Invalid auth file path"); authFilePath = value; }
     else if (args[i] === "--set-auth") setAuth = true;
     else if (args[i] === "--allowed-host") { const value = args[++i]; if (value === undefined || value.length === 0) throw new Error("Invalid allowed host"); allowedHosts.push(value); }
-    else if (args[i] === "--public-origin") { const value = args[++i]; if (value === undefined || value.length === 0) throw new Error("Invalid public origin"); publicOrigin = value; }
+    else if (args[i] === "--public-origin") { const value = args[++i]; if (value === undefined || value.length === 0) throw new Error("Invalid public origin"); publicOrigins.push(value); }
+    else if (args[i] === "--add-public-origin" || args[i] === "--remove-public-origin") {
+      const target = args[i] === "--add-public-origin" ? addOrigins : removeOrigins;
+      const value = args[++i];
+      if (value === undefined || value.length === 0) throw new Error("Invalid public origin");
+      target.push(value);
+    }
     else if (args[i] === "--force") force = true;
     else if (args[i] === "--elicit" && args[i + 1] !== undefined) {
       const modes = new Set(args[++i].split(","));
@@ -137,16 +154,28 @@ async function main(args = process.argv.slice(2), env = process.env) {
   const envAuthPath = env.SCHALTPULT_AUTH_FILE !== undefined && env.SCHALTPULT_AUTH_FILE.length > 0 ? env.SCHALTPULT_AUTH_FILE : undefined;
   const explicitAuthPath = authFilePath ?? envAuthPath;
   const authPath = explicitAuthPath ?? defaultAuthPath();
+  if (addOrigins.length > 0 || removeOrigins.length > 0) {
+    try {
+      // Any other option would be ignored, so it is refused.
+      const others = args.filter(arg => arg.startsWith("--") && !["--add-public-origin", "--remove-public-origin", "--auth-file"].includes(arg));
+      if (others.length > 0) throw new Error(`--add-public-origin and --remove-public-origin only go with --auth-file, not ${others.join(", ")}`);
+      await editPublicOrigins({ path: authPath, add: addOrigins, remove: removeOrigins });
+    } catch (error) {
+      console.error(errorMessage(error));
+      process.exitCode = 1;
+    }
+    return;
+  }
   if (setAuth) {
     await runSetWebappAuth({
       path: authPath,
       ...(allowedHosts.length > 0 ? { allowedHosts } : {}),
-      ...(publicOrigin === undefined ? {} : { publicOrigin }),
+      ...(publicOrigins.length > 0 ? { publicOrigins } : {}),
       ...(force ? { force: true } : {}),
     });
     return;
   }
-  if (allowedHosts.length > 0 || publicOrigin !== undefined || force) throw new Error("--public-origin, --allowed-host and --force are only valid with --set-auth");
+  if (allowedHosts.length > 0 || publicOrigins.length > 0 || force) throw new Error("--public-origin, --allowed-host and --force are only valid with --set-auth");
   // Reset-all restart (10.6.1): a child forked by the wrapper waits for the bound
   // host/port and the auth state over IPC before it starts.
   const isRestartChild = env[CHILD_ENV_FLAG] === "1" && process.send !== undefined;
@@ -267,7 +296,7 @@ async function main(args = process.argv.slice(2), env = process.env) {
   // A wildcard bind is reachable via every interface address; list the
   // non-internal IPv4 ones (the printed loopback URL stays valid in-VM). With
   // names in auth.json the server answers to those only.
-  if (isWildcardHost(effectiveHost) || credential?.publicOrigin !== undefined) {
+  if (isWildcardHost(effectiveHost) || credential?.publicOrigins !== undefined) {
     const url = new URL(runtime.url);
     for (const origin of networkOrigins(effectiveHost, Number(url.port || 80), credential)) console.log(`${origin}/${url.hash}`);
   }

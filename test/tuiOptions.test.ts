@@ -51,10 +51,19 @@ describe("terminal client options", () => {
     refused([], { [LOGIN_URL_VARIABLE]: "http://127.0.0.1:9/" }, /not a Schaltpult login link/);
   });
 
+  it("passes a change of the saved addresses to the server, with nothing else", () => {
+    assert.deepEqual(parse(["--add-public-origin", "https://a", "--remove-public-origin", "https://b", "--auth-file", "a.json"]), {
+      kind: "setAuth", serverArgs: ["--add-public-origin", "https://a", "--remove-public-origin", "https://b", "--auth-file", "/work/a.json"],
+    });
+    refused(["--add-public-origin"], {}, /needs a value/);
+    refused(["--add-public-origin", "https://a", "--set-auth"], {}, /only go with --auth-file/);
+    refused(["--port", "1", "--add-public-origin", "https://a"], {}, /only go with --auth-file/);
+  });
+
   it("passes credential setup to the server and takes only its options", () => {
     assert.deepEqual(parse(["--set-auth"]), { kind: "setAuth", serverArgs: ["--set-auth"] });
-    assert.deepEqual(parse(["--auth-file", "a.json", "--set-auth", "--public-origin", "https://box", "--allowed-host", "box:443", "--force"]), {
-      kind: "setAuth", serverArgs: ["--auth-file", "/work/a.json", "--set-auth", "--public-origin", "https://box", "--allowed-host", "box:443", "--force"],
+    assert.deepEqual(parse(["--auth-file", "a.json", "--set-auth", "--public-origin", "https://box", "--public-origin", "https://vpn", "--allowed-host", "box:443", "--force"]), {
+      kind: "setAuth", serverArgs: ["--auth-file", "/work/a.json", "--set-auth", "--public-origin", "https://box", "--public-origin", "https://vpn", "--allowed-host", "box:443", "--force"],
     });
     refused(["--set-auth", "hunter2"], {}, /You are asked for/);
     refused(["--set-auth", "--port", "1"], {}, /only writes the password file and exits, so it does not take --port\./);
@@ -65,8 +74,22 @@ describe("terminal client options", () => {
     refused(["--public-origin", "https://box"], {}, /only goes with --set-auth/);
   });
 
+  it("accepts an https address behind a reverse proxy", () => {
+    assert.deepEqual(parse(["--server", "https://box:8443/", "--project", "/srv/p"]), {
+      kind: "run", target: { kind: "remote", origin: "https://box:8443" }, project: "/srv/p",
+    });
+    const link = `https://chat.example/#${TOKEN}`;
+    assert.deepEqual(parse([], { [LOGIN_URL_VARIABLE]: link }), {
+      kind: "run", target: { kind: "remote", origin: "https://chat.example", token: TOKEN },
+    });
+    assert.deepEqual(parse(["--server", "https://chat.example"], { [LOGIN_URL_VARIABLE]: link }), {
+      kind: "run", target: { kind: "remote", origin: "https://chat.example", token: TOKEN },
+    });
+    assert.deepEqual(parseLoginLink(` https://chat.example/#${TOKEN}\n`), { origin: "https://chat.example", token: TOKEN });
+  });
+
   it("refuses what it cannot do", () => {
-    refused(["--server", "https://box"], {}, /does not speak https/);
+    refused(["--server", "ftp://box"], {}, /needs an http/);
     refused(["--server", "http://me:hunter2@box"], {}, /username or password/);
     refused(["--server", "http://box", "--config", "a"], {}, /--config/);
     refused(["--project"], {}, /needs a value/);

@@ -62,6 +62,8 @@ type ChatShellCtx = {
   mountOptionsPanel(): void;
   /** The message bar's marker for a picker field (4B). */
   markerFor(field: FieldRef): HTMLElement | null;
+  /** A local warning in the chat's transcript and message bar. */
+  notice(text: string): void;
   findIdOr(id: string): HTMLElement | undefined;
   composerUpdate(): void;
   chatConnectionLive(): boolean;
@@ -221,6 +223,7 @@ function chatShell(
         if (worktrees !== undefined) {
           ctx.viewState.handles.worktrees = createWorktreesPanel(middle, {
             worktrees, transcript: timeline, restoreFocus,
+            notice: text => ctx.notice(text),
             begin(made, words) {
               // A chat with a history keeps its name.
               if (!hasMessages(ctx.viewState.handles.timelineView?.items() ?? [])) worktrees.rename(chatId, worktreeTitle(made));

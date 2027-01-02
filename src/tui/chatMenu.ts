@@ -22,6 +22,8 @@ import { reviewSummary } from "../presentation/changeReview.js";
 import { changesPage, chatReview, uncommittedPage, type ChangesSource } from "./changesPage.js";
 import { permissionRulesPage } from "./permissionRulesPage.js";
 import { serverSettingsPage } from "./serverSettingsPage.js";
+import { signedInDevicesPage } from "./signedInDevicesPage.js";
+import type { SignedInDevicesAnswer } from "../client/signedInDevices.js";
 import { agentDefinitionsPage } from "./agentDefinitions.js";
 import { savedPromptsPage } from "./savedPromptsPage.js";
 import { SAVED_PROMPTS_COPY } from "../presentation/savedPromptsView.js";
@@ -169,6 +171,8 @@ export type MenuHost = {
   startChat(agentKey: string, projectId?: string): void;
   nextInput(): void;
   browserLink(): BrowserLink;
+  /** Who is signed in to the server, or sign one out. */
+  signedInDevices(signOutId?: string): Promise<SignedInDevicesAnswer | undefined>;
   /** Quit without stopping the server this client started. */
   keepServer?(): void;
   /** Stop a server of this computer that others may use too, and quit. */
@@ -948,6 +952,10 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     open: () => permissionRulesPage({ ask: client.permissionRules, tell: host.tell, refresh: client.refresh, close: host.close }),
   }];
   const serverSettingsEntries = (): MenuEntry[] => [{ id: "server-settings", label: COMMAND_COPY["panel.serverSettings"].label, open: () => serverSettingsPage(client, theme, host) }];
+  const devicesEntries = (): MenuEntry[] => [{
+    id: "signed-in-devices", label: COMMAND_COPY["panel.signedInDevices"].label,
+    open: () => signedInDevicesPage({ ask: host.signedInDevices, tell: host.tell, refresh: client.refresh, close: host.close }),
+  }];
   const resetEntries = (): MenuEntry[] => [{ id: "reset", label: withEllipsis(COMMAND_COPY["panel.resetSettings"].label), ask: reset }];
 
   function optionSearchLeaves(): SearchLeaf[] {
@@ -1083,6 +1091,7 @@ export function chatMenu(client: TuiClient, theme: Theme, host: MenuHost): MenuP
     { id: "agent-definitions", group: "server", build: agentEntries, deeper: agentSearchLeaves },
     { id: "permission-rules", group: "server", build: permissionRuleEntries, deeper: permissionSearchLeaves },
     { id: "server-settings", group: "server", build: serverSettingsEntries, deeper: serverSettingsSearchLeaves },
+    { id: "signed-in-devices", group: "server", build: devicesEntries },
     { id: "reset", group: "server", build: resetEntries },
   ];
 

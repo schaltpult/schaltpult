@@ -8,7 +8,7 @@
   ],
   "counts": {
     "P": 2160,
-    "E": 7110,
+    "E": 7150,
     "R": 0
   },
   "defaulted": [],
@@ -977,6 +977,7 @@
       "authorize allowedHosts and rebinding policy > rejects a wrong Host before any cookie check": "P",
       "authorize allowedHosts and rebinding policy > still rejects Origin mismatches and missing Origin on mutations with an allowed Host": "P",
       "authorize allowedHosts and rebinding policy > still rejects duplicate security headers with an allowed Host": "P",
+      "authorize with the public origin of a proxy > accepts each of several public origins, but never the Host of one with the Origin of another": "E",
       "authorize with the public origin of a proxy > accepts exactly its Host with its https Origin, on every bind": "E",
       "authorize with the public origin of a proxy > closes the port-only Host match of a network bind and admits the stream": "E"
     },
@@ -1774,6 +1775,7 @@
       "the notice bar is quiet for assistive tech and truncates a long title at 320 px": "E"
     },
     "test/browser/webapp/passwordAuth.spec.ts": {
+      "Signed-in devices: one browser signs another out, then itself": "E",
       "a logout after a change of project shows the sign-in form": "E",
       "a logout from another client then sign-in in the same tab shows the mounted chat again without reload": "E",
       "a server without an auth file keeps the empty unauthorized surface and advertises no login methods": "E",
@@ -1781,7 +1783,8 @@
       "bare origin shows the sign-in form: wrong credentials stay on the form, right credentials authorize": "E",
       "logout revokes the session and the old token, shows the form again, and password sign-in works once more": "E",
       "reload, a new tab and a second browser context each work; the second sign-in does not invalidate the first": "E",
-      "the throttle answers 429 with the rate-limit copy and a later attempt succeeds": "E"
+      "the throttle answers 429 with the rate-limit copy and a later attempt succeeds": "E",
+      "two servers on one host name do not sign each other out": "E"
     },
     "test/browser/webapp/pendingStrip.spec.ts": {
       "a row removed between snapshot and click changes only the status line": "E",
@@ -7158,6 +7161,10 @@
       "v2 structured diff row (V5) > shows one change line per entry plus the parsed hunks": "P",
       "v2 structured diff row (V5) > shows operation words, old paths and non-text file types": "P"
     },
+    "test/publicOriginEdit.test.ts": {
+      "changing the public addresses > adds and removes addresses and keeps the password and the allowed hosts": "E",
+      "changing the public addresses > changes nothing when an address is wrong, unknown or named twice, or the file is missing": "E"
+    },
     "test/questionTimeline.test.ts": {
       "captures and preserves the host question anchor": "E",
       "question snapshot reconstruction > keeps the card of an answered question while its content stays": "E",
@@ -7424,6 +7431,11 @@
       "refusal messages (4F) > whole-send refusals > keys a tab-targeted refusal per tab so a second tab cannot replace or clear it": "P",
       "refusal messages (4F) > whole-send refusals > maps only the three attachment reasons and marks the composer": "P",
       "refusal messages (4F) > whole-send refusals > raises nothing for a generic refusal (the delivery sentence speaks)": "P"
+    },
+    "test/refusedAddressLog.test.ts": {
+      "log of refused addresses > names the received and the accepted addresses": "E",
+      "log of refused addresses > shows only printable text of limited length": "E",
+      "log of refused addresses > writes one line per interval and counts the rest": "E"
     },
     "test/refusedCommandAnswers.test.ts": {
       "refused command answers characterisation > agents prefix fallback": "E",
@@ -8900,10 +8912,14 @@
       "chat aggregate rewind > removes the history when the agent answers without the update": "E",
       "chat aggregate rewind > removes the prompt and everything after it, newest first, and ends their cursors": "E",
       "chat aggregate rewind > subagents > counts a child right behind the entity as after a cursor that follows it": "E",
+      "chat aggregate rewind > subagents > keeps a subagent when a rewind goes back to a point after its announcement": "E",
       "chat aggregate rewind > subagents > keeps an earlier child that a removed message gave more work": "E",
       "chat aggregate rewind > subagents > keeps the place of each child across a reconnect that replays": "E",
       "chat aggregate rewind > subagents > lets the agent announce a removed child again, as a new one": "E",
+      "chat aggregate rewind > subagents > moves a subagent only to the row before its own when rows apart are dropped together": "E",
       "chat aggregate rewind > subagents > removes a child announced after the cursor with its descendants, and keeps an earlier one": "E",
+      "chat aggregate rewind > subagents > removes a subagent announced after a plan row that is removed, with its own subagents": "E",
+      "chat aggregate rewind > subagents > removes a subagent announced after message rows dropped together, with its own subagents": "E",
       "chat aggregate rewind > withdraws the offers on a crash and restores them after reconnect (v1)": "E",
       "chat aggregate rewind > withdraws the offers on a crash and restores them after reconnect (v2)": "E",
       "chat/rewind in the VS Code panel > removes the prompt in place and puts it into the composer": "E",
@@ -9261,6 +9277,18 @@
       "shutdownAll policy (FIX-15) > await-retirement creates no budget timer (fake clock cannot end it early)": "E",
       "shutdownAll policy (FIX-15) > numeric policy keeps a bounded referenced timer and clears it when the sweep wins": "E",
       "shutdownAll policy (FIX-15) > numeric policy resolves at its budget when a stalled sweep never retires": "E"
+    },
+    "test/signedInDevices.test.ts": {
+      "sign-ins of the server > a restarted server still knows the devices": "E",
+      "sign-ins of the server > one browser that signs in again stays one device with a new secret": "E",
+      "sign-ins of the server > signing out ends one device and the links it made, and no other": "E",
+      "sign-ins of the server > the cookie has another name for each server and the same after a restart": "E",
+      "sign-ins of the server > the sign-in pushed out by a newer one ends like a signed-out one": "E",
+      "signed-in devices > a signed-out device loses its connection and its access at once; the others stay": "E",
+      "signed-in devices > names browsers and systems, and says so when it cannot": "E",
+      "signed-in devices > reads only well-formed devices": "E",
+      "signed-in devices > tells an old server, a refusal and a lost server apart": "E",
+      "signed-in devices > the terminal page asks before it signs out and never draws control characters": "E"
     },
     "test/slashCommandSeed.test.ts": {
       "commandsCache unit (Quick 261007-jom) > caches [] (a real observation) and returns it": "E",
@@ -10728,6 +10756,9 @@
     "test/tuiHistory.test.ts": {
       "terminal client: saved sessions > the saved sessions stop loading when the list has arrived empty": "P"
     },
+    "test/tuiHttpsProxy.test.ts": {
+      "terminal client behind an HTTPS proxy > signs in, keeps the Secure session cookie, sends the Origin and opens the WebSocket": "E"
+    },
     "test/tuiKeys.test.ts": {
       "terminal client: changing keys > in the menu > changes a key by pressing it, asks before it takes one, and cycles a display mode": "E",
       "terminal client: changing keys > keeps the mode of the file": "E",
@@ -10828,7 +10859,9 @@
       "terminal client: offline commands and pending picks > tells for openChat and openChild chosen offline and records no navigation request": "E"
     },
     "test/tuiOptions.test.ts": {
+      "terminal client options > accepts an https address behind a reverse proxy": "E",
       "terminal client options > connects to a named server and leaves its paths alone": "P",
+      "terminal client options > passes a change of the saved addresses to the server, with nothing else": "E",
       "terminal client options > passes an address to the server it starts, and marks one that the network reaches": "E",
       "terminal client options > passes credential setup to the server and takes only its options": "P",
       "terminal client options > reads a login link only when its token has the server's form": "P",
@@ -11550,14 +11583,29 @@
     },
     "test/worktrees.test.ts": {
       "worktrees in a client > asks once at a time, keeps the list when nobody answers, and forgets another project's": "E",
+      "worktrees in a client > drops a change when the open project changes while it waits for the load": "E",
+      "worktrees in a client > inserts the instructions and tells the warning from git": "E",
+      "worktrees in a client > keeps a warning from git on the wire, bounded in length": "E",
       "worktrees in a client > puts the instructions into the terminal's message box and names an empty chat": "E",
+      "worktrees in a client > sends a create confirmed during a pending load after it, and inserts the instructions": "E",
+      "worktrees in a client > sends a remove confirmed during a pending load after it": "E",
+      "worktrees in a client > shows the warning from git in the web panel after inserting the instructions": "E",
       "worktrees in a client > takes nothing unchecked": "E",
       "worktrees of a real repository > begins in the same folder of the project's part of a repository": "E",
+      "worktrees of a real repository > counts a worktree whose post-checkout hook failed as created, with the hook's warning": "E",
+      "worktrees of a real repository > counts a worktree with a failed hook as created in a project opened through a link": "E",
       "worktrees of a real repository > does not follow a link out of the project, and leaves no branch behind": "E",
       "worktrees of a real repository > does not remove one without a branch, or one that is locked": "E",
+      "worktrees of a real repository > makes a branch whose name is also a tag": "E",
       "worktrees of a real repository > makes one inside the project without a trace in its status": "E",
       "worktrees of a real repository > makes two that are asked for at the same time": "E",
+      "worktrees of a real repository > reads the worktree list without -z, as git before 2.36 requires": "E",
+      "worktrees of a real repository > refuses a name that git expands to another branch, and keeps that branch": "E",
+      "worktrees of a real repository > removes a worktree beyond the displayed limit without reading every worktree": "E",
       "worktrees of a real repository > removes only what holds nothing uncommitted, and keeps the branch": "E",
+      "worktrees of a real repository > reports the new worktree even when the list is too long to show it": "E",
+      "worktrees of a real repository > reports the new worktree when git cannot list any after it": "E",
+      "worktrees of a real repository > says when git cannot list worktrees, while the changes of the project stay": "E",
       "worktrees of a real repository > says why there is none": "E"
     },
     "test/wsClient.test.ts": {

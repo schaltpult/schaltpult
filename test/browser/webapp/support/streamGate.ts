@@ -86,7 +86,7 @@ export type ControlSocket = {
 
 /** A detached server-side control socket carrying the page's session cookie. */
 export async function rawControlSocket(page: Page, initial?: Record<string, unknown>): Promise<ControlSocket> {
-  const cookie = (await page.context().cookies()).find(entry => entry.name === "schaltpult_session");
+  const cookie = (await page.context().cookies()).find(entry => entry.name.startsWith("schaltpult_session_"));
   const origin = new URL(page.url()).origin;
   const ws = new WebSocket(`${origin.replace("http:", "ws:")}/api/stream`, {
     headers: { origin, cookie: `${cookie!.name}=${cookie!.value}` },

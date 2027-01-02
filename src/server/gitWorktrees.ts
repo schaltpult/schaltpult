@@ -31,19 +31,33 @@ export type LinkedWorktree = {
 
 type Listed = { readonly path: string; readonly head: string; readonly branch?: string; readonly usable: boolean };
 
-/** Output of `git worktree list --porcelain -z`; the main one comes first. */
+const KNOWN_FIELDS = new Set(["worktree", "HEAD", "branch", "bare", "detached", "locked", "prunable"]);
+
+/** Output of `git worktree list --porcelain`; the main one comes first. One
+ * field per line, records separated by an empty line. `--porcelain` does not
+ * quote paths: a path that contains a newline is not supported. */
 export function parseWorktrees(output: string): Listed[] {
-  return output.split("\0\0").flatMap((record): Listed[] => {
-    const fields = new Map(record.split("\0").filter(line => line !== "").map(line => {
-      const cut = line.indexOf(" ");
-      return cut === -1 ? [line, ""] as const : [line.slice(0, cut), line.slice(cut + 1)] as const;
-    }));
+  const listed: Listed[] = [];
+  let fields = new Map<string, string>();
+  const push = (): void => {
+    if (fields.size === 0) return;
     const path = fields.get("worktree");
-    if (path === undefined) return [];
-    const head = fields.get("HEAD") ?? "";
-    const branch = fields.get("branch")?.replace(/^refs\/heads\//, "");
-    return [{ path, head, usable: !fields.has("bare") && !fields.has("prunable") && /[1-9a-f]/.test(head), ...(branch === undefined ? {} : { branch }) }];
-  });
+    if (path !== undefined) {
+      const head = fields.get("HEAD") ?? "";
+      const branch = fields.get("branch")?.replace(/^refs\/heads\//, "");
+      listed.push({ path, head, usable: !fields.has("bare") && !fields.has("prunable") && /[1-9a-f]/.test(head), ...(branch === undefined ? {} : { branch }) });
+    }
+    fields = new Map();
+  };
+  for (const line of output.split(/\r?\n/)) {
+    if (line === "") { push(); continue; }
+    const cut = line.indexOf(" ");
+    const key = cut === -1 ? line : line.slice(0, cut);
+    if (!KNOWN_FIELDS.has(key)) continue;
+    fields.set(key, cut === -1 ? "" : line.slice(cut + 1));
+  }
+  push();
+  return listed;
 }
 
 /** Output of `git diff-tree -r -z --no-renames --relative` for two commits. */
@@ -94,9 +108,29 @@ export type Worktrees = {
   readonly skipped: number;
   /** All folders of worktrees within the project, for git lists them as new files. */
   readonly folders: ReadonlySet<string>;
+  /** The list command failed; `linked` is empty. */
+  readonly failure?: Exclude<GitResult, { kind: "ok" }>;
 };
 
 const NONE: Worktrees = { linked: [], skipped: 0, folders: new Set() };
+
+/** How the list names a worktree: its project folder when present, else its top. */
+export function worktreeShownPath(directory: string, prefix: string, top: string, projectInside: boolean): string {
+  return shownFrom(directory, projectInside ? join(resolve(top), prefix) : resolve(top));
+}
+
+type ListedRepository = { readonly main?: Listed; readonly others: readonly Listed[]; readonly failure?: Exclude<GitResult, { kind: "ok" }> };
+
+async function listRepository(run: RunGit, place: RepositoryPlace): Promise<ListedRepository> {
+  if (!isMainCheckout(place)) return { others: [] };
+  const common = resolve(place.directory, place.commonDir);
+  // Most repositories have none; that costs no run of git.
+  if (!await access(join(common, "worktrees")).then(() => true, () => false)) return { others: [] };
+  const listed = await run(place.directory, ["worktree", "list", "--porcelain"]);
+  if (listed.kind !== "ok") return { others: [], failure: listed };
+  const [main, ...others] = parseWorktrees(listed.out.toString("utf8"));
+  return { ...(main === undefined ? {} : { main }), others };
+}
 
 /** Whether the project is, or lies in, the repository's own checkout. */
 export const isMainCheckout = ({ directory, gitDir, commonDir }: RepositoryPlace): boolean =>
@@ -109,15 +143,45 @@ export function placeOf(directory: string, out: Buffer): RepositoryPlace {
   return { directory, prefix, gitDir, commonDir };
 }
 
+export type WorktreeLookup =
+  | { readonly kind: "found"; readonly tree: Pick<LinkedWorktree, "name" | "path" | "directory" | "top" | "branch"> }
+  | { readonly kind: "missing" }
+  | { readonly kind: "failed"; readonly failure: Exclude<GitResult, { kind: "ok" }> };
+
+/** Finds one worktree by the path the list shows or by its branch, among every
+ * one git lists; no limit of 20, no time budget, no reading of its changes. */
+export async function findWorktree(run: RunGit, place: RepositoryPlace, wanted: { readonly path: string } | { readonly branch: string }): Promise<WorktreeLookup> {
+  const { directory, prefix } = place;
+  const { main, others, failure } = await listRepository(run, place);
+  if (failure !== undefined) return { kind: "failed", failure };
+  if (main === undefined) return { kind: "missing" };
+  const top = resolve(directory, ...prefix.split("/").filter(part => part !== "").map(() => ".."));
+  for (const other of others) {
+    if (!other.usable) continue;
+    const own = resolve(other.path);
+    if (own === top) continue;
+    const inside = join(own, prefix);
+    const there = await access(inside).then(() => true, () => false);
+    const path = worktreeShownPath(directory, prefix, other.path, there);
+    if ("path" in wanted ? path !== wanted.path : other.branch !== wanted.branch) continue;
+    return {
+      kind: "found",
+      tree: {
+        name: other.branch ?? slashes(own).split("/").at(-1)!, path, directory: inside, top: other.path,
+        ...(other.branch === undefined ? {} : { branch: other.branch }),
+      },
+    };
+  }
+  return { kind: "missing" };
+}
+
 /** A project that is a linked worktree itself shows only its own changes.
  * With `all`, those without a difference are there too. */
 export async function readWorktrees(run: RunGit, place: RepositoryPlace, now: () => number, options: { readonly all?: true; readonly budgetMs?: number } = {}): Promise<Worktrees> {
   const { directory, prefix } = place;
-  if (!isMainCheckout(place)) return NONE;
   const common = resolve(directory, place.commonDir);
-  // Most repositories have none; that costs no run of git.
-  if (!await access(join(common, "worktrees")).then(() => true, () => false)) return NONE;
-  const [main, ...others] = parseWorktrees(textOf(await run(directory, ["worktree", "list", "--porcelain", "-z"])) ?? "");
+  const { main, others, failure } = await listRepository(run, place);
+  if (failure !== undefined) return { ...NONE, failure };
   if (main === undefined) return NONE;
   const top = resolve(directory, ...prefix.split("/").filter(part => part !== "").map(() => ".."));
   const folders = new Set(others.map(({ path }) => `${shownFrom(directory, resolve(path))}/`));
@@ -138,7 +202,7 @@ export async function readWorktrees(run: RunGit, place: RepositoryPlace, now: ()
     const found = there ? await readOne(inside, other.head) : undefined;
     if (options.all !== true && found !== undefined && found.commits === 0 && found.entries.length === 0) continue;
     linked.push({
-      name: other.branch ?? slashes(own).split("/").at(-1)!, path: shownFrom(directory, there ? inside : own), directory: inside, top: other.path,
+      name: other.branch ?? slashes(own).split("/").at(-1)!, path: worktreeShownPath(directory, prefix, other.path, there), directory: inside, top: other.path,
       ...(other.branch === undefined ? {} : { branch: other.branch }),
       ...(found === undefined ? {} : { found }),
     });

@@ -3,6 +3,7 @@ import { request } from "node:http";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sessionCookieName } from "../src/server/sessionCookie.js";
 import { startIsolatedStandalone, type IsolatedServer } from "./support/isolatedServer.js";
 import { openHostSession } from "./support/standaloneApi.js";
 
@@ -40,6 +41,7 @@ describe("local request policy", () => {
   it("rejects invalid host and origin before session access", async () => {
     const runtime = await startIsolatedStandalone({ port: 0, config: { kind: "default" } });
     try {
+      const name = sessionCookieName(runtime.stateDir);
       const url = new URL(runtime.url);
       const probe = (path: string, headers: Record<string, string>, method = "GET") => new Promise<number>((resolve, reject) => {
         const req = request(`${url.origin}${path}`, { method, headers }, res => { res.resume(); res.on("end", () => resolve(res.statusCode!)); });
@@ -51,7 +53,7 @@ describe("local request policy", () => {
       assert.equal(await probe("/api/session", { "sec-fetch-site": "cross-site" }), 403);
       assert.equal(await probe("/api/session", {}), 401);
       assert.equal(await probe("/api/session", {}, "POST"), 403);
-      assert.equal(await probe("/api/session", { cookie: "schaltpult_session=a; schaltpult_session=b" }), 403);
+      assert.equal(await probe("/api/session", { cookie: `${name}=a; ${name}=b` }), 403);
     } finally { await runtime.dispose(); }
   });
   it("serves the shell for a project-specific address-bar navigation", async () => {

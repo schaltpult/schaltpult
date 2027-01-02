@@ -1,7 +1,7 @@
 // "Worktrees" over the transcript: make one for this chat, tell the agent to
 // work in one that is there, and remove those that are done.
 
-import { removeQuestion, worktreeAbout, worktreeInstructions, WORKTREES_COPY, worktreesNote } from "../presentation/worktrees.js";
+import { removeQuestion, worktreeAbout, worktreeInstructions, WORKTREES_COPY, worktreesNote, worktreeWarning } from "../presentation/worktrees.js";
 import type { WorktreeRow } from "../wire/worktrees.js";
 import type { WorktreesAccess } from "./capabilities.js";
 import { button, h } from "./dom.js";
@@ -11,6 +11,8 @@ type WorktreesEnv = {
   worktrees: WorktreesAccess;
   /** Names the chat and puts the words into its message box; false when they do not fit. */
   begin(worktree: { readonly name: string; readonly path: string }, words: string): boolean;
+  /** A local notice after the panel closes. */
+  notice?(text: string): void;
   transcript: HTMLElement;
   restoreFocus(): void;
 };
@@ -42,7 +44,9 @@ export function createWorktreesPanel(container: HTMLElement, env: WorktreesEnv):
     said = "";
     void worktrees.create(refs.name.value).then(made => {
       // The user may have gone to another chat, whose message box is not meant.
-      if (made !== undefined && panel.refs === refs) begin(made);
+      if (made === undefined || panel.refs !== refs) return;
+      begin(made);
+      if (made.warning !== undefined) env.notice?.(worktreeWarning(made.warning));
     });
   }
 

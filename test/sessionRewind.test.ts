@@ -19,6 +19,7 @@ import { minimalContext, loadWebviewModule, renderer, type Element } from "./sup
 import { loadHostPanel, startChatted, waitForValue, waitUntil } from "./support/panelHostHarness.js";
 import { settle, until } from "./support/ticks.js";
 import { chunk, cursor, idle, image, running } from "./support/sessionUpdates.js";
+import { PNG_1X1_B64 } from "./support/png.js";
 
 const rewound = (cursorId: string) => ({ sessionUpdate: "session_rewound", cursorId });
 const HISTORY = [
@@ -218,6 +219,60 @@ describe("chat aggregate rewind", () => {
       assert.deepEqual(names(f.chat), ["early", "late"]);
       f.update(rewound("c2"));
       assert.deepEqual(names(f.chat), ["early"]);
+    });
+
+    const planUpdate = (planId: string) => ({ sessionUpdate: "plan_update", plan: { type: "items", planId, entries: [{ content: "step", priority: "high", status: "pending" }] } });
+    const planRemoved = (planId: string) => ({ sessionUpdate: "plan_removed", planId });
+    const promptBefore = (cursorId: string, messageId: string, text: string) => [
+      cursor(cursorId, "user_message", messageId, "before", { capabilities: { fork: {}, rewind: {} } }),
+      chunk("user", messageId, text),
+    ];
+
+    it("removes a subagent announced after a plan row that is removed, with its own subagents", async () => {
+      const f = await start([...promptBefore("c1", "m1", "first"), planUpdate("p1")]);
+      f.update(child("late", "Late"));
+      f.update(child("grandchild", "Grandchild"), "late");
+      f.update(planRemoved("p1"));
+      assert.deepEqual(await f.chat.rewindSession(rowOf(f.chat, "first")), { ok: true, promptText: "first" });
+      assert.deepEqual(names(f.chat), []);
+      assert.equal(rows(f.chat), 0);
+    });
+
+    it("removes a subagent announced after message rows dropped together, with its own subagents", async () => {
+      const images = { sessionUpdate: "agent_message", messageId: "m2", content: [
+        { type: "text", text: "answer" },
+        { type: "image", data: PNG_1X1_B64, mimeType: "image/png" },
+        { type: "image", data: PNG_1X1_B64, mimeType: "image/png" },
+      ] };
+      const f = await start([...promptBefore("c1", "m1", "first"), images]);
+      f.update(child("late", "Late"));
+      f.update(child("grandchild", "Grandchild"), "late");
+      f.update({ sessionUpdate: "agent_message", messageId: "m2", content: [{ type: "text", text: "answer" }] });
+      assert.deepEqual(texts(f.chat), ["first", "answer"]);
+      assert.deepEqual(await f.chat.rewindSession(rowOf(f.chat, "first")), { ok: true, promptText: "first" });
+      assert.deepEqual(names(f.chat), []);
+      assert.equal(rows(f.chat), 0);
+    });
+
+    it("moves a subagent only to the row before its own when rows apart are dropped together", async () => {
+      const picture = { type: "image", data: PNG_1X1_B64, mimeType: "image/png" };
+      const message = (...content: unknown[]) => ({ sessionUpdate: "agent_message", messageId: "m2", content });
+      const f = await start([...promptBefore("c1", "m1", "first"), message(picture), ...promptBefore("c2", "m3", "second"), message(picture, picture)]);
+      assert.equal(f.chat.snapshot().items.at(-1)?.type, "image", "the second picture comes after the second prompt");
+      f.update(child("late", "Late"));
+      f.update(message());
+      assert.deepEqual(await f.chat.rewindSession(rowOf(f.chat, "second")), { ok: true, promptText: "second" });
+      assert.deepEqual(names(f.chat), []);
+    });
+
+    it("keeps a subagent when a rewind goes back to a point after its announcement", async () => {
+      const f = await start([...promptBefore("c1", "m1", "first"), planUpdate("p1")]);
+      f.update(child("late", "Late"));
+      f.update(planRemoved("p1"));
+      f.update(cursor("c2", "user_message", "m3", "before", { capabilities: { fork: {}, rewind: {} } }));
+      f.update(chunk("user", "m3", "second"));
+      assert.deepEqual(await f.chat.rewindSession(rowOf(f.chat, "second")), { ok: true, promptText: "second" });
+      assert.deepEqual(names(f.chat), ["late"]);
     });
   });
 

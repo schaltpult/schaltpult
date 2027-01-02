@@ -54,6 +54,8 @@ import { createWorktreeManager } from "./worktreeManager.js";
 import { createStaticRoutes } from "./staticRoutes.js";
 import { createAuthRoutes } from "./authRoutes.js";
 import { createLevelledLog } from "../util/log.js";
+import { sessionCookieName } from "./sessionCookie.js";
+import { createRefusedAddressLog } from "./refusedAddressLog.js";
 import { httpOrigin, isWildcardHost } from "../util/bindAddress.js";
 import { isLoopbackHost } from "../util/loopback.js";
 import type { SessionLoginMethod } from "../wire/sessionProbe.js";
@@ -141,7 +143,9 @@ export type StandaloneServer = Server & {
 
 export function createStandaloneServer(options: Pick<ServerOptions, "host" | "config" | "clientVersion" | "stateDir" | "support" | "webappMainPath" | "buildId" | "cloneTicketTtlMs" | "maxPromptFrameBytes" | "uploadYield" | "authHandoff" | "credential" | "now" | "resetHooks"> = { config: { kind: "default" } }): StandaloneServer {
   const credential = options.credential ?? options.authHandoff?.credential;
-  const auth = createRuntimeAuthorization(options.authHandoff, credential);
+  // The state root is resolved once and shared by every store.
+  const stateDir = options.stateDir ?? resolveStateDir(process.env);
+  const auth = createRuntimeAuthorization(options.authHandoff, credential, undefined, { cookieName: sessionCookieName(stateDir) });
   const loginThrottle = createLoginThrottle(options.now ?? Date.now);
   const loginMethods = (): SessionLoginMethod[] => credential === undefined ? [] : ["password"];
   const bindHost = options.host ?? "127.0.0.1";
@@ -152,8 +156,6 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
   const settingsPath = settingsPathFor(configPath);
   // One process-wide levelled log over stderr; starts at info before settings load.
   const log = createStandaloneLog();
-  // The state root is resolved once and shared by every store.
-  const stateDir = options.stateDir ?? resolveStateDir(process.env);
   const catalog = createProjectCatalog({ stateDir, log });
   const configuration = createConfigurationStore({ stateDir, log });
   const agentDefinitions = createAgentDefinitionResolver({ configPath, configuration, log });
@@ -317,6 +319,12 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     routes[route] = { access: "session", handler };
   }
   const buildId = options.buildId ?? BUILD_ID;
+  const refusedAddress = createRefusedAddressLog({
+    log,
+    networkExposed,
+    ...(credential?.allowedHosts === undefined ? {} : { allowedHosts: credential.allowedHosts }),
+    ...(credential?.publicOrigins === undefined ? {} : { publicOrigins: credential.publicOrigins }),
+  });
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     // Names this process so a tab can tell a restarted server from the dying one.
     res.setHeader(RUNTIME_TAG_HEADER, runtimeTagOf(runtimeId));
@@ -335,7 +343,8 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     if (entry === undefined && projectRead === undefined) { send(404, '{"error":"not found"}'); return; }
     const address = server.address();
     if (!address || typeof address === "string") { send(403, '{"error":"forbidden"}'); return; }
-    const verdict = authorize(req, address.port, access ?? "session", auth, networkExposed, credential?.allowedHosts, credential?.publicOrigin);
+    const verdict = authorize(req, address.port, access ?? "session", auth, networkExposed, credential?.allowedHosts, credential?.publicOrigins);
+    if (verdict === 403) refusedAddress(req, address.port);
     if (verdict !== 200) { send(verdict, verdict === 401 ? '{"error":"unauthorized"}' : '{"error":"forbidden"}'); return; }
     if (entry !== undefined) { await entry.handler({ req, res, send }); return; }
     // The project reads below.
@@ -431,8 +440,9 @@ export function createStandaloneServer(options: Pick<ServerOptions, "host" | "co
     ports,
     runtimeId,
     networkExposed,
+    refusedAddress,
     ...(credential?.allowedHosts === undefined ? {} : { allowedHosts: credential.allowedHosts }),
-    ...(credential?.publicOrigin === undefined ? {} : { publicOrigin: credential.publicOrigin }),
+    ...(credential?.publicOrigins === undefined ? {} : { publicOrigins: credential.publicOrigins }),
     catalogFor: projectId => agentDefinitions.forSpawn(projectId),
     saveAgentDefinition: request => agentDefinitions.save(request),
     removeAgentDefinition: request => agentDefinitions.remove(request),

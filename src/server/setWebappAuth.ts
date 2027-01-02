@@ -13,7 +13,7 @@ import {
   PASSWORD_MIN_LENGTH,
   USERNAME_MAX_LENGTH,
   validateAllowedHosts,
-  validatePublicOrigin,
+  validatePublicOrigins,
   writeAuthFile,
   type AuthCredential,
 } from "./authFile.js";
@@ -21,7 +21,7 @@ import {
 export type SetWebappAuthOptions = {
   path: string;
   allowedHosts?: readonly string[];
-  publicOrigin?: string;
+  publicOrigins?: readonly string[];
   force?: boolean;
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream;
@@ -34,7 +34,9 @@ export async function runSetWebappAuth(options: SetWebappAuthOptions): Promise<b
   const validatedHosts = options.allowedHosts !== undefined && options.allowedHosts.length > 0
     ? validateAllowedHosts(options.allowedHosts)
     : undefined;
-  const publicOrigin = options.publicOrigin === undefined ? undefined : validatePublicOrigin(options.publicOrigin);
+  const publicOrigins = options.publicOrigins !== undefined && options.publicOrigins.length > 0
+    ? validatePublicOrigins(options.publicOrigins)
+    : undefined;
 
   let muted = false;
   // Readline echoes typed characters through its output stream; filter them
@@ -149,7 +151,7 @@ export async function runSetWebappAuth(options: SetWebappAuthOptions): Promise<b
       username,
       passwordHash: await hashPassword(password),
       ...(validatedHosts === undefined ? {} : { allowedHosts: validatedHosts }),
-      ...(publicOrigin === undefined ? {} : { publicOrigin }),
+      ...(publicOrigins === undefined ? {} : { publicOrigins }),
     };
     await writeAuthFile(path, credential);
     output.write(`Wrote ${path}\n`);

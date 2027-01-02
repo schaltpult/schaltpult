@@ -82,7 +82,7 @@ describe("local server record", () => {
     await withHttp((req, res) => {
       req.on("data", chunk => { seen += String(chunk); });
       req.on("end", () => {
-        res.setHeader("Set-Cookie", "schaltpult_session=forged");
+        res.setHeader("Set-Cookie", "schaltpult_session_0=forged");
         res.end(JSON.stringify({ ok: true, proof: (JSON.parse(seen) as LocalSignInRequest).proof }));
       });
     }, async origin => {

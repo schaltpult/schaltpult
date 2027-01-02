@@ -78,6 +78,8 @@ export function createTimelineReducer(
     budget?: TimelineBudget;
     /** The session a tool call refers to, when the user can go to it. */
     sessionTarget?: (sessionId: string) => SessionTarget | undefined;
+    /** A row left the timeline outside a rewind; `previous` is the row before it. */
+    onRowsRemoved?: (removed: ReadonlySet<string>, previous: string | null) => void;
     /** Host clock — injected for deterministic tests. */
     now?: () => number;
   },
@@ -163,6 +165,17 @@ export function createTimelineReducer(
     if (index < 0) return;
     rows.splice(index, 1);
     reindexMessageKey(key);
+  }
+  /** The one route for rows removed outside a rewind. One at a time, so that
+   * each is reported with the row that stays before it, also when they are apart. */
+  function removeRows(rows: readonly TimelineItem[]): TimelineOp[] {
+    for (const row of rows) {
+      const index = items.indexOf(row);
+      if (index >= 0) items.splice(index, 1);
+      removeMessageRow(row);
+      if (index >= 0) opts?.onRowsRemoved?.(new Set([row.id]), items[index - 1]?.id ?? null);
+    }
+    return rows.map(row => ({ kind: "remove", id: row.id }));
   }
   function messageRoleForEntity(type: Parameters<TimelineReducer["rowOfEntity"]>[0]): NormalizedRole | undefined {
     switch (type) {
@@ -669,12 +682,7 @@ export function createTimelineReducer(
       pushOp(patchOf(existingText));
     }
     if (removedRows.length > 0) {
-      for (const row of removedRows) {
-        const index = items.indexOf(row);
-        if (index >= 0) items.splice(index, 1);
-      }
-      for (const row of removedRows) removeMessageRow(row);
-      for (const row of removedRows) pushOp({ kind: "remove", id: row.id });
+      for (const op of removeRows(removedRows)) pushOp(op);
     }
     for (const slot of slots) {
       const result = results.get(slot)!;
@@ -1049,9 +1057,7 @@ export function createTimelineReducer(
     if (existing === undefined) return null;
     flushPresentation();
     plans.delete(planId);
-    const index = items.indexOf(existing);
-    if (index >= 0) items.splice(index, 1);
-    return envelope({ kind: "remove", id: existing.id });
+    return envelope(removeRows([existing])[0]!);
   }
 
   /** The row takes its place at the first update for its id. */

@@ -1052,6 +1052,7 @@ export function createApp(root: HTMLElement, page?: Page, handover?: Handover): 
     ...hostPort,
     ...connectionPort,
     openReset: () => reset.open(),
+    http,
     drawerHome,
   });
   settings.mount();

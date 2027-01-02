@@ -4,11 +4,11 @@
 // and the repository it belongs to. Nothing is ever forced: git itself refuses
 // to remove a worktree with uncommitted work, and its branch always stays.
 
-import { lstat, mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
-import type { WorktreeProblem, WorktreesAnswer } from "../wire/worktrees.js";
+import { access, lstat, mkdir, writeFile } from "node:fs/promises";
+import { join, resolve } from "node:path";
+import { MAX_WORKTREE_WARNING, type WorktreeProblem, type WorktreesAnswer } from "../wire/worktrees.js";
 import { createRunGit, type GitResult, type RunGit } from "./gitCommand.js";
-import { isMainCheckout, PLACE_ARGS, placeOf, readWorktrees, type LinkedWorktree, type RepositoryPlace } from "./gitWorktrees.js";
+import { findWorktree, isMainCheckout, PLACE_ARGS, placeOf, readWorktrees, worktreeShownPath, type RepositoryPlace } from "./gitWorktrees.js";
 
 const FOLDER = ".worktrees";
 /** A large checkout, or a large folder to delete. */
@@ -23,7 +23,7 @@ export type WorktreeManager = {
   remove(projectId: string, directory: string, path: string): Promise<WorktreesAnswer>;
 };
 
-type Outcome = Pick<WorktreesAnswer, "problem" | "detail">;
+type Outcome = Pick<WorktreesAnswer, "problem" | "detail" | "created" | "warning">;
 
 /** A folder for a branch: `fix/login` becomes `fix-login`. */
 export function folderName(branch: string): string {
@@ -31,12 +31,18 @@ export function folderName(branch: string): string {
   return name === "" ? "worktree" : name;
 }
 
+function saidLine(result: Exclude<GitResult, { kind: "ok" }>): string | undefined {
+  if (result.kind !== "exit") return undefined;
+  const said = result.stderr.split("\n").map(line => line.trim()).filter(line => line !== "");
+  const line = said.find(each => /^(fatal|error):/.test(each)) ?? said.at(-1);
+  return line === undefined ? undefined : line.slice(0, MAX_DETAIL);
+}
+
 function failure(result: Exclude<GitResult, { kind: "ok" }>): Outcome {
   if (result.kind === "missing") return { problem: "unavailable" };
   if (result.kind === "limit") return { problem: "failed", detail: "git took too long" };
-  const said = result.stderr.split("\n").map(line => line.trim()).filter(line => line !== "");
-  const line = said.find(each => /^(fatal|error):/.test(each)) ?? said.at(-1) ?? "";
-  return { problem: "failed", ...(line === "" ? {} : { detail: line.slice(0, MAX_DETAIL) }) };
+  const line = saidLine(result);
+  return { problem: "failed", ...(line === undefined ? {} : { detail: line }) };
 }
 
 export function createWorktreeManager(deps: {
@@ -68,15 +74,24 @@ export function createWorktreeManager(deps: {
 
   const read = (place: RepositoryPlace) => readWorktrees(run, place, () => performance.now(), { all: true, budgetMs: LIST_MS });
 
-  async function answer(place: RepositoryPlace, more: Outcome & { readonly createdAt?: string } = {}): Promise<WorktreesAnswer> {
-    const { createdAt, ...outcome } = more;
-    const { linked, skipped } = await read(place);
-    const created = createdAt === undefined ? undefined : linked.find(each => each.branch === createdAt);
+  async function answer(place: RepositoryPlace, more: Outcome = {}): Promise<WorktreesAnswer> {
+    const { created, warning, ...outcome } = more;
+    const { linked, skipped, failure: listFailure } = await read(place);
     return {
+      // What was done or refused counts more than a list that cannot be read after it.
+      ...(listFailure !== undefined && created === undefined ? failure(listFailure) : {}),
       worktrees: linked.map(({ name, path, found }) => ({ name, path, ...(found === undefined ? {} : { found: { commits: found.commits, changed: found.entries.length } }) })),
       ...(skipped === 0 ? {} : { skipped }), ...outcome,
-      ...(created === undefined ? {} : { created: { name: created.name, path: created.path } }),
+      ...(created === undefined ? {} : { created }),
+      ...(warning === undefined ? {} : { warning }),
     };
+  }
+
+  /** The path as the list shows it, computed from the worktree path we chose. */
+  async function shownPathOf(place: RepositoryPlace, top: string): Promise<string> {
+    const inside = join(resolve(top), place.prefix);
+    const there = await access(inside).then(() => true, () => false);
+    return worktreeShownPath(place.directory, place.prefix, top, there);
   }
 
   /** A folder of our own that git ignores as a whole, without a change to the
@@ -95,21 +110,33 @@ export function createWorktreeManager(deps: {
     return undefined;
   }
 
-  async function add(place: RepositoryPlace, branch: string): Promise<Outcome & { readonly createdAt?: string }> {
+  async function add(place: RepositoryPlace, branch: string): Promise<Outcome> {
     const { directory } = place;
-    if ((await run(directory, ["check-ref-format", "--branch", branch])).kind !== "ok") return { problem: "bad-name" };
+    const checked = await run(directory, ["check-ref-format", "--branch", branch]);
+    // `@{-1}` and friends expand to another branch here; a literal branch by that name is no branch.
+    if (checked.kind !== "ok" || checked.out.toString("utf8").replace(/\r?\n$/, "") !== branch) return { problem: "bad-name" };
     if ((await run(directory, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])).kind !== "ok") return { problem: "no-commit" };
     if ((await run(directory, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])).kind === "ok") return { problem: "branch-exists" };
     const path = await freeFolder(directory, branch);
     if (path === undefined) return { problem: "failed", detail: `${FOLDER} is not a folder that can be written` };
-    const added = await run(directory, ["worktree", "add", "--quiet", "-b", branch, "--", path, "HEAD"], { timeoutMs: WORK_MS });
-    if (added.kind === "ok") return { createdAt: branch };
-    // Git makes the branch first. Without `-D` it goes only while it holds nothing of its own.
+    const branched = await run(directory, ["branch", "--no-track", "--", branch, "HEAD"]);
+    if (branched.kind !== "ok") return failure(branched);
+    const added = await run(directory, ["worktree", "add", "--quiet", "--", path, branch], { timeoutMs: WORK_MS });
+    // By branch, which only our worktree can be on: git may name its folder
+    // differently, as when the project was opened through a link.
+    const listed = added.kind === "ok" || added.kind === "exit" ? await findWorktree(run, place, { branch }) : undefined;
+    const shown = listed?.kind === "found" ? listed.tree.path : undefined;
+    if (added.kind === "ok") return { created: { name: branch, path: shown ?? await shownPathOf(place, path) } };
+    // A failing post-checkout hook exits non-zero after branch and folder are complete.
+    if (shown !== undefined) {
+      return { created: { name: branch, path: shown }, warning: (saidLine(added) ?? "git exited with an error").slice(0, MAX_WORKTREE_WARNING) };
+    }
+    // Our own branch exists now; without `-D` it goes only while it holds nothing of its own.
     await run(directory, ["branch", "--quiet", "-d", "--", branch]);
     return failure(added);
   }
 
-  async function drop(place: RepositoryPlace, tree: LinkedWorktree | undefined): Promise<Outcome> {
+  async function drop(place: RepositoryPlace, tree: { readonly top: string; readonly branch?: string } | undefined): Promise<Outcome> {
     if (tree === undefined) return { problem: "gone" };
     if (tree.branch === undefined) return { problem: "no-branch" };
     const removed = await run(place.directory, ["worktree", "remove", "--", tree.top], { timeoutMs: WORK_MS });
@@ -126,13 +153,16 @@ export function createWorktreeManager(deps: {
       const place = await placeFor(projectId, directory);
       if (typeof place === "string") return { worktrees: [], problem: place };
       const outcome = await add(place, name.trim().replace(/\s+/g, "-"));
-      if (outcome.createdAt !== undefined) deps.note(projectId, `worktree created for the branch ${outcome.createdAt}`);
+      if (outcome.created !== undefined) deps.note(projectId, `worktree created for the branch ${outcome.created.name}`);
       return answer(place, outcome);
     }),
     remove: (projectId, directory, path) => inTurn(projectId, async () => {
       const place = await placeFor(projectId, directory);
       if (typeof place === "string") return { worktrees: [], problem: place };
-      const outcome = await drop(place, (await read(place)).linked.find(each => each.path === path));
+      const found = await findWorktree(run, place, { path });
+      const outcome = found.kind === "found" ? await drop(place, found.tree)
+        : found.kind === "failed" ? failure(found.failure)
+        : { problem: "gone" as const };
       if (outcome.problem === undefined) deps.note(projectId, `worktree removed: ${path}`);
       return answer(place, outcome);
     }),

@@ -3,6 +3,7 @@
 // developer's ~/.config/schaltpult/auth.json never leaks into a run, and its
 // own `--port 0` server.
 
+import { clickHeaderMenu } from "./support/headerMenu.js";
 import { expect, type Page } from "@playwright/test";
 import { randomBytes, scryptSync } from "node:crypto";
 import { chmod, mkdir, realpath, rm, writeFile } from "node:fs/promises";
@@ -128,7 +129,7 @@ test("bare origin shows the sign-in form: wrong credentials stay on the form, ri
     await expect(login).toBeHidden();
     expect(await page.evaluate(() => location.hash)).toBe("");
     const cookies = await context.cookies();
-    const session = cookies.find(cookie => cookie.name === "schaltpult_session");
+    const session = cookies.find(cookie => cookie.name.startsWith("schaltpult_session_"));
     expect(session).toMatchObject({ httpOnly: true, sameSite: "Strict", path: "/" });
     expect(await page.evaluate(async () => {
       const response = await fetch("/api/session");
@@ -207,8 +208,8 @@ test("reload, a new tab and a second browser context each work; the second sign-
       await expect(page2.locator("#app")).toHaveAttribute("data-state", "authorized");
 
       // Both contexts keep their own independent sessions.
-      const firstCookie = (await context.cookies()).find(cookie => cookie.name === "schaltpult_session");
-      const secondCookie = (await second.cookies()).find(cookie => cookie.name === "schaltpult_session");
+      const firstCookie = (await context.cookies()).find(cookie => cookie.name.startsWith("schaltpult_session_"));
+      const secondCookie = (await second.cookies()).find(cookie => cookie.name.startsWith("schaltpult_session_"));
       expect(firstCookie?.value).toBeTruthy();
       expect(secondCookie?.value).toBeTruthy();
       expect(firstCookie?.value).not.toBe(secondCookie?.value);
@@ -386,4 +387,62 @@ test("another device goes to the project and the chat of the first one after its
     await expect(other.locator(`#app .selected[data-chat-id="${chatId}"]`).first()).toBeAttached();
     await expect(composer(other)).toBeVisible();
   } finally { await phone.close(); await ctx.dispose(); }
+});
+
+test("Signed-in devices: one browser signs another out, then itself", async ({ page, browser }) => {
+  const ctx: AuthServer = await startAuthServer();
+  const other = await browser.newContext();
+  try {
+    await page.goto(ctx.origin);
+    await signIn(page);
+    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
+    const phone = await other.newPage();
+    await phone.goto(ctx.origin);
+    await signIn(phone);
+    await expect(phone.locator("#app")).toHaveAttribute("data-state", "authorized");
+
+    await clickHeaderMenu(page, "Settings");
+    const devices = page.locator("#settings-devices [data-role='device']");
+    await expect(devices).toHaveCount(2);
+    await expect(devices.first()).toContainText("(this device)");
+    await expect(devices.nth(1)).toContainText("Connected now");
+
+    await devices.nth(1).getByRole("button").click();
+    await page.locator("[data-role='confirm-cancel']").click();
+    await expect(devices).toHaveCount(2);
+    await expect(phone.locator("#app")).toHaveAttribute("data-state", "authorized");
+    await devices.nth(1).getByRole("button").click();
+    await page.locator("[data-role='confirm-accept']").click();
+    await expect(devices).toHaveCount(1);
+    await expect(page.locator("[data-role='devices-status']")).toHaveText("The device is signed out.");
+    await expect(phone.locator("[data-role='login']")).toBeVisible();
+    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
+
+    await devices.first().getByRole("button").click();
+    await page.locator("[data-role='confirm-accept']").click();
+    await expect(page.locator("[data-role='login']")).toBeVisible();
+  } finally {
+    await other.close();
+    await ctx.dispose();
+  }
+});
+
+test("two servers on one host name do not sign each other out", async ({ page, context }) => {
+  const first: AuthServer = await startAuthServer();
+  let second: AuthServer | undefined;
+  try {
+    second = await startAuthServer();
+    await page.goto(first.origin);
+    await signIn(page);
+    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
+    const tab = await context.newPage();
+    await tab.goto(second.origin);
+    await signIn(tab);
+    await expect(tab.locator("#app")).toHaveAttribute("data-state", "authorized");
+    await page.reload();
+    await expect(page.locator("#app")).toHaveAttribute("data-state", "authorized");
+  } finally {
+    await first.dispose();
+    await second?.dispose();
+  }
 });

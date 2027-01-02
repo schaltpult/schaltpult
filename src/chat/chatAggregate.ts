@@ -62,6 +62,10 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     scheduler: presentation,
     onPresent: (env) => emitOp(env.op),
     sessionTarget: (sessionId) => subagents.sessionTarget(sessionId),
+    onRowsRemoved: (removed, previous) => {
+      const owner = lc.current();
+      if (owner !== undefined) reanchorRows(owner, removed, previous, "keep");
+    },
   });
   /** This chat created its session, and no prompt has gone out in it yet. */
   let createdUnsent = false;
@@ -300,6 +304,11 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
   const owns = (owner: GenerationOwner): boolean => lc.owns(owner);
   const protocolVersionOf = (owner: GenerationOwner): ProtocolVersion | undefined =>
     owner.connection?.peer.protocolVersion;
+  /** The one reanchor route: cards and subagent positions follow removed rows. */
+  function reanchorRows(owner: GenerationOwner, removed: ReadonlySet<string>, previous: string | null, settled: "keep" | "drop"): void {
+    interactions.reanchor(owner, removed, previous, settled);
+    subagents.reanchor(removed, previous);
+  }
 
   // Fork and rewind: the cursors the agent offers and the two requests.
   const forkRewind = createForkRewind({
@@ -330,8 +339,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     childrenCut: (owner, index) => subagents.rewindTo(owner, index),
     historyCut: (owner, removed, previous) => {
       // Settled cards of the removed history go with it; an open one still needs its answer.
-      interactions.reanchor(owner, removed, previous, "drop");
-      subagents.reanchor(removed, previous);
+      reanchorRows(owner, removed, previous, "drop");
       clearRecordMessages();
     },
     afterRewind: () => syncBackground(),
@@ -444,10 +452,7 @@ export function createChatAggregate({ agentDefinition, cwd, chatId, deps: inputD
     emitRecord: (record) => emitRecord(record),
     limitName: (limit) => quota.nameOf(limit),
     promptFailureSpec,
-    reanchor: (owner, removed, previous, settled) => {
-      interactions.reanchor(owner, removed, previous, settled);
-      subagents.reanchor(removed, previous);
-    },
+    reanchor: (owner, removed, previous, settled) => reanchorRows(owner, removed, previous, settled),
     settleV2Insertion: (owner, echo, messageId) => updates.settleV2Insertion(owner, echo, messageId),
     applyUpdate: (owner, update) => updates.applyUpdate(owner, update),
     routeAuthError,

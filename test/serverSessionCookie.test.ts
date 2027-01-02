@@ -45,13 +45,16 @@ describe("server session cookie contract", () => {
       });
       assert.equal(redeemed.status, 200);
       const serverCookie = redeemed.headers["set-cookie"]![0]!.split(";")[0]!;
+      const [serverName, serverSecret] = serverCookie.split("=") as [string, string];
+      assert.match(serverName, /^schaltpult_session_[0-9a-f]{12}$/);
       const cases: Array<{ label: string; local: string | undefined; server: string | undefined; authorizeSession: 200 | 401 | 403; getSession: 200 | 401 | 403 }> = [
         { label: "none", local: undefined, server: undefined, authorizeSession: 401, getSession: 401 },
         { label: "valid", local: `schaltpult_session=${session}`, server: serverCookie, authorizeSession: 200, getSession: 200 },
         { label: "two valid", local: `schaltpult_session=${session}; schaltpult_session=${session}`, server: `${serverCookie}; ${serverCookie}`, authorizeSession: 403, getSession: 403 },
-        { label: "valid and invalid", local: `schaltpult_session=${session}; schaltpult_session=bad`, server: `${serverCookie}; schaltpult_session=bad`, authorizeSession: 403, getSession: 403 },
-        { label: "empty value", local: "schaltpult_session=", server: "schaltpult_session=", authorizeSession: 401, getSession: 401 },
-        { label: "prefix trap", local: `schaltpult_session_x=${session}`, server: `schaltpult_session_x=${serverCookie.slice("schaltpult_session=".length)}`, authorizeSession: 401, getSession: 401 },
+        { label: "valid and invalid", local: `schaltpult_session=${session}; schaltpult_session=bad`, server: `${serverCookie}; ${serverName}=bad`, authorizeSession: 403, getSession: 403 },
+        { label: "empty value", local: "schaltpult_session=", server: `${serverName}=`, authorizeSession: 401, getSession: 401 },
+        { label: "prefix trap", local: `schaltpult_session_x=${session}`, server: `${serverName}x=${serverSecret}`, authorizeSession: 401, getSession: 401 },
+        { label: "another server's cookie plus valid", local: `schaltpult_session_0=bad; schaltpult_session=${session}`, server: `schaltpult_session=bad; schaltpult_session_0=bad; ${serverCookie}`, authorizeSession: 200, getSession: 200 },
         { label: "other cookie plus valid", local: `theme=dark; schaltpult_session=${session}`, server: `theme=dark; ${serverCookie}`, authorizeSession: 200, getSession: 200 },
       ];
       for (const entry of cases) {

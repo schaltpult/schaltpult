@@ -8,15 +8,18 @@ import { isLoopbackHost } from "../util/loopback.js";
 export const LOGIN_URL_VARIABLE = "SCHALTPULT_LOGIN_URL";
 
 export const USAGE = `Usage: schaltpult-tui [options]
-       schaltpult-tui --set-auth [--auth-file <path>] [--public-origin <url>]
+       schaltpult-tui --set-auth [--auth-file <path>] [--public-origin <url>]...
                        [--allowed-host <host:port>]... [--force]
+       schaltpult-tui --add-public-origin <url> | --remove-public-origin <url>
+                       [--auth-file <path>]
 
 Terminal client for Schaltpult. Without --server it uses the server that
 already runs on this computer, or starts its own and stops it when you quit,
 unless you choose in the menu to keep it running.
 
 Options:
-  --server <url>     Connect to a running server, e.g. http://127.0.0.1:8080.
+  --server <url>     Connect to a running server, e.g. http://127.0.0.1:8080 or
+                     https://chat.example.com behind a reverse proxy.
                      You are asked for a login link or a username and password.
   --project <dir>    Open this project directory instead of asking
   --choose           Begin with the list of projects, not where you were
@@ -37,12 +40,17 @@ Credential setup (--set-auth):
                      ~/.config/schaltpult/auth.json
   --public-origin <url>
                      Address of an HTTPS reverse proxy in front of the server,
-                     e.g. https://chat.example.com
+                     e.g. https://chat.example.com; repeatable
   --allowed-host <host:port>
                      Host and port under which browsers reach the server
                      directly over HTTP when --host opens it to the network;
                      repeatable. The port must be that of --port
   --force            Overwrite an existing credential file without asking
+
+Change the public addresses in an existing credential file and exit, with the
+password kept. Both are repeatable and take effect when a server starts:
+  --add-public-origin <url>
+  --remove-public-origin <url>
 
   -h, --help         Show this help and exit
 
@@ -65,15 +73,15 @@ export type Options = { kind: "help" } | { kind: "setAuth"; serverArgs: readonly
 /** A sentence for the user; printed without a stack. */
 export class UsageError extends Error {}
 
-function httpUrl(text: string): URL | undefined {
+function webUrl(text: string): URL | undefined {
   let url: URL;
   try { url = new URL(text); } catch { return undefined; }
-  return url.protocol === "http:" ? url : undefined;
+  return url.protocol === "http:" || url.protocol === "https:" ? url : undefined;
 }
 
 /** The link a server prints: its address with the one-time token behind `#`. */
 export function parseLoginLink(text: string): LoginLink | undefined {
-  const url = httpUrl(text.trim());
+  const url = webUrl(text.trim());
   const token = url?.hash.slice(1) ?? "";
   return url !== undefined && /^[A-Za-z0-9_-]{43}$/.test(token) ? { origin: url.origin, token } : undefined;
 }
@@ -81,8 +89,8 @@ export function parseLoginLink(text: string): LoginLink | undefined {
 function serverOrigin(text: string): string {
   // Never repeat the argument: it may hold a token or a password.
   if (text.includes("#")) throw new UsageError(`--server takes the address only. Put a login link in ${LOGIN_URL_VARIABLE} or paste it when asked.`);
-  const url = httpUrl(text);
-  if (url === undefined) throw new UsageError("--server needs an http:// address. The Schaltpult server does not speak https.");
+  const url = webUrl(text);
+  if (url === undefined) throw new UsageError("--server needs an http:// or https:// address.");
   if (url.username !== "" || url.password !== "") throw new UsageError("--server must not contain a username or password. You are asked for them.");
   return url.origin;
 }
@@ -91,6 +99,23 @@ const VALUE_OPTIONS: readonly string[] = ["--server", "--project", "--config", "
 
 /** Options with a value that go only with `--set-auth`. */
 const SETUP_VALUE_OPTIONS: readonly string[] = ["--public-origin", "--allowed-host"];
+
+/** Options that change the saved addresses; they only go with `--auth-file`. */
+const ORIGIN_OPTIONS: readonly string[] = ["--add-public-origin", "--remove-public-origin"];
+
+function parseOriginEdit(args: readonly string[], cwd: string): Options {
+  const serverArgs: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const name = args[i]!;
+    if (name === "--help" || name === "-h") return { kind: "help" };
+    // Never repeat an unknown argument: it may be a login link.
+    if (name !== "--auth-file" && !ORIGIN_OPTIONS.includes(name)) throw new UsageError("--add-public-origin and --remove-public-origin only go with --auth-file.");
+    const value = args[++i];
+    if (value === undefined || value === "") throw new UsageError(`${name} needs a value.`);
+    serverArgs.push(name, name === "--auth-file" ? resolve(cwd, value) : value);
+  }
+  return { kind: "setAuth", serverArgs };
+}
 
 /** Options that only mean something when the client runs. */
 const isStartOption = (name: string): boolean => name === "--choose" || (name !== "--auth-file" && VALUE_OPTIONS.includes(name));
@@ -116,6 +141,7 @@ function parseSetAuth(args: readonly string[], cwd: string): Options {
 }
 
 export function parseOptions(args: readonly string[], env: NodeJS.ProcessEnv, cwd: string): Options {
+  if (args.some(arg => ORIGIN_OPTIONS.includes(arg))) return parseOriginEdit(args, cwd);
   if (args.includes("--set-auth")) return parseSetAuth(args, cwd);
   let server: string | undefined;
   let project: string | undefined;

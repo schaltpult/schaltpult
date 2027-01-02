@@ -999,6 +999,7 @@ const chatShell = createChatShell({
   closeOptionsPanel,
   mountOptionsPanel,
   markerFor: (field: FieldRef) => messageRecords.messages.markerFor(field),
+  notice: text => { messageRecords.appendNoticeRow(viewState.session.currentChatId, undefined, "warning", text); },
   findIdOr,
   composerUpdate,
   chatConnectionLive,

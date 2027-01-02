@@ -245,7 +245,7 @@ test("an evicted tab context returns fresh and says so exactly once", async ({ p
     await expect(page.locator("#app")).toHaveAttribute("data-connection", "live", { timeout: 20_000 });
     const { projectId } = await resumeIdentity(page);
     const cookies = await page.context().cookies();
-    const session = cookies.find(cookie => cookie.name === "schaltpult_session")?.value;
+    const session = cookies.find(cookie => cookie.name.startsWith("schaltpult_session_"));
     expect(session).toBeTruthy();
     const origin = new URL(ctx.server.url).origin;
     const streamUrl = `${origin.replace(/^http/, "ws")}/api/stream`;
@@ -262,7 +262,7 @@ test("an evicted tab context returns fresh and says so exactly once", async ({ p
     try {
       for (let index = 0; index < 32; index++) {
         const socket = new NodeWebSocket(streamUrl, {
-          headers: { Cookie: `schaltpult_session=${session}`, Origin: origin, "Sec-Fetch-Site": "same-origin" },
+          headers: { Cookie: `${session!.name}=${session!.value}`, Origin: origin, "Sec-Fetch-Site": "same-origin" },
         });
         raw.push(socket);
         await new Promise<void>((resolve, reject) => {

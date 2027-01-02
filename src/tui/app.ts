@@ -14,6 +14,7 @@ import { MODE_LABEL, MODE_SUBJECT } from "../presentation/displayModeCopy.js";
 import { hasWork, quitQuestion } from "./runningWork.js";
 import { browserLink, waitForRestart, checkSession, forgetProject, listAgents, listProjects, openDirectory, openProject, signInWithPassword, signInWithToken, type ListedProject, type SignInResult } from "./api.js";
 import type { BrowserLink } from "./browserPage.js";
+import { askSignedInDevices } from "../client/signedInDevices.js";
 import { createAgentsMemory, type AgentsMemory } from "../client/agentProjects.js";
 import type { ListPlace } from "./views/listView.js";
 import { launcherEntries } from "../client/agentChoices.js";
@@ -355,9 +356,13 @@ export function createApp(options: AppOptions): App {
 
   // --- Sign-in -----------------------------------------------------------
 
-  function insecureHost(origin: string): boolean {
+  function localHost(origin: string): boolean {
     const { hostname } = new URL(origin);
-    return hostname !== "localhost" && hostname !== "[::1]" && !hostname.startsWith("127.");
+    return hostname === "localhost" || hostname === "[::1]" || hostname.startsWith("127.");
+  }
+
+  function insecureHost(origin: string): boolean {
+    return new URL(origin).protocol === "http:" && !localHost(origin);
   }
 
   async function askSignIn(at: ServerLink, problem?: string): Promise<void> {
@@ -396,7 +401,7 @@ export function createApp(options: AppOptions): App {
         if (pasted !== undefined && pasted.origin === at.origin) attempt(signInWithToken(at, pasted.token));
         else if (pasted !== undefined) run(() => askSignIn(at, `This login link belongs to ${pasted.origin}.`));
         else if (password && !value.includes("#")) askPassword(value.trim());
-        else run(() => askSignIn(at, "This is not a login link. It looks like http://host:port/#…"));
+        else run(() => askSignIn(at, "This is not a login link. It looks like http://host:port/#… or https://host:port/#…"));
       },
     });
     show(page("Schaltpult", prompt), prompt);
@@ -1123,7 +1128,7 @@ export function createApp(options: AppOptions): App {
     const at = link!;
     const { currentChatId } = client.feed.model.session;
     return {
-      onlyHere: !insecureHost(at.origin),
+      onlyHere: localHost(at.origin),
       endsWithClient: own,
       urls: browserLink(at, client.project.projectId, currentChatId === "" ? undefined : currentChatId),
     };
@@ -1158,6 +1163,7 @@ export function createApp(options: AppOptions): App {
       },
       nextInput: () => nextInput(client),
       browserLink: () => linkForBrowser(client),
+      signedInDevices: id => askSignedInDevices(link!.http, id),
       ...(own ? { keepServer: () => void quit(undefined, "keep-server") } : {}),
       ...(local && !own && options.stopServer !== undefined ? { stopServer: () => void quit(undefined, "stop-server") } : {}),
       tell: text => tell(text, LONG_HINT_MS),

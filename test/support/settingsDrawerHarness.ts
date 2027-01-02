@@ -101,6 +101,7 @@ export function setup(withProject = true): Harness {
     },
     connectionIsUsable: () => connectionLive,
     openReset: () => undefined,
+    http: async () => ({ ok: true, status: 200, json: async () => ({ devices: [] }) }),
     setTimer: clock.setTimer,
     clearTimer: clock.clearTimer,
   });

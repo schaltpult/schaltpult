@@ -43,6 +43,11 @@ describe("standalone stylesheet token resolution", () => {
 describe("standalone stylesheet composition", () => {
   it("gives the page no height behind the browser's bars", () => {
     assert.deepEqual([...STANDALONE_STYLESHEET.matchAll(/min-height:[^;}]*[0-9]vh/g)].map(match => match[0]), []);
+    // `height: 100%` on the root follows the layout viewport, which keeps the
+    // space behind mobile browser bars too; the document then scrolls the shell
+    // (header included) although #app fits the visible viewport.
+    const rootHeights = [...STANDALONE_STYLESHEET.matchAll(/html,\s*body\s*\{\s*height:\s*([^;]+);/g)].map(match => match[1]);
+    assert.equal(rootHeights.at(-1), "100dvh");
   });
 
   it("places the shell body padding reset after the PANEL_STYLES body gutter", () => {

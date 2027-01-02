@@ -18,7 +18,7 @@ test("bootstrap tracer: real cookie and authorized socket", async ({ page, conte
     expect(await page.evaluate(() => location.hash)).toBe("");
     const cookies = await context.cookies();
     expect(cookies).toHaveLength(1);
-    expect(cookies[0]).toMatchObject({ name: "schaltpult_session", domain: "127.0.0.1", path: "/", httpOnly: true, sameSite: "Strict" });
+    expect(cookies[0]).toMatchObject({ name: expect.stringMatching(/^schaltpult_session_[0-9a-f]{12}$/), domain: "127.0.0.1", path: "/", httpOnly: true, sameSite: "Strict" });
     expect(await page.evaluate(async () => (await fetch("/api/session")).status)).toBe(200);
     expect(await page.evaluate(() => (window as unknown as { csp?: number }).csp)).toBeUndefined();
   } finally { await server.dispose(); }

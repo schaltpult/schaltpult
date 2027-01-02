@@ -3,8 +3,10 @@
 
 import type { IncomingMessage } from "node:http";
 import type { AuthCredential } from "./authFile.js";
-import { LINK_TOKEN_MS } from "./auth.js";
+import { LINK_TOKEN_MS, type SignInFacts } from "./auth.js";
 import { SESSION_LINK_PATH, type SessionLinkBody } from "../wire/sessionLink.js";
+import { DEVICE_SIGN_OUT_PATH, DEVICES_PATH, type SignedInDevice, type SignedInDevicesBody } from "../wire/signedInDevices.js";
+import { fieldsOf } from "../util/guards.js";
 import { verifyCredential } from "./authFile.js";
 import { throttleClientOf, parsePasswordLoginBody } from "./passwordLogin.js";
 import { answerLocalSignIn, LOCAL_SIGN_IN_PATH, type LocalServerRecord } from "../util/localServer.js";
@@ -17,9 +19,13 @@ import type { AccessRoute } from "./staticRoutes.js";
 export type AuthRoutesDeps = {
   auth: {
     valid(secret: string): boolean;
-    redeem(token: string): string | undefined;
-    mintLinkToken(): string;
-    mintSession(): string;
+    cookieName: string;
+    redeem(token: string, facts?: SignInFacts): string | undefined;
+    mintLinkToken(by?: string): string;
+    mintSession(facts?: SignInFacts): string;
+    sessionId(secret: string): string | undefined;
+    devices(asking: string): SignedInDevice[];
+    signOut(id: string): boolean;
     localSession(): string;
     revoke(): void;
     bootstrapToken: string;
@@ -41,19 +47,24 @@ export function createAuthRoutes(deps: AuthRoutesDeps): {
   const { auth, credential, bindHost, loginMethods, loginThrottle, revokeChannels } = deps;
   let localRecord: LocalServerRecord | undefined;
   // authorize() has already matched the Origin with the Host.
-  const secure = (req: IncomingMessage): boolean => credential?.publicOrigin !== undefined && req.headers.origin === credential.publicOrigin;
+  const secure = (req: IncomingMessage): boolean => req.headers.origin !== undefined && (credential?.publicOrigins ?? []).includes(req.headers.origin);
+  const cookieOf = (req: IncomingMessage): string | undefined => {
+    const cookie = readSessionCookie(req.headers.cookie, auth.cookieName);
+    return cookie.kind === "one" ? cookie.secret : undefined;
+  };
+  const signInFacts = (req: IncomingMessage): SignInFacts => ({ userAgent: req.headers["user-agent"], replaces: cookieOf(req) });
   const routes: Record<string, AccessRoute> = {};
   routes["GET /api/session"] = { access: "bootstrap", handler: ({ req, send }) => {
-    const cookie = readSessionCookie(req.headers.cookie);
-    const authorized = cookie.kind === "one" && auth.valid(cookie.secret);
+    const secret = cookieOf(req);
+    const authorized = secret !== undefined && auth.valid(secret);
     send(authorized ? 200 : 401, JSON.stringify(sessionProbeBody(authorized, loginMethods())));
   } };
   routes["POST /api/session"] = { access: "bootstrap", handler: async ({ req, res, send }) => {
     const data = await readJsonBody(req, 4096, (_value, text) => isSingleTokenBody(text));
     if (data === undefined) { sendInvalid(send); return; }
-    const session = auth.redeem((data as { token: string }).token);
+    const session = auth.redeem((data as { token: string }).token, signInFacts(req));
     if (!session) { send(401, '{"error":"unauthorized"}'); return; }
-    res.setHeader("Set-Cookie", sessionSetCookie(session, secure(req)));
+    res.setHeader("Set-Cookie", sessionSetCookie(auth.cookieName, session, secure(req)));
     send(200, '{"ok":true}');
   } };
   // Only the process that published its record answers; see localServerRecord.ts.
@@ -63,16 +74,36 @@ export function createAuthRoutes(deps: AuthRoutesDeps): {
     try { body = JSON.parse(buffer?.toString("utf8") ?? ""); } catch { sendInvalid(send); return; }
     const proof = localRecord === undefined ? undefined : answerLocalSignIn(localRecord, body);
     if (proof === undefined) { send(401, '{"error":"unauthorized"}'); return; }
-    res.setHeader("Set-Cookie", sessionSetCookie(auth.localSession(), secure(req)));
+    res.setHeader("Set-Cookie", sessionSetCookie(auth.cookieName, auth.localSession(), secure(req)));
     send(200, JSON.stringify({ ok: true, proof }));
   } };
   routes[`POST ${SESSION_LINK_PATH}`] = { access: "session", handler: ({ req, send }) => {
     const origins = networkOrigins(bindHost, req.socket.localPort!, credential);
-    const body: SessionLinkBody = { token: auth.mintLinkToken(), expiresInMs: LINK_TOKEN_MS, origins };
+    const body: SessionLinkBody = { token: auth.mintLinkToken(cookieOf(req)), expiresInMs: LINK_TOKEN_MS, origins };
     send(200, JSON.stringify(body));
   } };
+  // The session access of these routes needs the one valid cookie.
+  const devicesBody = (req: IncomingMessage): string => {
+    const body: SignedInDevicesBody = { devices: auth.devices(cookieOf(req)!) };
+    return JSON.stringify(body);
+  };
+  routes[`GET ${DEVICES_PATH}`] = { access: "session", handler: ({ req, send }) => send(200, devicesBody(req)) };
+  routes[`POST ${DEVICE_SIGN_OUT_PATH}`] = { access: "session", handler: async ({ req, res, send }) => {
+    const { id } = fieldsOf(await readJsonBody(req, 256));
+    if (typeof id !== "string") { sendInvalid(send); return; }
+    // The asking device can have been signed out while the body came in.
+    const asking = auth.sessionId(cookieOf(req)!);
+    if (asking === undefined) { send(401, '{"error":"unauthorized"}'); return; }
+    if (!auth.signOut(id)) { send(409, '{"error":"local-device"}'); return; }
+    if (id === asking) {
+      res.setHeader("Set-Cookie", sessionClearCookie(auth.cookieName, secure(req)));
+      send(200, '{"devices":[]}');
+      return;
+    }
+    send(200, devicesBody(req));
+  } };
   routes["POST /api/logout"] = { access: "session", handler: ({ req, res, send }) => {
-    auth.revoke(); revokeChannels(); res.setHeader("Set-Cookie", sessionClearCookie(secure(req)));
+    auth.revoke(); revokeChannels(); res.setHeader("Set-Cookie", sessionClearCookie(auth.cookieName, secure(req)));
     send(200, '{"ok":true}');
   } };
   if (credential !== undefined) {
@@ -97,8 +128,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): {
         loginThrottle.finish(ok, client);
       }
       if (!ok) { send(401, '{"error":"unauthorized"}'); return; }
-      const secret = auth.mintSession();
-      res.setHeader("Set-Cookie", sessionSetCookie(secret, secure(req)));
+      const secret = auth.mintSession(signInFacts(req));
+      res.setHeader("Set-Cookie", sessionSetCookie(auth.cookieName, secret, secure(req)));
       send(200, '{"ok":true}');
     } };
   }

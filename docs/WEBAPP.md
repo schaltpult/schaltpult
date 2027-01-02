@@ -121,6 +121,25 @@ chat.example.com {
 }
 ```
 
+Repeat `--public-origin` when browsers use several addresses, such as a name at
+home and the address in a VPN; the proxy must serve each of them. In `auth.json`,
+`publicOrigin` is then a list instead of one address. There is no option that
+accepts every address.
+
+To change the addresses later and keep the password:
+
+```sh
+schaltpult-web --add-public-origin https://10.0.0.5:8443
+schaltpult-web --remove-public-origin https://chat.example.com
+```
+
+Both are repeatable, go together and take `--auth-file`. They print the saved
+addresses and count from the next server start.
+
+When the server refuses an address, the browser shows only
+`{"error":"forbidden"}`. The server's log on stderr names the `Host` and `Origin`
+it received and the addresses it accepts, at most one line in 10 seconds.
+
 The server then also accepts exactly this `Host` together with exactly this
 `https` `Origin`, on a loopback bind, too, and offers the address in sign-in
 links. `X-Forwarded-*` headers are ignored, because any client can send them.
@@ -141,7 +160,7 @@ runtime.
   characters) printed once to the terminal. Passwords shorter than 16
   characters are rejected, and passwords are NFC-normalized before hashing and
   verification. Usernames are trimmed, NFC-normalized and capped at 256
-  characters on setup and sign-in. `--public-origin <url>` writes
+  characters on setup and sign-in. `--public-origin <url>` (repeatable) writes
   `publicOrigin` and `--allowed-host <host:port>` (repeatable) writes
   `allowedHosts`;
   `--auth-file <path>` changes the output path; `--force` skips the
@@ -152,7 +171,7 @@ runtime.
   atomic rename.
 - **Credential file.** `version: 1`, `username`, `passwordHash`
   (`scrypt$<salt>$<hash>`, Node scrypt defaults N=16384, r=8, p=1, 32-byte
-  output) and optional `publicOrigin` and `allowedHosts`. There is no plaintext password field.
+  output) and optional `publicOrigin` (one address or a list) and `allowedHosts`. There is no plaintext password field.
   Only file-based configuration is supported: no env or argv password, so a
   secret cannot leak into spawned agents. An absent default file leaves password
   sign-in disabled; a missing explicit `--auth-file`, malformed file, wrong
@@ -161,7 +180,7 @@ runtime.
   token URL is still printed on stdout and remains single-use. Password sign-in
   registers `POST /api/session/password` and makes `GET /api/session` return
   `loginMethods` (`["password"]` when configured, `[]` otherwise) on both 200
-  and 401. A successful sign-in sets the same `schaltpult_session` cookie
+  and 401. A successful sign-in sets the same session cookie
   (`HttpOnly; SameSite=Strict; Path=/`, and `Secure` through the
   `publicOrigin`). Multiple browsers and devices may be
   signed in at once: up to 16 in-memory sessions are kept, oldest evicted; there
@@ -169,6 +188,18 @@ runtime.
   **Sign in** form (username, password, inline `Invalid username or password.`
   on 401 and rate-limit copy on 429) and enters the normal authorized flow
   after success.
+- **Signed-in devices.** **Settings** ends with a list of everyone who is signed
+  in, with or without a password: browser and system as the device names itself
+  (the full text is the tooltip), whether it is connected now or when it was last
+  active, and when it signed in. **Sign out…** asks first, then ends that sign-in,
+  its connections and the links it made for other browsers; agents and chats go
+  on. It works for the device you are using, too. Signing out does not change the
+  password: if a device is lost, set a new one as well and restart the server. A
+  browser that signs in again stays one entry. The terminal clients on the
+  server's own computer share one entry and cannot be signed out, because they
+  sign in with a file instead of a password. The terminal client has the same
+  list in its menu. When a 17th device signs in, the oldest sign-in ends and its
+  connections close.
 - **Logout.** `POST /api/logout` is global: it revokes every session and the
   bootstrap token and closes all sockets. After logout, password sign-in works
   again; the token URL stays dead until restart. Sessions and the already
@@ -203,12 +234,14 @@ runtime.
   not a substitute for a VPN.
 - **Behind a proxy** every client has the proxy's address, so they share one
   sign-in delay: failed attempts of one slow down the others.
-- **Cookie scope.** Browsers ignore ports for cookies, so two Schaltpult servers
-  on one host share and overwrite `schaltpult_session`; run one server per host
-  or use distinct hostnames.
+- **Cookie name.** Browsers ignore ports for cookies, so each server has a name of
+  its own, `schaltpult_session_<12 hex digits>`, made from the computer's name and
+  the state directory. Several servers on one host name do not sign each other
+  out, and the name stays the same after a restart. A page on another port of the
+  host still gets the cookie sent along; the `Origin` check refuses its requests.
 - **Non-goals.** No multiple accounts, per-user project/consent isolation,
-  password reset flows, session TTL/expiry UI, TLS termination or logout button
-  UI. Passwords, hashes and request bodies are never logged.
+  password reset flows, session TTL/expiry UI, TLS termination or a button
+  that signs out every device at once. Passwords, hashes and request bodies are never logged.
 
 ## Saved projects and the application state root
 

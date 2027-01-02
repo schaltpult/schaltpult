@@ -24,6 +24,8 @@ import {
 } from "../../client/settingsEdits.js";
 import { settingAllowsScope, type SettingsKey } from "../../domain/settingsCatalog.js";
 import { createPermissionRulesList } from "./permissionRulesList.js";
+import { createSignedInDevicesList } from "./signedInDevicesList.js";
+import type { ClientHttp } from "../../client/ports.js";
 import { rovingGroup, syncRoving } from "../roving.js";
 import { settingsSection } from "../settingsSection.js";
 import {
@@ -45,6 +47,7 @@ const SAVED_NOTICE_MS = 5000;
 type SettingsFeatureCtx = ShellSessionPort & HostPort
   & Pick<ConnectionPort, "connectionIsUsable"> & {
   readonly drawerHome: HTMLElement;
+  readonly http: ClientHttp;
   /** Open the reset-all dialog (the drawer item never resets directly). */
   openReset(): void;
   /** Injectable timers for the inline save-undo notice (tests). */
@@ -202,11 +205,12 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
   };
 
   const permissionRules = createPermissionRulesList(ctx.postToHost);
+  const devices = createSignedInDevicesList(ctx.http);
   const readPermissionRules = (): void => {
     const { selection } = ctx.session;
     permissionRules.read(selection.kind === "present" ? selection.projectId : undefined);
   };
-  settingsList.append(settingsPermissions, permissionRules.element, settingsConversation, settingsLogging);
+  settingsList.append(settingsPermissions, permissionRules.element, settingsConversation, settingsLogging, devices.element);
 
   // The destructive item sits at the bottom, visually separated; it only opens the dialog.
   const settingsReset = document.createElement("div");
@@ -521,6 +525,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
     renderSettings();
     session.read();
     readPermissionRules();
+    devices.read();
   }
 
   /** The old closeShellDrawer settings branch. */
@@ -534,7 +539,7 @@ export function createSettingsFeature(ctx: SettingsFeatureCtx): SettingsFeature 
 
   function requestRead(): void {
     session.read();
-    if (isOpen()) readPermissionRules();
+    if (isOpen()) { readPermissionRules(); devices.read(); }
   }
 
   function setAuthorized(authorized: boolean): void {

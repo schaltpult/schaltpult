@@ -239,6 +239,7 @@ export function menuHostStub(overrides: Partial<MenuHost> = {}): MenuHost {
       endsWithClient: true,
       urls: Promise.resolve([]),
     }),
+    signedInDevices: async () => ({ devices: [] }),
     keepServer: undefined,
     stopServer: undefined,
     setView: () => {},

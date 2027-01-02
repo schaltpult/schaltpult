@@ -67,7 +67,7 @@ export function startupAuthNotices(credential: AuthCredential | undefined, effec
   const notices = ["password sign-in enabled"];
   if (!isLoopbackHost(effectiveHost)) {
     notices.push("warning: password sign-in is over plain HTTP on a non-loopback address; traffic is visible on the network — use a VPN or SSH tunnel");
-    if (credential.allowedHosts === undefined && credential.publicOrigin === undefined) {
+    if (credential.allowedHosts === undefined && credential.publicOrigins === undefined) {
       notices.push("warning: network-exposed bind without allowedHosts or publicOrigin in auth.json risks DNS rebinding; set one of them to close it");
     }
   } else if (credential.allowedHosts !== undefined) {

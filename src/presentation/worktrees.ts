@@ -53,6 +53,9 @@ export function worktreeAbout({ found }: WorktreeRow): string {
 
 export const removeQuestion = ({ name }: { readonly name: string }): string => copy.question({ name });
 
+/** The worktree is there, but git reported something on the way. */
+export const worktreeWarning = (warning: string): string => `The worktree is there, but git reported a problem: ${warning}`;
+
 /** The words for the message box. The chat stays in the project's directory,
  * where the agent's sandbox reaches the repository, too. */
 export const worktreeInstructions = ({ name, path }: { readonly name: string; readonly path: string }): string =>

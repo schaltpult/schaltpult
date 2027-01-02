@@ -32,7 +32,7 @@ The server that the client starts spawns real agent processes under your user ac
 - **`--project <dir>`** opens a directory without asking.
 - **`--config <path>`** gives agent definitions to a server that the client starts.
 - **`--host <addr>`** and **`--port <n>`** choose the address of a server that the client starts, and **`--auth-file <path>`** its password file. Without them the server is on `127.0.0.1` with a free port.
-- **`--set-auth`** asks for a username and password, writes the password file and exits. It takes `--auth-file <path>`, `--public-origin <url>` (for sign-in behind an HTTPS reverse proxy, see the [Caddy tutorial](/tutorials/https-caddy/)), `--allowed-host <host:port>` and `--force`, as the server's `--set-auth` does.
+- **`--set-auth`** asks for a username and password, writes the password file and exits. It takes `--auth-file <path>`, `--public-origin <url>` (repeatable; for sign-in behind an HTTPS reverse proxy, see the [Caddy tutorial](/tutorials/https-caddy/)), `--allowed-host <host:port>` and `--force`, as the server's `--set-auth` does. `--add-public-origin <url>` and `--remove-public-origin <url>` change the addresses later and keep the password.
 
 `--config`, `--host`, `--port` and `--auth-file` are refused with `--server` and when a server is joined.
 

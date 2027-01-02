@@ -3,7 +3,7 @@
 
 import { hasMessages } from "../presentation/chatMarkdown.js";
 import { withEllipsis } from "../presentation/commandCopy.js";
-import { removeQuestion, worktreeAbout, worktreeInstructions, WORKTREES_COPY, worktreesNote, worktreeTitle } from "../presentation/worktrees.js";
+import { removeQuestion, worktreeAbout, worktreeInstructions, WORKTREES_COPY, worktreesNote, worktreeTitle, worktreeWarning } from "../presentation/worktrees.js";
 import type { MenuHost, MenuPage } from "./chatMenu.js";
 import type { TuiClient } from "./client.js";
 import { createQuestions, words } from "./questions.js";
@@ -36,16 +36,18 @@ export function worktreesPage(client: TuiClient, theme: Theme, host: MenuHost): 
   }
 
   async function create(name: string): Promise<void> {
-    if (name.trim() === "" || worktrees.busy()) return;
+    if (name.trim() === "") return;
     host.tell(WORKTREES_COPY.working);
     const made = await worktrees.create(name);
     if (tellProblem()) return;
     host.tell("");
-    if (made !== undefined) begin(made);
+    if (made !== undefined) {
+      begin(made);
+      if (made.warning !== undefined) host.tell(cleanLine(worktreeWarning(made.warning)));
+    }
   }
 
   async function remove(tree: Tree): Promise<void> {
-    if (worktrees.busy()) return;
     host.tell(WORKTREES_COPY.working);
     await worktrees.remove(tree.path);
     if (!tellProblem()) host.tell("");

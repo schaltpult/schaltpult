@@ -39,12 +39,15 @@ export type WorktreesAnswer = {
   readonly detail?: string;
   /** The new one. */
   readonly created?: { readonly name: string; readonly path: string };
+  /** It was made, but git reported this on the way. */
+  readonly warning?: string;
 };
 
 export type WorktreeRequest = { readonly projectId: string } & ({ readonly create: string } | { readonly remove: string });
 
 const MAX_NAME = 200;
 const MAX_PATH = 4096;
+export const MAX_WORKTREE_WARNING = 300;
 
 export function decodeWorktreeRequest(value: unknown): WorktreeRequest | undefined {
   if (!isPlainObject(value) || Object.keys(value).length !== 2) return undefined;
@@ -79,6 +82,7 @@ export function decodeWorktrees(value: unknown): WorktreesAnswer {
     ...(problem === undefined ? {} : { problem }),
     ...(typeof raw.detail === "string" ? { detail: raw.detail } : {}),
     ...(created === undefined ? {} : { created }),
+    ...(typeof raw.warning === "string" && raw.warning !== "" ? { warning: raw.warning.slice(0, MAX_WORKTREE_WARNING) } : {}),
     ...(skipped === undefined || skipped === 0 ? {} : { skipped }),
   };
 }
